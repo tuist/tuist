@@ -10,6 +10,55 @@ defmodule TuistWeb.ProjectNotificationsLiveTest do
   alias TuistTestSupport.Fixtures.AlertsFixtures
   alias TuistTestSupport.Fixtures.BundlesFixtures
 
+  test "projects without rules show reports without automation settings", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
+    assert has_element?(lv, "#report-delivery-title")
+    refute has_element?(lv, "a[href$='/settings/automations']", "Automations")
+    refute has_element?(lv, "[data-part='alert-rules-card-section']")
+    refute has_element?(lv, "#create-alert-modal")
+  end
+
+  test "migration during editing leaves only unmigrated rules editable and deletable", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    rule = AlertsFixtures.alert_rule_fixture(project: project, name: "Slow builds")
+    other = AlertsFixtures.alert_rule_fixture(project: project, name: "Other rule")
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
+    refute has_element?(lv, "#create-alert-modal")
+    render_hook(lv, "update_edit_alert_form_name", %{"id" => rule.id, "value" => "Draft"})
+    {:ok, id} = Alerts.Cutover.migrate(rule.id, legacy_workers_drained: true)
+    render_hook(lv, "update_alert_rule", %{"id" => rule.id})
+    assert has_element?(lv, "a[href$='/automations/rules/#{id}']", "Slow builds")
+    refute has_element?(lv, "#alert-rules-table", "Slow builds")
+    assert has_element?(lv, "#alert-rules-table", "Other rule")
+
+    render_hook(lv, "delete_alert_rule", %{"alert_rule_id" => rule.id})
+    render_hook(lv, "delete_alert_rule", %{"alert_rule_id" => other.id})
+    assert {:error, :not_found} = Alerts.get_alert_rule(other.id)
+    refute has_element?(lv, "#alert-rules-table")
+    assert has_element?(lv, "a[href$='/automations/rules/#{id}']", "Slow builds")
+  end
+
+  test "migrated rules link to their automation without a second editor", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    rule = AlertsFixtures.alert_rule_fixture(project: project, name: "Slow builds")
+    {:ok, id} = Alerts.Cutover.migrate(rule.id, legacy_workers_drained: true)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
+    assert has_element?(lv, "a[href$='/automations/rules/#{id}']", "Slow builds")
+    refute has_element?(lv, "#create-alert-modal")
+    refute has_element?(lv, "#alert-rules-table")
+    assert has_element?(lv, "#report-delivery-title")
+  end
+
   describe "scheduled report" do
     test "shows the saved schedule below the title and stops showing it when disabled", %{
       conn: conn,
@@ -227,34 +276,6 @@ defmodule TuistWeb.ProjectNotificationsLiveTest do
   end
 
   describe "environment filter" do
-    test "creates an alert rule with the selected environment", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      # Given
-      {:ok, lv, _html} =
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
-
-      # When: user selects CI environment, sets a channel, then creates the alert rule
-      render_hook(lv, "update_create_alert_form_environment", %{"environment" => "ci"})
-
-      {:ok, channel_token} =
-        Tuist.Slack.sign_channel_result(%{
-          channel_id: "C123456",
-          channel_name: "test-channel",
-          webhook_url: "https://hooks.slack.com/services/T0/B0/abc"
-        })
-
-      render_hook(lv, "create_alert_form_channel_selected", %{"channel_token" => channel_token})
-
-      render_hook(lv, "create_alert_rule", %{})
-
-      # Then: the alert rule is persisted with :ci environment
-      [alert_rule] = Alerts.get_project_alert_rules(project)
-      assert alert_rule.environment == :ci
-    end
-
     test "updates the environment of an existing alert rule", %{
       conn: conn,
       organization: organization,
@@ -277,22 +298,6 @@ defmodule TuistWeb.ProjectNotificationsLiveTest do
       # Then: the alert rule is updated with :local environment
       {:ok, updated_rule} = Alerts.get_alert_rule(alert_rule.id)
       assert updated_rule.environment == :local
-    end
-
-    test "renders environment label in create form description when environment is ci", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      # Given
-      {:ok, lv, _html} =
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
-
-      # When: user selects CI environment
-      html = render_hook(lv, "update_create_alert_form_environment", %{"environment" => "ci"})
-
-      # Then: description shows "CI" (uppercase)
-      assert html =~ "CI"
     end
 
     test "renders environment label in edit form description when environment is local", %{
@@ -319,34 +324,6 @@ defmodule TuistWeb.ProjectNotificationsLiveTest do
   end
 
   describe "bundle_size branch validation" do
-    test "shows an error and does not create a bundle_size alert when the branch is blank", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      # Given
-      {:ok, lv, _html} =
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
-
-      {:ok, channel_token} =
-        Tuist.Slack.sign_channel_result(%{
-          channel_id: "C123456",
-          channel_name: "test-channel",
-          webhook_url: "https://hooks.slack.com/services/T0/B0/abc"
-        })
-
-      # When: user configures a bundle_size alert but leaves the branch blank
-      render_hook(lv, "update_create_alert_form_category", %{"category" => "bundle_size"})
-      render_hook(lv, "update_create_alert_form_name", %{"value" => "Bundle alert"})
-      render_hook(lv, "create_alert_form_channel_selected", %{"channel_token" => channel_token})
-
-      html = render_hook(lv, "create_alert_rule", %{})
-
-      # Then: no alert is created and the branch error is surfaced (no silent failure)
-      assert Alerts.get_project_alert_rules(project) == []
-      assert html =~ "Branch is required"
-    end
-
     test "shows an error and keeps the existing branch when clearing the branch of a bundle_size alert", %{
       conn: conn,
       organization: organization,
@@ -371,98 +348,23 @@ defmodule TuistWeb.ProjectNotificationsLiveTest do
   end
 
   describe "cache_hit_rate branch" do
-    test "creates a cache_hit_rate alert rule scoped to a branch", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      # Given
-      {:ok, lv, _html} =
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
-
-      {:ok, channel_token} =
-        Tuist.Slack.sign_channel_result(%{
-          channel_id: "C123456",
-          channel_name: "test-channel",
-          webhook_url: "https://hooks.slack.com/services/T0/B0/abc"
-        })
-
-      # When
-      render_hook(lv, "update_create_alert_form_category", %{"category" => "cache_hit_rate"})
-      render_hook(lv, "update_create_alert_form_name", %{"value" => "Cache alert"})
-      render_hook(lv, "update_create_alert_form_git_branch", %{"value" => "main"})
-      render_hook(lv, "create_alert_form_channel_selected", %{"channel_token" => channel_token})
-      render_hook(lv, "create_alert_rule", %{})
-
-      # Then
-      [alert_rule] = Alerts.get_project_alert_rules(project)
-      assert alert_rule.category == :cache_hit_rate
-      assert alert_rule.git_branch == "main"
-    end
-
-    test "creates a cache_hit_rate alert rule without a branch", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      # Given
-      {:ok, lv, _html} =
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
-
-      {:ok, channel_token} =
-        Tuist.Slack.sign_channel_result(%{
-          channel_id: "C123456",
-          channel_name: "test-channel",
-          webhook_url: "https://hooks.slack.com/services/T0/B0/abc"
-        })
-
-      # When: the branch is left blank
-      render_hook(lv, "update_create_alert_form_category", %{"category" => "cache_hit_rate"})
-      render_hook(lv, "update_create_alert_form_name", %{"value" => "Cache alert"})
-      render_hook(lv, "create_alert_form_channel_selected", %{"channel_token" => channel_token})
-      render_hook(lv, "create_alert_rule", %{})
-
-      # Then: the rule is created and applies to every branch
-      [alert_rule] = Alerts.get_project_alert_rules(project)
-      assert alert_rule.category == :cache_hit_rate
-      assert is_nil(alert_rule.git_branch)
-    end
-
-    test "renders the branch in the create form description", %{
-      conn: conn,
-      organization: organization,
-      project: project
-    } do
-      # Given
-      {:ok, lv, _html} =
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
-
-      render_hook(lv, "update_create_alert_form_category", %{"category" => "cache_hit_rate"})
-
-      # When
-      html = render_hook(lv, "update_create_alert_form_git_branch", %{"value" => "main"})
-
-      # Then
-      assert html =~ "on branch"
-      assert html =~ "main"
-    end
-
     test "escapes markup in the branch rendered in the description", %{
       conn: conn,
       organization: organization,
       project: project
     } do
       # Given
+      rule = AlertsFixtures.alert_rule_fixture(project: project, category: :cache_hit_rate)
+
       {:ok, lv, _html} =
         live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/notifications")
 
-      render_hook(lv, "update_create_alert_form_category", %{"category" => "cache_hit_rate"})
-
       # When
       html =
-        render_hook(lv, "update_create_alert_form_git_branch", %{"value" => ~s(main"><xss-probe>)})
+        render_hook(lv, "update_edit_alert_form_git_branch", %{"id" => rule.id, "value" => ~s(main"><xss-probe>)})
 
       # Then
+      assert html =~ "on branch"
       refute html =~ "<xss-probe"
       assert html =~ "&lt;xss-probe&gt;"
     end
@@ -493,8 +395,8 @@ defmodule TuistWeb.ProjectNotificationsLiveTest do
     end
   end
 
-  describe "create_alert_rule" do
-    test "does not allow creating an alert rule when user lacks project_update permission", %{
+  describe "mount" do
+    test "rejects users without project_update permission", %{
       conn: conn,
       organization: organization,
       project: project

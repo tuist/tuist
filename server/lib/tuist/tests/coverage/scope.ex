@@ -31,8 +31,8 @@ defmodule Tuist.Tests.Coverage.Scope do
       nil
     else
       %__MODULE__{
-        include: includes |> ExcludedPaths.pattern() |> ExcludedPaths.compile(),
-        exclude: excludes |> ExcludedPaths.pattern() |> ExcludedPaths.compile()
+        include: ExcludedPaths.matcher(includes),
+        exclude: ExcludedPaths.matcher(excludes)
       }
     end
   end
@@ -41,7 +41,7 @@ defmodule Tuist.Tests.Coverage.Scope do
   def in_scope?(nil, _path), do: true
 
   def in_scope?(%__MODULE__{include: include, exclude: exclude}, path) do
-    not ExcludedPaths.excluded?(exclude, path) and (is_nil(include) or Regex.match?(include, path))
+    not ExcludedPaths.match?(exclude, path) and (is_nil(include) or ExcludedPaths.match?(include, path))
   end
 
   @doc "The entries of `files` whose `path` (`:path` or `\"path\"`) is in the scope."

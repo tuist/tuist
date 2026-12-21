@@ -179,7 +179,7 @@ func TestFleetBudgetKeepsSandboxCarveOutsOut(t *testing.T) {
 	)
 	r.MemReserveFraction = 0.9
 
-	budget, err := r.fleetAllocatableMemory(context.Background(), "runners-linux")
+	budget, err := r.fleetAllocatableResource(context.Background(), "runners-linux", corev1.ResourceMemory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +518,7 @@ func TestSandboxAccountingPropagatesReadFailures(t *testing.T) {
 	if _, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape}); err == nil {
 		t.Fatal("want unknown sandbox allocation to fail shape calculation")
 	}
-	if _, err := r.fleetAllocatableMemory(context.Background(), "runners-linux"); err == nil {
+	if _, err := r.fleetAllocatableResource(context.Background(), "runners-linux", corev1.ResourceMemory); err == nil {
 		t.Fatal("want unknown sandbox allocation to fail byte-budget calculation")
 	}
 }

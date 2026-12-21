@@ -55,7 +55,7 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
     Repo.transaction(fn ->
       account = Repo.one!(from a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")
 
-      with :ok <- Authorization.authorize(:account_update, user, account),
+      with :ok <- Authorization.authorize(:account_agent_integrations_update, user, account),
            {:ok, result} <- fun.(account),
            {:ok, _job} <- Oban.insert(AmpReconciler.new(%{"account_id" => account_id})) do
         result

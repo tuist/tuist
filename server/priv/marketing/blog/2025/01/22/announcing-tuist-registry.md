@@ -13,7 +13,7 @@ highlighted: true
 Tuist Registry is a new feature that optimizes the resolution of Swift packages in your projects. Gone are the days when you had to install the full git history of any package you wanted to use – instead, Tuist Registry, built on top of the [Swift Package Registry](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md) standard, allows you to download only source archives of the package versions you need – saving both time and disk space, locally or on the CI, and making the resolution more deterministic and reliable. The Tuist Registry mirrors the [Swift Package Index](https://swiftpackageindex.com/) and is available for any open source Swift package in the community – served from a global storage for low latency.
 
 If you prefer to watch a video to learn more about the Tuist Registry, you can watch the following Tuist Registry walkthrough video:
-<iframe title="Tuist Registry Walkthrough" width="560" height="315" src="https://videos.tuist.dev/videos/embed/2bd2deb4-1897-4c5b-9de6-37c8acd16fb0" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
+<iframe title="Tuist Registry Walkthrough" width="560" height="315" src="https://www.youtube-nocookie.com/embed/sLQuWEvAdCg" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 ## Swift Package Registry
 

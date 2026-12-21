@@ -77,6 +77,9 @@ type linuxCloudInitOptions struct {
 	// set, beyond the nested-virtualization drop-in's base list
 	// (kataKVMDropInContent). Empty everywhere but staging.
 	KataExtraEnableAnnotations []string
+	// KataAVIC is the manager's --kata-avic: KataAVICOn, KataAVICOff or
+	// empty (kata_avic.go).
+	KataAVIC string
 
 	// BootstrapUser is the OS login user the install lands on. Empty (the
 	// Instance default) means the bootstrap runs directly as root with no
@@ -351,7 +354,13 @@ cpuManagerPolicyOptions:
   full-pcpus-only: "true"
 `
 	if podLevelResourceManagers {
-		block += `topologyManagerPolicy: best-effort
+		// A Ryzen 9900X/9950X has two L3 caches, one per half of its cores.
+		// Packed allocation hands a runner cores from both halves once the
+		// first fills, and on staging those runners ran PostHog lint and the
+		// Redis build 10-16% slower than runners within one half. GA in v1.36,
+		// best-effort: a Pod that cannot fit one L3 is still admitted packed.
+		block += `  prefer-align-cpus-by-uncorecache: "true"
+topologyManagerPolicy: best-effort
 topologyManagerScope: pod
 `
 	}
@@ -483,7 +492,23 @@ func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs
 		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
 		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
 		// Kata hosts too: CPU policy does not change their disk consumers.
-		config += "imageGCHighThresholdPercent: 70\nimageGCLowThresholdPercent: 65\n"
+		// The runner-cache image, the Kata pool and sandbox data hold these
+		// hosts at 55-75% on their own. At 70/65 GC could never reach its
+		// target, so every 5-minute pass deleted every idle runner image, and
+		// the next runner on the host pulled it again (2026-12-07). 77/74 keeps
+		// them cached until the guard is close.
+		config += "imageGCHighThresholdPercent: 77\nimageGCLowThresholdPercent: 74\n"
+		// Superseded images go by age instead. Sandbox placement stops near
+		// 70% used (25% free after a sandbox's ceiling), below 77%, so the
+		// thresholds never run here, and a day's age kept every release in that
+		// window: on 2026-12-14 containerd grew from about 30 GB to 78 GB per
+		// host (one held five runner digests and seven sandbox template tags),
+		// which stopped Orb placements fleet-wide. Each runner image is about
+		// 2 GB compressed plus its unpacked overlayfs copy. Every default runner
+		// shape runs one digest and the template installer keeps its own
+		// image in use, so six hours drops superseded ones without re-pulling
+		// what the host runs.
+		config = strings.Replace(config, kubeletImageGCBlock, "imageMaximumGCAge: 6h\n", 1)
 	}
 	return config
 }
@@ -802,7 +827,7 @@ set -euxo pipefail
 %[4]s
 %[5]s
 %[6]s
-%[7]s
+%[16]s%[7]s
 %[15]s%[13]s`,
 		sudo,
 		kubeletCredentialWrite(sudo, opts, heredoc),
@@ -819,6 +844,7 @@ set -euxo pipefail
 		joinedMarker(sudo, opts.NodeName),
 		kuraLVMSetup(sudo, opts.KuraLVM && hostsKuraLVMVolumes(opts.Taints)),
 		kubeletCertificateWait(sudo, opts.NodeCertificates),
+		kataAVICJoinSetup(sudo, opts.KataRuntime, opts.KataAVIC),
 	)
 }
 
@@ -1125,6 +1151,13 @@ func dataKubeletMount(sudo string) string {
 // (CVE-2026-53381, fixed in 6.18.37), which wedged runner teardown on staging.
 const kataVersion = "4.4.0"
 
+// kataStaticSHA256 is the SHA-256 of kataVersion's kata-go-static amd64
+// archive, checked before it is unpacked into / as root, so a replaced release
+// asset cannot write files outside /opt/kata. It must equal KATA_SHA256 in
+// infra/kata-kvm-kernel/release.env, which the kernel workflow checks against
+// the real download (TestKataStaticSHA256MatchesKataKVMKernelRelease).
+const kataStaticSHA256 = "240723fd052e538acf2c95a0126abda77d41078702a65783ebc2967f4829a0d6"
+
 // kataVersionStampPath records which kata release the box has unpacked, so the
 // install block above is a no-op on a box that already carries it.
 const kataVersionStampPath = "/opt/kata/.tuist-kata-version"
@@ -1179,6 +1212,7 @@ apt_retry %[2]sapt-get install -y zstd
 # just testing for the shim) keeps a kataVersion bump reinstalling.
 if [ "$(cat %[4]s 2>/dev/null)" != "%[3]s" ]; then
   curl -fsSL -o /tmp/kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/%[3]s/kata-go-static-%[3]s-amd64.tar.zst"
+  echo "%[7]s  /tmp/kata.tar.zst" | sha256sum -c -
   %[1]star --zstd -xf /tmp/kata.tar.zst -C /
   rm -f /tmp/kata.tar.zst
   printf '%%s' "%[3]s" | %[1]stee %[4]s > /dev/null
@@ -1199,7 +1233,7 @@ ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # cgroups at the root; sandbox_cgroup_only does (kataSandboxCgroupSetup).
 SystemdCgroup = true
 TUIST_KATA_EOF
-`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs))
+`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs), kataStaticSHA256)
 }
 
 // kataNodeLabels are appended to the kubelet's --node-labels when the fleet runs

@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use rocksdb::{
     BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB, IteratorMode, Options,
@@ -25,6 +25,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    action_cache_cascade::{self, EntryRead, Memo, RowStep},
     action_cache_refs::referenced_blob_keys,
     action_cache_removals::{
         ACTION_CACHE_REMOVAL_LOG_MAX, ActionCacheRemoval, ActionCacheRemovalLog,
@@ -42,17 +43,18 @@ use crate::{
         BACKFILL_INDEX_BUILD_CHUNK_ROWS, BACKFILL_SEQ_STAMP_SLACK_SEQS,
         CAS_CAPACITY_DEFAULT_DISK_PERCENT, CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS,
         DESIRED_NEW_SEGMENTS, DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES,
-        MAX_PEER_PAGE_ITEMS, MAX_SEGMENT_BYTES, REAPI_ACTION_CACHE_REFRESH_DAMPING_MS,
-        ROCKSDB_BYTES_PER_SYNC, ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX,
-        ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS,
-        ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX,
-        ROCKSDB_CF_SEGMENT_ARTIFACTS, ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX,
-        ROCKSDB_HARD_PENDING_COMPACTION_BYTES, ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER,
-        ROCKSDB_LEVEL0_STOP_TRIGGER, ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS,
-        ROCKSDB_RECYCLE_LOG_FILE_NUM, ROCKSDB_SOFT_PENDING_COMPACTION_BYTES,
-        ROCKSDB_WAL_BYTES_PER_SYNC, SEGMENT_EVICTION_CANDIDATE_RUN,
-        SEGMENT_EVICTION_MAX_BATCH_BYTES, SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN,
-        SEGMENT_RETIREMENT_HANDOFF_BACKLOG, SYNC_FEED_TRIM_BATCH_ROWS,
+        MAX_PEER_PAGE_ITEMS, MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES,
+        REAPI_ACTION_CACHE_REFRESH_DAMPING_MS, ROCKSDB_BYTES_PER_SYNC,
+        ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX, ROCKSDB_CF_KEY_VALUE,
+        ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS, ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+        ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX, ROCKSDB_CF_SEGMENT_ARTIFACTS,
+        ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX, ROCKSDB_HARD_PENDING_COMPACTION_BYTES,
+        ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER, ROCKSDB_LEVEL0_STOP_TRIGGER,
+        ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS, ROCKSDB_RECYCLE_LOG_FILE_NUM,
+        ROCKSDB_SOFT_PENDING_COMPACTION_BYTES, ROCKSDB_WAL_BYTES_PER_SYNC,
+        SEGMENT_EVICTION_CANDIDATE_RUN, SEGMENT_EVICTION_MAX_BATCH_BYTES,
+        SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN, SEGMENT_RETIREMENT_HANDOFF_BACKLOG,
+        SYNC_FEED_TRIM_BATCH_ROWS,
     },
     failpoints::{FailpointName, FailpointSet},
     file_cache::{
@@ -63,6 +65,7 @@ use crate::{
     mmap::{map_file_region, mapped_span_bytes},
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
+    request_observability::FailureLogThrottle,
     segment::{
         generation::SegmentGeneration,
         reader::{FileChunk, SegmentReader, read_resident},
@@ -82,7 +85,7 @@ use crate::{
         BackfillRecordKind, CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
         action_cache_blob_ref_key, action_cache_blob_ref_prefix, action_cache_index_key,
         action_cache_index_key_branch, action_cache_index_prefix, action_cache_manifest_hash,
-        artifact_storage_id, artifact_storage_id_in, backfill_index_key,
+        artifact_storage_id, artifact_storage_id_in, backfill_cursor, backfill_index_key,
         backfill_index_prefix_upper_bound, backfill_index_value, backfill_meta_key,
         backfill_wm_key, backfill_wm_prefix_upper_bound, chunk_recipe_ref_key,
         chunk_recipe_ref_prefix, decode_backfill_index_row, decode_backfill_watermark_value,
@@ -315,14 +318,14 @@ pub struct Store {
     // Wrapped in `Arc` so readers clone the snapshot under a brief lock and then
     // use it without holding the mutex (unlike the sibling caches below, which
     // are read and mutated in place under their lock).
-    segment_state_cache: StdMutex<Arc<SegmentStateSnapshot>>,
+    segment_state_cache: ArcSwap<SegmentStateSnapshot>,
     // Running max effective `version_ms` of manifests committed into the
     // active segment, keyed by segment id; drained into the outgoing
     // `SegmentReference::max_version_ms` when the segment seals (rotation).
     // In-memory only — `rederive_active_segment_max_version` restores it at
     // boot so a restart mid-segment does not under-report the eventual seal.
     active_segment_max_versions: StdMutex<HashMap<String, u64>>,
-    segment_handles: Mutex<SegmentHandleCache>,
+    segment_handles: StdMutex<SegmentHandleCache>,
     segment_handle_hot: ArcSwapOption<SegmentHandleFastPath>,
     manifest_cache: StdMutex<ManifestCache>,
     existence_cache: ShardedExistenceCache,
@@ -451,6 +454,12 @@ impl PromotionQueue {
 /// is most aggressive, whereas serve-path promotion carries no promise: its
 /// read already succeeded and the refresh only speeds up future ones.
 /// Both stop at `Critical`, where a read-path write would compound the squeeze.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestPresenceBatch {
+    pub present: Vec<bool>,
+    pub old_artifact_ids: Vec<[u8; 64]>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefreshTrigger {
     /// Background promotion of an artifact just served from an Old segment.
@@ -483,12 +492,6 @@ impl RefreshTrigger {
     /// sibling's is never echoed back.
     fn hints_siblings(self) -> bool {
         self != Self::Sibling
-    }
-
-    /// Whether this refresh may copy out of `generation`. Lifetime extension
-    /// only rescues Old data.
-    fn copies_from(self, generation: Option<SegmentGeneration>) -> bool {
-        generation == Some(SegmentGeneration::Old)
     }
 }
 
@@ -1019,6 +1022,36 @@ impl PersistArtifactSpec<'_> {
             self.version_ms
         }
     }
+
+    fn version_too_far_ahead(&self) -> bool {
+        !self.server_stamped && version_too_far_ahead(self.version_ms)
+    }
+}
+
+/// Whether a peer-supplied version is more than
+/// [`MAX_REPLICATED_VERSION_AHEAD_MS`] ahead of this node's clock. Stored,
+/// it would outrank every later write to its key or namespace, and nothing
+/// ever lowers a stored version, so it is skipped as converged: an error
+/// would make the pull link retry the same record forever.
+fn version_too_far_ahead(version_ms: u64) -> bool {
+    static SKIP_LOG: std::sync::LazyLock<StdMutex<FailureLogThrottle>> =
+        std::sync::LazyLock::new(|| {
+            StdMutex::new(FailureLogThrottle::new(Duration::from_secs(60)))
+        });
+    let too_far = version_ms > now_ms().saturating_add(MAX_REPLICATED_VERSION_AHEAD_MS);
+    if too_far
+        && let Some(suppressed) = SKIP_LOG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_failure()
+    {
+        tracing::warn!(
+            version_ms,
+            suppressed,
+            "skipping a replicated version too far ahead of this node's clock"
+        );
+    }
+    too_far
 }
 
 /// Who stamps a namespace tombstone's version.
@@ -1161,6 +1194,9 @@ pub enum ArtifactApplyOutcome {
     IgnoredEqual,
     IgnoredStale,
     IgnoredTombstone,
+    /// The version is further ahead of this node's clock than
+    /// [`MAX_REPLICATED_VERSION_AHEAD_MS`]; see [`version_too_far_ahead`].
+    IgnoredFuture,
 }
 
 impl ArtifactApplyOutcome {
@@ -1170,6 +1206,7 @@ impl ArtifactApplyOutcome {
             Self::IgnoredEqual => "ignored_equal",
             Self::IgnoredStale => "ignored_stale",
             Self::IgnoredTombstone => "ignored_tombstone",
+            Self::IgnoredFuture => "ignored_future",
         }
     }
 
@@ -1182,6 +1219,8 @@ impl ArtifactApplyOutcome {
 pub enum NamespaceDeleteOutcome {
     Applied,
     IgnoredOlder,
+    /// See [`ArtifactApplyOutcome::IgnoredFuture`].
+    IgnoredFuture,
 }
 
 impl NamespaceDeleteOutcome {
@@ -1189,6 +1228,7 @@ impl NamespaceDeleteOutcome {
         match self {
             Self::Applied => "applied",
             Self::IgnoredOlder => "ignored_older",
+            Self::IgnoredFuture => "ignored_future",
         }
     }
 
@@ -1227,6 +1267,7 @@ enum PersistArtifactOutcome {
     IgnoredEqual(ArtifactManifest),
     IgnoredStale(ArtifactManifest),
     IgnoredTombstone,
+    IgnoredFuture,
 }
 
 // Result of a client-facing persist. `already_present` reports whether a live
@@ -1295,6 +1336,7 @@ impl PersistArtifactOutcome {
             Self::IgnoredEqual(_) => ArtifactApplyOutcome::IgnoredEqual,
             Self::IgnoredStale(_) => ArtifactApplyOutcome::IgnoredStale,
             Self::IgnoredTombstone => ArtifactApplyOutcome::IgnoredTombstone,
+            Self::IgnoredFuture => ArtifactApplyOutcome::IgnoredFuture,
         }
     }
 
@@ -1317,6 +1359,9 @@ impl PersistArtifactOutcome {
             }),
             Self::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
+            )),
+            Self::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
             )),
         }
     }
@@ -1359,6 +1404,11 @@ struct CascadeProgress {
     // commit, and clone it into blocking writes for cancellation safety.
     pressure_write_guards: BTreeMap<usize, Arc<OwnedMutexGuard<()>>>,
     seen: HashSet<String>,
+    /// Entries another region wrote that the cascade left for on-demand
+    /// backfill since the last commit. Without it a kept entry is re-read
+    /// once per referenced blob in the segment, quadratic in its fanout
+    /// (`laws/CascadeLaws.lean` proves the bound and the unchanged outcome).
+    kept: HashSet<String>,
     seen_recipes: HashSet<String>,
     pending_entries: Vec<String>,
     pending_namespaces: HashSet<String>,
@@ -1382,8 +1432,14 @@ struct EvictionCandidate {
 }
 
 impl CascadeProgress {
-    fn contains(&self, entry_id: &str) -> bool {
-        self.seen.contains(entry_id)
+    fn memo(&self, entry_id: &str) -> Memo {
+        if self.seen.contains(entry_id) {
+            Memo::Cascaded
+        } else if self.kept.contains(entry_id) {
+            Memo::Kept
+        } else {
+            Memo::Unseen
+        }
     }
 
     fn record(&mut self, namespace_id: &str, entry_id: String) {
@@ -1653,9 +1709,11 @@ impl Store {
             point_read_options: ReadOptions::default(),
             segment_refresh_lock: Mutex::new(()),
             segment_state_lock: Mutex::new(()),
-            segment_state_cache: StdMutex::new(Arc::new(SegmentStateSnapshot::default())),
+            segment_state_cache: ArcSwap::from_pointee(SegmentStateSnapshot::default()),
             active_segment_max_versions: StdMutex::new(HashMap::new()),
-            segment_handles: Mutex::new(SegmentHandleCache::new(config.segment_handle_cache_size)),
+            segment_handles: StdMutex::new(SegmentHandleCache::new(
+                config.segment_handle_cache_size,
+            )),
             segment_handle_hot: ArcSwapOption::const_empty(),
             manifest_cache: StdMutex::new(ManifestCache::new(config.manifest_cache_max_bytes)),
             existence_cache: ShardedExistenceCache::new(
@@ -1872,6 +1930,25 @@ impl Store {
             namespace_id,
             key,
         ))
+    }
+
+    /// The stored manifest for a logical artifact key, shared from the cache
+    /// without cloning its strings.
+    pub fn manifest_retained_for_key(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        key: &str,
+    ) -> Result<Option<Arc<ArtifactManifest>>, String> {
+        let mut artifact_id = [0_u8; 64];
+        let artifact_id = artifact_storage_id_in(
+            &mut artifact_id,
+            producer,
+            &self.tenant_id,
+            namespace_id,
+            key,
+        );
+        self.manifest_retained(artifact_id)
     }
 
     pub fn manifest(&self, artifact_id: &str) -> Result<Option<ArtifactManifest>, String> {
@@ -2162,6 +2239,12 @@ impl Store {
             Some(existing) => self.storage_exists(existing).await?,
             None => false,
         };
+        if spec.version_too_far_ahead() {
+            return Ok(SegmentApplyPrecheck::Ignored {
+                outcome: PersistArtifactOutcome::IgnoredFuture,
+                already_present,
+            });
+        }
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && already_present
@@ -2901,13 +2984,9 @@ impl Store {
     }
 
     /// Queues this node's copy of `artifact_id` for promotion when it holds
-    /// `version_ms` or newer in an Old segment: the counterpart of a
-    /// sibling's promotion hint.
+    /// `version_ms` or newer outside the active segment: the counterpart of a
+    /// sibling's promotion hint (see [`Store::refresh_copies_from`]).
     pub fn refresh_from_sibling_hint(&self, artifact_id: &str, version_ms: u64) {
-        let segment_state = self.segment_state_snapshot();
-        if segment_state.state.old.is_empty() {
-            return;
-        }
         let Ok(Some(manifest)) = self.manifest(artifact_id) else {
             return;
         };
@@ -2917,8 +2996,29 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return;
         };
-        if segment_state.generations.get(segment_id).copied() == Some(SegmentGeneration::Old) {
+        if self.refresh_copies_from(RefreshTrigger::Sibling, segment_id) {
             self.enqueue_promotion(artifact_id, RefreshTrigger::Sibling);
+        }
+    }
+
+    /// Whether a `trigger` refresh may copy an artifact out of `segment_id`.
+    /// Lifetime extension only rescues Old data. A sibling's hint means its
+    /// copy just became the newest; this node's copy was written at another
+    /// time and may sit in a younger band, and the sibling hints again only
+    /// once its copy is Old again, after this one would be evicted. So a hint
+    /// moves any copy outside the active segment.
+    fn refresh_copies_from(&self, trigger: RefreshTrigger, segment_id: &str) -> bool {
+        let segment_state = self.segment_state_snapshot();
+        match segment_state.generations.get(segment_id) {
+            Some(SegmentGeneration::Old) => true,
+            Some(_) => {
+                trigger == RefreshTrigger::Sibling
+                    && segment_state
+                        .state
+                        .active()
+                        .is_none_or(|active| active.segment_id != segment_id)
+            }
+            None => false,
         }
     }
 
@@ -2938,7 +3038,7 @@ impl Store {
     /// state-snapshot read for a whole request instead of a manifest lookup per
     /// blob.
     pub fn segment_ring_is_aging(&self) -> bool {
-        !self.segment_state_snapshot().state.old.is_empty()
+        !self.segment_state_cache.load().state.old.is_empty()
     }
 
     /// Presence check that extends the blob's lifetime from the *same* manifest
@@ -3005,15 +3105,44 @@ impl Store {
         let mut present = vec![false; keys.len()];
         // The existence cache carries no segment, so it cannot tell whether a
         // present blob needs promoting; it only answers while nothing has aged.
-        let pending: Vec<usize> = if self.segment_ring_is_aging() {
-            (0..keys.len()).collect()
-        } else {
-            self.existence_cache.contains_many(id, &mut present);
-            (0..keys.len()).filter(|&index| !present[index]).collect()
-        };
+        // While aging, skip both probing and re-seeding the existence cache
+        // (avoiding one shard lock and `Instant::now()` per digest in a
+        // 50–1024 digest `FindMissingBlobs` batch).
+        if self.segment_ring_is_aging() {
+            let manifests = self.manifests_retained_batch(ids.iter().map(artifact_id_str))?;
+            let segment_state = self.segment_state_cache.load();
+            for (index, manifest) in manifests.into_iter().enumerate() {
+                let Some(manifest) = manifest else {
+                    continue;
+                };
+                let generation = manifest
+                    .segment_id
+                    .as_deref()
+                    .and_then(|segment_id| segment_state.generations.get(segment_id).copied());
+                let exists = if manifest.is_segment_backed() && !manifest.inline {
+                    generation.is_some()
+                } else {
+                    self.storage_present(&manifest).await?
+                };
+                if !exists {
+                    continue;
+                }
+                present[index] = true;
+                if generation == Some(SegmentGeneration::Old) {
+                    self.enqueue_promotion(id(index), trigger);
+                }
+            }
+            return Ok(present);
+        }
+
+        self.existence_cache.contains_many(id, &mut present);
+        let pending: Vec<usize> = (0..keys.len()).filter(|&index| !present[index]).collect();
+        if pending.is_empty() {
+            return Ok(present);
+        }
 
         let manifests = self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
-        let segment_state = self.segment_state_snapshot();
+        let segment_state = self.segment_state_cache.load();
         for (index, manifest) in pending.into_iter().zip(manifests) {
             let Some(manifest) = manifest else {
                 continue;
@@ -3220,6 +3349,91 @@ impl Store {
         Ok(manifests)
     }
 
+    /// Batched metadata-only presence check for `GetActionResult`'s output gate.
+    ///
+    /// Resolves every key in one pass — one existence-cache pass when
+    /// `collect_old_ids` is false, one manifest-cache lock, one RocksDB
+    /// multi-get for cache misses (without admitting them to the manifest
+    /// cache), and one segment-state snapshot when `collect_old_ids` is true.
+    /// Returning the `Old`-segment artifact ids lets `GetActionResult` enqueue
+    /// promotions after the gate succeeds without repeating every lookup in
+    /// [`Store::extend_artifact_lifetimes`].
+    pub fn manifests_exist_checking_aging(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        keys: &[&str],
+        collect_old_ids: bool,
+    ) -> Result<ManifestPresenceBatch, String> {
+        if keys.is_empty() {
+            return Ok(ManifestPresenceBatch {
+                present: Vec::new(),
+                old_artifact_ids: Vec::new(),
+            });
+        }
+        let ids: Vec<[u8; 64]> = keys
+            .iter()
+            .map(|key| {
+                let mut id = [0_u8; 64];
+                artifact_storage_id_in(&mut id, producer, &self.tenant_id, namespace_id, key);
+                id
+            })
+            .collect();
+        let id = |index: usize| artifact_id_str(&ids[index]);
+
+        let mut present = vec![false; keys.len()];
+        let mut old_artifact_ids = Vec::new();
+        if !collect_old_ids {
+            self.existence_cache.contains_many(id, &mut present);
+            let pending: Vec<usize> = (0..keys.len()).filter(|&index| !present[index]).collect();
+            if pending.is_empty() {
+                return Ok(ManifestPresenceBatch {
+                    present,
+                    old_artifact_ids,
+                });
+            }
+            let manifests =
+                self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
+            for (index, manifest) in pending.into_iter().zip(manifests) {
+                if manifest.is_some() {
+                    present[index] = true;
+                    self.note_artifact_exists(id(index));
+                }
+            }
+            return Ok(ManifestPresenceBatch {
+                present,
+                old_artifact_ids,
+            });
+        }
+
+        let manifests = self.manifests_retained_batch(ids.iter().map(artifact_id_str))?;
+        let segment_state = self.segment_state_cache.load();
+        for (index, manifest) in manifests.into_iter().enumerate() {
+            let Some(manifest) = manifest else {
+                continue;
+            };
+            present[index] = true;
+            if let Some(segment_id) = manifest.segment_id.as_deref()
+                && segment_state.generations.get(segment_id).copied()
+                    == Some(SegmentGeneration::Old)
+            {
+                old_artifact_ids.push(ids[index]);
+            }
+        }
+        Ok(ManifestPresenceBatch {
+            present,
+            old_artifact_ids,
+        })
+    }
+
+    /// Enqueues read-path promotion for already-resolved storage artifact ids
+    /// sitting in `Old` segments.
+    pub fn enqueue_artifact_promotions(&self, artifact_ids: &[[u8; 64]], trigger: RefreshTrigger) {
+        for artifact_id in artifact_ids {
+            self.enqueue_promotion(artifact_id_str(artifact_id), trigger);
+        }
+    }
+
     /// Extends the lifetimes of blobs a REAPI read path has just vouched for.
     ///
     /// `GetActionResult` presence-gates an entry and `FindMissingBlobs` reports
@@ -3285,9 +3499,10 @@ impl Store {
         }
     }
 
-    /// Promotes one artifact out of an Old segment, re-validating that the
-    /// manifest still exists and still lives in an Old segment (it may have
-    /// been promoted by a writer, replaced, or reclaimed since it was queued).
+    /// Promotes one artifact out of an Old segment (or, for a sibling hint,
+    /// any segment but the active one), re-validating that the manifest still
+    /// exists and still lives where `trigger` may copy from (it may have been
+    /// promoted by a writer, replaced, or reclaimed since it was queued).
     async fn promote_artifact(
         &self,
         artifact_id: &str,
@@ -3299,7 +3514,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(());
         };
-        if self.segment_generation(segment_id)? != Some(SegmentGeneration::Old) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(());
         }
         self.maybe_refresh_manifest(manifest, trigger)
@@ -3329,7 +3544,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(Some(manifest));
         };
-        if !trigger.copies_from(self.segment_generation(segment_id)?) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(Some(manifest));
         }
 
@@ -3341,7 +3556,7 @@ impl Store {
         let Some(current_segment_id) = current.segment_id.as_deref() else {
             return Ok(Some(current));
         };
-        if !trigger.copies_from(self.segment_generation(current_segment_id)?) {
+        if !self.refresh_copies_from(trigger, current_segment_id) {
             return Ok(Some(current));
         }
         if !self.storage_exists(&current).await? {
@@ -3566,6 +3781,11 @@ impl Store {
         // Widens the read-to-commit window a racing writer would have to hit.
         self.hit_failpoint(FailpointName::AfterInlineManifestReadBeforeCommit)
             .await?;
+        if spec.version_too_far_ahead() {
+            return Ok(InlineApplyPrecheck::Ignored {
+                outcome: PersistArtifactOutcome::IgnoredFuture,
+            });
+        }
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && existing_manifest.inline
@@ -5157,10 +5377,7 @@ impl Store {
     }
 
     fn segment_state_snapshot(&self) -> Arc<SegmentStateSnapshot> {
-        self.segment_state_cache
-            .lock()
-            .expect("segment state cache lock poisoned")
-            .clone()
+        self.segment_state_cache.load_full()
     }
 
     fn replace_segment_state_snapshot(&self, state: SegmentState) {
@@ -5172,10 +5389,7 @@ impl Store {
             .lock()
             .expect("segment pins lock")
             .retain(|segment_id, _| snapshot.generations.contains_key(segment_id));
-        *self
-            .segment_state_cache
-            .lock()
-            .expect("segment state cache lock poisoned") = snapshot;
+        self.segment_state_cache.store(snapshot);
     }
 
     /// Applies a mutation to the segment ring state and persists the result.
@@ -5244,7 +5458,8 @@ impl Store {
 
     fn segment_generation(&self, segment_id: &str) -> Result<Option<SegmentGeneration>, String> {
         Ok(self
-            .segment_state_snapshot()
+            .segment_state_cache
+            .load()
             .generations
             .get(segment_id)
             .copied())
@@ -5961,6 +6176,8 @@ impl Store {
         .map_err(|error| format!("segment eviction commit task failed: {error}"))?
         .map_err(|error| format!("failed to evict segment metadata: {error}"))?;
         cascade.commits += 1;
+        // A kept entry was judged from a read the commit has now outdated.
+        cascade.kept.clear();
 
         // Again after the commit, which is what closes the window where a
         // concurrent read repopulated the cache from rows that were still
@@ -6051,21 +6268,39 @@ impl Store {
                 }
                 batch.delete_cf(self.cf(ROCKSDB_CF_KEY_VALUE), &ref_key);
 
-                if cascade.contains(&entry_id) {
+                if !action_cache_cascade::needs_read(cascade.memo(&entry_id)) {
                     continue;
                 }
                 let (entry_manifest, entry_bytes) =
                     self.eviction_candidate(&entry_id, true).await?;
-                let Some(entry_manifest) = entry_manifest else {
+                let read = match &entry_manifest {
                     // Entry already removed; the reverse row was stale.
-                    continue;
+                    None => EntryRead::Missing,
+                    Some(manifest)
+                        if manifest.producer != ArtifactProducer::Reapi
+                            || action_cache_manifest_hash(&manifest.key).is_none() =>
+                    {
+                        EntryRead::NotActionCache
+                    }
+                    // Another region wrote this entry and may still hold the
+                    // blob: its clients keep it alive there, never here, and
+                    // its warmer sees it present and never re-uploads. The
+                    // read-time gate pulls the blob back from that region or
+                    // deletes the entry.
+                    Some(manifest) if self.backfills_on_demand(manifest) => EntryRead::OtherRegion,
+                    Some(_) if entry_bytes.is_none() => EntryRead::LocalWithoutBytes,
+                    Some(_) => EntryRead::Local,
                 };
-                if entry_manifest.producer != ArtifactProducer::Reapi
-                    || action_cache_manifest_hash(&entry_manifest.key).is_none()
-                {
-                    continue;
+                match action_cache_cascade::step(read) {
+                    RowStep::RowOnly => continue,
+                    RowStep::Keep => {
+                        cascade.kept.insert(entry_id);
+                        continue;
+                    }
+                    RowStep::Decode => {}
                 }
-                let Some(entry_bytes) = entry_bytes else {
+                let (Some(entry_manifest), Some(entry_bytes)) = (entry_manifest, entry_bytes)
+                else {
                     continue;
                 };
                 let still_references = self
@@ -6075,14 +6310,6 @@ impl Store {
                 if !still_references {
                     // Stale pair from a re-publish that moved the entry off this
                     // blob; deleting the pair above is enough, leave the live entry.
-                    continue;
-                }
-                if self.backfills_on_demand(&entry_manifest) {
-                    // Another region wrote this entry and may still hold the
-                    // blob: its clients keep it alive there, never here, and
-                    // its warmer sees it present and never re-uploads. Leave
-                    // the entry for the read-time gate, which pulls the blob
-                    // back from that region or deletes the entry.
                     continue;
                 }
                 self.stage_action_cache_entry_delete(batch, &entry_manifest, &entry_bytes);
@@ -6355,12 +6582,24 @@ impl Store {
     }
 
     async fn segment_handle(&self, segment_id: &str) -> Result<Arc<PersistentFile>, String> {
+        if let Some(handle) = with_prefixed_key("segment:", segment_id, |key| {
+            self.segment_handle_cache_get(key)
+        }) {
+            self.io.metrics().record_segment_handle_cache_lookup("hit");
+            return Ok(handle);
+        }
         let path = self.segment_path(segment_id);
         self.persistent_file_handle(segment_handle_cache_key(segment_id), &path, "segment")
             .await
     }
 
     async fn blob_handle(&self, blob_path: &str) -> Result<Arc<PersistentFile>, String> {
+        if let Some(handle) =
+            with_prefixed_key("blob:", blob_path, |key| self.segment_handle_cache_get(key))
+        {
+            self.io.metrics().record_segment_handle_cache_lookup("hit");
+            return Ok(handle);
+        }
         self.persistent_file_handle(
             blob_handle_cache_key(blob_path),
             Path::new(blob_path),
@@ -6375,7 +6614,7 @@ impl Store {
         path: &Path,
         storage_kind: &'static str,
     ) -> Result<Arc<PersistentFile>, String> {
-        if let Some(handle) = self.segment_handle_cache_get(&cache_key).await {
+        if let Some(handle) = self.segment_handle_cache_get(&cache_key) {
             self.io.metrics().record_segment_handle_cache_lookup("hit");
             return Ok(handle);
         }
@@ -6392,7 +6631,10 @@ impl Store {
                     )
                 })?,
         );
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         if let Some((retained_key, existing)) = cache.touch(&cache_key) {
             if cache.record_fast_path_miss(retained_key.clone()) {
                 self.set_segment_handle_fast_path(retained_key, existing.clone());
@@ -6427,7 +6669,10 @@ impl Store {
     }
 
     async fn remove_cached_file_handle(&self, cache_key: &str, reason: &str) {
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         cache.reset_fast_path_candidate();
         self.segment_handle_hot.store(None);
         let removed = cache.remove(cache_key);
@@ -6439,7 +6684,7 @@ impl Store {
         }
     }
 
-    async fn segment_handle_cache_get(&self, cache_key: &str) -> Option<Arc<PersistentFile>> {
+    fn segment_handle_cache_get(&self, cache_key: &str) -> Option<Arc<PersistentFile>> {
         let hot = self.segment_handle_hot.load();
         if let Some(hot) = hot.as_ref()
             && hot.cache_key.as_ref() == cache_key
@@ -6448,7 +6693,10 @@ impl Store {
         }
         drop(hot);
 
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         let (retained_key, handle) = cache.touch(cache_key)?;
         if cache.record_fast_path_miss(retained_key.clone()) {
             self.set_segment_handle_fast_path(retained_key, handle.clone());
@@ -6457,7 +6705,10 @@ impl Store {
     }
 
     pub async fn trim_segment_handle_cache_to(&self, target_entries: usize, reason: &str) -> usize {
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         cache.reset_fast_path_candidate();
         self.segment_handle_hot.store(None);
         let evicted = cache.trim_to(target_entries);
@@ -6876,6 +7127,9 @@ impl Store {
             PersistArtifactOutcome::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
             )),
+            PersistArtifactOutcome::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
+            )),
         }
     }
 
@@ -6977,6 +7231,9 @@ impl Store {
             | PersistArtifactOutcome::IgnoredStale(manifest) => Ok(manifest),
             PersistArtifactOutcome::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
+            )),
+            PersistArtifactOutcome::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
             )),
         }
     }
@@ -7590,7 +7847,12 @@ impl Store {
             TombstoneVersion::Local => ticket
                 .as_ref()
                 .map_or_else(now_ms, |ticket| ticket.stamp_ms()),
-            TombstoneVersion::At(version_ms) => version_ms,
+            TombstoneVersion::At(version_ms) => {
+                if version_too_far_ahead(version_ms) {
+                    return Ok((NamespaceDeleteOutcome::IgnoredFuture, version_ms));
+                }
+                version_ms
+            }
         };
         let prefix = format!("{namespace_id}\0");
         let mut batch = WriteBatch::default();
@@ -10185,9 +10447,11 @@ impl Store {
         origin_region: &str,
         version_ms: u64,
     ) -> Result<bool, String> {
-        if self
-            .sync_watermark(origin_region)?
-            .is_some_and(|existing| existing >= version_ms)
+        // Every caller passes a peer's value, and a watermark only rises.
+        if version_too_far_ahead(version_ms)
+            || self
+                .sync_watermark(origin_region)?
+                .is_some_and(|existing| existing >= version_ms)
         {
             return Ok(false);
         }
@@ -10251,7 +10515,7 @@ impl Store {
         // Every key with version >= from sorts below prefix ++ !(from - 1),
         // i.e. below prefix ++ (!from + 1); `from == 0` wants the whole
         // keyspace.
-        let from_start = match (!from_version_ms).checked_add(1) {
+        let from_start = match backfill_cursor::ascending_ceiling(from_version_ms) {
             Some(bound) => {
                 let mut key = prefix.to_vec();
                 key.extend_from_slice(&bound.to_be_bytes());
@@ -10281,7 +10545,7 @@ impl Store {
         for item in iter {
             let (key, value) =
                 item.map_err(|error| format!("failed to iterate backfill index: {error}"))?;
-            if after.is_some_and(|after| key.as_ref() >= after) {
+            if !backfill_cursor::before_cursor(after.map(|after| key.as_ref().cmp(after))) {
                 continue;
             }
             if !key.starts_with(prefix) {
@@ -10818,6 +11082,9 @@ impl Store {
         version_ms: u64,
     ) -> Result<ArtifactApplyOutcome, String> {
         let artifact_id = artifact_storage_id(producer, &self.tenant_id, namespace_id, key);
+        if version_too_far_ahead(version_ms) {
+            return Ok(ArtifactApplyOutcome::IgnoredFuture);
+        }
         if self.namespace_tombstone_blocks(namespace_id, version_ms)? {
             return Ok(ArtifactApplyOutcome::IgnoredTombstone);
         }
@@ -12906,6 +13173,23 @@ impl SegmentHandleCache {
     }
 }
 
+fn with_prefixed_key<R>(prefix: &str, value: &str, f: impl FnOnce(&str) -> R) -> R {
+    let total = prefix.len() + value.len();
+    if total <= 128 {
+        let mut buf = [0_u8; 128];
+        buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+        buf[prefix.len()..total].copy_from_slice(value.as_bytes());
+        let key = std::str::from_utf8(&buf[..total])
+            .expect("concatenation of two UTF-8 slices is valid UTF-8");
+        f(key)
+    } else {
+        let mut key = String::with_capacity(total);
+        key.push_str(prefix);
+        key.push_str(value);
+        f(&key)
+    }
+}
+
 fn segment_handle_cache_key(segment_id: &str) -> String {
     format!("segment:{segment_id}")
 }
@@ -14208,6 +14492,7 @@ mod tests {
             node_url: "http://127.0.0.1:7443".into(),
             peer_gateway_url: None,
             peer_topology: None,
+            peer_dial_policy: None,
             peers: vec!["http://127.0.0.1:7443".into()],
             discovery_dns_name: None,
             global_discovery_dns_name: None,
@@ -14217,7 +14502,7 @@ mod tests {
             gateway_grpc_port: None,
             accelerated_file_serving: AcceleratedFileServingConfig {
                 enabled: true,
-                mode: AcceleratedFileServingMode::Splice,
+                mode: AcceleratedFileServingMode::Sendfile,
                 max_concurrent: 32,
                 chunk_bytes: 1024 * 1024,
             },
@@ -14268,6 +14553,7 @@ mod tests {
             otel_deployment_environment: "test".into(),
             sentry_dsn: None,
             sentry_pulse_dsn: None,
+            sentry_pulse_ca_pem: None,
             request_log_sample_rate: 0.0,
             slow_request_threshold_ms: 30_000,
             warning_log_interval_ms: 60_000,
@@ -15551,7 +15837,14 @@ mod tests {
         assert_eq!(fetched, manifest);
         assert!(manifest.is_segment_backed());
         assert_eq!(read_manifest_bytes(&store, &manifest).await, b"hello");
-        assert_eq!(store.segment_handles.lock().await.len(), 1);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            1
+        );
         let raw = store
             .db
             .get_cf(
@@ -18056,13 +18349,12 @@ mod tests {
                         let handle = if fast_path {
                             store
                                 .segment_handle_cache_get(&cache_key)
-                                .await
                                 .expect("benchmark handle should stay cached")
                         } else {
                             store
                                 .segment_handles
                                 .lock()
-                                .await
+                                .expect("segment handles lock")
                                 .touch(&cache_key)
                                 .expect("benchmark handle should stay cached")
                                 .1
@@ -18148,13 +18440,12 @@ mod tests {
                         let handle = if fast_path {
                             store
                                 .segment_handle_cache_get(cache_key)
-                                .await
                                 .expect("benchmark handle should stay cached")
                         } else {
                             store
                                 .segment_handles
                                 .lock()
-                                .await
+                                .expect("segment handles lock")
                                 .touch(cache_key)
                                 .expect("benchmark handle should stay cached")
                                 .1
@@ -18258,7 +18549,7 @@ mod tests {
             .expect("open third handle");
 
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 2);
             assert!(cache.entries.contains_key("a"));
             assert!(!cache.entries.contains_key("b"));
@@ -18268,15 +18559,15 @@ mod tests {
         assert_eq!(store.trim_segment_handle_cache_to(1, "test").await, 1);
         assert!(store.segment_handle_hot.load().is_none());
         for _ in 1..SEGMENT_HANDLE_FAST_PATH_PROMOTION_HITS {
-            assert!(store.segment_handle_cache_get("c").await.is_some());
+            assert!(store.segment_handle_cache_get("c").is_some());
         }
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("c").await.is_some());
+        assert!(store.segment_handle_cache_get("c").is_some());
         assert!(store.segment_handle_hot.load().is_some());
 
         store.remove_cached_file_handle("c", "test").await;
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("c").await.is_none());
+        assert!(store.segment_handle_cache_get("c").is_none());
     }
 
     #[tokio::test]
@@ -18292,9 +18583,16 @@ mod tests {
             .await
             .expect("open uncached handle");
 
-        assert!(store.segment_handles.lock().await.entries.is_empty());
+        assert!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .entries
+                .is_empty()
+        );
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("uncached").await.is_none());
+        assert!(store.segment_handle_cache_get("uncached").is_none());
     }
 
     #[tokio::test]
@@ -18326,7 +18624,7 @@ mod tests {
 
         let _ = read_manifest_bytes(&store, &xcode).await;
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache.entries.contains_key(
@@ -18343,7 +18641,7 @@ mod tests {
 
         let _ = read_manifest_bytes(&store, &gradle).await;
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache.entries.contains_key(
@@ -18426,7 +18724,7 @@ mod tests {
             b"legacy-blob-payload"
         );
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache
@@ -18441,7 +18739,7 @@ mod tests {
             .expect("failed to delete namespace");
 
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert!(
                 !cache
                     .entries
@@ -18492,7 +18790,14 @@ mod tests {
                 .expect("refreshed manifest should still exist"),
             fetched
         );
-        assert_eq!(store.segment_handles.lock().await.len(), 2);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]
@@ -19451,7 +19756,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hint_queues_only_a_copy_held_in_an_old_segment() {
+    async fn a_hint_queues_only_a_copy_held_outside_the_active_segment() {
         let (_temp_dir, _config, store) = temp_store();
         let aged_id = store_with_one_aged_blob(&store).await;
         let aged_version = manifest_version_ms(&store.manifest(&aged_id).unwrap().unwrap());
@@ -19482,6 +19787,58 @@ mod tests {
         );
         assert_eq!(store.pending_promotion(&live.artifact_id), None);
         assert_eq!(store.pending_promotion("absent"), None);
+    }
+
+    // A sibling promotes its copy when it reads it from an Old segment, and
+    // hints this node then. Both rings fill at about the same rate but were
+    // written at different times, so this node's copy can sit in a younger
+    // band at that moment. The sibling's next hint comes only once its fresh
+    // copy is Old again, four fifths of a ring later, by when this node has
+    // evicted its own copy along with every action-cache entry referencing it.
+    #[tokio::test]
+    async fn a_hint_promotes_a_copy_held_outside_the_active_segment() {
+        let (_temp_dir, _config, store) = temp_store();
+        let held = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-held",
+                "application/octet-stream",
+                b"held",
+            )
+            .await
+            .expect("failed to persist artifact");
+        let held_segment = held
+            .segment_id
+            .clone()
+            .expect("segment-backed artifact should have a segment id");
+        store
+            .save_segment_state(&SegmentState {
+                old: Vec::new(),
+                current: vec![SegmentReference::new(held_segment.clone(), 1)],
+                new: vec![SegmentReference::new("fresh-segment".into(), 2)],
+            })
+            .expect("failed to seed segment state");
+
+        store.refresh_from_sibling_hint(&held.artifact_id, manifest_version_ms(&held));
+        assert_eq!(
+            store.pending_promotion(&held.artifact_id),
+            Some(RefreshTrigger::Sibling)
+        );
+
+        store
+            .promote_artifact(&held.artifact_id, RefreshTrigger::Sibling)
+            .await
+            .unwrap();
+        assert_ne!(
+            store
+                .manifest(&held.artifact_id)
+                .unwrap()
+                .unwrap()
+                .segment_id,
+            Some(held_segment),
+            "the copy leaves the band the sibling's copy just left"
+        );
     }
 
     #[tokio::test]
@@ -19762,6 +20119,96 @@ mod tests {
         assert_eq!(
             queue.pending.get(&aged_id),
             Some(&RefreshTrigger::FindMissing)
+        );
+    }
+
+    #[tokio::test]
+    async fn manifests_exist_checking_aging_collects_only_old_segments_from_cache_and_disk() {
+        let (_temp_dir, _config, store) = temp_store();
+        let aged_id = store_with_one_aged_blob(&store).await;
+        assert!(store.segment_ring_is_aging());
+
+        let live = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-live",
+                "application/octet-stream",
+                b"live",
+            )
+            .await
+            .expect("failed to persist live artifact");
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-inline",
+                "application/octet-stream",
+                b"inline",
+                10,
+                None,
+                None,
+            )
+            .await
+            .expect("failed to persist inline artifact");
+        let inline_id = artifact_storage_id(
+            ArtifactProducer::Reapi,
+            &store.tenant_id,
+            "ios",
+            "blob-inline",
+        );
+
+        // Evict all three from the manifest cache so the first call exercises
+        // RocksDB `batched_multi_get_cf`, then warm two of them so the next
+        // call mixes cached and disk-backed lookups.
+        store.remove_manifest_cache_keys(&[aged_id.clone(), live.artifact_id.clone(), inline_id]);
+        let keys = ["blob-aged", "blob-absent", "blob-live", "blob-inline"];
+
+        let no_aging = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, false)
+            .expect("presence lookup should succeed");
+        assert_eq!(no_aging.present, vec![true, false, true, true]);
+        assert!(
+            no_aging.old_artifact_ids.is_empty(),
+            "check_aging=false must not collect promotions"
+        );
+
+        let from_disk = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, true)
+            .expect("disk-backed aging lookup should succeed");
+        assert_eq!(from_disk.present, vec![true, false, true, true]);
+        assert_eq!(from_disk.old_artifact_ids.len(), 1);
+        assert_eq!(
+            std::str::from_utf8(&from_disk.old_artifact_ids[0]).unwrap(),
+            aged_id
+        );
+
+        // Warm the manifest cache for `blob-aged` and `blob-live` only.
+        assert!(
+            store
+                .manifest_retained_for_key(ArtifactProducer::Reapi, "ios", "blob-aged")
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            store
+                .manifest_retained_for_key(ArtifactProducer::Reapi, "ios", "blob-live")
+                .unwrap()
+                .map(|m| m.artifact_id.clone()),
+            Some(live.artifact_id)
+        );
+        let mixed = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, true)
+            .expect("mixed cache+disk aging lookup should succeed");
+        assert_eq!(mixed.present, vec![true, false, true, true]);
+        assert_eq!(mixed.old_artifact_ids, from_disk.old_artifact_ids);
+
+        store.enqueue_artifact_promotions(&mixed.old_artifact_ids, RefreshTrigger::ActionCache);
+        let queue = store.promotion_queue.lock().expect("queue lock");
+        assert_eq!(queue.depth(), 1);
+        assert_eq!(
+            queue.pending.get(&aged_id),
+            Some(&RefreshTrigger::ActionCache)
         );
     }
 
@@ -20185,7 +20632,14 @@ mod tests {
                 .is_none()
         );
         assert!(!segment_path.exists());
-        assert_eq!(store.segment_handles.lock().await.len(), 0);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]
@@ -25126,6 +25580,136 @@ mod tests {
                 .expect("artifact fetch should succeed")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn replicated_version_far_ahead_of_the_clock_cannot_block_or_pin_a_namespace() {
+        let (_temp_dir, config, store) = temp_store();
+        let two_hours_ahead = now_ms() + 2 * 60 * 60 * 1000;
+
+        for version_ms in [u64::MAX, two_hours_ahead] {
+            assert_eq!(
+                store
+                    .apply_replicated_namespace_delete("ios", version_ms)
+                    .await
+                    .expect("a far-future delete is skipped, not an error"),
+                NamespaceDeleteOutcome::IgnoredFuture
+            );
+        }
+        assert_eq!(
+            store
+                .apply_replicated_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "pinned",
+                    "application/octet-stream",
+                    b"ATTACKER PINNED",
+                    two_hours_ahead,
+                )
+                .await
+                .expect("a far-future segment apply is skipped, not an error"),
+            ArtifactApplyOutcome::IgnoredFuture
+        );
+        assert_eq!(
+            store
+                .apply_replicated_inline_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "pinned-inline",
+                    "application/octet-stream",
+                    b"ATTACKER PINNED",
+                    u64::MAX,
+                    None,
+                    None,
+                )
+                .await
+                .expect("a far-future inline apply is skipped, not an error"),
+            ArtifactApplyOutcome::IgnoredFuture
+        );
+        // The batched backfill staging paths check on their own.
+        let mut batch = BackfillApplyBatch::new();
+        assert_eq!(
+            stage_deferred_inline(
+                &store,
+                &mut batch,
+                ArtifactProducer::Xcode,
+                "staged-inline",
+                b"ATTACKER PINNED",
+                u64::MAX,
+            )
+            .await,
+            BackfillStageOutcome::Converged
+        );
+        assert_eq!(
+            stage_deferred_segmented(
+                &store,
+                &config,
+                &mut batch,
+                "staged-segmented",
+                b"ATTACKER PINNED",
+                u64::MAX,
+            )
+            .await,
+            BackfillStageOutcome::Converged
+        );
+        assert!(
+            !store
+                .advance_sync_watermark("eu", u64::MAX)
+                .await
+                .expect("watermark advance")
+        );
+        assert_eq!(store.sync_watermark("eu").expect("watermark read"), None);
+
+        // A peer whose clock runs a minute fast is ordinary skew.
+        let minute_ahead = now_ms() + 60_000;
+        assert_eq!(
+            store
+                .apply_replicated_namespace_delete("android", minute_ahead)
+                .await
+                .expect("a delete a minute ahead should apply"),
+            NamespaceDeleteOutcome::Applied
+        );
+        assert_eq!(
+            store
+                .apply_replicated_inline_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "macos",
+                    "skewed",
+                    "application/octet-stream",
+                    b"skewed",
+                    minute_ahead,
+                    None,
+                    None,
+                )
+                .await
+                .expect("an artifact a minute ahead should apply"),
+            ArtifactApplyOutcome::Applied
+        );
+
+        for key in ["fresh", "pinned", "pinned-inline"] {
+            store
+                .persist_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    key,
+                    "application/octet-stream",
+                    b"legitimate",
+                )
+                .await
+                .expect("a local write after the refused versions should succeed");
+            let manifest = store
+                .fetch_artifact(ArtifactProducer::Xcode, "ios", key)
+                .await
+                .expect("fetch should succeed")
+                .expect("the local write should be served");
+            assert_eq!(
+                store
+                    .read_artifact_bytes(&manifest)
+                    .await
+                    .expect("read should succeed"),
+                b"legitimate"
+            );
+        }
     }
 
     #[tokio::test]

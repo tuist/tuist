@@ -9,6 +9,19 @@
 #     -f infra/helm/tuist/values-managed-canary.yaml \
 #     --set server.image.tag=$GIT_SHA
 
+# Sandbox HTTPS ports for canary: the gateway, its HTTPS ingress and
+# advertised URLs are all on. See infra/sandbox-ports/README.md for rollback.
+sandboxPorts:
+  enabled: true
+  advertise: true
+  domain: ports.canary.tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  ingress:
+    enabled: true
+    certificateIssuer: letsencrypt-cloudflare
+    originHostname: ports-origin-canary.tuist.dev
+
 dataNetworkPolicy:
   # Enabled on staging 2026-11-25 with no drops; production follows canary.
   enabled: true
@@ -53,6 +66,11 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  # The trixie image (OpenSSL 3.5), so Erlang TLS offers x25519mlkem768.
+  # Revert: delete this, or dispatch server-deployment.yml with
+  # debian_suite=bookworm and the previous image_tag.
+  image:
+    debianSuite: trixie
   cacheS3:
     bucket: tuist-cas-canary
     xcodeCacheBucket: tuist-xcode-cache-canary
@@ -67,6 +85,23 @@ server:
   replicaCount: 2
   cluster:
     enabled: true
+    # TLS distribution, one step per deploy: off -> accept -> on -> only.
+    # Back the same way. See "Encrypting internal links" in README.md.
+    tls:
+      mode: "only"
+  # TLS for the internal API's in-cluster callers, one step per deploy:
+  # off -> serve -> use. Back the same way. See "Encrypting internal links"
+  # in README.md.
+  internalTLS:
+    mode: "use"
+    # Callers use TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap canary serve`.
+    # Kura's control plane over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap canary serve`.
+    kura: true
+    # Linux runner Pods poll dispatch over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap canary serve`.
+    runnerDispatch: true
 
   kuraCapacityAdmission:
     enabled: true
@@ -84,6 +119,13 @@ server:
       enabled: true
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
+      enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
+    chatgpt:
+      enabled: false
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
       enabled: true
     # Cloak key rotation off V1, step 2 of the Tuist.Vault moduledoc: new
     # writes use k2026-11 (SECRET_KEYS/encryption_keys); V1 stays to read
@@ -244,12 +286,13 @@ server:
     enabled: true
 
   # Request sized so a surge pod (chart-default maxSurge: 1) co-schedules
-  # alongside the live pod on the canary nodepool. Steady-state
-  # working set is ~700 MiB; the 2 GiB limit absorbs that under load.
+  # alongside the live pod on the canary nodepool. A pod uses ~1.3 GiB
+  # (BEAM plus Chromium for Open Graph images), so the request covers it;
+  # the 2 GiB limit absorbs spikes.
   resources:
     requests:
       cpu: "250m"
-      memory: "256Mi"
+      memory: "1Gi"
     limits:
       cpu: "2000m"
       memory: "2Gi"
@@ -331,6 +374,12 @@ server:
     # under a non-empty value, not a real transition.
     - name: TUIST_KURA_PLACEMENT_AUTOMATIC_APPLIES_PER_DAY
       value: expand=all,correct=all,relocate=all,retire=25
+    # Every canary Kura pod reads its tenant-bound credential
+    # (kuraController.managedCredentials), so the Kura endpoints stop honouring
+    # the deployment-wide one, which acts for any account (TUIST-X10-01).
+    # Roll back by removing this entry.
+    - name: TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED
+      value: "false"
     # Hand cluster-networked fleets the in-cluster cache endpoint. macOS
     # resolves to its rack site's private gateway; this env serves no site
     # cache, so it falls back to the public cache. linux resolves through
@@ -347,6 +396,17 @@ objectStorage:
 clickhouse:
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "only"
+    # The chart's "26.3" floats: each node ran whatever patch it cached
+    # (on 2026-12-05: replicas 26.3.32.14 and 26.3.33.24, Keeper
+    # 26.3.77.6). Pinned to the newest of them, so nothing moves back.
+    # `use` needs 26.3.34 or later (see clickhouse-managed.yaml).
+    image:
+      tag: "26.3.77.6"
     # Canary carries no production-sized copy: its AX42-1s have a 2x512 GB
     # mirror each, so this is sized for the environment's own data. What
     # canary is for is the shape production will run, which staging does not
@@ -422,9 +482,15 @@ pdcAgent:
   replicas: 1
   # Pin the tunnel to CNPG, ClickHouse and the private Pulse query endpoint.
   # Without this the agent permits any destination reachable from its pod.
+  # ClickHouse is allowed on HTTP and HTTPS (8443, clickhouse.managed.tls)
+  # so Grafana's data source can move to TLS; drop 8123 with tls.mode only.
+  # Pulse serves TLS on the same ports.
+  # Postgres through pg-active-ro, the stable replica endpoint of the
+  # PostgreSQL 18 migration (infra/cnpg/README.md).
   permitRemoteOpen:
-    - tuist-tuist-pg-ro.tuist-canary.svc.cluster.local:5432
+    - tuist-tuist-pg-active-ro.tuist-canary.svc.cluster.local:5432
     - tuist-tuist-clickhouse.tuist-canary.svc.cluster.local:8123
+    - tuist-tuist-clickhouse.tuist-canary.svc.cluster.local:8443
     - pulse.observability.svc.cluster.local:4000
     - pulse.observability.svc.cluster.local:4003
 
@@ -439,6 +505,13 @@ capi:
     cidr: 172.30.242.0/24
 
 kuraController:
+  # Count managed peer dials to non-public addresses outside the pod's own
+  # deployment (TUIST-X8-06, kura_peer_dial_refusals_total) before any
+  # environment enforces them. Pods adopt it on their next Kura image change.
+  peerDialPolicy: audit
+  # Tenant-bound Kura credentials (TUIST-X10-01), after staging.
+  managedCredentials:
+    enabled: true
   privateReplication:
     enabled: true
   stableDNS:
@@ -512,6 +585,21 @@ kuraVolumesCSI:
 postgresql:
   mode: cnpg
   cnpg:
+    # TLS to CNPG verified against the cluster CA. Turned on per env, staging
+    # first, in its own deploy; false reverts it. See "Encrypting internal
+    # links" in README.md.
+    clientTLS: true
+    # Clients dial the chart-owned pg-active Services, step 1 of the
+    # PostgreSQL 18 migration (infra/cnpg/README.md). Revert: false.
+    activeEndpoint:
+      enabled: true
+    # The trixie operand (OpenSSL 3.5, glibc 2.41), the step before PostgreSQL
+    # 18 and ssl_groups; see "Operand Debian release and post-quantum TLS" in
+    # infra/cnpg/README.md. Keep the version on values.yaml's. Revert without
+    # a deploy (the next deploy keeps it):
+    # scripts/cnpg-operand-switch.sh tuist-k8s-canary tuist-canary 16.16-standard-bookworm
+    image:
+      tag: "16.16-standard-trixie"
     # Two standbys, as in production: with required `ANY 1` replication, a
     # single standby that stalls or restarts would hold every commit.
     instances: 3
@@ -533,12 +621,16 @@ postgresql:
       effective_cache_size: "6GB"
       work_mem: "32MB"
       maintenance_work_mem: "512MB"
+      # Same as production, so canary takes the restart that loading
+      # auto_explain causes first. See the production values.
+      auto_explain.log_min_duration: "1s"
+      auto_explain.log_parameter_max_length: "0"
     # See values.yaml for why this is a list at the CR level instead of
     # an entry under `parameters`.
     sharedPreloadLibraries:
       - pg_stat_statements
     # Expose pg_stat_statements as query-latency metrics. The library above
-    # is loaded; create the extension once via infra/cnpg/pg-stat-statements.sql.
+    # is loaded; the chart's `Database` resource creates the extension.
     queryStats:
       enabled: true
     # Route the processor through the transaction-mode PgBouncer pooler so
@@ -566,6 +658,16 @@ postgresql:
         tags: tag:tuist-k8s-canary
     storage:
       size: "10Gi"
+    # WAL on the node's local disk: an hcloud volume's fdatasync floor is
+    # 1.4-2.6 ms and the production primary flushed about 200 times a
+    # second at 3.5 ms, busy about 68% of the time, so commits queued in
+    # waves of up to 1.5 s (December 2026). Local disk syncs in about
+    # 0.3 ms. It pins each instance to its node: a replaced node means
+    # re-cloning that instance (delete its two PVCs and its pod).
+    # local-path enforces no size here; the WAL stays a few GB.
+    walStorage:
+      size: "10Gi"
+      storageClass: "scw-local-nvme"
     resources:
       requests:
         cpu: "1000m"
@@ -758,11 +860,13 @@ ovhFleets:
 # Mac mini fleet — declarative via CAPI.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.5 is 2.41.1
   # with USB disk hot-plug (infra/tart-build), which block cache volumes
-  # need; tart-kubelet uses it only on macOS 27 hosts.
+  # need; tart-kubelet uses it only on macOS 27 hosts. It also sizes ASIF
+  # disks without `diskutil image info`, which leaks kernel wired memory on
+  # macOS 27.
   tart:
-    version: "2.41.1-tuist.3"
+    version: "2.41.1-tuist.5"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
@@ -861,6 +965,20 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b02
+  # The borrowed host pulls golden bases through production's rack image cache
+  # (larch-store-a, as in values-managed-production.yaml) instead of ghcr.io:
+  # on 2026-12-03 b02 took about 2 hours to pull runner-image 0.81.0's
+  # bundle-26 from ghcr.io, against about 44 minutes for production's hosts
+  # through the cache, and canary's runners acceptance waited on it. Only the
+  # route: canary runs no cache, since rack-nodes needs rackFleet.enabled.
+  # The canary tag reaches the cache over the tailnet (tag:tuist-macmini-canary
+  # -> tag:tuist-rack-node on tcp:5000 in infra/tailscale/acls.json).
+  imageCache:
+    enabled: true
+    routeHosts: ["*"]
+    nodes:
+      - name: larch-store-a
+        address: 100.66.71.20
   # The manual-lend identity ber1-runner-b02 ran under before the lease
   # (tart-kubelet-tuist-tuist-rack-fleet-ber1-runner-b02) is gone: the lease is
   # Active and the host runs as tuist-canary-rack-fleet-ber1-runner-b02.
@@ -918,6 +1036,9 @@ buildersFleet:
 sandboxes:
   # Deploy the daemon; account access is controlled by the `sandboxes` flag.
   enabled: true
+  # Linux port forwards and exposed ports through sandboxd's port relay.
+  portRelay:
+    enabled: true
   image:
     tag: "sha-1949e6dfc6f9"
   templateImage:
@@ -935,6 +1056,8 @@ sandboxes:
   # session ran here.
   ciTemplate:
     enabled: true
+    # Installed by sandboxd on first use, after qualifying on staging.
+    onDemand: true
   # Firecracker in its own vmm container (step 2a of seamless daemon
   # restarts), after qualifying on staging.
   vmm:
@@ -944,7 +1067,7 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-424ca4b74de3
+      tag: sha-327d6c82fb10
   # Two `linux` Orbs (38 GiB each with the 20 GiB rootfs) next to the
   # checkout workspaces, on the runner node's ~410 GiB data disk.
   diskGiB: 130
@@ -959,6 +1082,9 @@ sandboxes:
   # Pauses of a VM restored from its own memory image write only the pages
   # it changed, merged onto a clone of that image.
   diffSnapshots: true
+  # Resumes serve memory through userfaultfd: anonymous guest memory, so
+  # balloon discards add no mappings. Soaked on staging (2026-12-04).
+  uffdResumes: true
   # New sandboxes run the guest binaries from the template's read-only tools
   # drive instead of its rootfs (custom images, step 2). Canary first.
   toolsDrive: true
@@ -972,6 +1098,27 @@ sandboxes:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true
 
+# Account images: the no-exec OCI-to-ext4 builder (a non-root Kata Job) and
+# sandboxd installing converted images as `img-<sha256>` templates, qualified
+# end to end on staging (2026-12-07). Same builder digest as staging.
+accountImages:
+  enabled: true
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:2ec113dc7ec12a2c18b260c3e6d39d14ce8b3a51f8fbb3a8eba6a6069c84dd0a
+  # Private registry for images built from a Dockerfile, as on staging and
+  # production. Its token signing material and fleet pull password are
+  # generated on first install.
+  registry:
+    enabled: true
+    host: images-canary.tuist.dev
+    nodeSelector:
+      node.cluster.x-k8s.io/pool: general
+    s3:
+      bucket: tuist-can-storage
+    ingress:
+      tlsSecretName: images-canary-tls
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-cloudflare
+
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
   enabled: true
@@ -984,6 +1131,10 @@ runnersController:
   features:
     dindImage: true
     registryMirror: true
+  # Every canary macOS Node advertises tuist.dev/macos-vm: 2 (checked
+  # 2026-12-05), so darwin runners can request a slot. Production follows
+  # once canary's runners acceptance passes with it.
+  macosVMResource: true
 
 # Linux runner fleet on a single bare-metal AX42-U host (FSN1).
 # Canary mirrors staging's substrate exactly so the deploy pipeline
@@ -995,6 +1146,9 @@ runnersController:
 runnersFleetLinux:
   enabled: true
   name: runners-linux
+  # Per-shape `-images` pools, so runner profiles can run account images.
+  accountImagePools:
+    enabled: true
   # Exclusive-CPU pools get /dev/kvm from the kvm-nri-plugin DaemonSet. It
   # injects the device only into Pods the controller annotates, which it does
   # only for exclusive-CPU pools; odd shapes keep the device plugin.
@@ -1060,10 +1214,23 @@ runnersFleetLinux:
 # rate limiter falls back to the per-pod InMemory bucket.
 redis:
   enabled: true
+  # Valkey TLS and password, one step per deploy: off -> serve -> use ->
+  # only. Back the same way. See "Encrypting internal links" in README.md.
+  embedded:
+    tls:
+      mode: "only"
 
 ampOrbProvider:
   enabled: true
   url: https://canary.tuist.dev
+
+# TLS to canary's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# Kura's Sentry copy starts here: staging's Kura has no Sentry DSN. See
+# "Pulse (`pulseTLS`)" in README.md for the no-deploy reverts.
+pulseTLS:
+  server: true
+  registry: true
+  kura: true
 
 # A copy of every error from the server (web, processor and registry sync
 # pods), the registry and Kura to Pulse,

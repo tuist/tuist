@@ -13,7 +13,7 @@ Two image models live side by side while runners move to the second:
   today. Each customer-facing profile ("Tahoe with Xcode 26.4.x") maps
   onto one image variant produced here.
 - **Bundles**, a few Xcodes of one macOS in one image
-  (`:bundle-<name>`, e.g. `bundle-27` holding 27.0, 27.1 and 27.2).
+  (`:bundle-<name>`, e.g. `bundle-27` holding 27.0, 27.1, 27.2 and 27.3).
   Profiles still store one Xcode; the runner selects it when a job
   claims the VM or a sandbox is created
   (`infra/runner-image/select-xcode.sh`), so jobs never need
@@ -25,6 +25,7 @@ Published to `ghcr.io/tuist/macos-tahoe-xcode:<xcode-version-dashes>`:
 
 | `xcode_version` | Pushed tag         | Bundle path                          | Alias                          |
 |-----------------|--------------------|--------------------------------------|--------------------------------|
+| 27.3            | `:27-3`            | `/Applications/Xcode_27.3.app`       | _(none — already major-minor)_ |
 | 27.2            | `:27-2`            | `/Applications/Xcode_27.2.app`       | _(none — already major-minor)_ |
 | 27.1            | `:27-1`            | `/Applications/Xcode_27.1.app`       | _(none — already major-minor)_ |
 | 27.0            | `:27-0`            | `/Applications/Xcode_27.0.app`       | _(none — already major-minor)_ |
@@ -55,7 +56,8 @@ reports from inside it.
 ## Architecture: Layer 1 base for Tuist's macOS images
 
 ```
-ghcr.io/cirruslabs/macos-tahoe-base:latest   <- vendor base
+ghcr.io/cirruslabs/macos-tahoe-base:latest   <- vendor base (Golden Gate: our own
+                                                 ghcr.io/tuist/macos-golden-gate-base)
         ↓ + Xcode + dev tools + WWDR certs   <- this image (Layer 1)
 ghcr.io/tuist/macos-tahoe-xcode:26-4-1
         ↓ + runner agent + dispatch loop     <- infra/runner-image (Layer 2a)
@@ -208,14 +210,50 @@ gh workflow run macos-xcode-image.yml -f xcode_version=26.6
 gh workflow run macos-xcode-image.yml -f xcode_version=27.0
 gh workflow run macos-xcode-image.yml -f xcode_version=27.1
 gh workflow run macos-xcode-image.yml -f xcode_version=27.2
+gh workflow run macos-xcode-image.yml -f xcode_version=27.3
 gh workflow run macos-xcode-image.yml -f xcode_version=27.2 -f macos_version=27
 ```
 
 `macos_version` defaults to `26`, which builds over
 `cirruslabs/macos-tahoe-base` and pushes `macos-tahoe-xcode`. `27` builds
-over `cirruslabs/macos-golden-gate-base` and pushes
+over our own `tuist/macos-golden-gate-base` and pushes
 `macos-golden-gate-xcode` with the same tag, which the `<xcode>-macos-27`
 runner profiles use.
+
+### Golden Gate base
+
+Cirrus Labs publishes only `:latest` of `macos-golden-gate-base` and moves it
+when they get to a new macOS, which left our images on 27.2 after Apple
+shipped 27.2.1. `macos-golden-gate-base.yml` runs their templates
+(`infra/macos-golden-gate-base`, MIT, copied at cirruslabs/macos-image-templates
+d6a3774b29) from Apple's restore image on `runner-image-builder-2`, and pushes
+`ghcr.io/tuist/macos-golden-gate-base:<version dashes>` and `:latest`. For a new
+macOS 27 point release, take the IPSW URL and SHA-256 for `VirtualMac2,1`
+(ipsw.me lists both), then:
+
+```bash
+gh workflow run macos-golden-gate-base.yml -f macos_version=27.2.1 \
+  -f ipsw_url=https://updates.cdn-apple.com/.../UniversalMac_27.2.1_26B131_Restore.ipsw \
+  -f ipsw_sha256=<sha256>
+```
+
+The build fails unless the guest reports that `sw_vers -productVersion`. Then
+rebuild the Golden Gate bundle from its first Xcode (`bundle_first=true`, no
+`base_image`) and release it. The first stage types into the guest's desktop
+(`boot_command`); when it fails, compare the timing with Cirrus's current
+`templates/vanilla-golden-gate.pkr.hcl`. The base's
+`scripts/update-tcc-database.sh` grants the guest agent the privacy approvals
+`infra/runner-image/tcc-approvals.sh guest-agent` carries over; without them
+the runner image's screen capture check fails.
+
+`-f sip=enabled` builds a base that keeps SIP on, for the shared simulator tier
+(`infra/runner-image/shared-tenants/`): it skips the SIP step and the TCC
+grants (SIP protects the databases), fails unless `csrutil` reports SIP on, and
+pushes only `:<version dashes>-sip-on`, never `:latest`. Build the Xcode image
+on it with `macos-xcode-image.yml -f macos_version=27 -f sip=enabled
+-f base_image=ghcr.io/tuist/macos-golden-gate-base:<version dashes>-sip-on`: it
+publishes `macos-golden-gate-xcode:<xcode dashes>-sip-on` from
+`runner-image-builder-2`, tags no runner base and starts no release.
 
 Push tag: 26.4.1 → `:26-4-1`, 26.3 → `:26-3`, 26.1.1 → `:26-1-1`, 26.0.1 → `:26-0-1`,
 26.5 → `:26-5`, 26.6 → `:26-6`, 27.0 → `:27-0`, 27.1 → `:27-1`. Each invocation
@@ -224,7 +262,11 @@ side-by-side under their respective tags, and the customer
 fleet's profile picker chooses between them.
 
 The current Tahoe-era profile set is:
-- `:27-3-beta` (channel `:27-3-beta`)
+- `:27-3` (stable; the xcresult processor's base. Runners get 27.3 from the
+  bundles)
+- `:27-3-rc` (channel `:27-3-rc`; bundle-pre's base. The `:27-3-beta`
+  channel and its beta tags remain in GHCR, but are no longer a runner
+  profile)
 - `:27-2` (stable; the `:27-2-beta` channel and its beta tags remain in
   GHCR, but are no longer an active runner profile)
 - `:27-1` (stable; historical RC base and `.xip` tags remain in GHCR,
@@ -289,21 +331,29 @@ Profile routes to yet.
 
 ## Warmed simulators
 
-A bundle run with `warm_simulators` boots the iOS simulators customer
-jobs use most once, waits for the guest's first-boot work to settle,
-and shuts them down (`warm-simulators.sh`). They ship shut down, so an
-unused one costs only disk, and a job's first boot of one is a warm
-boot. It is opt-in: single-Xcode images, betas and the
-xcresult-processor base are not warmed.
+Every bundle run boots the newest runtime's iPhones and the iOS
+simulators customer jobs use most once, waits for the guest's first-boot
+work to settle, and shuts them down (`warm-simulators.sh`). They ship
+shut down, so an unused one costs only disk, and a job's first boot of
+one is a warm boot. `warm_simulators` defaults on and is the opt-out;
+single-Xcode images, betas and the xcresult-processor base are never
+warmed. It used to be opt-in, set on a bundle's last link, and Xcode 27.3
+joined bundle-27 without it: sessions booted iOS 27.3 cold and ran their
+first tests at a load of 170 for about five minutes (2026-12-16).
 
-- **Set.** On each iOS runtime of the newest major, the highest
-  `iPhone <N> Pro` and `iPhone <N>`; a single-device runtime (iPhone
-  Duo) warms that one. On bundle-27 that is six devices, which are the
-  top six Xcode 27 CI destinations by account. `warm_simulator_devices`
-  replaces the rule. bundle-26 needs it: the rule would pick eight
-  devices on four runtimes, about 16 GB, which takes the runner's disk
-  budget (112 GiB) under its 100 GiB floor, while Xcode 26 CI runs
-  mostly test on iOS 26.5.
+- **Set.** From usage: the server ranks the iOS simulators CI used on
+  each bundle's pools over the last 14 days (`Tuist.Runners.WarmSimulators`,
+  daily) into production's `tuist-runner-warm-simulators` ConfigMap, one
+  key per bundle tag. A warming run warms the default rule's devices on
+  the newest iOS runtime first (a runtime that just joined has no usage,
+  and it is what `name=` destinations and repository Macs boot), then
+  its bundle's list (the `warm-set` job) most-used first, then the rest
+  of the default rule's devices, up to six devices (three on bundle-26, whose disk budget is
+  tighter), skipping any the image lacks. Without usage, or when the read
+  fails, it warms the default rule: on each iOS runtime of the newest
+  major, the highest `iPhone <N> Pro` and `iPhone <N>`, and a
+  single-device runtime's device (iPhone Duo). `warm_simulator_devices`
+  replaces both and is warmed whole.
 - **Docs.** The runner images docs list the warmed devices ("Pre-booted
   simulators"), generated: `infra/runner-image/agent-guide.sh prebooted`
   records them in the image, the release in `build-manifest.json`,
@@ -321,18 +371,14 @@ xcresult-processor base are not warmed.
   moves them into runner's, where they still boot warm after the clone's
   new serial (experiment branch `exp/simulator-warm-overlay`).
 
-Set `warm_simulators` on a bundle's last link, after which no Xcode
-joins it: warming covers only the runtimes installed so far. To warm a
-bundle that exists, rebuild it in one run with the flag:
+Each link warms the runtimes installed so far; devices an earlier link
+warmed are skipped. To warm a bundle that exists, rebuild it in one run:
 
 ```
 gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
-  -f bundle_first=true -f xcode_version="27.0 27.1 27.2" \
-  -f warm_simulators=true
+  -f bundle_first=true -f xcode_version="27.0 27.1 27.2 27.3"
 gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
-  -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6" \
-  -f warm_simulators=true \
-  -f warm_simulator_devices='iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17;iOS-26-3|iPhone 17 Pro'
+  -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6"
 ```
 
 ## Promoting a new Xcode to customer runners

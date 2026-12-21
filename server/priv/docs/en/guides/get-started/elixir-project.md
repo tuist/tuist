@@ -105,4 +105,4 @@ TUIST_SHARD_INDEX=0 mix test
 
 Insights compound with the number of people connected to the project. Invite your teammates to the organization from the account settings on the dashboard, and set up <.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link> (Google, Okta, Microsoft) so onboarding is a click rather than a per-person `mix tuist.login`.
 
-For CI, don't use a personal login. GitHub Actions, CircleCI, and Bitrise can authenticate through OpenID Connect; on other providers, set a scoped `TUIST_TOKEN`. Follow the <.localized_link href="/guides/install-hex-package#authenticate">CI authentication steps</.localized_link>.
+For CI, don't use a personal login. GitHub Actions and CircleCI can authenticate through OpenID Connect, and Bitrise through a <.localized_link href="/guides/server/authentication#bitrise">trust policy</.localized_link>; on other providers, set a scoped `TUIST_TOKEN`. Follow the <.localized_link href="/guides/install-hex-package#authenticate">CI authentication steps</.localized_link>.

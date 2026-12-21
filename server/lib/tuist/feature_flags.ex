@@ -4,7 +4,6 @@ defmodule Tuist.FeatureFlags do
   alias Tuist.Environment
   alias Tuist.Observability
   alias Tuist.Projects.Project
-  alias Tuist.Tests.Coverage
 
   @doc "Default-off account opt-in to Pulse; configured tenant ownership and membership still apply."
   def pulse_enabled?(account, flags \\ nil) do
@@ -186,6 +185,16 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account may connect Devin and have its sessions served
+  (`Tuist.Sandboxes.DevinIntegrations`). Needs `sandboxes_enabled?/1`, and in
+  canary and production the account's `:devin_integration` flag too.
+  """
+  def devin_integration_enabled?(account) do
+    sandboxes_enabled?(account) and
+      (not sandboxes_flag_required?() or FunWithFlags.enabled?(:devin_integration, for: account))
+  end
+
+  @doc """
   Whether the account may create sandboxes on `platform` (`:linux` or
   `:darwin`). Canary and production require `:sandboxes` or the platform's
   own flag, `:linux_sandboxes` or `:macos_sandboxes`, so one platform can
@@ -197,10 +206,33 @@ defmodule Tuist.FeatureFlags do
       FunWithFlags.enabled?(sandbox_platform_flag(platform), for: account)
   end
 
+  @doc """
+  Whether the account may use cloud simulators (`Tuist.Sandboxes.Simulators`):
+  create iOS simulators and Android emulators, and open a simulator's
+  dashboard page. Canary and production require the account's
+  `:cloud_simulators` flag; development, test, and staging default to
+  enabled. Simulators the account already has keep working through the API
+  either way.
+  """
+  def cloud_simulators_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:cloud_simulators, for: account)
+  end
+
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 
   defp sandboxes_flag_required?, do: Environment.env() in [:can, :prod]
+
+  @doc """
+  Whether the account may manage account images: register, build and delete
+  them, and point a runner profile at one. Canary and production require the
+  account's `:account_images` flag while the feature is in early access;
+  development, test and staging default to enabled. Profiles and sandboxes
+  that already use an image keep working when the flag is off.
+  """
+  def account_images_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:account_images, for: account)
+  end
 
   @doc """
   Global kill switch for copying long remote action logs to object storage:
@@ -241,6 +273,21 @@ defmodule Tuist.FeatureFlags do
       :sandbox_sealed_archives,
       account,
       flag_enabled?(:sandbox_sealed_archives, account, flags)
+    )
+  end
+
+  @doc """
+  Default-off switch that stops admitting sandbox port access tokens minted
+  before they named their credential (`Tuist.Sandboxes.Ports`). Until it is on,
+  those keep working with the holder recheck alone, so a deploy breaks no
+  program still holding one; turn it on per account, then globally, once
+  callers have listed or exposed their ports again.
+  """
+  def sandbox_port_legacy_tokens_rejected?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_port_legacy_tokens_rejected,
+      account,
+      flag_enabled?(:sandbox_port_legacy_tokens_rejected, account, flags)
     )
   end
 
@@ -400,17 +447,6 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether coverage-based test selection (test impact analysis) runs for a
-  project: the project needs coverage (`Tuist.Tests.Coverage.supported?/1`)
-  and its account the `:test_impact_analysis` flag. Canary and production
-  require an explicit toggle while development, test, and staging default to
-  enabled.
-  """
-  def test_impact_analysis_enabled?(account, project, flags \\ nil) do
-    Coverage.supported?(project) and test_impact_analysis_account_enabled?(account, flags)
-  end
-
-  @doc """
   Default-off account enrollment in the rack's snapshot store
   (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
   images there, and the comparison reads it first.
@@ -437,19 +473,6 @@ defmodule Tuist.FeatureFlags do
       :snapshots,
       account,
       Environment.env() not in [:can, :prod] or flag_enabled?(:snapshots, account, flags)
-    )
-  end
-
-  @doc """
-  The account's side of `test_impact_analysis_enabled?/3`, without a project:
-  its `:test_impact_analysis` toggle. It's what `Tuist.Ops.FeatureFlags`,
-  whose evaluations are per account, reports.
-  """
-  def test_impact_analysis_account_enabled?(account, flags \\ nil) do
-    Observability.feature_flag_evaluated(
-      :test_impact_analysis,
-      account,
-      Environment.env() not in [:can, :prod] or flag_enabled?(:test_impact_analysis, account, flags)
     )
   end
 
@@ -525,6 +548,22 @@ defmodule Tuist.FeatureFlags do
       nil,
       Environment.public_page_challenge_required?() and
         not flag_enabled?(:public_page_challenge_kill_switch, nil, flags)
+    )
+  end
+
+  @doc """
+  Default-off enrollment in the test selection run policy
+  (`Tuist.TestImpactAnalysis.RunPolicy`): branch rules that decide, per CI
+  run, whether every test runs and when it records test-level evidence.
+  Enabled for a project or for its whole account; which build systems it
+  applies to is the policy's decision, not the flag's.
+  """
+  def test_selection_run_policy_enabled?(%Project{} = project, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :test_selection_run_policy,
+      project,
+      flag_enabled?(:test_selection_run_policy, project, flags) or
+        flag_enabled?(:test_selection_run_policy, %Tuist.Accounts.Account{id: project.account_id}, flags)
     )
   end
 

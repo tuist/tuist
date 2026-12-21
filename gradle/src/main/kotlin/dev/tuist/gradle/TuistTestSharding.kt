@@ -35,7 +35,6 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.UUID
 import java.util.Properties
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 class TuistTestShardingService(
@@ -124,11 +123,10 @@ private fun createShardsApi(
     token: String,
     httpClients: TuistHttpClients = TuistHttpClients()
 ): ShardsApi {
-    // Branch a short-timeout variant off the shared OkHttp client so the
-    // proxy (and connection pool) from [httpClients] is reused.
+    // Branch off the shared OkHttp client so the proxy, connection pool and
+    // timeouts from [httpClients] are reused. A busy server can take longer
+    // than 10 s to plan, and a timeout is never retried.
     val client = httpClients.okHttp.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
                 .header("Authorization", "Bearer $token")
@@ -282,6 +280,9 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
     @get:Internal
     abstract val trackedFiles: ListProperty<String>
 
+    @get:Internal
+    abstract val coveragePaths: ListProperty<String>
+
     @TaskAction
     fun execute() {
         val shardingService = createShardingService()
@@ -320,7 +321,8 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
                 rootDirectory = rootDirectory.get().asFile,
                 rootProjectName = rootProjectName.get(),
                 moduleTestDirectories = moduleTestDirectories.get().mapValues { it.value.split('\n').filter(String::isNotEmpty) },
-                trackedFiles = trackedFiles.get()
+                trackedFiles = trackedFiles.get(),
+                coveragePaths = coveragePaths.get()
             ).decide(modules)
             TestSelectionInvocation.log(outcome, logger)
             // Whatever the outcome, as the CLI sends it: the server links a fallback's shards to it too.
@@ -501,6 +503,7 @@ abstract class TuistTestShardingPlugin @Inject constructor(
                     rootProjectName.set(config.rootProjectName)
                     moduleTestDirectories.set(project.provider { dependents.value.mapValues { it.value.joinToString("\n") } })
                     trackedFiles.set(config.trackedFiles)
+                    coveragePaths.set(CoveragePaths.of(project.gradle, config))
                 }
             }
         }
@@ -552,7 +555,7 @@ abstract class TuistTestShardingPlugin @Inject constructor(
                 moduleSuites.isEmpty() -> onlyIf("Tuist shard $shardIndex has no test suites in $moduleName") { false }
                 else -> moduleSuites.forEach { filter.includeTestsMatching(it) }
             }
-            selectionSkips.apply(this, moduleName)
+            selectionSkips.apply(this, moduleName, loadsFilter = !(config.coverageEnabled && config.stressRepetition == null))
             doFirst {
                 insights.get().apply {
                     shardPlanId = shard.shardPlanId.toString()

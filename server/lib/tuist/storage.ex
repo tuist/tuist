@@ -370,6 +370,27 @@ defmodule Tuist.Storage do
     exists
   end
 
+  @doc """
+  Whether the store answered that `object_key` does not exist. Unlike
+  `object_exists?/2`, an unreachable or failing store is not a missing object.
+  """
+  def object_missing?(object_key, actor) do
+    case storage_provider(actor) do
+      :azure_blob ->
+        false
+
+      :s3 ->
+        {config, bucket_name} = s3_config_and_bucket(actor)
+
+        case bucket_name
+             |> ExAws.S3.head_object(object_key)
+             |> ExAws.request(with_http_opts(config, @metadata_http_opts)) do
+          {:error, {:http_error, 404, _}} -> true
+          _ -> false
+        end
+    end
+  end
+
   def download_to_file(object_key, file_path, actor) do
     case storage_provider(actor) do
       :azure_blob ->

@@ -1,5 +1,19 @@
-<% # Row-flow 3x2 grid: the top row items carry a 400x152 illustration.
+<% # Two columns of 90px links in column flow, like the Resources menu.
 features_items = [
+  %{
+    icon: :dashboard,
+    title: dgettext("marketing", "Runners"),
+    subtitle:
+      dgettext("marketing", "Managed macOS and Linux runners for your CI, next to your cache"),
+    href: TuistWeb.Marketing.MarketingHTML.localized_href("/runners")
+  },
+  %{
+    icon: :box_model_2,
+    title: dgettext("marketing", "Sandboxes"),
+    subtitle:
+      dgettext("marketing", "Linux and macOS machines for coding agents that know your build"),
+    href: TuistWeb.Marketing.MarketingHTML.localized_href("/sandboxes")
+  },
   %{
     icon: :database,
     title: dgettext("marketing", "Cache"),
@@ -8,23 +22,13 @@ features_items = [
         "marketing",
         "Reuse build artifacts across your team and CI to avoid recompiling the same code"
       ),
-    href: TuistWeb.Marketing.MarketingHTML.localized_href("/cache"),
-    illustration: "cache"
-  },
-  %{
-    icon: :dashboard,
-    title: dgettext("marketing", "Runners"),
-    subtitle:
-      dgettext("marketing", "Managed macOS and Linux runners for your CI, next to your cache"),
-    href: TuistWeb.Marketing.MarketingHTML.localized_href("/runners"),
-    illustration: "compute"
+    href: TuistWeb.Marketing.MarketingHTML.localized_href("/cache")
   },
   %{
     icon: :progress_x,
     title: dgettext("marketing", "Tests"),
     subtitle: dgettext("marketing", "Test only what changed and catch flaky tests automatically"),
-    href: TuistWeb.Marketing.MarketingHTML.localized_href("/tests"),
-    illustration: "tests"
+    href: TuistWeb.Marketing.MarketingHTML.localized_href("/tests")
   },
   %{
     icon: :devices,
@@ -90,7 +94,7 @@ developers_items = [
 
 # Ordered for the dropdown's column-flow 2-column grid: left column is
 # About/Public dashboard/Customers, right column
-# Slack/Newsletter/GitHub/Community forum.
+# Discord/Newsletter/GitHub/Community forum.
 resources_items = [
   %{
     icon: :users,
@@ -111,10 +115,10 @@ resources_items = [
     href: TuistWeb.Marketing.MarketingHTML.localized_href("/customers")
   },
   %{
-    icon: :brand_slack,
-    title: dgettext("marketing", "Slack"),
-    subtitle: dgettext("marketing", "Join the community slack"),
-    href: "https://slack.tuist.dev"
+    icon: :brand_discord,
+    title: dgettext("marketing", "Discord"),
+    subtitle: dgettext("marketing", "Join the community Discord server"),
+    href: "https://discord.gg/VDX5Tq8x99"
   },
   %{
     icon: :news,
@@ -324,14 +328,14 @@ mobile menu underneath the user. --%>
     <nav data-part="actions" aria-label={dgettext("marketing", "Account actions")}>
       <.ghost_button
         variant="secondary"
-        href="https://slack.tuist.dev"
+        href="https://discord.gg/VDX5Tq8x99"
         target="_blank"
         rel="noopener noreferrer"
         size="large"
-        aria-label="Slack"
+        aria-label="Discord"
         data-part="icon"
       >
-        <.brand_slack />
+        <.brand_discord />
       </.ghost_button>
       <.ghost_button
         variant="secondary"
@@ -470,15 +474,8 @@ mobile menu underneath the user. --%>
           <p data-part="subtitle">
             {item.subtitle}
           </p>
-          <div
-            :if={Map.has_key?(item, :illustration)}
-            data-part="illustration"
-            data-illustration={item.illustration}
-            aria-hidden="true"
-          >
-            <TuistWeb.Marketing.MarketingIllustrations.illustration name={item.illustration} />
-          </div>
         </.link>
+        <div data-part="spacer" aria-hidden="true"></div>
       </div>
       <div data-part="content" data-dropdown="developers" data-state="closed">
         <nav data-part="links">
@@ -647,12 +644,12 @@ mobile menu underneath the user. --%>
       {dgettext("marketing", "Blog")}
     </.link>
     <.link
-      href="https://slack.tuist.dev"
+      href="https://discord.gg/VDX5Tq8x99"
       target="_blank"
       rel="noopener noreferrer"
       data-part="item"
     >
-      Slack
+      Discord
     </.link>
     <.link
       href="https://github.com/tuist"

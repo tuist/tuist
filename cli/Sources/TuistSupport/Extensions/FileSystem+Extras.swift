@@ -14,16 +14,26 @@ public enum ManifestLookupExcludes {
     public static let frameworkSearchPathLinks = [
         "**/\(Constants.DerivedDirectory.name)/\(Constants.DerivedDirectory.frameworkSearchPaths)",
     ]
+
+    /// Splits exclude patterns into the ones a glob can prune during its walk (those ending in `/**`, which match
+    /// everything below what they match) and the rest, which have to be expanded and subtracted.
+    public static func walkPrunable(_ excludes: [String]) -> (prunable: [String], other: [String]) {
+        (excludes.filter { $0.hasSuffix("/**") }, excludes.filter { !$0.hasSuffix("/**") })
+    }
 }
 
 extension FileSysteming {
     /// Expands glob patterns declared in a manifest (sources, resources, files, buildable folders, …) without descending
     /// into `Derived/FrameworkSearchPaths`. See ``ManifestLookupExcludes/frameworkSearchPathLinks``.
+    ///
+    /// A directory matching one of `exclude` isn't descended into, so pass only patterns that also match everything below
+    /// what they match, such as `dir/**`.
     public func manifestGlob(
         directory: Path.AbsolutePath,
-        include: [String]
+        include: [String],
+        exclude: [String] = []
     ) throws -> AnyThrowingAsyncSequenceable<AbsolutePath> {
-        try glob(directory: directory, include: include, exclude: ManifestLookupExcludes.frameworkSearchPathLinks)
+        try glob(directory: directory, include: include, exclude: ManifestLookupExcludes.frameworkSearchPathLinks + exclude)
     }
 
     /// Returns the list of paths that match the given glob pattern, if the directory exists.
@@ -35,13 +45,14 @@ extension FileSysteming {
     /// - Returns: An async sequence to get the results.
     public func throwingGlob(
         directory: Path.AbsolutePath,
-        include: [String]
+        include: [String],
+        exclude: [String] = []
     ) async throws -> AnyThrowingAsyncSequenceable<AbsolutePath> {
         for include in include {
             try await validateGlobPattern(for: directory, include: include)
         }
 
-        return try manifestGlob(directory: directory, include: include)
+        return try manifestGlob(directory: directory, include: include, exclude: exclude)
     }
 
     private func validateGlobPattern(

@@ -11,8 +11,6 @@ defmodule Tuist.OnceEvents.CacheAnalytics do
 
   import Ecto.Query
 
-  alias Tuist.OnceEvents.Action
-  alias Tuist.OnceEvents.CacheEvent
   alias Tuist.OnceEvents.Run
   alias Tuist.Repo
 
@@ -163,17 +161,7 @@ defmodule Tuist.OnceEvents.CacheAnalytics do
   empty state on the Cache page.
   """
   def observations_present?(project_id) do
-    action_present =
-      Action
-      |> where([a], a.project_id == ^project_id and a.capability != "_phase")
-      |> limit(1)
-      |> Repo.aggregate(:count, :id)
-
-    action_present > 0 or
-      CacheEvent
-      |> where([e], e.project_id == ^project_id)
-      |> limit(1)
-      |> Repo.aggregate(:count, :id) > 0
+    Repo.exists?(from r in Run, where: r.project_id == ^project_id and (r.total_actions > 0 or r.cache_event_count > 0))
   end
 
   @doc """

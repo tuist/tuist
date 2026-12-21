@@ -1,0 +1,53 @@
+diff --git a/internal/vsock/listener.go b/internal/vsock/listener.go
+index 7fe71c7..7d987fd 100644
+--- a/internal/vsock/listener.go
++++ b/internal/vsock/listener.go
+@@ -97,15 +97,27 @@ func acceptSocket(file *os.File) (int, error) {
+ 
+ 	var socketFD int
+ 	var acceptErr error
+-	err = raw.Control(func(listenerFD uintptr) {
++	err = raw.Read(func(listenerFD uintptr) bool {
+ 		syscall.ForkLock.RLock()
+ 		defer syscall.ForkLock.RUnlock()
+ 
+-		socketFD, _, acceptErr = unix.Accept(int(listenerFD))
++		for {
++			socketFD, _, acceptErr = unix.Accept(int(listenerFD))
++			if acceptErr != unix.EINTR {
++				break
++			}
++		}
++		// Wait in the network poller, without holding ForkLock, until a
++		// connection arrives. Returning EAGAIN makes gRPC back off for up
++		// to a second even though the listener is healthy.
++		if acceptErr == unix.EAGAIN || acceptErr == unix.EWOULDBLOCK {
++			return false
++		}
+ 		if acceptErr != nil {
+-			return
++			return true
+ 		}
+ 		unix.CloseOnExec(socketFD)
++		return true
+ 	})
+ 	if err != nil {
+ 		return -1, err
+diff --git a/internal/vsock/socket_test.go b/internal/vsock/socket_test.go
+index c12101a..9e4803c 100644
+--- a/internal/vsock/socket_test.go
++++ b/internal/vsock/socket_test.go
+@@ -64,8 +64,12 @@ func TestSocketDescriptorsNotInherited(t *testing.T) {
+ 	require.NoError(t, unix.Listen(socketFD, unix.SOMAXCONN))
+ 	requireSocketFlags(t, socketFD)
+ 
++	// An idle listener waits for readability instead of handing EAGAIN to
++	// gRPC, whose temporary-error backoff delays the next connection.
++	require.NoError(t, file.SetReadDeadline(time.Now().Add(50*time.Millisecond)))
+ 	_, err = acceptSocket(file)
+-	require.ErrorIs(t, err, unix.EAGAIN)
++	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
++	require.NoError(t, file.SetReadDeadline(time.Time{}))
+ 
+ 	dialer := net.Dialer{Timeout: socketTestTimeout}
+ 	client, err := dialer.DialContext(t.Context(), "unix", path)

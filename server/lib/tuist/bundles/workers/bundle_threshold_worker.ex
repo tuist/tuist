@@ -10,6 +10,7 @@ defmodule Tuist.Bundles.Workers.BundleThresholdWorker do
   alias Tuist.Bundles.BundleThreshold
   alias Tuist.Environment
   alias Tuist.GitHub.Client
+  alias Tuist.Oban.Run
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Utilities.ByteFormatter
@@ -19,14 +20,12 @@ defmodule Tuist.Bundles.Workers.BundleThresholdWorker do
 
   # Bounds the fallback in `resolve_bundle/1` that still reads the bundle back.
   @not_found_snooze_seconds 5
-  @not_found_max_attempts 5
+  @not_found_max_runs 5
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        id: job_id,
-        attempt: attempt,
-        args: %{"project_id" => project_id, "git_commit_sha" => git_commit_sha} = args
-      }) do
+  def perform(%Oban.Job{id: job_id, args: %{"project_id" => project_id, "git_commit_sha" => git_commit_sha} = args} = job) do
+    # Runs, snoozes included (`Tuist.Oban.Run`): a snooze spends no attempt.
+    run = Run.number(job)
     cancel_competing_jobs(job_id, args)
 
     with {:ok, bundle} <- resolve_bundle(args),
@@ -46,7 +45,7 @@ defmodule Tuist.Bundles.Workers.BundleThresholdWorker do
         post_check_run(project, bundle, head_sha, result)
       end
     else
-      {:error, :not_found} when attempt < @not_found_max_attempts ->
+      {:error, :not_found} when run < @not_found_max_runs ->
         {:snooze, @not_found_snooze_seconds}
 
       _ ->

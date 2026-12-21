@@ -325,3 +325,24 @@ func TestTamperedBlobIsRefused(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Without an explicit time the build stamps the image's creation time, never
+// the clock, so converting the same image again writes the same bytes. An
+// image without one (or from 1970) gets minSourceTime, not day 0.
+func TestPrepareStampsSourceTime(t *testing.T) {
+	opts := options(t, layout(t, nil, append(baseLayer(), reg("etc/shadow", "root:*:19000:0:99999:7:::\n"))))
+	opts.Now = time.Time{}
+	headers, bodies := built(t, opts)
+	if got := headers["etc/hostname"].ModTime.UTC(); !got.Equal(minSourceTime) {
+		t.Fatalf("etc/hostname mtime = %v, want %v", got, minSourceTime)
+	}
+	if !strings.Contains(bodies["etc/shadow"], ":!:20089:") {
+		t.Fatalf("shadow does not record 2025-01-01 (day 20089):\n%s", bodies["etc/shadow"])
+	}
+	if got := sourceTime("2026-03-04T05:06:07.89Z"); !got.Equal(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)) {
+		t.Fatalf("sourceTime = %v", got)
+	}
+	if got := sourceTime("1970-01-01T00:00:00Z"); !got.Equal(minSourceTime) {
+		t.Fatalf("sourceTime(1970) = %v", got)
+	}
+}

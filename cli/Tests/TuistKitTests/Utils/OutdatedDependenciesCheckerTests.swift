@@ -10,8 +10,10 @@ import TuistEnvironmentTesting
 import TuistLoader
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct OutdatedDependenciesCheckerTests {
     private let manifestFilesLocator = MockManifestFilesLocating()
     private let configLoader = MockConfigLoading()

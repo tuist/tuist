@@ -181,6 +181,24 @@ connection, so Qonto shows you as its initiator. Calling the tool again with the
 same transfers does not create a second request. It needs the `finance:write`
 scope and is never mounted in Pip threads or workflows.
 
+## Move money from Wise to Qonto
+
+`finance_create_wise_transfer` drafts a transfer from a Wise balance to one of
+Tuist's own Qonto accounts, for example to move a customer payment that arrived
+in Wise. It takes the balance's currency, the amount to take from it, the Qonto
+account's IBAN and a reference. Wise converts the currency when needed and takes
+its fee from the amount.
+
+Nothing moves until someone with access to the Wise business account pays the
+transfer in Wise, which asks them to confirm. Wise does not let Atlas pay a
+transfer for a European business. The tool only sends to an IBAN of a synced
+Qonto account that is already a saved recipient in Wise, and retrying the same
+request returns the same transfer.
+
+The same Wise source syncs each currency balance and Wise's activity feed into
+`list_finance_accounts` and `list_finance_transactions`. It needs the
+`finance:write` scope and is never mounted in Pip threads or workflows.
+
 ## Prepare and send Gmail drafts
 
 Choose **Allow Gmail drafts** in Settings → Connections to grant the separate

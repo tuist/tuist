@@ -69,17 +69,22 @@ data class TuistGradleConfig(
     val shard: Shard? = null,
     val shardIndex: Int? = null,
     val coverageEnabled: Boolean = false,
+    /** Whether a run with coverage reports per-test evidence too: coverage scoped to tests (`coverage { scope }`, `test` by default under the coverage strategy, `TUIST_TEST_COVERAGE_SCOPE`). */
+    val coverageEvidence: Boolean = false,
     /** Whether coverage also records what the Gradle TestKit builds of tests run (`coverage { testKit }`). */
     val coverageTestKit: Boolean = true,
     /**
-     * Whether the build selects its tests by coverage: the `coverage` strategy, with coverage on
-     * and `TUIST_TEST_SELECTIVE_TESTING` not turning it off.
+     * Whether the build selects its tests by coverage: the `coverage` strategy, with
+     * `TUIST_TEST_SELECTIVE_TESTING` not turning it off. Coverage doesn't need to be on: a build
+     * without it selects from the evidence other builds recorded.
      */
     val testSelection: Boolean = false,
     /** Each module, named as test insights names it, and its directory relative to the root project's. */
     val moduleDirectories: Map<String, String> = emptyMap(),
     /** The tracked-file patterns `selectiveTesting { trackedFiles }` declares, relative to the root project. */
     val trackedFiles: List<String> = emptyList(),
+    /** The coverage paths `coverage { paths }` declares, relative to the root project, without what [CoveragePaths] adds. */
+    val coveragePaths: List<String> = emptyList(),
     val snapshots: Snapshots? = null
 ) {
     data class Network(val proxy: Boolean)
@@ -134,11 +139,21 @@ data class TuistGradleConfig(
                 rootProjectName = settings.rootProject.name,
                 projectPaths = projectPaths(settings.rootProject),
                 coverageEnabled = coverageEnabled,
+                coverageEvidence = CoverageSettings.testScope(
+                    environmentValue = System.getenv(CoverageSettings.SCOPE_ENVIRONMENT_VARIABLE),
+                    extensionValue = extension.coverage.scope,
+                    selectsByCoverage = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)
+                ),
                 coverageTestKit = extension.coverage.testKit ?: true,
                 testSelection = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy) &&
-                    coverageEnabled &&
-                    !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)),
+                    !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)) &&
+                    SelectiveTestingSettings.selectsHere(
+                        isCi = EnvironmentCIDetector().isCi(),
+                        local = extension.selectiveTesting.local,
+                        localEnvironmentValue = System.getenv(SelectiveTestingSettings.LOCAL_ENVIRONMENT_VARIABLE)
+                    ),
                 trackedFiles = extension.selectiveTesting.trackedFiles.toList(),
+                coveragePaths = extension.coverage.paths.toList(),
                 moduleDirectories = projectDescriptors(settings.rootProject).associate { descriptor ->
                     val module = if (descriptor.path == ":") settings.rootProject.name else descriptor.path
                     module to descriptor.projectDir.relativeTo(settings.rootProject.projectDir).invariantSeparatorsPath
@@ -243,10 +258,14 @@ abstract class TuistPlugin @Inject constructor(
     private fun configureTestSelection(settings: Settings, config: TuistGradleConfig, extension: TuistExtension) {
         if (config.stressRepetition != null) return
         if (!config.testSelection) {
-            if (SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)) {
-                logger.lifecycle(
-                    if (config.coverageEnabled) "Tuist: Coverage-based test selection is off for this build; every test runs."
-                    else "Tuist: Coverage-based test selection needs coverage, which is off; every test runs."
+            if (!SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)) return
+            if (SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE))) {
+                logger.lifecycle("Tuist: Coverage-based test selection is off for this build; every test runs.")
+            } else {
+                // A local build that doesn't select runs as plain Gradle would, so it says so quietly.
+                logger.info(
+                    "Tuist: Coverage-based test selection applies on CI; set selectiveTesting { local = true } or " +
+                        "${SelectiveTestingSettings.LOCAL_ENVIRONMENT_VARIABLE}=1 to select in local builds."
                 )
             }
             return
@@ -255,7 +274,11 @@ abstract class TuistPlugin @Inject constructor(
             logger.lifecycle(TestSelectionSupport.UNSUPPORTED_MESSAGE)
             return
         }
-        logger.lifecycle("Tuist: Coverage-based test selection configured")
+        logger.lifecycle(
+            if (config.coverageEnabled && config.coverageEvidence) "Tuist: Coverage-based test selection configured"
+            else "Tuist: Coverage-based test selection configured; this build records no evidence (it needs coverage on and scoped to tests), " +
+                "so the tests it passes are selected again until a build that records evidence passes them"
+        )
         if (config.shardIndex != null) return
         flowScope.always(TestSelectionDecision.Forget::class.java) {}
         settings.gradle.taskGraph.whenReady {
@@ -272,8 +295,9 @@ abstract class TuistPlugin @Inject constructor(
                 parameters.modules.set(modules)
                 parameters.moduleTestDirectories.set(testDirectories.mapValues { it.value.joinToString("\n") })
                 parameters.trackedFiles.set(config.trackedFiles)
+                parameters.coveragePaths.set(CoveragePaths.of(settings.gradle, config))
             }.get()
-            testTasks.forEach { skips.apply(it, testModuleName(it.project)) }
+            testTasks.forEach { skips.apply(it, testModuleName(it.project), loadsFilter = !config.coverageEnabled) }
         }
     }
 

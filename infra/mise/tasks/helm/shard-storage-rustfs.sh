@@ -215,7 +215,7 @@ jq -e '
     allow: .metadata.annotations["nginx.ingress.kubernetes.io/whitelist-source-range"],
     paths: [.spec.rules[0].http.paths[].path], buffer: .metadata.annotations["nginx.ingress.kubernetes.io/proxy-request-buffering"]}] |
     sort_by(.host)) == [
-      {class: "kura-ber1-runners", host: "s3-larch-via-ber1.tuist.dev", target: "10.10.0.11", allow: "10.10.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"},
+      {class: "kura-ber1-runners", host: "s3-larch-via-ber1.tuist.dev", target: "10.10.0.12", allow: "10.10.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"},
       {class: "kura-larch-runners", host: "s3-larch.tuist.dev", target: "10.20.0.11", allow: "10.20.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"}] and
   any(.[]; .kind == "ExternalSecret" and .metadata.namespace == "tuist" and .spec.target.name == "rustfs-larch-targets" and
     (.spec.target.template.data["targets.json"] | fromjson | keys == ["rustfs-larch-production-v1"] and
@@ -241,6 +241,94 @@ if helm template rustfs-larch "$chart" -n rustfs-larch -f "$chart/values-product
   --set privateNetwork.enabled=false >/dev/null 2>&1; then
   echo 'FAIL: runner entrances accepted without the in-cluster endpoint' >&2; exit 1
 fi
+# TLS beside plaintext: off without tls.host; with it, the certificate, the 19443
+# Service port and policy ports render at once, but the store gets the listener
+# only once the certificate is issued.
+helm template rustfs "$chart" -n rustfs-staging --set enabled=true |
+  yq -o json -I0 'select(.kind != null)' | jq -s . >"$work/no-tls.json"
+jq -e '
+  all(.[]; .kind != "Certificate" and .kind != "DNSEndpoint") and
+  all(.[] | select(.kind == "Service"); all(.spec.ports[]; .port != 19443)) and
+  all(.[] | select(.kind == "StatefulSet"); all(.spec.template.spec.containers[0].env[]; (.name | startswith("RUSTFS_TLS")) | not))
+' "$work/no-tls.json" >/dev/null
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" |
+  yq -o json -I0 'select(.kind != null)' | jq -s . >"$work/tls-dark.json"
+jq -e '
+  any(.[]; .kind == "Certificate" and .spec.secretName == "rustfs-s3-tls" and
+    .spec.dnsNames == ["s3-gra-cluster.tuist.dev"] and .spec.issuerRef.name == "letsencrypt-cloudflare") and
+  any(.[]; .kind == "Service" and .metadata.name == "rustfs-s3" and any(.spec.ports[]; .name == "s3-tls" and .port == 19443)) and
+  ([.[] | select(.kind == "NetworkPolicy" and .metadata.name == "rustfs-store") | .spec.ingress[].ports | map(.port)]
+    | all(. == [9000, 19443])) and
+  ([.[] | select(.kind == "NetworkPolicy" and .metadata.name == "rustfs-store") | .spec.egress[].ports[].port] | all(. != 19443)) and
+  ([.[] | select(.kind == "ExternalSecret" and .metadata.name == "rustfs-targets") | .spec.target.template.data["targets.json"] | fromjson[]]
+    | length > 0 and all(has("private_tls_endpoint") | not)) and
+  any(.[]; .kind == "StatefulSet" and
+    all(.spec.template.spec.containers[0].env[]; (.name | startswith("RUSTFS_TLS")) | not) and
+    all(.spec.template.spec.volumes[]; .name != "tls"))
+' "$work/tls-dark.json" >/dev/null
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" --set tls.assumeIssued=true |
+  yq -o json -I0 'select(.kind == "StatefulSet")' >"$work/tls-issued.json"
+jq -e '
+  .spec.updateStrategy.type == "OnDelete" and
+  (.spec.template.spec.containers[0] |
+    any(.env[]; .name == "RUSTFS_TLS_LISTENER_ADDRESS" and .value == "0.0.0.0:19443") and
+    any(.env[]; .name == "RUSTFS_TLS_LISTENER_PATH" and .value == "/tls") and
+    any(.env[]; .name == "RUSTFS_ADDRESS" and .value == "0.0.0.0:9000") and
+    any(.ports[]; .name == "s3-tls" and .containerPort == 19443) and
+    any(.volumeMounts[]; .name == "tls" and .mountPath == "/tls" and .readOnly) and
+    .readinessProbe.httpGet.port == "s3") and
+  any(.spec.template.spec.volumes[]; .name == "tls" and .secret.secretName == "rustfs-s3-tls" and
+    .secret.items == [{key: "tls.crt", path: "rustfs_cert.pem"}, {key: "tls.key", path: "rustfs_key.pem"}]) and
+  any(.spec.template.spec.volumes[]; .name == "audit-queue")
+' "$work/tls-issued.json" >/dev/null
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" --set tls.assumeIssued=true |
+  yq -o json -I0 'select(.kind == "ExternalSecret" and .metadata.name == "rustfs-targets")' |
+  jq -e '[.spec.target.template.data["targets.json"] | fromjson[]] | length > 0 and
+    all(.private_tls_endpoint == "https://s3-gra-cluster.tuist.dev:19443")' >/dev/null
+if helm template rustfs "$chart" -n rustfs-staging --set enabled=true --set tls.host=s3.example.invalid >/dev/null 2>&1; then
+  echo 'FAIL: TLS listener accepted without a certificate issuer' >&2; exit 1
+fi
+# tls.mode: use moves the chart's callers to 19443 and keeps 9000; only closes
+# 9000 to all but the store's peers. Unissued, both render as serve.
+for mode in use only; do
+  helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" \
+    --set tls.assumeIssued=true --set tls.mode=$mode |
+    yq -o json -I0 'select(.kind != null)' | jq -s . >"$work/tls-$mode.json"
+  jq -e --arg mode "$mode" '
+    def policy($name): .[] | select(.kind == "NetworkPolicy" and .metadata.name == $name);
+    (if $mode == "only" then [19443] else [9000, 19443] end) as $open |
+    any(.[]; .kind == "Service" and .metadata.name == "rustfs-s3" and ([.spec.ports[].port] == $open)) and
+    any(.[]; .kind == "Service" and .metadata.name == "rustfs-peers" and ([.spec.ports[].port] == [9000])) and
+    (policy("rustfs-store") | .spec.ingress | map(select(.from[0].podSelector.matchLabels.component != "store") | .ports | map(.port))
+      | length == 2 and all(. == $open)) and
+    (policy("rustfs-store") | .spec.egress[0].ports == [{protocol: "TCP", port: 9000}]) and
+    (policy("rustfs-gateway") | .spec.egress[0].ports | map(.port)) == (if $mode == "only" then [19443] else [9000, 19443] end) and
+    any(.[]; .kind == "ConfigMap" and .metadata.name == "rustfs-gateway" and
+      (.data["default.conf"] | contains("server rustfs-s3:19443;") and contains("proxy_pass https://storage;") and
+        contains("proxy_ssl_name s3-gra-cluster.tuist.dev;") and contains("proxy_ssl_verify on;") and
+        contains("proxy_ssl_verify_depth 4;"))) and
+    any(.[]; .kind == "CronJob" and
+      (.spec.jobTemplate.spec.template.spec.containers[0].args[0] |
+        contains("MC_HOST_admin=\"https://$ROOT_USER:$ROOT_PASSWORD@s3-gra-cluster.tuist.dev:19443\""))) and
+    ([.[] | select(.kind == "ExternalSecret" and .metadata.name == "rustfs-targets") | .spec.target.template.data["targets.json"] | fromjson[]]
+      | length == 2 and all(.[]; (.endpoint, .private_endpoint) | . == null or . == "https://s3.tuist.dev" or . == "https://s3-gra-cluster.tuist.dev:19443"))
+  ' "$work/tls-$mode.json" >/dev/null || { echo "FAIL: tls.mode $mode" >&2; exit 1; }
+done
+# Unissued, only must keep 9000 open, since the listener may not serve yet.
+helm template rustfs "$chart" -n rustfs-production -f "$chart/values-production-gra.yaml" --set tls.mode=only |
+  yq -o json -I0 'select(.kind == "Service" and .metadata.name == "rustfs-s3")' |
+  jq -e '[.spec.ports[].port] == [9000, 19443]' >/dev/null
+helm template rustfs-larch "$chart" -n rustfs-larch -f "$chart/values-production-larch.yaml" \
+  --set tls.assumeIssued=true --set tls.mode=only |
+  yq -o json -I0 'select(.kind == "CronJob")' |
+  jq -e '.spec.jobTemplate.spec.template.spec.containers[0].command | index("https://s3-larch-cluster.tuist.dev:19443") != null' >/dev/null
+for bad in 'tls.mode=use' 'tls.mode=bogus'; do
+  if helm template rustfs "$chart" -n rustfs-staging --set enabled=true --set "$bad" >/dev/null 2>&1; then
+    echo "FAIL: $bad accepted without a TLS listener" >&2; exit 1
+  fi
+done
+echo 'PASS: TLS listener: off by default; certificate, port and policies first; the store listens on 19443 only once issued'
+echo 'PASS: tls.mode: use moves the gateway, setup and targets to 19443; only closes 9000 to all but peers, and only once issued'
 echo 'PASS: rack Macs store: private target on larch-store-a, an entrance per rack site, published only once ready'
 echo 'PASS: production GRA store: one 1000G drive, generated credentials, in-cluster setup, public target, OTLP drive metrics, query-free gateway access log, scrubbed audit sidecar, private endpoint with archive and Actions cache buckets'
 echo 'PASS: single-member OVH performance variant: one member, eight drives, EC:4, kura-eu-west ingress'

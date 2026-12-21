@@ -1,0 +1,66 @@
+{
+  "name": "@tuist/mastra-sandbox",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Tuist sandboxes (Linux and macOS) for Mastra workspaces",
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "peerDependencies": {
+    "@mastra/core": ">=1.80.0-0 <2.0.0-0"
+  },
+  "devDependencies": {
+    "@mastra/core": "1.87.0",
+    "@types/node": "22",
+    "@types/ws": "^8.18.2",
+    "typescript": "5",
+    "vitest": "^5.1.2"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test:live": "vitest run test/live.test.ts --testTimeout 120000 --hookTimeout 180000",
+    "test:conformance": "rm -rf test/.mastra-test-utils && cp -R \"$MASTRA_REPO/workspaces/_test-utils/src\" test/.mastra-test-utils && vitest run test/conformance.test.ts --hookTimeout 600000"
+  },
+  "keywords": [
+    "mastra",
+    "workspace",
+    "sandbox",
+    "tuist",
+    "macos",
+    "xcode"
+  ],
+  "homepage": "https://docs.tuist.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "mastra-sandbox"
+  },
+  "bugs": {
+    "url": "https://github.com/tuist/tuist/issues"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

@@ -4,8 +4,10 @@ defmodule TuistWeb.TestSelection.RunTab do
   tab: the outcome, the counts and the baseline; then these
   tabs:
 
-  - Tests: every requested test with its decision, the rule that decided it,
-    the shard and the estimated duration; each opens its test case run's
+  - Tests: every requested test with its decision, the rule that decided it
+    (badged "Skipped in code" when the run reported a selected test skipped:
+    the test skipped itself, which only the run can tell), the shard and the
+    estimated duration; each opens its test case run's
     Selective Testing tab (`TuistWeb.TestSelection.TestCaseRunTab`).
     Skipped tests, by coverage or in a module skipped by hash, are derived
     from the baseline run.
@@ -13,8 +15,13 @@ defmodule TuistWeb.TestSelection.RunTab do
     module-level selective testing table instead when it has one.
   - Changed files: what changed since the baseline, the tracked-file
     pattern that matches each tracked one, and how many tests it selected.
-  - Config: the tracked-file patterns the run used, each with where it
-    comes from.
+    A run with coverage paths lists, and counts, only the changed files
+    inside them by default, the ones selection considered; the Files filter
+    lists every changed file instead.
+  - Config: the coverage paths the run was scoped to, and the tracked-file
+    patterns it used, each with where it comes from, warning when either
+    list reached the 1,000 patterns a runs request takes, past which a
+    client drops patterns.
   - Debug, for Tuist operators only: the trace of the rules that decided it.
 
   A fallback without a baseline shows the outcome and the Config tab only.
@@ -25,13 +32,16 @@ defmodule TuistWeb.TestSelection.RunTab do
   use TuistWeb, :html
   use Noora
 
-  import TuistWeb.Coverage.Components, only: [coverage_empty: 1, short_sha: 1, parent_dir: 1]
+  import TuistWeb.Coverage.Components, only: [coverage_empty: 1, short_sha: 1, parent_dir: 1, tooltip_badge_cell: 1]
   import TuistWeb.TestSelection.Components
 
   alias Tuist.Accounts
   alias Tuist.Tests.Selections
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Utilities.Query
+
+  # The most `tracked_files` or `paths` a runs request takes.
+  @pattern_limit 1000
 
   @tabs ~w(tests modules files config debug)
   @sort_fields ~w(decision name shard duration)
@@ -41,6 +51,7 @@ defmodule TuistWeb.TestSelection.RunTab do
     Phoenix.Component.assign(socket,
       selection_summary: nil,
       selection_diff: nil,
+      selection_files_count: nil,
       selection_plan: nil,
       selection_baseline_coverage?: false,
       selection_operator?: false,
@@ -75,6 +86,7 @@ defmodule TuistWeb.TestSelection.RunTab do
         Phoenix.Component.assign(socket,
           selection_summary: summary,
           selection_diff: diff,
+          selection_files_count: diff && Selections.changed_files_count(selection_run, diff),
           selection_plan: plan,
           selection_baseline_coverage?: baseline_coverage?
         )
@@ -125,7 +137,7 @@ defmodule TuistWeb.TestSelection.RunTab do
 
   defp assign_tab(socket, "files", run, _test_run_id, params) do
     search = params["selection-search"] || ""
-    tracked = if params["selection-tracked"] == "true", do: "true", else: "any"
+    files = files_filter(run, params)
 
     {rows, meta} =
       case socket.assigns.selection_diff do
@@ -135,7 +147,8 @@ defmodule TuistWeb.TestSelection.RunTab do
         diff ->
           Selections.changed_files(socket.assigns.selected_project, run, diff,
             search: search,
-            tracked: tracked == "true",
+            tracked: files == "tracked",
+            in_paths: files == "paths",
             page: parse_page(params["selection-page"])
           )
       end
@@ -143,7 +156,7 @@ defmodule TuistWeb.TestSelection.RunTab do
     Phoenix.Component.assign(socket,
       selection_files: rows,
       selection_files_meta: meta,
-      selection_filters: %{search: search, tracked: tracked}
+      selection_filters: %{search: search, files: files}
     )
   end
 
@@ -151,6 +164,23 @@ defmodule TuistWeb.TestSelection.RunTab do
     do: Phoenix.Component.assign(socket, :selection_targets, Selections.run_targets(run))
 
   defp assign_tab(socket, _tab, _run, _test_run_id, _params), do: socket
+
+  # A run with coverage paths lists the files inside them by default, the
+  # ones selection considered; tracked files are always inside them.
+  # `selection-tracked=true` is how links before the paths filter asked for
+  # tracked files.
+  defp files_filter(run, params) do
+    options = files_filter_options(run)
+
+    cond do
+      params["selection-files"] in options -> params["selection-files"]
+      params["selection-tracked"] == "true" -> "tracked"
+      true -> List.first(options)
+    end
+  end
+
+  defp files_filter_options(%{paths: []}), do: ~w(all tracked)
+  defp files_filter_options(_run), do: ~w(paths all tracked)
 
   @doc "The query that searches the current tab for `search`."
   def search_query(uri, search), do: uri.query |> Query.put("selection-search", search) |> Query.drop("selection-page")
@@ -165,6 +195,11 @@ defmodule TuistWeb.TestSelection.RunTab do
   attr :selection_run, :map, required: true
   attr :summary, :map, required: true
   attr :diff, :any, required: true
+
+  attr :files_count, :integer,
+    default: nil,
+    doc: "How many changed files the Changed files tab counts: those inside the run's coverage paths, when it has any."
+
   attr :plan, :any, required: true
   attr :baseline_coverage?, :boolean, required: true
   attr :tab, :string, required: true
@@ -181,6 +216,11 @@ defmodule TuistWeb.TestSelection.RunTab do
   attr :modules_count, :integer, default: nil
   attr :operator?, :boolean, default: false, doc: "Whether the viewer is a Tuist operator, who also sees the Debug tab."
 
+  attr :evidence_recorded?, :boolean,
+    default: true,
+    doc:
+      "False for a test run that recorded no per-test evidence (coverage off, evidence turned off, or its collection failed): it selected from the evidence other runs recorded."
+
   slot :modules,
     doc: "Replaces the Modules tab's table, for a test run with module-level selective testing data."
 
@@ -193,7 +233,10 @@ defmodule TuistWeb.TestSelection.RunTab do
         data-part="test-details"
       >
         <.card_section
-          :if={!Selections.selection?(@selection_run)}
+          :if={
+            !Selections.selection?(@selection_run) and
+              !(@selection_run.policy && @selection_run.reason == "run_policy_all_tests")
+          }
           data-part="selection-verdict-section"
         >
           <.alert
@@ -283,6 +326,25 @@ defmodule TuistWeb.TestSelection.RunTab do
             />
           </div>
         </.card_section>
+        <.card_section :if={@selection_run.policy} data-part="selection-policy-section">
+          <.alert
+            id="test-selection-policy"
+            type="secondary"
+            status="information"
+            size="large"
+            title={policy_decision(@selection_run.policy)}
+            description={policy_reason(@selection_run.policy, @selection_run)}
+          >
+            <:action>
+              <.button
+                label={dgettext("dashboard_tests", "View branch rule")}
+                variant="secondary"
+                size="small"
+                patch={"?#{@uri.query |> Query.put("selection-tab", "config") |> drop_tab_params()}"}
+              />
+            </:action>
+          </.alert>
+        </.card_section>
         <.card_section
           :if={Selections.has_baseline?(@selection_run)}
           data-part="selection-details-section"
@@ -304,6 +366,22 @@ defmodule TuistWeb.TestSelection.RunTab do
                 <span :if={!@baseline_coverage?}>
                   {short_sha(@selection_run.baseline_sha)}
                 </span>
+              </dd>
+            </div>
+            <div :if={!@evidence_recorded?} id="selection-evidence-not-recorded">
+              <dt>{dgettext("dashboard_tests", "Evidence")}</dt>
+              <dd>
+                <.tooltip_badge_cell
+                  id="selection-evidence-tooltip"
+                  color="warning"
+                  label={dgettext("dashboard_tests", "Not recorded")}
+                  description={
+                    dgettext(
+                      "dashboard_tests",
+                      "This run recorded no per-test evidence, because coverage or its evidence was off: it selected from the evidence other runs recorded, so the tests it passed are selected again until a run that records evidence passes them."
+                    )
+                  }
+                />
               </dd>
             </div>
           </dl>
@@ -449,7 +527,19 @@ defmodule TuistWeb.TestSelection.RunTab do
               <.decision_cell decision={test.decision} />
             </:col>
             <:col :let={test} label={dgettext("dashboard_tests", "Reason")}>
-              <.text_cell label={reason_label(test.reason)} />
+              <div data-part="cell" data-type="text">
+                <span data-part="label">
+                  {reason_label(test.reason)}
+                  <%!-- Only the run knows a test skipped itself: the decision selected it before it ran. --%>
+                  <.badge
+                    :if={test.decision == "selected" and test.outcome == "skipped"}
+                    label={dgettext("dashboard_tests", "Skipped in code")}
+                    color="neutral"
+                    style="light-fill"
+                    size="medium"
+                  />
+                </span>
+              </div>
             </:col>
             <:col
               :let={test}
@@ -516,22 +606,22 @@ defmodule TuistWeb.TestSelection.RunTab do
             />
           </.form>
           <.dropdown
-            id="selection-tracked-dropdown"
-            label={tracked_filter_label(@filters.tracked)}
+            id="selection-files-dropdown"
+            label={files_filter_label(@filters.files)}
             secondary_text={dgettext("dashboard_tests", "Files:")}
           >
             <.menu_item
-              :for={tracked <- ~w(any true)}
-              value={tracked}
-              label={tracked_filter_label(tracked)}
-              patch={filter_patch(@uri, "selection-tracked", tracked)}
-              selected={@filters.tracked == tracked}
+              :for={files <- files_filter_options(@selection_run)}
+              value={files}
+              label={files_filter_label(files)}
+              patch={files_filter_patch(@uri, files)}
+              selected={@filters.files == files}
             />
           </.dropdown>
         </div>
 
         <.alert
-          :if={@diff && @selection_run.dirty}
+          :if={@diff && @selection_run.dirty && @selection_run.reason == "dirty_checkout"}
           id="selection-files-dirty"
           type="secondary"
           status="information"
@@ -562,10 +652,24 @@ defmodule TuistWeb.TestSelection.RunTab do
               />
             </:col>
             <:col :let={file} label={dgettext("dashboard_tests", "Change")}>
-              <.status_badge_cell
-                status={file_status(file.status)}
-                label={file_status_label(file.status)}
-              />
+              <div data-part="selection-file-change">
+                <.status_badge_cell
+                  status={file_status(file.status)}
+                  label={file_status_label(file.status)}
+                />
+                <.tooltip_badge_cell
+                  :if={Map.get(file, :dirty) == true}
+                  id={"selection-file-uncommitted-#{:erlang.phash2(file.path)}"}
+                  label={dgettext("dashboard_tests", "Uncommitted")}
+                  color="information"
+                  description={
+                    dgettext(
+                      "dashboard_tests",
+                      "The run's checkout had this change without committing it. It was compared by its working-tree contents, as a committed change is."
+                    )
+                  }
+                />
+              </div>
             </:col>
             <:col :let={file} label={dgettext("dashboard_tests", "Tracked")}>
               <.badge_cell
@@ -591,7 +695,7 @@ defmodule TuistWeb.TestSelection.RunTab do
         <.coverage_empty
           :if={@files == []}
           title={files_empty_title(@diff, @selection_run)}
-          description={files_empty_description(@diff, @selection_run)}
+          description={files_empty_description(@diff, @selection_run, @filters)}
           image="table"
           data-part="empty-selection-files"
         />
@@ -606,6 +710,15 @@ defmodule TuistWeb.TestSelection.RunTab do
   defp files_empty_title(nil, %{dirty: true}), do: dgettext("dashboard_tests", "Uncommitted changes")
   defp files_empty_title(nil, _run), do: dgettext("dashboard_tests", "The changed files expired")
   defp files_empty_title(_diff, _run), do: dgettext("dashboard_tests", "No file matches")
+
+  defp files_empty_description(diff, _run, %{files: "paths", search: ""}) when not is_nil(diff),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "None of the changed files are inside the run's coverage paths, so none selected a test. Pick All in the Files filter to list them."
+      )
+
+  defp files_empty_description(diff, run, _filters), do: files_empty_description(diff, run)
 
   defp files_empty_description(nil, %{dirty: true}),
     do:
@@ -717,7 +830,7 @@ defmodule TuistWeb.TestSelection.RunTab do
   defp config_card(assigns) do
     page = (assigns.uri.query || "") |> URI.decode_query() |> Map.get("selection-page") |> parse_page()
     {patterns, meta} = Selections.tracked_patterns(assigns.project, assigns.selection_run, page: page)
-    assigns = assign(assigns, tracked_patterns: patterns, tracked_patterns_meta: meta)
+    assigns = assign(assigns, tracked_patterns: patterns, tracked_patterns_meta: meta, pattern_limit: @pattern_limit)
 
     ~H"""
     <.card
@@ -725,6 +838,93 @@ defmodule TuistWeb.TestSelection.RunTab do
       icon="settings"
       data-part="selection-config-card"
     >
+      <.card_section :if={@selection_run.policy} data-part="selection-table-section">
+        <div data-part="section-header">
+          <h3 data-part="section-title">{dgettext("dashboard_tests", "Branch rules")}</h3>
+          <span data-part="section-description">
+            {dgettext(
+              "dashboard_tests",
+              "The branch rules as they were when the run asked. The first one matching its branch decided which tests ran and whether they recorded what each one executed."
+            )}
+          </span>
+        </div>
+        <div data-part="selection-table">
+          <.table
+            id="selection-branch-rules-table"
+            rows={policy_rules(@selection_run.policy)}
+            row_key={&"branch-rule-#{&1.position}"}
+          >
+            <:col :let={rule} label="#">
+              <.text_cell label={"#{rule.position}"} />
+            </:col>
+            <:col :let={rule} label={dgettext("dashboard_tests", "Branches")}>
+              <.text_cell label={rule.branches} />
+            </:col>
+            <:col :let={rule} label={dgettext("dashboard_tests", "Mode")}>
+              <.text_cell label={rule.mode} />
+            </:col>
+            <:col :let={rule} label={dgettext("dashboard_tests", "This run")}>
+              <.badge_cell
+                :if={rule.matched}
+                label={dgettext("dashboard_tests", "Matched")}
+                color="information"
+                style="light-fill"
+              />
+              <.text_cell :if={!rule.matched} label="–" />
+            </:col>
+          </.table>
+        </div>
+      </.card_section>
+      <.card_section data-part="selection-table-section">
+        <div data-part="section-header">
+          <h3 data-part="section-title">{dgettext("dashboard_tests", "Coverage paths")}</h3>
+          <span data-part="section-description">
+            {if @selection_run.paths == [],
+              do:
+                dgettext(
+                  "dashboard_tests",
+                  "No coverage paths were configured, so every file of the repository counts."
+                ),
+              else:
+                dgettext(
+                  "dashboard_tests",
+                  "Only changed files these patterns match were considered, before the tracked files below. A pattern starting with ! excludes the files it matches."
+                )}
+            <.link
+              :if={coverage_paths_docs_url(@selection_run.build_system)}
+              href={coverage_paths_docs_url(@selection_run.build_system)}
+              target="_blank"
+            >
+              {dgettext("dashboard_tests", "Learn more")}
+            </.link>
+          </span>
+        </div>
+        <.pattern_limit_alert
+          :if={length(@selection_run.paths) >= @pattern_limit}
+          id="selection-coverage-paths-limit"
+          title={
+            dgettext(
+              "dashboard_tests",
+              "The run sent %{limit} coverage paths, the most a run takes. The client may have dropped the rest.",
+              limit: format_number(@pattern_limit)
+            )
+          }
+        />
+        <div :if={@selection_run.paths != []} data-part="selection-table">
+          <.table id="selection-coverage-paths-table" rows={@selection_run.paths} row_key={& &1}>
+            <:col :let={path} label={dgettext("dashboard_tests", "Pattern")}>
+              <.text_cell label={path} />
+            </:col>
+            <:col :let={path} label={dgettext("dashboard_tests", "Effect")}>
+              <.text_cell label={
+                if String.starts_with?(path, "!"),
+                  do: dgettext("dashboard_tests", "Excludes"),
+                  else: dgettext("dashboard_tests", "Includes")
+              } />
+            </:col>
+          </.table>
+        </div>
+      </.card_section>
       <.card_section data-part="selection-table-section">
         <div data-part="section-header">
           <h3 data-part="section-title">{dgettext("dashboard_tests", "Tracked files")}</h3>
@@ -738,6 +938,17 @@ defmodule TuistWeb.TestSelection.RunTab do
             </.link>
           </span>
         </div>
+        <.pattern_limit_alert
+          :if={length(@selection_run.tracked_files) >= @pattern_limit}
+          id="selection-tracked-files-limit"
+          title={
+            dgettext(
+              "dashboard_tests",
+              "The run sent %{limit} tracked-file patterns, the most a run takes. The client may have dropped the rest, so changes to their files no longer run every test.",
+              limit: format_number(@pattern_limit)
+            )
+          }
+        />
         <div data-part="selection-table">
           <.table id="selection-tracked-files-table" rows={@tracked_patterns} row_key={& &1.pattern}>
             <:col :let={tracked} label={dgettext("dashboard_tests", "Pattern")}>
@@ -767,6 +978,15 @@ defmodule TuistWeb.TestSelection.RunTab do
         </div>
       </.card_section>
     </.card>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+
+  defp pattern_limit_alert(assigns) do
+    ~H"""
+    <.alert id={@id} type="secondary" status="warning" size="small" title={@title} />
     """
   end
 
@@ -837,8 +1057,8 @@ defmodule TuistWeb.TestSelection.RunTab do
   # Without a stored diff the count is unknown, not zero.
   defp tab_label("files", %{diff: nil}), do: dgettext("dashboard_tests", "Changed files")
 
-  defp tab_label("files", %{diff: diff}),
-    do: dgettext("dashboard_tests", "Changed files (%{count})", count: format_number(diff.changed_files_count))
+  defp tab_label("files", %{diff: diff, files_count: count}),
+    do: dgettext("dashboard_tests", "Changed files (%{count})", count: format_number(count || diff.changed_files_count))
 
   defp tab_label("modules", %{selection_run: run} = assigns),
     do:
@@ -871,13 +1091,16 @@ defmodule TuistWeb.TestSelection.RunTab do
 
   defp drop_tab_params(query) do
     Enum.reduce(
-      ~w(selection-search selection-decision selection-reason selection-shard selection-tracked selection-sort-by selection-sort-order selection-page),
+      ~w(selection-search selection-decision selection-reason selection-shard selection-tracked selection-files selection-sort-by selection-sort-order selection-page),
       query,
       &Query.drop(&2, &1)
     )
   end
 
   defp filter_patch(uri, key, value), do: "?#{uri.query |> Query.put(key, value) |> Query.drop("selection-page")}"
+
+  defp files_filter_patch(uri, files),
+    do: filter_patch(%{uri | query: Query.drop(uri.query, "selection-tracked")}, "selection-files", files)
 
   defp column_sort_patch(uri, filters, column) do
     order =
@@ -909,8 +1132,9 @@ defmodule TuistWeb.TestSelection.RunTab do
   defp tracked_pattern_source(%{default: true}, _run), do: dgettext("dashboard_tests", "Tuist default")
   defp tracked_pattern_source(_tracked, run), do: tracked_files_config(run.build_system)
 
-  defp tracked_filter_label("true"), do: dgettext("dashboard_tests", "Tracked")
-  defp tracked_filter_label(_tracked), do: dgettext("dashboard_tests", "All")
+  defp files_filter_label("paths"), do: dgettext("dashboard_tests", "In coverage paths")
+  defp files_filter_label("tracked"), do: dgettext("dashboard_tests", "Tracked")
+  defp files_filter_label(_files), do: dgettext("dashboard_tests", "All")
 
   defp format_duration(duration), do: DateFormatter.format_duration_from_milliseconds(duration)
 

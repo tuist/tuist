@@ -3,8 +3,10 @@ name: Linux Runner Image Release
 # Releases the Linux runner image (`ghcr.io/tuist/tuist-linux-runner:<semver>`)
 # off the server deploy path, like runner-image-release.yml does for macOS:
 # builds and pushes the image, tags `linux-runner-image@<semver>`, stages it
-# on each cluster's Linux hosts, and dispatches Server Production Deployment
-# so the fleet rolls onto it through the canary cascade.
+# on each cluster's Linux hosts, reports it to production's server, which
+# rolls production's default Ubuntu shapes onto it in account waves
+# (Tuist.Runners.ImageRollouts), and dispatches Server Production Deployment,
+# which moves canary's pools and production's other Ubuntu releases.
 
 on:
   push:
@@ -68,7 +70,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff 1password-cli"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
@@ -232,7 +234,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          version: 2.31.1
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -262,11 +264,79 @@ jobs:
             echo "::warning::Linux hosts in ${{ matrix.environment }} have not staged $image ${os_images[*]}; deploying."
           fi
 
+  rollout:
+    name: Start the production rollout
+    needs: [plan, release, announce]
+    # Runs even if staging timed out, as the deploy does: a candidate that
+    # finds its image missing pulls it for its own job only.
+    if: always() && needs.release.result == 'success'
+    # GitHub-hosted for the OIDC token, as runner-image-release.yml's rollout.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-production
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+    outputs:
+      body: ${{ steps.lines.outputs.body }}
+      probes: ${{ steps.lines.outputs.probes }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
+      - name: List the lines the release moves
+        id: lines
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-linux-runner "$VERSION")"
+          kubectl --request-timeout=30s get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/pools.json"
+          out="$(bash .github/scripts/linux-runner-image-rollout-lines.sh "$RUNNER_TEMP/pools.json" "ghcr.io/tuist/tuist-linux-runner@${digest}")"
+          echo "Lines: $(jq -c .lines <<< "$out")"
+          {
+            echo "count=$(jq '.lines | length' <<< "$out")"
+            echo "body=$(jq -c --arg release "$VERSION" '{release: $release, lines: .lines}' <<< "$out")"
+            echo "probes=$(jq -c .probes <<< "$out")"
+          } >> "$GITHUB_OUTPUT"
+      # The server pins each line to the image it runs before this returns,
+      # so the deploy dispatched next moves no production line; the rollout
+      # then moves them, wave by wave.
+      - name: Report the release to the server
+        if: steps.lines.outputs.count != '0'
+        env:
+          BODY: ${{ steps.lines.outputs.body }}
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+          for attempt in 1 2 3 4 5; do
+            if response="$(curl -fsS -m 30 -X POST https://tuist.dev/api/internal/runners/image-releases \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$BODY")"; then
+              echo "$response" | jq .
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::The server did not start the rollout; the deploy would move every production shape at once."
+          exit 1
+
   deploy:
     name: Deploy Linux runner image
-    needs: [release, announce]
+    needs: [release, announce, rollout]
     # Runs even if staging failed: the deploy then holds or moves the pools.
-    if: always() && needs.release.result == 'success'
+    # Not when the rollout could not pin production's lines: the deploy
+    # would then move them all at once.
+    if: always() && needs.release.result == 'success' && needs.rollout.result == 'success'
     runs-on: tuist-linux
     timeout-minutes: 5
     permissions:
@@ -276,3 +346,60 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main
+
+  probe:
+    name: Probe the candidate pools
+    needs: [rollout]
+    if: always() && needs.rollout.result == 'success' && needs.rollout.outputs.probes != '[]' && needs.rollout.outputs.probes != ''
+    # As runner-image-release.yml's probe: waits until the server opens every
+    # line's candidate pool, then dispatches the line probes at the
+    # candidates. They report back themselves, and the rollout's wave 0 does
+    # not soak before every line's probe passed. Linux lines need no staging,
+    # so their candidates open as soon as the rollout starts.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-production
+    steps:
+      - name: Wait for the candidate pools
+        id: wait
+        env:
+          BODY: ${{ needs.rollout.outputs.body }}
+          PROBES: ${{ needs.rollout.outputs.probes }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date -u +%s) + 50 * 60 ))
+          while [ "$(date -u +%s)" -lt "$deadline" ]; do
+            token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+            # Reporting the same release again returns its rollout.
+            if rollout="$(curl -fsS -m 30 -X POST https://tuist.dev/api/internal/runners/image-releases \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$BODY")"; then
+              status="$(jq -r .status <<< "$rollout")"
+              if [ "$status" != running ] && [ "$status" != paused ]; then
+                echo "The rollout is $status; nothing to probe."
+                exit 0
+              fi
+              if jq -e '[.lines[] | select(.skipped | not)] | length > 0 and all(.candidate_open)' <<< "$rollout" >/dev/null; then
+                open="$(jq -c '[.lines[] | select(.candidate_open) | .line]' <<< "$rollout")"
+                echo "lines=$(jq -c --argjson open "$open" '[.[] | select(.line as $l | $open | index($l))]' <<< "$PROBES")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Waiting: $(jq -c '[.lines[] | {line, candidate_open, skipped}]' <<< "$rollout")"
+            fi
+            sleep 30
+          done
+          echo "::warning::The candidate pools did not open in time; the rollout's wave deadline decides."
+      - name: Dispatch the line probes
+        if: steps.wait.outputs.lines != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINES: ${{ steps.wait.outputs.lines }}
+          VERSION: ${{ needs.rollout.outputs.body && fromJSON(needs.rollout.outputs.body).release }}
+        run: |
+          gh workflow run runner-image-line-probes.yml --repo "${{ github.repository }}" --ref main \
+            -f environment=production -f platform=linux -f lines="$LINES" -f release="$VERSION"

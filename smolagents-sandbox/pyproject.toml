@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tuist-smolagents"
+# The release workflow stamps the version; it is never committed.
+version = "0.0.0"
+description = "Tuist sandboxes (Linux and macOS) as a smolagents code executor"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+  # 1.25.0 is the first release with the safe final-answer serializer the executor relies on.
+  "smolagents>=1.25.0",
+  "requests>=2.32.3",
+]
+keywords = ["smolagents", "agents", "sandbox", "tuist", "macos", "xcode"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Software Development",
+]
+
+[project.urls]
+Homepage = "https://tuist.dev/en/docs/guides/features/sandboxes"
+Repository = "https://github.com/tuist/tuist/tree/main/smolagents-sandbox"
+Issues = "https://github.com/tuist/tuist/issues"
+
+[dependency-groups]
+dev = ["pytest>=8.1.0", "ruff>=0.9.0", "pillow", "openai>=1.58.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tuist_smolagents"]
+
+[tool.ruff]
+line-length = 119
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.ruff.lint.isort]
+lines-after-imports = 2
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: creates real Tuist sandboxes; needs TUIST_TOKEN and TUIST_ACCOUNT_HANDLE"]

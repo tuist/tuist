@@ -196,11 +196,27 @@ defmodule TuistEx.Auth do
     case HTTP.request(:post, server_url <> "/api/auth/device_codes", %{}) do
       {:ok, 200,
        %{"device_code" => code, "user_code" => user_code, "verification_uri" => uri} = body} ->
-        Mix.shell().info(
-          "Your sign-in code is #{user_code}. Enter it in the browser to approve this device."
-        )
+        # Servers that return `verification_uri_complete` open with the code filled in, for
+        # the person to check against this one. Both addresses come from the server, so only a
+        # web page on its own origin is opened.
+        complete = same_origin(body["verification_uri_complete"], server_url)
+        url = complete || same_origin(uri, server_url) || server_url <> "/auth/device"
 
-        open_verification_url(uri, options)
+        next =
+          if complete,
+            do: "Sign in in your browser if the page shows the same code.",
+            else: "Enter it in your browser to approve this device."
+
+        Mix.shell().info([
+          "Your Tuist sign-in code:\n\n    ",
+          :bright,
+          user_code,
+          :reset,
+          "\n\n",
+          next
+        ])
+
+        open_verification_url(url, options)
         interval = positive_integer(body["interval"], 1)
         attempts = max(div(positive_integer(body["expires_in"], 300), interval), 1)
         poll_device_code(server_url, code, sleep, interval * 1_000, attempts)
@@ -222,6 +238,24 @@ defmodule TuistEx.Auth do
     open_verification_url(server_url <> "/auth/device_codes/#{code}?type=cli", options)
     poll_device_code(server_url, code, sleep, 1_000, 300)
   end
+
+  # Browsers read "\\" as "/" and ignore some whitespace, so an address with either, or with
+  # user info, could open a host other than the one parsed here.
+  defp same_origin(url, server_url) when is_binary(url) do
+    parsed = URI.parse(url)
+    server = URI.parse(server_url)
+
+    if not String.match?(url, ~r/[\\\x00-\x20\x7f]/) and is_nil(parsed.userinfo) and
+         parsed.scheme in ["https", "http"] and
+         {parsed.scheme, downcase(parsed.host), parsed.port} ==
+           {server.scheme, downcase(server.host), server.port},
+       do: url
+  end
+
+  defp same_origin(_url, _server_url), do: nil
+
+  defp downcase(nil), do: nil
+  defp downcase(host), do: String.downcase(host)
 
   defp open_verification_url(url, options) do
     Mix.shell().info("Opening #{url} to start authentication")
@@ -509,11 +543,19 @@ defmodule TuistEx.Auth do
     end
   end
 
-  defp refresh(server_url, path, %{"refreshToken" => refresh}) when is_binary(refresh) do
+  defp refresh(server_url, path, %{"refreshToken" => refresh} = current)
+       when is_binary(refresh) do
     case HTTP.request(:post, server_url <> "/api/auth/refresh_token", %{refresh_token: refresh}) do
       {:ok, 200, %{"access_token" => access, "refresh_token" => new_refresh}}
       when is_binary(access) and access != "" and is_binary(new_refresh) and new_refresh != "" ->
-        save(path, %{"accessToken" => access, "refreshToken" => new_refresh})
+        # The CLI records the origin it stored the session for and refuses it to other origins of the host.
+        save(
+          path,
+          current
+          |> Map.take(["origin"])
+          |> Map.merge(%{"accessToken" => access, "refreshToken" => new_refresh})
+        )
+
         {:ok, access}
 
       {:ok, 401, _} ->

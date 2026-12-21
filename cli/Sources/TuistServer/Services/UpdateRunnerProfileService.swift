@@ -10,6 +10,8 @@ public struct RunnerProfileChanges: Equatable, Sendable {
     public var vcpus: Int?
     public var memoryGB: Int?
     public var xcodeVersion: String?
+    /// A converted account image for a Linux profile's jobs. The CLI can set one but not clear it; `nil` keeps it.
+    public var accountImageID: String?
     public var saveCacheFromAllBranches: Bool?
     public var saveCacheFromDefaultBranch: Bool?
     public var saveCacheFromBranches: [String]?
@@ -18,6 +20,7 @@ public struct RunnerProfileChanges: Equatable, Sendable {
         vcpus: Int? = nil,
         memoryGB: Int? = nil,
         xcodeVersion: String? = nil,
+        accountImageID: String? = nil,
         saveCacheFromAllBranches: Bool? = nil,
         saveCacheFromDefaultBranch: Bool? = nil,
         saveCacheFromBranches: [String]? = nil
@@ -25,6 +28,7 @@ public struct RunnerProfileChanges: Equatable, Sendable {
         self.vcpus = vcpus
         self.memoryGB = memoryGB
         self.xcodeVersion = xcodeVersion
+        self.accountImageID = accountImageID
         self.saveCacheFromAllBranches = saveCacheFromAllBranches
         self.saveCacheFromDefaultBranch = saveCacheFromDefaultBranch
         self.saveCacheFromBranches = saveCacheFromBranches
@@ -33,7 +37,7 @@ public struct RunnerProfileChanges: Equatable, Sendable {
 
 @Mockable
 public protocol UpdateRunnerProfileServicing {
-    /// Changes the profile's machine shape, Xcode version, or which branches save its cache volumes.
+    /// Changes the profile's machine shape, Xcode version, account image, or which branches save its cache volumes.
     func updateRunnerProfile(
         accountHandle: String,
         serverURL: URL,
@@ -74,6 +78,7 @@ public struct UpdateRunnerProfileService: UpdateRunnerProfileServicing {
                 path: .init(account_handle: accountHandle, profile_name: profileName),
                 body: .json(
                     .init(
+                        account_image_id: changes.accountImageID,
                         cache_writer_all_branches: changes.saveCacheFromAllBranches,
                         cache_writer_branches: changes.saveCacheFromBranches,
                         cache_writer_default_branch: changes.saveCacheFromDefaultBranch,

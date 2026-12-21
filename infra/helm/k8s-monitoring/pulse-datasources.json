@@ -4,7 +4,7 @@
     "name": "Tuist Pulse Metrics",
     "type": "prometheus",
     "access": "proxy",
-    "url": "http://pulse.observability.svc.cluster.local:4000/v1/prometheus",
+    "url": "https://pulse.observability.svc.cluster.local:4000/v1/prometheus",
     "basicAuth": true,
     "basicAuthUser": "dashboard",
     "isDefault": false,
@@ -18,7 +18,9 @@
       "disableRecordingRules": true,
       "enableSecureSocksProxy": true,
       "pdcInjected": true,
-      "secureSocksProxyUsername": "c569b125-9082-4fe2-92a4-a7c47ae938c6"
+      "secureSocksProxyUsername": "c569b125-9082-4fe2-92a4-a7c47ae938c6",
+      "tlsAuthWithCACert": true,
+      "tlsSkipVerify": false
     }
   },
   {
@@ -26,7 +28,7 @@
     "name": "Tuist Pulse Traces",
     "type": "jaeger",
     "access": "proxy",
-    "url": "http://pulse.observability.svc.cluster.local:4000/v1/jaeger",
+    "url": "https://pulse.observability.svc.cluster.local:4000/v1/jaeger",
     "basicAuth": true,
     "basicAuthUser": "dashboard",
     "isDefault": false,
@@ -34,7 +36,9 @@
       "timeout": 30,
       "enableSecureSocksProxy": true,
       "pdcInjected": true,
-      "secureSocksProxyUsername": "c569b125-9082-4fe2-92a4-a7c47ae938c6"
+      "secureSocksProxyUsername": "c569b125-9082-4fe2-92a4-a7c47ae938c6",
+      "tlsAuthWithCACert": true,
+      "tlsSkipVerify": false
     }
   },
   {
@@ -47,7 +51,7 @@
     "isDefault": false,
     "jsonData": {
       "database": "public",
-      "sslmode": "disable",
+      "sslmode": "verify-full",
       "postgresVersion": 1500,
       "timescaledb": false,
       "maxOpenConns": 10,
@@ -55,7 +59,9 @@
       "connMaxLifetime": 14400,
       "enableSecureSocksProxy": true,
       "pdcInjected": true,
-      "secureSocksProxyUsername": "c569b125-9082-4fe2-92a4-a7c47ae938c6"
+      "secureSocksProxyUsername": "c569b125-9082-4fe2-92a4-a7c47ae938c6",
+      "tlsConfigurationMethod": "file-content",
+      "tlsAuthWithCACert": true
     }
   }
 ]

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -62,8 +63,11 @@ type agent struct {
 	// sandbox checkouts; empty refuses them. sandboxSeeds bounds concurrent
 	// seeds, sandboxExports the export each use has in flight.
 	sandboxNamespace string
-	sandboxSeeds     chan struct{}
-	sandboxExports   sync.Map
+	// imageBuildNamespace holds the account image build Pods that may mount
+	// their account's BuildKit state; empty refuses them.
+	imageBuildNamespace string
+	sandboxSeeds        chan struct{}
+	sandboxExports      sync.Map
 	// goneUIDs remembers Pods whose teardown gone already confirmed. A UID is
 	// never reused, so the fence stays passed; a published head's slot is kept
 	// for days and would otherwise list containerd on every pass.
@@ -86,6 +90,10 @@ type request struct {
 	UID          int    `json:"uid"`
 	// RequestedVolumeBytes is forwarded only when valid; anything else is dropped.
 	RequestedVolumeBytes cachevolumes.RequestedSize `json:"requested_volume_bytes"`
+	// Mount is "guest" from a client that loop-mounts the volume's image in
+	// its VM itself (cachevolumes.MountGuest). Older clients bind directories
+	// of a volume the host mounted, so anything else keeps that.
+	Mount string `json:"mount"`
 }
 
 func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +122,9 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.Method == "POST" && r.URL.Path == "/docker-seen":
 		a.serveDockerSeen(w, r)
+		return
+	case r.Method == "POST" && r.URL.Path == "/image-build":
+		a.serveImageBuild(w, r)
 		return
 	case r.Method == "POST" && r.URL.Path == "/docker-merge":
 		a.serveDockerMerge(w, r)
@@ -161,10 +172,20 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	if input.RequestedVolumeBytes > 0 {
 		fields["requested_volume_bytes"] = int64(input.RequestedVolumeBytes)
 	}
+	// The guest picks the mode, so each mode gets its own lineage: a guest
+	// writes its image at the block level, and the host kernel must never mount
+	// a master a guest wrote.
+	fields["mount"] = "host"
+	if input.Mount == cachevolumes.MountGuest {
+		fields["mount"] = cachevolumes.MountGuest
+	}
 	body, _ := json.Marshal(fields)
 	authorizing := time.Now()
 	identity, err := a.authorize(ctx, input.PodUID, start, body)
 	identity.ManagedKey = cachevolumes.ManagedKey(input.Key)
+	if input.Mount == cachevolumes.MountGuest && identity.Kind == "" && identity.Format == "" {
+		identity.Mount = cachevolumes.MountGuest
+	}
 	if err == nil {
 		subject = cachevolumes.SubjectOf(cachevolumes.Slot{Identity: identity, PodName: input.PodName})
 	}
@@ -197,7 +218,11 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID})
+	response := map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID}
+	if identity.ReadOnlyReason != "" {
+		response["read_only_reason"] = identity.ReadOnlyReason
+	}
+	json.NewEncoder(w).Encode(response)
 }
 func (a *agent) gone(name, uid string) (bool, error) {
 	if _, ok := a.goneUIDs.Load(uid); ok {
@@ -279,6 +304,7 @@ func (a *agent) reconcileNode() error {
 	if err != nil {
 		return err
 	}
+	maps.Copy(masters, a.checkouts.NodeLabels())
 	metadata := map[string]any{"labels": nodeLabels(node.Labels, masters)}
 	body := map[string]any{"metadata": metadata}
 	if available, capacity, err := cachevolumes.FilesystemSpace(a.kubelet); err != nil {
@@ -376,6 +402,7 @@ func main() {
 	url := flag.String("authorize-url", "", "Tuist cache-volume authorization URL")
 	namespace := flag.String("namespace", "tuist-runners", "Runner namespace")
 	sandboxNamespace := flag.String("sandboxes-namespace", "", "Namespace of the sandboxd Pods that may seed and export checkouts; empty refuses them")
+	imageBuildNamespace := flag.String("image-builds-namespace", "", "Namespace of the account image build Pods that may mount their account's BuildKit state; empty refuses them")
 	node := flag.String("node", os.Getenv("NODE_NAME"), "Local node")
 	maxSlots := flag.Int("max-slots", 100, "Maximum active clones on this host")
 	minFreeGB := flag.Int("min-free-gb", 40, "Free filesystem reserve before creating a branch")
@@ -447,7 +474,7 @@ func main() {
 	}
 	store.MaxSlots = *maxSlots
 	store.MaxVolumeBytes = maxBytes
-	a := &agent{maxVolumeBytes: maxBytes, diskGuardPercent: *diskGuard, checkouts: checkouts, space: space, exports: make(chan struct{}, 2), checkoutRequests: make(chan struct{}, 4), dockerRequests: make(chan struct{}, 4), dockerMerges: make(chan struct{}, 2), dockerHeads: transfer.Head, exposeDockerHead: backend.ExposeDockerHead, cloneMaster: backend.CloneMaster, prefetch: &prefetcher{restore: backend.Prefetch, local: backend.HasMaster, observe: metrics.observe, installed: metrics.installed}, observe: metrics.observe, tokenPath: *tokenPath, requests: make(chan struct{}, 4), store: store, root: *root, kube: kube, namespace: *namespace, sandboxNamespace: *sandboxNamespace, sandboxSeeds: make(chan struct{}, 4), node: *node, kubelet: *kubelet, authorizeURL: *url, http: client, log: metrics.logger}
+	a := &agent{maxVolumeBytes: maxBytes, diskGuardPercent: *diskGuard, checkouts: checkouts, space: space, exports: make(chan struct{}, 2), checkoutRequests: make(chan struct{}, 4), dockerRequests: make(chan struct{}, 4), dockerMerges: make(chan struct{}, 2), dockerHeads: transfer.Head, exposeDockerHead: backend.ExposeDockerHead, cloneMaster: backend.CloneMaster, prefetch: &prefetcher{restore: backend.Prefetch, local: backend.HasMaster, observe: metrics.observe, installed: metrics.installed}, observe: metrics.observe, tokenPath: *tokenPath, requests: make(chan struct{}, 4), store: store, root: *root, kube: kube, namespace: *namespace, sandboxNamespace: *sandboxNamespace, imageBuildNamespace: *imageBuildNamespace, sandboxSeeds: make(chan struct{}, 4), node: *node, kubelet: *kubelet, authorizeURL: *url, http: client, log: metrics.logger}
 	if *actionsCache {
 		// Uploads are staged on the cache filesystem, above its reserve, until
 		// they are copied to the store.

@@ -47,8 +47,18 @@ if config_env() == :prod do
   secret_key_base = fetch!.("SECRET_KEY_BASE")
   %URI{host: host} = URI.parse(public_url)
 
+  # TLS to the CNPG cluster, verified against its CA, when the chart mounts it
+  # (`postgresql.clientTLS`). Postgrex then checks the certificate against the
+  # URL's host, `<cluster>-rw.<namespace>`, which CNPG's certificate lists.
+  database_ssl =
+    case System.get_env("DATABASE_SSL_CA_CERT_FILE") do
+      path when path in [nil, ""] -> false
+      path -> [cacertfile: path]
+    end
+
   config :luft_server, LuftServer.Repo,
     url: fetch!.("DATABASE_URL"),
+    ssl: database_ssl,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10")
 
   config :luft_server, LuftServerWeb.Endpoint,

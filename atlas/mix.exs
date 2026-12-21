@@ -45,6 +45,9 @@ defmodule Atlas.MixProject do
       {:phoenix, "~> 1.8.4"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
+      # The ch and ecto_ch forks keep ecto at 3.13, which asks for decimal 2.
+      # decimal 3 fixes EEF-CVE-2026-32686 and runs with them, as it does in server.
+      {:decimal, "~> 3.1", override: true},
       {:postgrex, ">= 0.0.0"},
       {:ecto_ch, github: "tuist/ecto_ch", ref: "4554ec285a5925ec26128d690c0241cc644fd4fc", override: true},
       {:phoenix_html, "~> 4.1"},
@@ -90,6 +93,7 @@ defmodule Atlas.MixProject do
       {:mimic, "~> 2.0", only: :test},
       {:tidewave, "~> 0.9", only: :dev},
       {:condukt, path: "../condukt", override: true},
+      {:mldsa, path: "../mldsa"},
       {:mail, "~> 0.5"},
       {:multipart, "~> 0.4"},
       {:oban, "~> 2.19"},

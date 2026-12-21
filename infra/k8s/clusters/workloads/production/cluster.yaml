@@ -24,7 +24,7 @@ spec:
   topology:
     classRef:
       name: tuist-hcloud
-    version: v1.36.6
+    version: v1.36.8
     controlPlane:
       replicas: 3
     variables:
@@ -78,6 +78,12 @@ spec:
       # does.
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: secretbox-first
       # Insert InternalIP so the apiserver can reach kubelets on nodes with no
       # ExternalIP and an unresolvable Hostname (the Scaleway Elastic Metal kura
       # node + the macOS-PN fleet) for `kubectl logs`/`exec`. Flipping this
@@ -88,6 +94,15 @@ spec:
       # canary and staging. New control-plane kubelets bootstrap through the
       # load-balanced endpoint until their local endpoint is available.
       - name: disableControlPlaneKubeletLocalMode
+        value: true
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. The CI
+      # deployer RBAC is already applied here (ci-deployers-apply.yml).
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-production
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-production]
+      - name: githubActionsOIDCRequireMain
         value: true
     workers:
       machineDeployments:
@@ -138,11 +153,8 @@ spec:
             # and are upgraded in place, one at a time, without touching
             # ClickHouse's data. See "Upgrading the ClickHouse pool in place"
             # in infra/k8s/clusters/README.md.
-        # General-purpose pool: Phoenix server, redis, system DaemonSets,
-        # plus the 3-instance CloudNativePG cluster — its hard pod
-        # anti-affinity (`topologyKey: kubernetes.io/hostname,
-        # podAntiAffinityType: required`) needs one CNPG instance per
-        # host, so the pool needs at least as many nodes as instances.
+        # General-purpose pool: Phoenix server, redis and system DaemonSets.
+        # The CloudNativePG cluster runs on md-postgres below.
         # The pool is bound by CPU requests, not usage: at four nodes every
         # node had under one CPU unrequested while real usage peaked at ~60%
         # of the pool. A rollout then needs a free CPU for the server's 1-CPU
@@ -154,15 +166,15 @@ spec:
         # need additional capacity while Pulse remains online. Keep server
         # surge and single-node-failure headroom when sizing this pool; retire
         # migration capacity only after checking the final workload placement.
-        # Nodes nine and ten hold the server at its HPA maximum of 7 replicas
-        # (1 CPU each) plus a rollout's surge pod, and still leave room to
-        # lose one node. Each server replica needs its own node (required
-        # anti-affinity), so keep this count above the server's maxReplicas.
-        # A 1.5 CPU server request did not fit this pool during rollouts
-        # (2026-12-03); add nodes before raising it.
+        # Each server replica needs its own node (required anti-affinity), so
+        # keep this count above the server's maxReplicas plus a rollout's
+        # surge pods and one lost node.
+        # 15 nodes since 2026-12-14, for a server of up to 10 replicas
+        # requesting 1.5 CPU each: at 11 nodes, only 7 had 1.5 CPU free
+        # beside their other pods' requests.
         - class: hcloud-worker
           name: md-0
-          replicas: 10
+          replicas: 15
           failureDomain: fsn1
           rollout:
             strategy:
@@ -286,6 +298,39 @@ spec:
             overrides:
               - name: hcloudWorkerMachineType
                 value: cpx62
+        # Dedicated CloudNativePG pool: one instance per node (the cluster's
+        # required hostname anti-affinity), so as many nodes as instances.
+        # ccx33 is 8 dedicated vCPU / 32 GB. The primary uses 10-14 GiB and
+        # requests 16Gi; on the 16 GB general pool it ran a node out of
+        # memory and took the database down (2026-12-17), and the shared
+        # processor nodes would leave about 3 GiB for their own work.
+        #
+        # Tainted so nothing else lands here: only Postgres and the
+        # DaemonSets that tolerate it (cilium, hcloud-csi, node-exporter,
+        # alloy-logs) plus the local-path helper that creates the WAL volume.
+        #
+        # OnDelete because each instance's WAL lives on its node's local disk
+        # (`walStorage` in the tuist chart): replacing a node destroys that
+        # instance, which then has to be re-cloned by deleting its two PVCs
+        # and its pod. CAPI must never do that on its own for a template or
+        # version change. Replace one node at a time, waiting for the
+        # re-cloned replica to catch up, and switch the primary away first.
+        - class: hcloud-worker
+          name: md-postgres
+          replicas: 3
+          failureDomain: fsn1
+          rollout:
+            strategy:
+              type: OnDelete
+          metadata:
+            labels:
+              node.cluster.x-k8s.io/pool: postgres
+          variables:
+            overrides:
+              - name: hcloudWorkerMachineType
+                value: ccx33
+              - name: workerNodeTaints
+                value: tuist.dev/stateful=postgres:NoSchedule
         # US East / US West Kura capacity moved off Hetzner to OVH bare-metal
         # boxes (Vint Hill VA / Hillsboro OR), provisioned as the kura-us-east /
         # kura-us-west fleets in the tuist chart (ovhFleets) and self-joined via

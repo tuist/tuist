@@ -29,6 +29,10 @@ type Identity struct {
 	ImageDigest    string `json:"image_digest"`
 	ContentDigest  string `json:"content_digest"`
 	CanPublish     bool   `json:"can_publish"`
+	// ReadOnlyReason is the server's code for why this use cannot save, empty
+	// when it may. Agents pass it to the guest for the job log; nothing on the
+	// host decides by it.
+	ReadOnlyReason string `json:"read_only_reason,omitempty"`
 	UID            int    `json:"uid"`
 	// Kind is set by the host, never by a guest. A checkout starts from the
 	// host-built master of its volume's clear Generation and is never published.
@@ -41,6 +45,9 @@ type Identity struct {
 	// VM gets as a hot-plugged USB disk (APFSImages.Disks), "" for an APFS
 	// sparse image in the VM's share. The server keeps a lineage per format.
 	Format string `json:"format,omitempty"`
+	// Mount is set by the host, never by a guest: MountGuest for a custom
+	// volume the job's VM loop-mounts itself, "" for one the host mounts.
+	Mount string `json:"mount,omitempty"`
 	// VolumeBytes is the capacity the server chose for this use. Zero from a
 	// server that predates per-volume sizes.
 	VolumeBytes int64 `json:"volume_bytes"`
@@ -245,6 +252,9 @@ func valid(identity Identity, pod, uid string, maxVolumeBytes int64) bool {
 }
 func validKind(identity Identity) bool {
 	if identity.Format != "" && (identity.Format != FormatASIF || (identity.Kind != "" && identity.Kind != KindCheckout)) {
+		return false
+	}
+	if identity.Mount != "" && (identity.Mount != MountGuest || identity.Kind != "" || identity.Format != "") {
 		return false
 	}
 	switch identity.Kind {

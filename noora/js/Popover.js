@@ -64,6 +64,9 @@ export default {
 
   updated() {
     this.popover.render();
+    // A patch replaces the positioner's inline style, dropping the position
+    // Zag wrote there, so an open popover would jump to the page's corner.
+    if (this.popover.api.open) this.popover.api.reposition();
   },
 
   beforeDestroy() {

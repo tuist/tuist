@@ -13,7 +13,7 @@ public struct OrganizationRemoveSSOCommand: AsyncParsableCommand {
     }
 
     @Argument(
-        help: "The name of the organization for which you want to update the SSO provider for.",
+        help: "The name of the organization to remove the SSO provider from.",
         envKey: .organizationRemoveSSOOrganizationName
     )
     var organizationName: String

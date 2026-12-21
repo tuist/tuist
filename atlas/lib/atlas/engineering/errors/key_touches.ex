@@ -18,6 +18,7 @@ defmodule Atlas.Engineering.Errors.KeyTouches do
 
   import Ecto.Query
 
+  alias Atlas.Engineering.Errors.FlushTimer
   alias Atlas.Engineering.Errors.ProjectKey
   alias Atlas.Repo
 
@@ -46,7 +47,7 @@ defmodule Atlas.Engineering.Errors.KeyTouches do
   def init(opts) do
     Process.flag(:trap_exit, true)
     interval = Keyword.get(opts, :flush_interval_ms, @flush_interval_ms)
-    timer = Process.send_after(self(), :tick, interval)
+    timer = FlushTimer.start(interval)
     {:ok, %{pending: MapSet.new(), timer: timer, interval: interval}}
   end
 
@@ -56,23 +57,17 @@ defmodule Atlas.Engineering.Errors.KeyTouches do
   end
 
   @impl true
-  def handle_info(:tick, state) do
-    do_flush(state.pending)
-    timer = Process.send_after(self(), :tick, state.interval)
-    {:noreply, %{state | pending: MapSet.new(), timer: timer}}
-  end
+  def handle_info(message, state), do: FlushTimer.tick(message, state, &drain/1)
 
   @impl true
-  def handle_call(:flush, _from, state) do
-    Process.cancel_timer(state.timer)
-    do_flush(state.pending)
-    timer = Process.send_after(self(), :tick, state.interval)
-    {:reply, :ok, %{state | pending: MapSet.new(), timer: timer}}
-  end
+  def handle_call(:flush, _from, state), do: FlushTimer.flush(state, &drain/1)
 
   @impl true
-  def terminate(_reason, %{pending: pending}) do
-    do_flush(pending)
+  def terminate(_reason, state), do: drain(state)
+
+  defp drain(state) do
+    do_flush(state.pending)
+    %{state | pending: MapSet.new()}
   end
 
   defp do_flush(pending) do

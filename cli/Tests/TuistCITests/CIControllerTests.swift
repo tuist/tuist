@@ -4,8 +4,10 @@ import TuistEnvironment
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCI
 
+@Suite(.coverageAttribution)
 struct CIControllerTests {
     private var subject: CIController
 

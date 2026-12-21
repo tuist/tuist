@@ -9,15 +9,10 @@
 
 The Hex package can skip the tests your change can't affect. Before `mix test` runs, it asks Tuist which tests the change since a recent full run can reach, from the code each test executed on earlier runs, and runs only those.
 
-> [!IMPORTANT]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, every test runs.
-
 ## Requirements {#requirements}
 
 - The <.localized_link href="/guides/get-started/elixir-project">shared Elixir setup</.localized_link>, which routes `mix test` through the package
-- <.localized_link href="/guides/features/test-code-coverage/elixir">Code coverage</.localized_link> with `--cover`: the runs that collect coverage also record which code each test executed, which is what Tuist selects by
+- <.localized_link href="/guides/features/test-code-coverage/elixir">Code coverage</.localized_link> with `--cover` on some of your runs, such as your default branch's: those runs also record which code each test executed, which is what every run selects by
 - Your project in a Git repository
 - **Full test runs, often enough.** A run with selection turned off executes every test and becomes a baseline. A selective run compares against a recent one in its commit's history, and applies no coverage without one. We recommend running them on every commit of your default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
 
@@ -33,17 +28,56 @@ def project do
 end
 ```
 
-Then run your tests with coverage, as you already do to upload it:
+Then run your tests:
 
 ```sh
-mix test --cover
+mix test
 ```
 
-Turn selection off for the runs that should execute every test, such as your default branch's CI job. They still record what each test executed for later runs:
+Every run on CI selects, with or without coverage.
 
-```sh
-mix tuist.test --cover --no-selective-testing
+A local `mix test` runs every test, as it would without Tuist. To select locally too, set `local: true`:
+
+```elixir
+def project do
+  [
+    tuist: [selective_testing: [strategy: :coverage, local: true]]
+  ]
+end
 ```
+
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL=1` turns local selection on for one run, and `TUIST_TEST_SELECTIVE_TESTING_LOCAL=0` turns it off, whatever the project says. A run that skips tests says how many in its output.
+
+Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
+
+### Recording what each test executed {#recording-what-each-test-executed}
+
+Tuist selects by which code each test executed, which only runs with coverage scoped to tests record. With the coverage strategy set, coverage is scoped to tests by default, even on runs that turn selection off. Scope it to the run to report the run's coverage alone:
+
+```elixir
+def project do
+  [
+    tuist: [
+      selective_testing: [strategy: :coverage],
+      coverage: [enabled: true, scope: :run]
+    ]
+  ]
+end
+```
+
+Recording runs your test modules one at a time, so a run scoped to tests takes longer unless you shard it; a run scoped to the run keeps your suite's concurrency. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever the configuration says, so your CI can record on the default branch only:
+
+| What the run does | Command |
+| --- | --- |
+| Runs every test and records what each executed (default branch) | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=test mix test` |
+| Runs every test and reports coverage | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=run mix test` |
+| Selects, reports coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test mix test` |
+| Selects and reports coverage | `TUIST_TEST_COVERAGE_SCOPE=run mix test` |
+| Selects, without coverage | `TUIST_TEST_COVERAGE=0 mix test` |
+
+The commands assume coverage is on in your configuration (`coverage: [enabled: true]`, or pass `--cover`); an explicit `--cover` always collects coverage.
+
+A run that selects without recording says so in its output. It doesn't refresh what Tuist selects by: a test it passes is decided again from the same records next time, and a test added since the last recording run always runs. A run without coverage also leaves no trace for later selections when a test fails. Keep recording runs on your default branch: they refresh the records and catch what a selection missed.
 
 ### Tracked files {#tracked-files}
 
@@ -89,15 +123,18 @@ def project do
 end
 ```
 
-- A changed file outside the paths selects no test and never runs every test.
-- Tracked-file patterns, Tuist's defaults included, only match files inside the paths.
-- The `lib` and `priv` directories of your path dependencies inside the repository are added for you.
+Tuist applies them in two steps:
 
-A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
+1. **Paths first.** The changed files outside your paths are dropped: they select no test and never run every test.
+2. **Tracked files on what's left.** Tracked-file patterns, Tuist's defaults included, are matched against the changed files that remain.
+
+`paths` doesn't turn any default off; it decides which files the defaults see. For a project in `server/` with `paths: ["**"]`, a change to `atlas/mise.toml` is dropped in the first step, while a change to `server/mise.toml` still matches the default `**/mise.toml` and runs every test. To stop tracking one of your own files, add a `!` pattern to [`tracked_files`](#tracked-files).
+
+The `lib` and `priv` directories of your path dependencies inside the repository are added to your paths for you. A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
 
 ## How it works {#how-it-works}
 
-Every `mix test --cover` run asks Tuist which tests your change can affect before it runs them, and prints what it decided:
+Every `mix test` run asks Tuist which tests your change can affect before it runs them, and prints what it decided:
 
 ```text
 Tuist: coverage-based test selection: 12 of 340 tests selected, 328 skipped
@@ -110,7 +147,7 @@ Tuist: coverage-based test selection: 12 of 340 tests selected, 328 skipped
 - Quarantined tests keep being skipped as before.
 - Umbrella roots aren't selected: run selection inside each application.
 
-Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline or when one of your [tracked files](#tracked-files) changed:
+Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline, when one of your [tracked files](#tracked-files) changed, or when Tuist doesn't have the files of the checked-out commit or the baseline to compare them (`commit_files_pending`, `commit_files_unavailable`, `diff_unavailable`):
 
 ```text
 Tuist: coverage-based test selection not applied: tracked_file_changed (mix.lock), so every test runs.

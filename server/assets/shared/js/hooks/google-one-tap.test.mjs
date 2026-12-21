@@ -130,6 +130,18 @@ test("leaves the form's URL alone on a page without a campaign", async () => {
   assert.equal(form.getAttribute("action"), "/auth/google/one-tap?return_to=%2Fdashboard");
 });
 
+test("carries an untagged referral into a One Tap signup", async () => {
+  const { hook, context, state, form } = fixture();
+  context.document.referrer = "https://chatgpt.com/private/path?query=private";
+  await hook.mounted();
+  state.callback({ credential: "signed-token" });
+  assert.equal(
+    form.getAttribute("action"),
+    "https://tuist.dev/auth/google/one-tap?return_to=%2Fdashboard&utm_source=chatgpt.com&utm_medium=referral",
+  );
+  assert.equal(state.submitted, 1);
+});
+
 test("does not prompt when the start response omits the fresh CSRF token", async () => {
   const { hook, context, state } = fixture();
   context.fetch = async () => ({ ok: true, json: async () => ({ client_id: "test-client", nonce: "test-nonce" }) });

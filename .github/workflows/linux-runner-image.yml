@@ -23,6 +23,7 @@ on:
     paths:
       - infra/linux-runner-image/**
       - infra/runner-image/bitrise-hooks/**
+      - infra/runner-image/buildkite-hooks/**
       - .github/actions/setup-docker-builder/**
       - infra/certificate-trust/policy.json
       - infra/certificate-trust/java-store.sh
@@ -47,6 +48,13 @@ on:
           to bump-test a new `actions/runner` release before
           opening the Renovate PR. Leave empty to use the
           Dockerfile's Renovate-tracked default.
+        required: false
+        default: ""
+      runner_sha256:
+        description: |
+          SHA-256 of the `actions-runner-linux-x64-<version>.tar.gz`
+          archive for `runner_version`, from its release notes. The
+          image build verifies the archive against it.
         required: false
         default: ""
 
@@ -123,6 +131,7 @@ jobs:
       - name: Test Linux rollout gate and layer comparison
         run: |
           bash .github/scripts/linux-runner-image-prepare.test.sh
+          bash .github/scripts/linux-runner-image-rollout-lines.test.sh
           bash .github/scripts/ghcr-manifest-digest.test.sh
           node --test infra/linux-runner-image/compare-layers.test.mjs
 
@@ -149,6 +158,9 @@ jobs:
 
       - name: Test Bitrise build start hook
         run: bash infra/linux-runner-image/bitrise-build-start_test.sh
+
+      - name: Test Buildkite pre-exit hook
+        run: bash infra/linux-runner-image/buildkite-pre-exit_test.sh
 
       # Runs on the image's own bases rather than the CI runner, because
       # the assertions are about how Ubuntu's awk (mawk) formats byte
@@ -225,6 +237,7 @@ jobs:
           # default in place (Renovate-managed).
           build-args: |
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
+            ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
           # Validation can read the release cache, but never overwrite it.
           cache-from: |
             type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache
@@ -238,7 +251,8 @@ jobs:
           BASELINE: ${{ runner.temp }}/linux-runner-baseline.tar
           BUILD_CACHE: ${{ runner.temp }}/linux-runner-cache
           RUNNER_VERSION_OVERRIDE: ${{ inputs.runner_version }}
-        run: bash infra/linux-runner-image/verify-layer-reuse.sh "$BASELINE" "$BUILD_CACHE" "$RUNNER_VERSION_OVERRIDE"
+          RUNNER_SHA256_OVERRIDE: ${{ inputs.runner_sha256 }}
+        run: bash infra/linux-runner-image/verify-layer-reuse.sh "$BASELINE" "$BUILD_CACHE" "$RUNNER_VERSION_OVERRIDE" "$RUNNER_SHA256_OVERRIDE"
 
   # Every non-default Ubuntu release a Runner Profile can pick. The default
   # (24.04) is the `build` job above, which also checks layer reuse.
@@ -285,6 +299,7 @@ jobs:
           build-args: |
             OS_VERSION=${{ matrix.os_version }}
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
+            ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
           cache-from: |
             type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-${{ matrix.os_version }}
             type=gha,scope=linux-runner-image-${{ matrix.os_version }}

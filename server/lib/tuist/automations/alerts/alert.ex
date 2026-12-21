@@ -4,22 +4,25 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   import Ecto.Changeset
 
+  alias Tuist.Automations.Actions.SendEmailAction
+  alias Tuist.Automations.Regressions
+  alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.Signals
+  alias Tuist.Webhooks
 
-  @event_driven_monitor_types ~w(test_updated)
+  @event_driven_monitor_types ["test_updated" | Signals.project_monitors()]
   @recovery_ledger_monitor_types ~w(flakiness_rate flaky_run_count reliability_rate test_duration)
-  @monitor_types @recovery_ledger_monitor_types ++ @event_driven_monitor_types
+  @monitor_types @recovery_ledger_monitor_types ++ @event_driven_monitor_types ++ Signals.regressions()
   @comparisons ~w(gte gt lt lte)
   @duration_statistics ~w(average p50 p90 p99)
   @valid_states ~w(enabled muted skipped)
-  @test_updated_events ~w(
-    marked_flaky
-    unmarked_flaky
-    state_changed_to_enabled
-    state_changed_to_muted
-    state_changed_to_skipped
-  )
+  @test_updated_events Signals.test_changes()
   @window_types ~w(last_days rolling)
+  # `grouped` Slack actions collect their tests for five minutes, and `daily`
+  # ones until 09:00 in the project's Slack report timezone, and send them in
+  # one `SlackDigestWorker` message instead of one message per test.
+  @slack_deliveries ~w(immediate grouped daily)
 
   # Trigger windows are served by `test_case_runs_recent_window_per_case`, whose
   # 2000-slot state holds 1000 distinct runs even when every run in the window
@@ -29,6 +32,9 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   # Recovery counts read raw runs rather than the rolling aggregate tables.
   @max_rolling_window_size 1000
+
+  def monitor_types, do: @monitor_types
+  def notification_signals, do: ["spend" | Signals.project_monitors() ++ Signals.regressions()]
 
   @doc """
   Subscription keys recognised on the `test_updated` monitor's
@@ -132,6 +138,7 @@ defmodule Tuist.Automations.Alerts.Alert do
     field :event_generation, :integer
     field :last_scoped_evaluation_inserted_at, :utc_datetime
 
+    field :account_rule_id, UUIDv7
     belongs_to :project, Project, type: :integer
 
     timestamps(type: :utc_datetime)
@@ -153,8 +160,16 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   def changeset(alert \\ %__MODULE__{}, attrs) do
     alert
+    |> cast_project(attrs)
+    |> cast(attrs, [:baseline_established_at])
+    |> validate_required([:project_id])
+    |> foreign_key_constraint(:project_id)
+    |> definition_changeset(attrs, nil)
+  end
+
+  def definition_changeset(alert, attrs, account_id, targets \\ :project) do
+    alert
     |> cast(attrs, [
-      :project_id,
       :name,
       :enabled,
       :monitor_type,
@@ -163,17 +178,30 @@ defmodule Tuist.Automations.Alerts.Alert do
       :trigger_actions,
       :recovery_enabled,
       :recovery_config,
-      :recovery_actions,
-      :baseline_established_at
+      :recovery_actions
     ])
-    |> validate_required([:project_id, :name, :monitor_type])
-    |> validate_inclusion(:monitor_type, @monitor_types)
+    |> validate_required([:name, :monitor_type])
+    |> validate_inclusion(:monitor_type, if(targets == :account, do: ["spend"], else: @monitor_types))
     |> validate_cadence()
     |> validate_actions(:trigger_actions, require_present: true)
     |> validate_actions(:recovery_actions, require_present: false)
-    |> validate_config()
-    |> foreign_key_constraint(:project_id)
+    |> validate_webhook_endpoints(account_id)
+    |> validate_definition(account_id)
   end
+
+  defp validate_definition(changeset, account_id) do
+    if disabling_only?(changeset) do
+      changeset
+    else
+      changeset |> validate_email_recipients(account_id) |> validate_config()
+    end
+  end
+
+  # An alert stays in the project it was created in. Callers authorize the
+  # alert's current project, so letting attrs move it would hand its actions
+  # to a project the caller was never authorized for.
+  defp cast_project(%__MODULE__{__meta__: %{state: :built}} = alert, attrs), do: cast(alert, attrs, [:project_id])
+  defp cast_project(alert, _attrs), do: change(alert)
 
   defp validate_cadence(changeset) do
     validate_change(changeset, :cadence, fn :cadence, cadence ->
@@ -214,9 +242,14 @@ defmodule Tuist.Automations.Alerts.Alert do
   end
 
   defp validate_action_list(changeset, field, actions) do
+    monitor = get_field(changeset, :monitor_type)
+
     cond do
       not Enum.all?(actions, &valid_action?/1) ->
         add_error(changeset, field, "contains invalid actions")
+
+      monitor in notification_signals() and not Enum.all?(actions, &immediate_notification?/1) ->
+        add_error(changeset, field, "only immediate Slack messages, emails and webhooks are available for this signal")
 
       Enum.count(actions, &change_state_action?/1) > 1 ->
         add_error(changeset, field, "can only contain one change_state action")
@@ -232,15 +265,86 @@ defmodule Tuist.Automations.Alerts.Alert do
     end
   end
 
+  defp immediate_notification?(action) do
+    action["type"] in ["send_slack", "send_email", "send_webhook"] and
+      Map.get(action, "delivery", "immediate") == "immediate"
+  end
+
   defp valid_action?(%{"type" => "change_state", "state" => state}) when state in @valid_states, do: true
 
-  defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message})
-       when is_binary(channel) and channel != "" and is_binary(message) and message != "", do: true
+  defp valid_action?(%{"type" => "send_email", "recipient" => recipient} = action),
+    do: is_binary(recipient) and recipient != "" and Map.get(action, "delivery", "immediate") == "immediate"
+
+  defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message} = action)
+       when is_binary(channel) and channel != "" and is_binary(message) and message != "",
+       do:
+         Map.get(action, "delivery", "immediate") in @slack_deliveries and valid_digest_message?(action["digest_message"])
+
+  defp valid_action?(%{"type" => "send_webhook", "webhook_endpoint_id" => endpoint_id}) when is_binary(endpoint_id),
+    do: match?({:ok, _}, Ecto.UUID.cast(endpoint_id))
 
   defp valid_action?(%{"type" => "add_label", "label" => label}) when is_binary(label) and label != "", do: true
   defp valid_action?(%{"type" => "remove_label", "label" => label}) when is_binary(label) and label != "", do: true
 
   defp valid_action?(_), do: false
+
+  defp valid_digest_message?(message), do: is_nil(message) or is_binary(message)
+
+  defp validate_email_recipients(%{valid?: false} = changeset, _account_id), do: changeset
+
+  defp validate_email_recipients(changeset, account_id) do
+    Enum.reduce([:trigger_actions, :recovery_actions], changeset, fn field, acc ->
+      recipients = for %{"type" => "send_email", "recipient" => r} <- get_field(acc, field) || [], do: r
+
+      cond do
+        recipients == [] ->
+          acc
+
+        Enum.uniq_by(recipients, &String.downcase/1) != recipients ->
+          add_error(acc, field, "contains duplicate email recipients")
+
+        true ->
+          owner = account_id || email_owner(get_field(acc, :project_id))
+
+          if owner && Enum.all?(recipients, &SendEmailAction.address(owner, get_field(acc, :monitor_type), &1)),
+            do: acc,
+            else: add_error(acc, field, "select a current email recipient for this account")
+      end
+    end)
+  end
+
+  defp email_owner(project_id) do
+    if project = Projects.get_project_by_id(project_id), do: project.account_id
+  end
+
+  # A send_webhook action must target an endpoint of the project's own account.
+  # Delivery checks this again, since endpoints can be deleted after saving.
+  defp validate_webhook_endpoints(%Ecto.Changeset{valid?: false} = changeset, _account_id), do: changeset
+
+  defp validate_webhook_endpoints(changeset, account_id) do
+    endpoint_ids =
+      [:trigger_actions, :recovery_actions]
+      |> Enum.flat_map(&(get_field(changeset, &1) || []))
+      |> Enum.flat_map(fn
+        %{"type" => "send_webhook", "webhook_endpoint_id" => id} -> [id]
+        _ -> []
+      end)
+      |> Enum.uniq()
+
+    if endpoint_ids == [] or endpoints_allowed?(endpoint_ids, account_id, changeset) do
+      changeset
+    else
+      add_error(changeset, :trigger_actions, "references a webhook endpoint outside this account")
+    end
+  end
+
+  defp endpoints_allowed?(ids, nil, changeset),
+    do: Webhooks.endpoints_belong_to_project_account?(ids, get_field(changeset, :project_id))
+
+  defp endpoints_allowed?(ids, account_id, _changeset) do
+    endpoints = MapSet.new(Webhooks.list_endpoints(account_id), & &1.id)
+    Enum.all?(ids, &MapSet.member?(endpoints, &1))
+  end
 
   defp change_state_action?(%{"type" => "change_state"}), do: true
   defp change_state_action?(_), do: false
@@ -253,10 +357,54 @@ defmodule Tuist.Automations.Alerts.Alert do
   end
 
   defp validate_config(changeset) do
-    if disabling_only?(changeset) do
-      changeset
+    monitor = get_field(changeset, :monitor_type)
+
+    cond do
+      monitor == "spend" ->
+        changeset =
+          if valid_spend_config?(get_field(changeset, :trigger_config)),
+            do: changeset,
+            else: add_error(changeset, :trigger_config, "invalid spend condition")
+
+        changeset
+        |> put_change(:cadence, "1h")
+        |> validate_empty_config(:recovery_config)
+        |> reject_recovery()
+
+      Signals.project_event?(monitor) ->
+        changeset
+        |> validate_empty_config(:trigger_config)
+        |> validate_empty_config(:recovery_config)
+        |> reject_recovery()
+
+      Signals.regression?(monitor) ->
+        changeset
+        |> validate_empty_config(:recovery_config)
+        |> Regressions.validate()
+
+      true ->
+        validate_monitor_config(changeset)
+    end
+  end
+
+  def valid_spend_config?(%{"measure" => measure, "product" => product, "threshold_cents" => cents} = config) do
+    map_size(config) == 3 and measure in ~w(actual projected) and
+      product in ~w(all runners cache tests sandboxes remote_execution storage) and is_integer(cents) and cents > 0
+  end
+
+  def valid_spend_config?(_), do: false
+
+  defp validate_empty_config(changeset, field) do
+    if get_field(changeset, field) == %{},
+      do: changeset,
+      else: add_error(changeset, field, "must be empty for this signal")
+  end
+
+  defp reject_recovery(changeset) do
+    if get_field(changeset, :recovery_enabled) || get_field(changeset, :recovery_actions) != [] do
+      add_error(changeset, :recovery_enabled, "one-time events do not recover")
     else
-      validate_monitor_config(changeset)
+      changeset
     end
   end
 

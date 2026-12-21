@@ -55,9 +55,12 @@ extension View {
     }
 
     /// A conversation opens at its latest message, while a short one stays at the top.
-    @ViewBuilder func openingAtLatest() -> some View {
+    /// While `following`, its end stays pinned when the visible area changes, such as when
+    /// the keyboard opens or the reply grows, moving in the same animation as the bars.
+    @ViewBuilder func openingAtLatest(following: Bool) -> some View {
         if #available(iOS 18, macOS 15, *) {
             defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
         } else {
             self
         }

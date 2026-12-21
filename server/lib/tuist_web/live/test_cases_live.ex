@@ -43,6 +43,7 @@ defmodule TuistWeb.TestCasesLive do
         id: "last_status",
         field: "last_status",
         display_name: dgettext("dashboard_tests", "Last Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -57,6 +58,7 @@ defmodule TuistWeb.TestCasesLive do
         id: "module_name",
         field: "module_name",
         display_name: module_label(project),
+        placeholder: module_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -65,6 +67,7 @@ defmodule TuistWeb.TestCasesLive do
         id: "suite_name",
         field: "suite_name",
         display_name: suite_label(project),
+        placeholder: suite_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -73,6 +76,7 @@ defmodule TuistWeb.TestCasesLive do
         id: "test_case_trait",
         field: :test_case_trait,
         display_name: dgettext("dashboard_tests", "Test case"),
+        searchable: false,
         type: :option,
         options: [:flaky, :muted, :skipped],
         options_display_names: %{

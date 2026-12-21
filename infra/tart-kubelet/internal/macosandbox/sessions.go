@@ -30,8 +30,8 @@ import (
 //   - 'A' (8-byte count) acknowledges the stream bytes received so far,
 //     which the other side then forgets. Each side acknowledges every 'D'.
 //   - 'F' ends the sender's stream after its last 'D'. As with a raw
-//     forward, either side's end closes the connection: the client's 'F'
-//     closes the guest connection; the host sends 'F' after the guest's
+//     forward, the client's 'F' half-closes the guest connection, whose
+//     bytes still go to the client; the host sends 'F' after the guest's
 //     last byte and ends the session once the client acknowledged them all.
 //
 // Each side keeps at most sessionBuffer unacknowledged bytes, and stops
@@ -68,7 +68,10 @@ type portSession struct {
 	// finSent is set once an 'F' followed the guest's last byte.
 	finSent bool
 	// received counts the client's bytes written to the guest.
-	received   uint64
+	received uint64
+	// clientEOF is set once the client's 'F' half-closed the guest
+	// connection; a resumed client sends it again.
+	clientEOF  bool
 	clientFin  bool
 	attachment int
 	conn       net.Conn
@@ -295,8 +298,24 @@ func (s *portSession) readClient(r *bufio.Reader, gen int, resumeAt chan<- uint6
 			}
 			s.mu.Unlock()
 		case recordFin:
-			s.finishClient()
-			return nil
+			s.guestWrite.Lock()
+			s.mu.Lock()
+			first := !s.clientEOF
+			s.clientEOF = true
+			s.mu.Unlock()
+			err = nil
+			if first {
+				if cw, ok := s.guest.(closeWriter); ok {
+					err = cw.CloseWrite()
+				} else {
+					err = errors.New("the guest connection cannot half-close")
+				}
+			}
+			s.guestWrite.Unlock()
+			if err != nil {
+				s.finishClient()
+				return nil
+			}
 		default:
 			return errSessionProtocol
 		}

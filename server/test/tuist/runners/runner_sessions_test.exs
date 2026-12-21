@@ -112,6 +112,32 @@ defmodule Tuist.Runners.RunnerSessionsTest do
       assert RunnerSessions.occupied_counts_per_fleet()[fleet] == 2
     end
 
+    test "counts a line runner serving a candidate job for the line, not the candidate" do
+      account = account_fixture()
+      line = "pool-macos-occupied-line"
+      candidate = line <> "-candidate"
+      line_pod = line <> "-runner-0a1b2c3d"
+
+      assert {:ok, _claim} =
+               Claims.attempt(71_101, account.id, line, line_pod, %{
+                 platform: :macos,
+                 vcpus: 6,
+                 memory_gb: 14
+               })
+
+      session_fixture(account, workflow_job_id: 71_101, fleet_name: candidate, pod_name: line_pod)
+
+      session_fixture(account,
+        workflow_job_id: 71_102,
+        fleet_name: candidate,
+        pod_name: candidate <> "-runner-4e5f6a7b"
+      )
+
+      counts = RunnerSessions.occupied_counts_per_fleet()
+      assert counts[line] == 1
+      assert counts[candidate] == 1
+    end
+
     test "ignores closed and stale session-only occupancy" do
       account = account_fixture()
       fleet = "fleet-no-longer-occupied"

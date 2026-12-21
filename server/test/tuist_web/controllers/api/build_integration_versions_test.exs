@@ -135,7 +135,7 @@ defmodule TuistWeb.API.BuildIntegrationVersionsTest do
     assert ClickHouseRepo.one!(from(b in Build, where: b.project_id == ^project.id and b.id == ^id)).tuist_version ==
              "4.200.0-canary.2"
 
-    assert [%{args: %{"build_metadata" => %{"tuist_version" => "4.200.0-canary.2"}}}] =
+    assert [%{meta: %{"build_metadata" => %{"tuist_version" => "4.200.0-canary.2"}}}] =
              all_enqueued(worker: ProcessBuildWorker)
   end
 end

@@ -247,7 +247,7 @@ struct CargoUnitCache {
         return result
     }
 
-    private static func value(_ name: String, in options: [String]) -> String? {
+    static func value(_ name: String, in options: [String]) -> String? {
         if let index = options.firstIndex(of: name), index + 1 < options.count { return options[index + 1] }
         return options.first(where: { $0.hasPrefix(name + "=") }).map { String($0.dropFirst(name.count + 1)) }
     }

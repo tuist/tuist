@@ -4,9 +4,11 @@ What Tuist has publicly committed to about the long-term availability of its sof
 
 ## The commitment
 
-The [longevity manifesto](/marketing-markdown/source/longevity), published in February 2024, states that Tuist GmbH, a Berlin company, owns the Tuist trademark and provides core contributors. It describes the CLI as MIT-licensed and the server as FCL-1.0-MIT-licensed. If Tuist GmbH ever discontinues support for the Tuist repositories, the manifesto commits to relicensing the server under a permissive license and transferring repository ownership to the top contributors at that time.
+The [longevity manifesto](/marketing-markdown/source/longevity), updated in December 2026, describes Tuist's commitment to the teams who depend on it as the platform grows beyond Xcode to Gradle, Bazel, Elixir, and Rust. Tuist GmbH, based in Berlin, owns the Tuist trademark and employs core contributors. Paid services and plans fund development, infrastructure, and support.
 
-The server license itself also grants an MIT license for each released version two years after it is made available, independent of that contingency.
+The CLI uses the MIT license. The server uses FCL-1.0-MIT, which restricts competing commercial uses and grants an MIT license for each version two years after Tuist makes it available, regardless of whether the company continues operating. Other components have their own licenses; see [Openness](/marketing-markdown/openness).
+
+If Tuist GmbH ever discontinues support for the Tuist repositories, the manifesto commits to relicensing the server under a permissive license and transferring repository ownership to the top contributors at that time. This commitment is separate from the server license's two-year MIT grant.
 
 ## What to check before depending on Tuist
 

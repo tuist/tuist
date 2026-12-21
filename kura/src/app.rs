@@ -280,7 +280,9 @@ async fn initialize_and_serve(
     bootstrap.recovery.check_running()?;
     bootstrap.recovery.set_phase(Phase::Configuring);
     establish_initial_memory_baseline(&memory).await?;
-    let peer_client_factory = crate::peer_tls::PeerClientFactory::from_config(&config).await?;
+    let peer_client_factory = crate::peer_tls::PeerClientFactory::from_config(&config)
+        .await?
+        .with_dial_policy(config.peer_dial_policy.clone(), metrics.clone());
     let client = peer_client_factory.build()?;
     let internal_tls = match &config.peer_tls {
         Some(peer_tls) => Some(build_internal_rustls_config(peer_tls).await?),

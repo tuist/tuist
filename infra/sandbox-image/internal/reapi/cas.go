@@ -47,6 +47,110 @@ type CAS struct {
 	// Host, when set, serves input blobs from the node; see readHost.
 	Host       HostBlobs
 	hostFailed atomic.Bool
+	// Reconnect, when set, opens a new connection to the same endpoint. A
+	// read that finds its blob missing reconnects once per action and reads
+	// it again before the action fails: a connection opened before the
+	// cache's primary moved can still reach the old primary, which lacks
+	// what clients uploaded to the new one. Later reads and output uploads
+	// use the new connection.
+	Reconnect      func() (grpc.ClientConnInterface, error)
+	reconnectMu    sync.Mutex
+	reconnectTried bool
+	generation     int           // guarded by mu; bumped when Reconnect replaced the clients
+	missingWaited  time.Duration // guarded by mu; see retryMissing
+}
+
+// A blob the cache's primary is missing can be on its way: a client that
+// uploaded it to the old primary just before a move reaches the new one only
+// once replication pulls it, usually within a second. retryMissing waits for
+// it in these steps, up to missingWaitBudget per action, so an input missing
+// everywhere still fails the action within seconds.
+var (
+	missingRetryDelay = 250 * time.Millisecond
+	missingWaitBudget = 2 * time.Second
+)
+
+// connection returns the clients in use and their generation.
+func (c *CAS) connection() (int, bs.ByteStreamClient, re.ContentAddressableStorageClient) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation, c.Stream, c.Blobs
+}
+
+// freshConnection reports whether a read made on connection generation gen
+// that found its blob missing can be retried on a newer connection, opening
+// one the first time.
+func (c *CAS) freshConnection(gen int) bool {
+	if c.Reconnect == nil {
+		return false
+	}
+	c.reconnectMu.Lock()
+	defer c.reconnectMu.Unlock()
+	if !c.reconnectTried {
+		c.reconnectTried = true
+		started := time.Now()
+		conn, err := c.Reconnect()
+		c.observeRead(casRead{rpc: "reconnect", took: time.Since(started), code: status.Code(err)})
+		if err == nil {
+			c.mu.Lock()
+			c.Stream, c.Actions, c.Blobs = bs.NewByteStreamClient(conn), re.NewActionCacheClient(conn), re.NewContentAddressableStorageClient(conn)
+			c.generation++
+			c.mu.Unlock()
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation != gen
+}
+
+// publishTimeout bounds the action-cache write before the executor answers;
+// past it the gateway publishes the result after answering instead.
+const publishTimeout = 5 * time.Second
+
+// PublishResult stores a cacheable result in the action cache, without the
+// executor's usage metadata. The executor calls it before answering, from
+// beside the cache, so a client that asks the action cache as soon as
+// Execute returns finds the entry.
+func (c *CAS) PublishResult(ctx context.Context, digest *re.Digest, result *re.ActionResult) error {
+	published := proto.Clone(result).(*re.ActionResult)
+	StripUsage(published.ExecutionMetadata)
+	c.mu.Lock()
+	actions := c.Actions
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	_, err := actions.UpdateActionResult(ctx, &re.UpdateActionResultRequest{InstanceName: c.Instance, ActionDigest: digest, ActionResult: published, DigestFunction: re.DigestFunction_SHA256})
+	return err
+}
+
+// retryMissing reports whether a read made on connection generation gen that
+// found its blob missing should be made again. Attempt 0 first opens a new
+// connection (see Reconnect); later attempts, and attempt 0 when another read
+// already reconnected, wait for the replica to pull the blob.
+func (c *CAS) retryMissing(ctx context.Context, gen, attempt int) bool {
+	if attempt == 0 && c.freshConnection(gen) {
+		return true
+	}
+	if c.Reconnect == nil {
+		return false
+	}
+	delay := missingRetryDelay << attempt
+	c.mu.Lock()
+	if c.missingWaited+delay > missingWaitBudget {
+		c.mu.Unlock()
+		return false
+	}
+	c.missingWaited += delay
+	c.mu.Unlock()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+	}
+	c.observeRead(casRead{rpc: "replica_wait", took: delay})
+	return true
 }
 
 // casRead is one input read RPC. It carries sizes, durations and the serving
@@ -204,8 +308,20 @@ func (c *CAS) ReadBatch(ctx context.Context, digests []*re.Digest) ([][]byte, er
 		c.observeRead(casRead{rpc: "seeded", blobs: seeded})
 	}
 	if len(request.Digests) > 0 {
-		if err := c.readBatch(ctx, request, unique, data, total); err != nil {
+		gen, _, blobs := c.connection()
+		missing, err := c.readBatch(ctx, blobs, request, unique, data, total)
+		for attempt := 0; err == nil && missing != nil && c.retryMissing(ctx, gen, attempt); attempt++ {
+			for _, d := range request.Digests {
+				delete(data, d.Hash)
+			}
+			gen, _, blobs = c.connection()
+			missing, err = c.readBatch(ctx, blobs, request, unique, data, total)
+		}
+		if err != nil {
 			return nil, err
+		}
+		if missing != nil {
+			return nil, missingBlob(status.Error(codes.NotFound, "missing"), missing)
 		}
 	}
 	if len(data) != len(unique) {
@@ -218,12 +334,13 @@ func (c *CAS) ReadBatch(ctx context.Context, digests []*re.Digest) ([][]byte, er
 	return result, nil
 }
 
-func (c *CAS) readBatch(ctx context.Context, request *re.BatchReadBlobsRequest, unique map[string]*re.Digest, data map[string][]byte, total int64) error {
+// readBatch returns the first digest the CAS reported missing, or an error.
+func (c *CAS) readBatch(ctx context.Context, blobs re.ContentAddressableStorageClient, request *re.BatchReadBlobsRequest, unique map[string]*re.Digest, data map[string][]byte, total int64) (*re.Digest, error) {
 	// Identity only. Leave generous protobuf overhead below the worker's normal
 	// metadata cap; a malformed peer cannot return an unbounded response.
 	var p peer.Peer
 	started := time.Now()
-	response, err := c.Blobs.BatchReadBlobs(ctx, request, grpc.MaxCallRecvMsgSize(2*inputBatchBytes), grpc.Peer(&p))
+	response, err := blobs.BatchReadBlobs(ctx, request, grpc.MaxCallRecvMsgSize(2*inputBatchBytes), grpc.Peer(&p))
 	var size int64
 	for _, d := range request.Digests {
 		size += d.SizeBytes
@@ -234,31 +351,33 @@ func (c *CAS) readBatch(ctx context.Context, request *re.BatchReadBlobsRequest, 
 		c.mu.Lock()
 		c.transferred -= total // No blob response; streaming will reserve instead.
 		c.mu.Unlock()
-		return errBatchUnsupported
+		return nil, errBatchUnsupported
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, item := range response.GetResponses() {
 		d := item.GetDigest()
 		if !ValidDigest(d) {
-			return status.Error(codes.DataLoss, "invalid batch response digest")
+			return nil, status.Error(codes.DataLoss, "invalid batch response digest")
 		}
 		want, ok := unique[d.Hash]
 		_, duplicate := data[d.Hash]
 		if !ok || want.SizeBytes != d.SizeBytes || duplicate || item.Status == nil {
-			return status.Error(codes.DataLoss, "unexpected batch response")
+			return nil, status.Error(codes.DataLoss, "unexpected batch response")
 		}
-		if err := status.FromProto(item.Status).Err(); err != nil {
-			return missingBlob(err, d)
+		if err := status.FromProto(item.Status).Err(); status.Code(err) == codes.NotFound {
+			return d, nil
+		} else if err != nil {
+			return nil, err
 		}
 		h := sha256.Sum256(item.Data)
 		if item.Compressor != re.Compressor_IDENTITY || int64(len(item.Data)) != d.SizeBytes || hex.EncodeToString(h[:]) != d.Hash {
-			return status.Error(codes.DataLoss, "batch CAS digest mismatch")
+			return nil, status.Error(codes.DataLoss, "batch CAS digest mismatch")
 		}
 		data[d.Hash] = item.Data
 	}
-	return nil
+	return nil, nil
 }
 
 func ValidDigest(d *re.Digest) bool {
@@ -304,6 +423,18 @@ func (c *CAS) Read(ctx context.Context, d *re.Digest, out io.Writer) error {
 			return err
 		}
 	}
+	gen, stream, _ := c.connection()
+	written, err := c.readStream(ctx, stream, d, out)
+	for attempt := 0; status.Code(err) == codes.NotFound && written == 0 && c.retryMissing(ctx, gen, attempt); attempt++ {
+		gen, stream, _ = c.connection()
+		written, err = c.readStream(ctx, stream, d, out)
+	}
+	return missingBlob(err, d)
+}
+
+// readStream reads one blob with ByteStream and returns how many bytes it
+// wrote to out, so a caller retries only a read that wrote nothing.
+func (c *CAS) readStream(ctx context.Context, stream bs.ByteStreamClient, d *re.Digest, out io.Writer) (int64, error) {
 	var p peer.Peer
 	started := time.Now()
 	read := casRead{rpc: "stream", blobs: 1, bytes: d.SizeBytes}
@@ -314,10 +445,10 @@ func (c *CAS) Read(ctx context.Context, d *re.Digest, out io.Writer) error {
 		read.peer = peerAddress(&p)
 		c.observeRead(read)
 	}()
-	r, err := c.Stream.Read(ctx, &bs.ReadRequest{ResourceName: fmt.Sprintf("%s/blobs/%s/%d", c.Instance, d.Hash, d.SizeBytes)}, grpc.Peer(&p))
+	r, err := stream.Read(ctx, &bs.ReadRequest{ResourceName: fmt.Sprintf("%s/blobs/%s/%d", c.Instance, d.Hash, d.SizeBytes)}, grpc.Peer(&p))
 	if err != nil {
 		read.code = status.Code(err)
-		return missingBlob(err, d)
+		return 0, err
 	}
 	h := sha256.New()
 	w := io.MultiWriter(out, h)
@@ -332,20 +463,20 @@ func (c *CAS) Read(ctx context.Context, d *re.Digest, out io.Writer) error {
 		}
 		if err != nil {
 			read.code = status.Code(err)
-			return missingBlob(err, d)
+			return size, err
 		}
-		size += int64(len(part.Data))
-		if size > d.SizeBytes {
-			return status.Error(codes.DataLoss, "CAS blob exceeds digest size")
+		if size+int64(len(part.Data)) > d.SizeBytes {
+			return size, status.Error(codes.DataLoss, "CAS blob exceeds digest size")
 		}
 		if _, err := w.Write(part.Data); err != nil {
-			return err
+			return size, err
 		}
+		size += int64(len(part.Data))
 	}
 	if size != d.SizeBytes || hex.EncodeToString(h.Sum(nil)) != d.Hash {
-		return status.Error(codes.DataLoss, "CAS digest mismatch")
+		return size, status.Error(codes.DataLoss, "CAS digest mismatch")
 	}
-	return nil
+	return size, nil
 }
 
 func missingBlob(err error, d *re.Digest) error {
@@ -429,7 +560,8 @@ func (c *CAS) Write(ctx context.Context, r io.ReadSeeker) (*re.Digest, error) {
 	if _, err = r.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	w, err := c.Stream.Write(ctx)
+	_, stream, _ := c.connection()
+	w, err := stream.Write(ctx)
 	if err != nil {
 		return nil, err
 	}

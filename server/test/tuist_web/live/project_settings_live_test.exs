@@ -99,18 +99,18 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
     end
   end
 
-  test "shows automations only for build systems that apply quarantine", %{
+  test "keeps automation management out of project settings", %{
     conn: conn,
     organization: organization
   } do
-    for {system, shown?} <- [xcode: true, bazel: true, mix: true, gradle: false, cargo: true] do
+    for system <- [:xcode, :bazel, :mix, :gradle, :cargo] do
       project = ProjectsFixtures.project_fixture(account: organization.account, build_system: system)
       base = "/#{organization.account.name}/#{project.name}"
 
-      for page <- ["/settings", "/settings/integrations", "/settings/automations"] do
+      for page <- ["/settings", "/settings/integrations", "/settings/notifications"] do
         {:ok, lv, _html} = live(conn, base <> page)
 
-        assert has_element?(lv, "a[href='#{base}/settings/automations']", "Automations") == shown?,
+        refute has_element?(lv, "a[href='#{base}/settings/automations']", "Automations"),
                "#{system} #{page}"
       end
     end
@@ -198,7 +198,8 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
 
   test "sets the sandbox snapshot rebuild schedule of a project connected to GitHub", %{
     conn: conn,
-    organization: organization
+    organization: organization,
+    user: user
   } do
     stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
 
@@ -212,8 +213,19 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
     assert has_element?(lv, "#sandbox-prebuilds-card-section", "acme/app")
     assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Off")
 
-    render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "24"})
+    Logger.put_module_level(TuistWeb.ProjectSettingsLive, :info)
+    on_exit(fn -> Logger.delete_module_level(TuistWeb.ProjectSettingsLive) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "24"})
+      end)
+
     assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+
+    assert log =~
+             "projects: sandbox prebuild schedule of project #{project.id} set to every 24 hours (was off) by user #{user.id}"
+
     assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Daily")
 
     render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "5"})

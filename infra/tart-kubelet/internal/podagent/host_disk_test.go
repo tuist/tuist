@@ -24,6 +24,32 @@ func fakeTartListing(t *testing.T, listing string, fail bool) *tart.Client {
 	return &tart.Client{Binary: bin}
 }
 
+// The node maintainer publishes golden labels every few seconds. Listing the
+// OCI cache runs `diskutil image info` on a cached plain-ASIF base, which leaks
+// kernel wired memory on macOS 27, so this listing must stay local.
+func TestGoldenNodeLabelsListsOnlyLocalVMs(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "faketart")
+	golden := goldenVMName("ghcr.io/tuist/tuist-runner@sha256:aaa")
+	body := fmt.Sprintf(`#!/bin/sh
+if [ "$*" = "list --source local --format json" ]; then
+  printf '%%s' '[{"Name":"%s","Source":"local","State":"stopped"}]'
+  exit 0
+fi
+echo "unexpected: $*" >&2
+exit 1
+`, golden)
+	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	labels, err := GoldenNodeLabels(context.Background(), &tart.Client{Binary: bin})
+	if err != nil {
+		t.Fatalf("GoldenNodeLabels listed more than local VMs: %v", err)
+	}
+	if len(labels) != 1 {
+		t.Fatalf("labels = %v, want the local golden's label", labels)
+	}
+}
+
 // A reinstalled host comes back with no marker and no golden, which is what
 // the prewarm gate holds. An idle host that holds no golden right now still
 // has its marker, and a host that holds one records the marker, so neither is

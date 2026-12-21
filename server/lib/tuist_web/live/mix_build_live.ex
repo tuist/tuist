@@ -21,6 +21,7 @@ defmodule TuistWeb.MixBuildLive do
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.BuildRunLive
   alias TuistWeb.BuildTimelineLoader
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.ReapiCacheOutputs
@@ -50,6 +51,7 @@ defmodule TuistWeb.MixBuildLive do
     {:ok,
      socket
      |> assign(:run, run)
+     |> BuildDependencies.assign_snapshot("mix", run)
      |> assign(:cache_task_outputs, AsyncResult.ok([]))
      |> assign(:cache_expanded_entries, MapSet.new())
      |> assign(:diagnostics, diagnostics)

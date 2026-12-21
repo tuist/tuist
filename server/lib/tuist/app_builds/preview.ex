@@ -25,6 +25,10 @@ defmodule Tuist.AppBuilds.Preview do
   schema "previews" do
     # Only builds whose upload completed: one `tuist share` started and never
     # finished has no archive to download or install.
+    # When `Tuist.Push.notify_new_preview/1` queued the preview's
+    # notification, so a preview with several builds notifies once.
+    field :new_preview_notified_at, :utc_datetime
+
     has_many :app_builds, Tuist.AppBuilds.AppBuild, where: [upload_completed: true]
     belongs_to :project, Project
     belongs_to :created_by_account, Tuist.Accounts.Account

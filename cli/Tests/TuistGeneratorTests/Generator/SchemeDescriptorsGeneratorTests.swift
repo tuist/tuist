@@ -7,6 +7,7 @@ import XcodeGraph
 import XcodeProj
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 @testable import TuistTesting
 
@@ -592,9 +593,10 @@ final class SchemeDescriptorsGeneratorTests: XCTestCase {
         // Then
         let result = try XCTUnwrap(got)
         let testable = try XCTUnwrap(result.testables.first)
+        // Path should be relative to the .xcworkspace bundle path itself.
         XCTAssertEqual(
             testable.locationScenarioReference?.identifier,
-            "Projects/Project/Resources/TestLocation.gpx"
+            "../Projects/Project/Resources/TestLocation.gpx"
         )
         XCTAssertEqual(testable.locationScenarioReference?.referenceType, "0")
     }
@@ -1505,9 +1507,10 @@ final class SchemeDescriptorsGeneratorTests: XCTestCase {
 
         // Then
         let result = try XCTUnwrap(got)
+        // Path should be relative to the .xcworkspace bundle path itself.
         XCTAssertEqual(
             result.locationScenarioReference?.identifier,
-            "Projects/Project/Resources/MyLocation.gpx"
+            "../Projects/Project/Resources/MyLocation.gpx"
         )
         XCTAssertEqual(result.locationScenarioReference?.referenceType, "0")
     }
@@ -2573,6 +2576,7 @@ final class SchemeDescriptorsGeneratorTests: XCTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SchemeDescriptorsGeneratorDebuggerTests {
     private let subject = SchemeDescriptorsGenerator()
 
@@ -2605,6 +2609,7 @@ struct SchemeDescriptorsGeneratorDebuggerTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SchemeDescriptorsGeneratorCodeCoverageTests {
     private let subject = SchemeDescriptorsGenerator()
 
@@ -2767,6 +2772,7 @@ struct SchemeDescriptorsGeneratorCodeCoverageTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SchemeDescriptorsGeneratorTestPlanTests {
     @Test func generates_test_plan_side_effects_only_for_generated_plans() throws {
         let projectPath = try AbsolutePath(validating: "/Project")
@@ -2776,7 +2782,11 @@ struct SchemeDescriptorsGeneratorTestPlanTests {
         let plan = TestPlan(
             path: planPath,
             testTargets: [
-                TestableTarget(target: TargetReference(projectPath: projectPath, name: "AppTests")),
+                TestableTarget(
+                    target: TargetReference(projectPath: projectPath, name: "AppTests"),
+                    selectedTags: [".contract"],
+                    skippedTags: [".slow"]
+                ),
             ],
             isDefault: true,
             kind: .generated,
@@ -2813,11 +2823,14 @@ struct SchemeDescriptorsGeneratorTestPlanTests {
         let descriptor = try #require(testPlanDescriptors.first)
         #expect(descriptor.path == planPath)
         #expect(descriptor.testTargets.map(\.pbxTarget.name) == ["AppTests"])
+        #expect(descriptor.testTargets.first?.selectedTags == [".contract"])
+        #expect(descriptor.testTargets.first?.skippedTags == [".slow"])
         #expect(descriptor.language == "en")
         #expect(descriptor.region == "US")
     }
 }
 
+@Suite(.coverageAttribution)
 struct SchemeDescriptorsGeneratorBuildForTests {
     @Test func perTargetBuildForOptions() throws {
         try expectBuildFor(
@@ -2873,6 +2886,7 @@ struct SchemeDescriptorsGeneratorBuildForTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct GeneratedTestPlanCoverageSchemeTests {
     @Test(arguments: [false, true])
     func coverage_resolves_actual_targets_and_rejects_unavailable_projects(external: Bool) throws {

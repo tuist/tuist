@@ -22,7 +22,7 @@ defmodule TuistWeb.WebhookLive do
 
   @impl true
   def mount(%{"id" => id}, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_webhooks_update, current_user, selected_account) != :ok do
       raise TuistWeb.Errors.UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -263,6 +263,7 @@ defmodule TuistWeb.WebhookLive do
         id: "status",
         field: "status",
         display_name: dgettext("dashboard_account", "Status"),
+        searchable: false,
         type: :option,
         options: ["delivered", "failed"],
         options_display_names: %{

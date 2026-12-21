@@ -76,44 +76,32 @@ public struct SwiftVersionProvider: SwiftVersionProviding {
     private static let supportedSwiftDefaultLanguageModeVersions: Set<String> = ["4", "4.2", "5", "6"]
 
     public func swiftVersion() async throws -> String {
-        try await cachedSwiftVersion.value()
+        try Self.firstMatch(of: Self.swiftVersionRegex, in: try await cachedSwiftVersionOutput.value())
     }
 
     public func swiftlangVersion() async throws -> String {
-        try await cachedSwiftlangVersion.value()
+        try Self.firstMatch(of: Self.swiftlangVersionRegex, in: try await cachedSwiftVersionOutput.value())
     }
 
     public func swiftDefaultLanguageModeVersion() async throws -> String {
         try await cachedSwiftDefaultLanguageModeVersion.value()
     }
 
-    private let cachedSwiftVersion: AsyncThrowableCaching<String>
-    private let cachedSwiftlangVersion: AsyncThrowableCaching<String>
+    /// Both versions come from the same `swift --version` output, so it runs once for both.
+    private let cachedSwiftVersionOutput: AsyncThrowableCaching<String>
     private let cachedSwiftDefaultLanguageModeVersion: AsyncThrowableCaching<String>
 
-    init(commandRunner: CommandRunning) {
-        cachedSwiftVersion = AsyncThrowableCaching<String> {
-            let output = try await commandRunner.capture(arguments: ["/usr/bin/xcrun", "swift", "--version"])
-            let range = NSRange(location: 0, length: output.count)
-            guard let match = SwiftVersionProvider.swiftVersionRegex.firstMatch(
-                in: output, options: [], range: range
-            )
-            else {
-                throw SwiftVersionProviderError.parseSwiftVersion(output)
-            }
-            return NSString(string: output).substring(with: match.range(at: 1)).spm_chomp()
+    private static func firstMatch(of regex: NSRegularExpression, in output: String) throws -> String {
+        let range = NSRange(location: 0, length: output.count)
+        guard let match = regex.firstMatch(in: output, options: [], range: range) else {
+            throw SwiftVersionProviderError.parseSwiftVersion(output)
         }
+        return NSString(string: output).substring(with: match.range(at: 1)).spm_chomp()
+    }
 
-        cachedSwiftlangVersion = AsyncThrowableCaching<String> {
-            let output = try await commandRunner.capture(arguments: ["/usr/bin/xcrun", "swift", "--version"])
-            let range = NSRange(location: 0, length: output.count)
-            guard let match = SwiftVersionProvider.swiftlangVersionRegex.firstMatch(
-                in: output, options: [], range: range
-            )
-            else {
-                throw SwiftVersionProviderError.parseSwiftVersion(output)
-            }
-            return NSString(string: output).substring(with: match.range(at: 1)).spm_chomp()
+    init(commandRunner: CommandRunning) {
+        cachedSwiftVersionOutput = AsyncThrowableCaching<String> {
+            try await commandRunner.capture(arguments: ["/usr/bin/xcrun", "swift", "--version"])
         }
 
         cachedSwiftDefaultLanguageModeVersion = AsyncThrowableCaching<String> {

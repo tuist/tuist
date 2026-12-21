@@ -166,6 +166,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_runners", "Status"),
+        searchable: false,
         type: :option,
         options: [:queued, :claimed, :running, :success, :failure, :cancelled, :skipped],
         options_display_names: %{
@@ -184,6 +185,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
         id: "branch",
         field: :head_branch,
         display_name: dgettext("dashboard_runners", "Branch"),
+        placeholder: dgettext("dashboard_runners", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

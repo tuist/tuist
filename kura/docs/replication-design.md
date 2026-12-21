@@ -806,6 +806,13 @@ peer's `now`; the puller exports the difference as
 misconfigured self-hosted clock shows up as a named cause before it becomes
 an unexplained conflict rate.
 
+A stored version is never lowered, so a node skips (as converged, never as
+an error) any peer-supplied artifact version, tombstone version or region
+watermark more than one hour (`MAX_REPLICATED_VERSION_AHEAD_MS`) ahead of its
+own clock. Without that cap one record at `u64::MAX` would outrank every later
+write to its key, or block its namespace, forever. The cap sits well above
+the skew alert, so a healthy mesh never reaches it.
+
 ### 4.7 Namespace deletes
 
 `DeleteNamespace` is the only removal that replicates, and it is a row in the

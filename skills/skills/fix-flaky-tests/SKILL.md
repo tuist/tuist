@@ -82,7 +82,7 @@ Key fields:
 - `failures[].path` — source file path
 - `failures[].line_number` — exact line of failure
 - `failures[].issue_type` — type of issue (assertion_failure, etc.)
-- `repetitions` — if present, shows retry behavior (pass/fail sequence)
+- `repetitions` — check `repetition_number` for a failure followed by success on the same input. Exclude stress reruns (`source: stress`). An empty list leaves retries unknown.
 - `test_run_id` — the broader test run this execution belongs to
 - `crash_report` — crash report data (present when the test runner crashed); contains `exception_type`, `signal`, `exception_subtype`, and `triggered_thread_frames`
 

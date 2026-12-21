@@ -5,10 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 func TestDiskSnapshotLifecycle(t *testing.T) {
@@ -40,6 +41,11 @@ func TestDiskSnapshotLifecycle(t *testing.T) {
 		t.Fatalf("metadata must record the synced disks: %+v", meta)
 	}
 
+	// A paused sandbox's status measures the disks a save clones.
+	if info, err := h.m.Status(ctx, "source"); err != nil || info.DisksBytes == 0 {
+		t.Fatalf("paused status %+v %v, want disks_bytes", info, err)
+	}
+
 	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
 		t.Fatalf("save disks: %v", err)
 	}
@@ -55,10 +61,30 @@ func TestDiskSnapshotLifecycle(t *testing.T) {
 	}
 
 	launches := len(h.launcher.Instances())
-	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "snap1"}); err != nil {
+	// The clone carries an egress policy, as a fork of a restricted sandbox
+	// does: it is in place before the clone's VM starts, whether its guest
+	// boots or resumes from a memory image.
+	egress := &protocol.Egress{Domains: []string{"api.example.com"}}
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "snap1", Egress: egress}); err != nil {
 		t.Fatalf("create from disk snapshot: %v", err)
 	}
 	cloneRoot := vm.RootDir(h.jailBase, "clone")
+	calls := h.net.Snapshot()
+	var setups, applied int
+	for i, call := range calls {
+		if strings.HasPrefix(call, "setup sbx-clone ") {
+			setups++
+			if i+1 < len(calls) && strings.HasPrefix(calls[i+1], "egress sbx-clone ") && strings.HasSuffix(calls[i+1], "domains=[api.example.com]") {
+				applied++
+			}
+		}
+	}
+	if setups == 0 || applied != setups {
+		t.Fatalf("every network setup of the clone must apply its policy next:\n%s", strings.Join(calls, "\n"))
+	}
+	if meta, _ := LoadMetadata(cloneRoot); meta.Egress == nil || meta.Egress.Domains[0] != "api.example.com" {
+		t.Fatalf("the clone's metadata must keep its policy: %+v", meta.Egress)
+	}
 	if data, _ := os.ReadFile(filepath.Join(cloneRoot, "workspace.ext4")); string(data) != "prepared workspace" {
 		t.Fatalf("the clone must get the snapshot's workspace, got %q", data)
 	}
@@ -296,5 +322,33 @@ func TestDiskSnapshotBootsCurrentToolsOfTheSameRootfsSource(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(h.tmplDir, "vmlinux")); string(data) != "kernel" {
 		t.Fatal("adopting boot files must not touch the snapshot's template")
+	}
+}
+
+func TestSnapshotDisksBytesCountsAllocatedBlocks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "rootfs.ext4"), make([]byte, 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotDisksBytes(root); got != 0 {
+		t.Fatalf("without a workspace = %d, want 0", got)
+	}
+	// A sparse 1 GiB workspace with 2 MiB written: its size is not what a
+	// clone of it can come to hold.
+	workspace, err := os.Create(filepath.Join(root, "workspace.ext4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Truncate(1 << 30); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteAt(make([]byte, 2<<20), 1<<29); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotDisksBytes(root); got < 3<<20 || got >= 8<<20 {
+		t.Fatalf("disks = %d, want the 3 MiB the rootfs and workspace allocate", got)
 	}
 }

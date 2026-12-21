@@ -17,6 +17,9 @@ defmodule TuistWeb.API.ShardsController do
   @public_shard_storage_minimum_cli_version Version.parse!("4.219.0-rc.2")
   @suite_catch_all_minimum_gradle_plugin_version Version.parse!("0.17.0")
 
+  # A skip list can name every skipped test, tens of MB at 200k tests.
+  plug(TuistWeb.Plugs.GzipResponsePlug when action in [:show])
+
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
     render_error: TuistWeb.RenderAPIErrorPlug
@@ -117,7 +120,7 @@ defmodule TuistWeb.API.ShardsController do
              type: :string,
              format: :uuid,
              description:
-               "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
+               "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
            }
          },
          required: [:reference]
@@ -128,7 +131,10 @@ defmodule TuistWeb.API.ShardsController do
       forbidden: {"The authenticated subject is not authorized", "application/json", Error},
       too_many_requests: Responses.authorization_throttled(),
       not_found: {"The project doesn't exist", "application/json", Error},
-      bad_request: {"Invalid parameters", "application/json", Error}
+      bad_request: {"Invalid parameters", "application/json", Error},
+      service_unavailable:
+        {"The impact run `test_impact_run_id` names can't be read yet; retry after `Retry-After` seconds",
+         "application/json", Error}
     }
   )
 
@@ -151,14 +157,24 @@ defmodule TuistWeb.API.ShardsController do
       test_impact_run_id: Map.get(body_params, :test_impact_run_id)
     }
 
-    result =
-      Shards.create_shard_plan(selected_project, params,
-        runner_grant: runner_grant(conn),
-        public_storage:
-          selected_project.build_system != :xcode or
-            version_at_least?(Headers.get_cli_version(conn), @public_shard_storage_minimum_cli_version)
-      )
+    case Shards.create_shard_plan(selected_project, params,
+           runner_grant: runner_grant(conn),
+           public_storage:
+             selected_project.build_system != :xcode or
+               version_at_least?(Headers.get_cli_version(conn), @public_shard_storage_minimum_cli_version)
+         ) do
+      {:error, :selection_unavailable} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> put_resp_header("retry-after", "2")
+        |> json(%{message: "The test impact run #{params.test_impact_run_id} can't be read yet; retry this request"})
 
+      result ->
+        respond_with_plan(conn, selected_project, result)
+    end
+  end
+
+  defp respond_with_plan(conn, selected_project, result) do
     response = %{
       id: result.plan.id,
       reference: result.plan.reference,
@@ -615,6 +631,8 @@ defmodule TuistWeb.API.ShardsController do
     response
     |> put_present(:skipped_tests, Map.get(result, :skipped_tests))
     |> put_present(:test_impact_run_id, Map.get(result, :test_impact_run_id))
+    |> put_present(:test_impact_fallback_reason, Map.get(result, :test_impact_fallback_reason))
+    |> put_present(:coverage_scope, Map.get(result, :coverage_scope))
   end
 
   defp put_present(response, _key, nil), do: response

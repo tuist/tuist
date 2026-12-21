@@ -9,6 +9,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
   alias Tuist.Entire.Installation
   alias Tuist.EntireTrails
   alias Tuist.Environment
+  alias Tuist.GitHub.App
   alias Tuist.Origin.Client, as: OriginClient
   alias Tuist.Origin.Installation, as: OriginInstallation
   alias Tuist.Projects
@@ -287,7 +288,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
         assert html
                |> Floki.parse_document!()
-               |> Floki.find("#{card} > [data-part=content] > .noora-card__section")
+               |> Floki.find("#{card} [data-part=connection-card-section]")
                |> length() == 1
       end
 
@@ -962,6 +963,155 @@ defmodule TuistWeb.IntegrationsLiveTest do
       # Then: the connection should still exist
       assert {:ok, _} = Projects.get_vcs_connection(other_connection.id)
     end
+  end
+
+  test "rotates an Enterprise installation's private key and webhook secret", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    installation =
+      VCSFixtures.github_app_installation_fixture(
+        account_id: account.id,
+        client_url: "https://github.internal.example.com",
+        app_id: "42",
+        private_key: "old-pem",
+        webhook_secret: "old-secret"
+      )
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+
+    assert has_element?(lv, "#github-private-key-modal button", "Replace private key…")
+    assert has_element?(lv, "#github-webhook-secret-modal button", "Rotate webhook secret…")
+    refute has_element?(lv, "input[name=revoke_previous][checked]")
+
+    expect(VCS, :rotate_github_app_private_key, fn %{id: id}, "bad" ->
+      assert id == installation.id
+      {:error, :app_mismatch}
+    end)
+
+    html = render_hook(lv, "rotate-github-private-key", %{"private_key" => "bad"})
+    assert html =~ "This key belongs to a different GitHub App."
+
+    expect(VCS, :rotate_github_app_private_key, fn installation, "new-pem" -> {:ok, installation} end)
+    html = render_hook(lv, "rotate-github-private-key", %{"private_key" => "new-pem"})
+    assert html =~ "Private key updated."
+    refute html =~ "This key belongs to a different GitHub App."
+
+    expect(App, :update_webhook_secret, fn _, _, _ -> :ok end)
+
+    assert render_hook(lv, "rotate-github-webhook-secret", %{}) =~ "Webhook secret rotated."
+    assert has_element?(lv, "#github-webhook-previous-secret", "Accepted until")
+    assert has_element?(lv, "#github-webhook-previous-secret #github-webhook-revoke-link", "Revoke…")
+    refute has_element?(lv, "#github-webhook-actions")
+    assert_push_event(lv, "close-modal", %{id: "github-webhook-secret-modal"})
+    refute render(lv) =~ "old-secret"
+
+    installation
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(previous_webhook_secret_expires_at: ~U[2000-01-01 00:00:00Z])
+    |> Repo.update!()
+
+    {:ok, expired, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+    refute has_element?(expired, "#github-webhook-revoke-modal")
+    refute has_element?(expired, "#github-webhook-revoke-link")
+    refute has_element?(expired, "#github-webhook-previous-secret")
+  end
+
+  test "the immediate-revocation option keeps the old secret revoked when GitHub cannot confirm", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    installation =
+      VCSFixtures.github_app_installation_fixture(
+        account_id: account.id,
+        client_url: "https://github.example.com",
+        app_id: "42",
+        private_key: "pem",
+        webhook_secret: "old-secret"
+      )
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    expect(App, :update_webhook_secret, fn _, _, _ -> {:error, :timeout} end)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+    html = render_hook(lv, "rotate-github-webhook-secret", %{"revoke_previous" => "true"})
+    assert html =~ "Couldn&#39;t confirm the secret update"
+    assert html =~ "The old secret is no longer accepted."
+    assert Repo.reload!(installation).webhook_secret_rotation_pending
+    assert is_nil(Repo.reload!(installation).previous_webhook_secret)
+    refute has_element?(lv, "#github-webhook-secret-modal")
+    refute has_element?(lv, "#github-webhook-revoke-modal")
+    refute has_element?(lv, "#github-webhook-revoke-link")
+  end
+
+  test "recovers an unconfirmed rotation after reload without restoring an emergency-revoked secret", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    installation =
+      VCSFixtures.github_app_installation_fixture(
+        account_id: account.id,
+        client_url: "https://github.example.com",
+        app_id: "42",
+        private_key: "pem",
+        webhook_secret: "old-secret"
+      )
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    expect(App, :update_webhook_secret, fn _, _, _ -> {:error, :timeout} end)
+    path = ~p"/#{organization.account.name}/settings/integrations"
+    {:ok, lv, _} = live(conn, path)
+    html = render_hook(lv, "rotate-github-webhook-secret", %{})
+    assert html =~ "Couldn&#39;t confirm the secret update"
+    refute has_element?(lv, "#github-credentials-flash")
+    assert has_element?(lv, "#github-webhook-rotation-pending #github-webhook-retry-form button", "Retry update")
+    # Recovery offers only Retry; revocation lives in its own row below the notice.
+    refute has_element?(lv, "#github-webhook-rotation-pending #github-webhook-revoke-link")
+    assert has_element?(lv, "#github-webhook-previous-secret #github-webhook-revoke-link", "Revoke…")
+
+    refute has_element?(lv, "#github-webhook-actions")
+    assert has_element?(lv, "section[aria-labelledby=github-connections-title] #add-connection-modal")
+    target = Repo.reload!(installation).webhook_secret
+
+    {:ok, reloaded, html} = live(conn, path)
+    assert html =~ "The replacement is saved, but GitHub hasn&#39;t confirmed it."
+    assert has_element?(reloaded, "#github-webhook-retry-form button[type=submit][data-variant=primary]")
+    refute has_element?(reloaded, "#github-webhook-secret-modal")
+
+    render_hook(reloaded, "rotate-github-webhook-secret", %{"mode" => "retire"})
+    assert is_nil(Repo.reload!(installation).previous_webhook_secret)
+    refute has_element?(reloaded, "#github-webhook-revoke-link")
+    refute has_element?(reloaded, "button[phx-value-mode=retire]")
+    refute has_element?(reloaded, "button[phx-value-mode=emergency]")
+    assert render(reloaded) =~ "The old secret is no longer accepted."
+
+    expect(App, :update_webhook_secret, fn _, _, secret ->
+      assert secret == target
+      :ok
+    end)
+
+    html = reloaded |> form("#github-webhook-retry-form") |> render_submit()
+    assert html =~ "Webhook secret rotated."
+    refute has_element?(reloaded, "button", "Retry update")
+    refute Repo.reload!(installation).webhook_secret_rotation_pending
+    refute html =~ target
+  end
+
+  test "hides credential rotation for github.com installations", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    VCSFixtures.github_app_installation_fixture(account_id: account.id)
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
+
+    refute has_element?(lv, "#github-private-key-form")
+    refute has_element?(lv, "#github-webhook-secret-form")
   end
 
   test "updates and clears an existing Enterprise API URL without replacing the App or project connections", %{

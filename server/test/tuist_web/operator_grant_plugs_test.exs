@@ -5,6 +5,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
   import ExUnit.CaptureLog
   import Plug.Conn
 
+  alias Phoenix.LiveView.Socket
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.OperatorGrant
@@ -24,13 +25,26 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         conn
         |> with_handles(project.account.name, project.name)
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> OperatorGrant.redirect_to_ops_if_operator([])
 
       assert conn.halted
       [location] = get_resp_header(conn, "location")
       assert location =~ "https://ops.tuist.dev/grants/new"
       assert location =~ "account=#{project.account.name}"
+    end
+
+    test "does not redirect an operator whose Google session is outside the Workspace", %{conn: conn} do
+      project = ProjectsFixtures.project_fixture(preload: [:account])
+      operator = operator_user()
+
+      conn =
+        conn
+        |> with_handles(project.account.name, project.name)
+        |> as_user(operator, %{auth_method: :google, provider_organization_id: "gmail.com"})
+        |> OperatorGrant.redirect_to_ops_if_operator([])
+
+      refute conn.halted
     end
 
     test "does not redirect a non-operator (regular customer)", %{conn: conn} do
@@ -40,7 +54,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         conn
         |> with_handles(project.account.name, project.name)
-        |> assign(:current_user, user)
+        |> as_user(user)
         |> OperatorGrant.redirect_to_ops_if_operator([])
 
       refute conn.halted
@@ -58,7 +72,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         conn
         |> with_handles(project.account.name, project.name)
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> OperatorGrant.redirect_to_ops_if_operator([])
 
       refute conn.halted
@@ -70,7 +84,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         conn
         |> with_handles(project.account.name, project.name)
-        |> assign(:current_user, nil)
+        |> as_user(nil)
         |> OperatorGrant.redirect_to_ops_if_operator([])
 
       refute conn.halted
@@ -84,7 +98,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         conn
         |> with_handles(project.account.name, project.name)
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> OperatorGrant.redirect_to_ops_if_operator([])
 
       refute conn.halted
@@ -113,7 +127,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
         :get
         |> Phoenix.ConnTest.build_conn("/#{account.name}?operator_grant=#{token}")
         |> Plug.Test.init_test_session(%{auth_method: :google})
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> OperatorGrant.accept_operator_grant([])
 
       assert conn.halted
@@ -139,7 +153,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
         :get
         |> Phoenix.ConnTest.build_conn("/#{account.name}?operator_grant=#{token}")
         |> Plug.Test.init_test_session(%{})
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> OperatorGrant.accept_operator_grant([])
 
       assert conn.halted
@@ -157,7 +171,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
         :get
         |> Phoenix.ConnTest.build_conn("/#{account.name}?operator_grant=#{token}")
         |> Plug.Test.init_test_session(%{auth_method: :google})
-        |> assign(:current_user, customer)
+        |> as_user(customer)
         |> OperatorGrant.accept_operator_grant([])
 
       assert conn.halted
@@ -176,10 +190,64 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
         :get
         |> Phoenix.ConnTest.build_conn("/#{account.name}?operator_grant=#{token}")
         |> Plug.Test.init_test_session(%{auth_method: :google})
-        |> assign(:current_user, other_operator)
+        |> as_user(other_operator)
         |> OperatorGrant.accept_operator_grant([])
 
       assert conn.halted
+      assert get_session(conn, "operator_grants") == nil
+    end
+
+    test "rejects a grant when the Google session is outside the operator Workspace", %{signer: signer} do
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+      operator = operator_user()
+      token = mint(signer, claims(account.name, operator.email))
+
+      for auth <- [
+            %{auth_method: :google, provider_organization_id: "gmail.com"},
+            %{auth_method: :google, provider_organization_id: nil},
+            %{auth_method: :password}
+          ] do
+        conn =
+          :get
+          |> Phoenix.ConnTest.build_conn("/#{account.name}?operator_grant=#{token}")
+          # The browser cookie says Google; only the session token tells
+          # which Workspace, if any, the sign-in came from.
+          |> Plug.Test.init_test_session(%{auth_method: :google})
+          |> as_user(operator, auth)
+          |> OperatorGrant.accept_operator_grant([])
+
+        assert conn.halted
+        assert get_session(conn, "operator_grants") == nil
+      end
+    end
+
+    test "a Workspace operator signed in through Google accepts a grant end to end", %{signer: signer} do
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+      operator = operator_user()
+      token = mint(signer, claims(account.name, operator.email))
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> log_in_operator(operator)
+        |> get("/#{account.name}?operator_grant=#{token}")
+
+      assert redirected_to(conn) == "/#{account.name}"
+      assert %{tier: :read} = get_session(conn, "operator_grants")[account.name]
+    end
+
+    test "a Google session of the same operator outside the Workspace does not accept the grant end to end", %{
+      signer: signer
+    } do
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+      operator = operator_user()
+      token = mint(signer, claims(account.name, operator.email))
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> log_in_user(operator, %{auth_method: :google, provider_organization_id: "gmail.com"})
+        |> get("/#{account.name}?operator_grant=#{token}")
+
+      assert redirected_to(conn) == "/#{account.name}"
       assert get_session(conn, "operator_grants") == nil
     end
 
@@ -311,13 +379,55 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         Phoenix.ConnTest.build_conn()
         |> Plug.Test.init_test_session(%{"operator_grants" => %{account.name => claims}})
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> Map.put(:params, %{"account_handle" => account.name})
         |> OperatorGrant.load_operator_grant([])
 
       assert Logger.metadata()[:operator_grant_jti] == "grant-42"
       assert Logger.metadata()[:operator_grant_sub] == operator.email
       assert conn.assigns.current_user.operator_grant.jti == "grant-42"
+    end
+
+    test "ignores a stored grant under a session outside the operator Workspace" do
+      # A slow response from before a new sign-in can write the session's
+      # grants back; only a Workspace session may use them.
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      operator = operator_user()
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      claims = %{
+        tier: :read,
+        account_id: account.id,
+        account_handle: account.name,
+        sub: operator.email,
+        jti: "g2",
+        exp: System.system_time(:second) + 600
+      }
+
+      for auth <- [%{auth_method: :google, provider_organization_id: "gmail.com"}, %{auth_method: :password}] do
+        conn =
+          Phoenix.ConnTest.build_conn()
+          |> Plug.Test.init_test_session(%{"operator_grants" => %{account.name => claims}})
+          |> as_user(operator, auth)
+          |> Map.put(:params, %{"account_handle" => account.name})
+          |> OperatorGrant.load_operator_grant([])
+
+        assert is_nil(conn.assigns.current_user.operator_grant)
+
+        socket = %Socket{
+          assigns: %{__changed__: %{}, current_user: operator, current_user_session: conn.assigns.current_user_session}
+        }
+
+        {:cont, socket} =
+          OperatorGrant.on_mount(
+            :load,
+            %{"account_handle" => account.name},
+            %{"operator_grants" => %{account.name => claims}},
+            socket
+          )
+
+        assert is_nil(socket.assigns.current_user.operator_grant)
+      end
     end
 
     test "loads the grant despite case drift between the session key and the URL handle" do
@@ -337,7 +447,7 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
       conn =
         Phoenix.ConnTest.build_conn()
         |> Plug.Test.init_test_session(%{"operator_grants" => %{"acme" => claims}})
-        |> assign(:current_user, operator)
+        |> as_user(operator)
         |> Map.put(:params, %{"account_handle" => "ACME"})
         |> OperatorGrant.load_operator_grant([])
 
@@ -447,8 +557,8 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
     end
 
     defp live_socket(operator, transport_pid) do
-      %Phoenix.LiveView.Socket{
-        assigns: %{__changed__: %{}, current_user: operator},
+      %Socket{
+        assigns: %{__changed__: %{}, current_user: operator, current_user_session: workspace_session(operator)},
         transport_pid: transport_pid,
         view: TuistWeb.ProjectsLive
       }
@@ -487,6 +597,23 @@ defmodule TuistWeb.OperatorGrantPlugsTest do
 
       refute log =~ "Operator grant page view"
     end
+  end
+
+  # The session token a real sign-in leaves on the conn (`fetch_current_user`),
+  # a Google sign-in through the operator Workspace unless `auth` says otherwise.
+  defp as_user(conn, user, auth \\ %{auth_method: :google, provider_organization_id: "tuist.dev"})
+
+  defp as_user(conn, nil, _auth), do: conn |> assign(:current_user, nil) |> assign(:current_user_session, nil)
+
+  defp as_user(conn, user, auth) do
+    session = user |> Tuist.Accounts.generate_user_session_token(auth) |> Tuist.Accounts.get_user_session()
+    conn |> assign(:current_user, user) |> assign(:current_user_session, session)
+  end
+
+  defp workspace_session(user) do
+    user
+    |> Tuist.Accounts.generate_user_session_token(%{auth_method: :google, provider_organization_id: "tuist.dev"})
+    |> Tuist.Accounts.get_user_session()
   end
 
   defp operator_user do

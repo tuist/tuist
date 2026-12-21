@@ -199,3 +199,25 @@ items:
       name: tuist-ci-namespace-secrets
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-server-deployment.yml"}
+  # The Tigris-backed VM image registry (infra/helm/vm-image-registry), as on
+  # staging (ci-deployers-staging.yaml): `restricted`, since the registry and
+  # the copy Job run as non-root, and no Secret read grant, since Helm keeps
+  # its release state in ConfigMaps and the namespace holds the bucket key.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: vm-image-registry
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-vm-registry-deployment
+      namespace: vm-image-registry
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-deployer
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:vm-registry-deployment.yml"}

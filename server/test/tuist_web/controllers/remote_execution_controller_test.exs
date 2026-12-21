@@ -39,7 +39,8 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     assert %{
              "cas_endpoint" => "grpcs://cache.example:443",
              "client_cas_endpoint" => "grpcs://same-cache.example:443",
-             "max_concurrency" => 8,
+             # An Air account's 8 vCPUs hold four default VMs.
+             "max_concurrency" => 4,
              "execution_root" => "/workspace/action"
            } =
              conn
@@ -94,6 +95,7 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     for {error, status} <- [
           invalid_request: :bad_request,
           allowance_exhausted: :payment_required,
+          fleet_full: :too_many_requests,
           queue_full: :too_many_requests,
           unavailable: :service_unavailable
         ] do
@@ -122,7 +124,8 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     assert conn |> post(prefix <> "/leases") |> response(:no_content)
 
     expect(RemoteExecution, :lease, fn _ -> {:error, :allowance_exhausted} end)
-    assert conn |> post(prefix <> "/leases") |> json_response(:payment_required)
+    assert %{"message" => message} = conn |> post(prefix <> "/leases") |> json_response(:payment_required)
+    assert message =~ "Upgrade to Tuist Pro"
 
     expect(RemoteExecution, :lease, fn _ -> {:error, :unsupported} end)
     assert conn |> post(prefix <> "/leases") |> json_response(:not_found)

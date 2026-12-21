@@ -2,6 +2,8 @@ defmodule TuistWeb.PreviewsControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Accounts
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.Preview
@@ -9,7 +11,10 @@ defmodule TuistWeb.PreviewsControllerTest do
   alias Tuist.Projects
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.Runners.APIJobs.Job
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Storage
+  alias Tuist.Webhooks.Dispatcher
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
@@ -25,6 +30,133 @@ defmodule TuistWeb.PreviewsControllerTest do
   end
 
   describe "POST /api/projects/:account_handle/:project_handle/previews/start" do
+    test "a remote build's upload becomes one private preview that notifies no one", %{
+      conn: conn,
+      project: project,
+      account: account
+    } do
+      {:ok, project} = Projects.update_project(project, %{default_previews_visibility: :public})
+
+      {:ok, {token, value}} =
+        Accounts.create_account_token(%{
+          account: account,
+          scopes: ["project:previews:write"],
+          name: "rb-1-abc",
+          project_ids: [project.id]
+        })
+
+      job =
+        Repo.insert!(%Job{
+          account_id: account.id,
+          name: "build App",
+          repository: "acme/app",
+          repository_url: "https://github.com/acme/app.git",
+          commit_sha: String.duplicate("a", 40),
+          payload: "{}"
+        })
+
+      remote_build =
+        Repo.insert!(%RemoteBuild{
+          workflow_job_id: job.workflow_job_id,
+          account_id: account.id,
+          project_id: project.id,
+          action: "build",
+          scheme: "App",
+          token_id: token.id
+        })
+
+      stub(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
+      stub(Storage, :multipart_complete_upload, fn _key, _upload, _parts, _actor -> :ok end)
+      reject(&Tuist.Push.notify_new_preview/1)
+      reject(&Dispatcher.dispatch_preview_created/1)
+      reject(&Dispatcher.dispatch_project_events/3)
+
+      conn = put_req_header(conn, "authorization", "Bearer " <> value)
+
+      [first, second] =
+        for platform <- ["ios", "ios"] do
+          conn
+          |> put_req_header("content-type", "application/json")
+          |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+            type: "app_bundle",
+            display_name: "App",
+            bundle_identifier: "dev.acme.app",
+            version: "1.0",
+            supported_platforms: [platform]
+          )
+          |> json_response(:ok)
+        end
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/complete",
+        preview_id: first["data"]["app_build_id"],
+        app_build_id: first["data"]["app_build_id"],
+        multipart_upload_parts: %{upload_id: "upload-id", parts: [%{part_number: 1, etag: "etag"}]}
+      )
+      |> json_response(:ok)
+
+      %{preview_id: preview_id} = Repo.reload!(remote_build)
+      {:ok, first_build} = AppBuilds.app_build_by_id(first["data"]["app_build_id"])
+      {:ok, second_build} = AppBuilds.app_build_by_id(second["data"]["app_build_id"])
+      assert first_build.preview_id == preview_id
+      assert second_build.preview_id == preview_id
+      assert Repo.get!(Preview, preview_id).visibility == :private
+    end
+
+    test "a remote build of unchanged source keeps the Preview of the earlier build with its binary", %{
+      conn: conn,
+      project: project,
+      account: account
+    } do
+      earlier = AppBuildsFixtures.preview_fixture(project: project)
+      AppBuildsFixtures.app_build_fixture(preview: earlier, binary_id: "BINARY", build_version: "7")
+
+      {:ok, {token, value}} =
+        Accounts.create_account_token(%{
+          account: account,
+          scopes: ["project:previews:write"],
+          name: "rb-2-abc",
+          project_ids: [project.id]
+        })
+
+      job =
+        Repo.insert!(%Job{
+          account_id: account.id,
+          name: "build App",
+          repository: "acme/app",
+          repository_url: "https://github.com/acme/app.git",
+          commit_sha: String.duplicate("a", 40),
+          payload: "{}"
+        })
+
+      remote_build =
+        Repo.insert!(%RemoteBuild{
+          workflow_job_id: job.workflow_job_id,
+          account_id: account.id,
+          project_id: project.id,
+          action: "build",
+          scheme: "App",
+          token_id: token.id
+        })
+
+      conn
+      |> put_req_header("authorization", "Bearer " <> value)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+        type: "app_bundle",
+        display_name: "App",
+        bundle_identifier: "dev.acme.app",
+        supported_platforms: ["ios"],
+        binary_id: "BINARY",
+        build_version: "7"
+      )
+      |> json_response(:conflict)
+
+      assert Repo.reload!(remote_build).preview_id == earlier.id
+      assert [earlier.id] == Repo.all(from(p in Preview, where: p.project_id == ^project.id, select: p.id))
+    end
+
     for build_system <- [:once, :bazel, :mix, :cargo] do
       @build_system build_system
       test "accepts previews from #{@build_system}", %{conn: conn, user: user, project: project, account: account} do
@@ -1121,6 +1253,13 @@ defmodule TuistWeb.PreviewsControllerTest do
 
       app_build =
         AppBuildsFixtures.app_build_fixture(preview: preview)
+
+      expect(Dispatcher, :dispatch_project_events, fn "preview.published", project_id, [{data, source_id}] ->
+        assert project_id == project.id
+        assert source_id == preview.id
+        assert data == %{"preview_id" => preview.id, "project_id" => project.id}
+        :ok
+      end)
 
       object_key =
         "#{account.name}/#{project.name}/previews/#{app_build.id}.zip"

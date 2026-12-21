@@ -10,9 +10,10 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
   alias Tuist.Repo
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Evidence
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.Coverage.Workers.TotalsWorker
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.CoverageRunFile
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -35,21 +36,21 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
       })
 
     assert [%{covered_lines: 1, executable_lines: 2}] = totals(run.id)
-    inserts = Map.take(Inserts.by_table(Coverage.report_key(run.id, 0)), ["coverage_files", "coverage_run_files"])
-    assert map_size(inserts) == 2
-    assert Enum.all?(Map.values(inserts), & &1.synced_at)
+    assert %{"coverage_files" => _, "coverage_run_files" => _} = Receipts.report_tables(project.id, run.id, 0)
+    refute Repo.exists?(from(i in Insert, where: i.key == ^Coverage.report_key(run.id, 0)))
     refute_enqueued(worker: TotalsWorker)
   end
 
   test "holds the totals back until the replica holds the evidence the shard stored", %{project: project} do
-    {key, run} = run_row(project)
-    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
+    {_key, run} = run_row(project)
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_files", ~N[2026-11-24 10:00:00.000001])
 
     TotalsWorker.publish(run, 0, NaiveDateTime.utc_now(), 0)
 
     assert totals(run.test_run_id) == []
     [job] = all_enqueued(worker: TotalsWorker)
     assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
+    refute ledger(run.test_run_id)
 
     Evidence.record(%{id: run.test_run_id, project_id: project.id, git_commit_sha: "c1"}, %{
       paths: ["Sources/A.swift"],
@@ -58,6 +59,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
 
     assert perform_job(TotalsWorker, job.args) == :ok
     assert [%{version: 7}] = totals(run.test_run_id)
+    assert %{version: 7, covered_lines: 1, executable_lines: 2} = ledger(run.test_run_id)
     assert_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "c1"})
   end
 
@@ -78,59 +80,120 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     assert [%{report_shards: [1], report_inserted_at: [^other_shard_at]}] = totals(run.test_run_id)
   end
 
-  test "snoozes when the replicas don't confirm the totals' quorum in time, then publishes", %{project: project} do
-    {key, run} = run_row(project)
-    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
-    TotalsWorker.publish(run, 0, NaiveDateTime.utc_now(), 0)
+  # Shard 1 read the run's files before shard 0's were there, and shard 0
+  # read them before shard 1's: each one's totals cover itself only.
+  test "recomputes totals that left out a shard reporting at the same time", %{project: project} do
+    {_key, run} = run_row(project)
+    shard_0_at = ~N[2026-11-24 10:00:00.000001]
+    shard_1_at = ~N[2026-11-24 10:00:00.000002]
+    insert_report_row(project, run.test_run_id, 0, shard_0_at, executable_lines: 3, path: "Sources/A.swift")
+    insert_report_row(project, run.test_run_id, 1, shard_1_at, executable_lines: 4, path: "Sources/B.swift")
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_run_files", shard_0_at, 1)
+    Receipts.put_report(project.id, run.test_run_id, 1, "coverage_run_files", shard_1_at, 1)
+    # A shard that stored no run files, and one a server of the release before recorded without a count.
+    Receipts.put_report(project.id, run.test_run_id, 2, "coverage_run_files", shard_1_at, 0)
+    Receipts.put_report(project.id, run.test_run_id, 3, "coverage_run_files", shard_1_at)
+
+    run = %{
+      run
+      | covered_lines: 0,
+        executable_lines: 4,
+        files: 1,
+        partial: true,
+        version: 2 ** 51,
+        report_shards: [1],
+        report_inserted_at: [shard_1_at]
+    }
+
+    TotalsWorker.publish(run, 1, shard_1_at, 1, expected_shards: 2, partial: false)
+
+    assert [%{report_shards: [0, 1], report_inserted_at: [^shard_0_at, ^shard_1_at]} = totals] =
+             totals(run.test_run_id)
+
+    assert %{executable_lines: 7, files: 2, partial: false} = totals
+    assert totals.version > 2 * 2 ** 51
+    assert %{executable_lines: 7, files: 2, version: version} = ledger(run.test_run_id)
+    assert version == totals.version
+  end
+
+  test "waits for a shard the run's receipts name before it recomputes the totals", %{project: project} do
+    {_key, run} = run_row(project)
+    shard_0_at = ~N[2026-11-24 10:00:00.000001]
+    shard_1_at = ~N[2026-11-24 10:00:00.000002]
+    insert_report_row(project, run.test_run_id, 1, shard_1_at, executable_lines: 4, path: "Sources/B.swift")
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_run_files", shard_0_at, 1)
+    run = %{run | executable_lines: 4, report_shards: [1], report_inserted_at: [shard_1_at]}
+
+    TotalsWorker.publish(run, 1, shard_1_at, 1, expected_shards: 2, partial: false)
+
+    assert totals(run.test_run_id) == []
     [job] = all_enqueued(worker: TotalsWorker)
-
-    Evidence.record(%{id: run.test_run_id, project_id: project.id, git_commit_sha: "c1"}, %{
-      paths: ["Sources/A.swift"],
-      scopes: [%{kind: "test", module: "App", suite: "", name: "testA()", files: [0]}]
-    })
-
-    # The replica that took the row keeps it; the others didn't confirm it.
-    Mimic.stub(IngestRepo, :insert_all, &Mimic.call_original(IngestRepo, :insert_all, [&1, &2, &3]))
-
-    Mimic.expect(IngestRepo, :insert_all, fn CoverageRun, rows, opts ->
-      Mimic.call_original(IngestRepo, :insert_all, [CoverageRun, rows, opts])
-
-      raise Ch.Error,
-        code: 319,
-        message: "Unknown quorum status. Reason: Timeout while waiting for quorum. (UNKNOWN_STATUS_OF_INSERT)"
-    end)
-
     assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
-    refute Repo.one(from(i in Insert, where: i.key == ^key, select: i.synced_at))
-    refute_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "c1"})
+
+    insert_report_row(project, run.test_run_id, 0, shard_0_at, executable_lines: 3, path: "Sources/A.swift")
 
     assert perform_job(TotalsWorker, job.args) == :ok
-    assert Repo.one(from(i in Insert, where: i.key == ^key, select: i.synced_at))
-    assert_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "c1"})
+    assert [%{report_shards: [0, 1], executable_lines: 7}] = totals(run.test_run_id)
   end
 
   test "publishes nothing for a report a newer report of the same shard replaced", %{project: project} do
-    {key, run} = run_row(project)
+    {_key, run} = run_row(project)
     reported_at = NaiveDateTime.utc_now()
-    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_files", ~N[2026-11-24 10:00:00.000001])
     TotalsWorker.publish(run, 0, reported_at, 0)
     [job] = all_enqueued(worker: TotalsWorker)
 
-    Inserts.record("coverage_run_files", key, project.id, NaiveDateTime.add(reported_at, 1))
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_run_files", NaiveDateTime.add(reported_at, 1))
 
     assert perform_job(TotalsWorker, job.args) == :ok
     assert totals(run.test_run_id) == []
   end
 
   test "publishes the totals anyway once it waited ten minutes", %{project: project} do
-    {key, run} = run_row(project)
-    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
+    {_key, run} = run_row(project)
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_files", ~N[2026-11-24 10:00:00.000001])
     TotalsWorker.publish(run, 0, NaiveDateTime.utc_now(), 0)
     [job] = all_enqueued(worker: TotalsWorker)
 
     assert TotalsWorker.perform(%{job | inserted_at: DateTime.add(DateTime.utc_now(), -11, :minute)}) == :ok
     assert [_] = totals(run.test_run_id)
-    refute Repo.one(from(i in Insert, where: i.key == ^key, select: i.synced_at))
+  end
+
+  # A report a server of the release before receipts wrote recorded its rows
+  # in `clickhouse_inserts` only; a job this release runs still waits for them.
+  test "waits for a report the previous release recorded in clickhouse_inserts, and marks it synced", %{
+    project: project
+  } do
+    {key, run} = run_row(project)
+    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
+
+    TotalsWorker.publish(run, 0, NaiveDateTime.utc_now(), 0)
+    [job] = all_enqueued(worker: TotalsWorker)
+    assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
+
+    insert_evidence(project, run.test_run_id, ~N[2026-11-24 10:00:00.000001])
+    assert perform_job(TotalsWorker, job.args) == :ok
+    assert ledger(run.test_run_id)
+    assert Repo.one(from(i in Insert, where: i.key == ^key, select: i.synced_at))
+  end
+
+  # While both releases run, the request storing the evidence and the job
+  # publishing the run files can land on servers of different releases.
+  test "waits for evidence the previous release recorded when this release recorded the run files", %{
+    project: project
+  } do
+    {key, run} = run_row(project)
+    reported_at = NaiveDateTime.utc_now()
+    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_run_files", reported_at)
+
+    TotalsWorker.publish(run, 0, reported_at, 0)
+    [job] = all_enqueued(worker: TotalsWorker)
+    assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
+
+    insert_evidence(project, run.test_run_id, ~N[2026-11-24 10:00:00.000001])
+    assert perform_job(TotalsWorker, job.args) == :ok
+    assert ledger(run.test_run_id)
   end
 
   test "readers take the report the totals pin, not a newer one the totals don't cover yet", %{
@@ -159,15 +222,19 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     # Totals that pin nothing: no report of the run is read.
     unpinned_run_id = UUIDv7.generate()
     {_key, row} = run_row(project)
-    IngestRepo.insert_all(CoverageRun, [%{row | test_run_id: unpinned_run_id}])
+    CoverageFixtures.coverage_reports([%{row | test_run_id: unpinned_run_id}])
     insert_report_row(project, unpinned_run_id, 0, ~N[2026-11-24 10:00:01.000000], executable_lines: 9)
 
     run_ids = [run.id, unpinned_run_id]
 
     %{rows: raw} =
       IngestRepo.query!(
-        "SELECT toString(test_run_id), shard_index, report_inserted_at FROM (#{Coverage.pinned_reports_sql()})",
-        %{project_id: project.id, run_ids: run_ids}
+        """
+        SELECT DISTINCT toString(test_run_id), shard_index, inserted_at FROM coverage_run_files
+        WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
+          AND #{Coverage.pinned_reports_sql("run_pins")}
+        """,
+        %{project_id: project.id, run_ids: run_ids, run_pins: Coverage.report_pins(project.id, run_ids)}
       )
 
     read =
@@ -182,13 +249,42 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     assert read == raw
   end
 
-  defp insert_report_row(project, test_run_id, shard_index, inserted_at, executable_lines: executable_lines) do
+  # A test's evidence row for the shard, as a report of the previous release stored it.
+  defp insert_evidence(project, test_run_id, inserted_at) do
+    IngestRepo.insert_all(Tuist.Tests.CoverageFile, [
+      %{
+        project_id: project.id,
+        test_run_id: test_run_id,
+        shard_index: 0,
+        scope_kind: "test",
+        scope_id: "App\x1Ftest",
+        path: "Sources/A.swift",
+        git_blob_id: "",
+        targets: [],
+        covered_lines: 0,
+        executable_lines: 0,
+        line_numbers: [],
+        execution_counts: [],
+        branch_line_numbers: [],
+        branch_covered: [],
+        branch_total: [],
+        function_names: [],
+        function_line_numbers: [],
+        function_execution_counts: [],
+        function_covered_lines: [],
+        function_executable_lines: [],
+        inserted_at: inserted_at
+      }
+    ])
+  end
+
+  defp insert_report_row(project, test_run_id, shard_index, inserted_at, opts) do
     IngestRepo.insert_all(CoverageRunFile, [
       %{
         project_id: project.id,
         test_run_id: test_run_id,
         shard_index: shard_index,
-        path: "Sources/A.swift",
+        path: Keyword.get(opts, :path, "Sources/A.swift"),
         layout_id: 0,
         build_system: "xcode",
         partial: false,
@@ -197,7 +293,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
         targets: ["App"],
         git_commit_sha: "c1",
         covered_lines: 0,
-        executable_lines: executable_lines,
+        executable_lines: Keyword.fetch!(opts, :executable_lines),
         execution_counts: [],
         function_execution_counts: [],
         function_covered_lines: [],
@@ -232,5 +328,15 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     {Coverage.report_key(test_run_id, 0), run}
   end
 
-  defp totals(test_run_id), do: ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^test_run_id))
+  # The run's published totals, in the ledger, with the pins as the job
+  # args carry them.
+  defp totals(test_run_id) do
+    from(r in CoverageReport, where: r.test_run_id == ^test_run_id)
+    |> Repo.all()
+    |> Enum.map(fn report ->
+      %{report | report_inserted_at: Enum.map(report.report_inserted_at, &DateTime.to_naive/1)}
+    end)
+  end
+
+  defp ledger(test_run_id), do: Repo.one(from(r in CoverageReport, where: r.test_run_id == ^test_run_id))
 end

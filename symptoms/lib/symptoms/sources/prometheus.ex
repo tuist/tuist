@@ -106,7 +106,7 @@ defmodule Symptoms.Sources.Prometheus do
           redirect: false,
           retry: false,
           receive_timeout: Keyword.get(config, :receive_timeout, 30_000),
-          connect_options: [timeout: 10_000]
+          connect_options: [timeout: 10_000] ++ tls_options(config[:cacerts])
         )
 
       request =
@@ -154,4 +154,8 @@ defmodule Symptoms.Sources.Prometheus do
     |> Application.get_env(__MODULE__, [])
     |> Keyword.merge(Keyword.get(opts, :prometheus, []))
   end
+
+  # The Pulse CA while TLS to Pulse is on (config/runtime.exs), else nothing.
+  defp tls_options(cacerts) when is_list(cacerts), do: [transport_opts: [verify: :verify_peer, cacerts: cacerts]]
+  defp tls_options(_cacerts), do: []
 end

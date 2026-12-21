@@ -1,11 +1,13 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistConfigLoader
 import TuistServer
 @testable import TuistSnapshotsCommand
 
+@Suite(.coverageAttribution)
 struct SnapshotsTestRunnerTests {
     private let uploadService = MockSnapshotsUploadServicing()
 

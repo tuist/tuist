@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/k8s/clusters/clusterclass-check
 
-go 1.26.10
+go 1.26.12
 
 godebug default=go1.25
 

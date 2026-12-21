@@ -5,9 +5,11 @@ import Path
 import Testing
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 
 // swiftlint:disable line_length
+@Suite(.coverageAttribution)
 struct SynthesizedResourceInterfacesGeneratorTests {
     @Test(.inTemporaryDirectory)
     func render_plistWithDictionaryValues_includesNonisolatedUnsafe() async throws {

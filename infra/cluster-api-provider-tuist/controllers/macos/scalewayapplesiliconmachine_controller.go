@@ -68,7 +68,9 @@ const (
 type ScalewayAppleSiliconMachineReconciler struct {
 	client.Client
 	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
-	credentialRepush        credentialRepush
+	credentialRepush credentialRepush
+	// stagingHold holds a host config push during a staging pull; see its doc.
+	stagingHold             stagingHold
 	APIReader               client.Reader
 	ProcessorDeploymentName string
 	Scheme                  *runtime.Scheme
@@ -106,6 +108,11 @@ type ScalewayAppleSiliconMachineReconciler struct {
 	// A Machine pinned to one with TartVersionAnnotation runs it instead of
 	// FleetConfig.TartVersion.
 	TartReleases map[string][]byte
+
+	// TailscaleReleases are the Tailscale tarballs the operator image carries,
+	// by version. A Machine pinned to one with TailscaleVersionAnnotation runs
+	// it instead of FleetConfig.TailscaleBinaries.
+	TailscaleReleases map[string][]byte
 
 	// DefaultGuestCapacity is the fleet-wide fallback for a Machine
 	// that does not set `spec.guestCapacity` — how many Tart guests a
@@ -659,6 +666,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 	// HostMemoryMB are overridable per Machine, so the desired hash for an
 	// overridden host is not the fleet's. See desiredHostConfigHash.
 	reportUnavailableTartPin(machine, r.FleetConfig, r.TartReleases, r.Recorder)
+	reportUnavailableTailscalePin(machine, r.TailscaleReleases, r.Recorder)
 	desiredHostConfigHash := r.desiredHostConfigHash(machine)
 	configDrift := hostConfigDrift(desiredHostConfigHash, machine.Status.HostConfigHash)
 	// Once a CR enters the terminal-failed state (FailureReason set
@@ -715,6 +723,16 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 			return ctrl.Result{}, err
 		}
 		credentialStale = stale
+	}
+	if configDrift && !credentialStale && !terminalFailure {
+		hold, err := r.stagingHold.holds(ctx, r.Client, machine.Name, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if hold {
+			logger.Info("holding the host config push while the host stages a runner image")
+			configDrift = false
+		}
 	}
 	if (configDrift || credentialStale) && !terminalFailure {
 		ip := machineIP(machine)
@@ -829,6 +847,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 		machine.Status.HostConfigHash = desiredHostConfigHash
 		machine.Status.TartKubeletUpdateAttempts = 0
 		r.credentialRepush.pushed(machine.Name, time.Now())
+		r.stagingHold.pushed(machine.Name)
 		if credentialStale {
 			r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
 				"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")
@@ -1028,6 +1047,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) hostSizing(
 		RunnerCacheVolumeGiB: runnerCacheVolumeGiBFor(machine, r.FleetConfig.RunnerCacheVolumeGiB),
 	}
 	sizing.TartVersion, sizing.TartTarball = hostTart(machine, r.FleetConfig, r.TartReleases)
+	sizing.TailscaleBinaries = hostTailscale(machine, r.FleetConfig, r.TailscaleReleases)
 	return sizing
 }
 

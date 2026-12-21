@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Persisted references and the collection explorer share the same native edge.
+/// Persisted references and the records they link to share the same native edge.
 /// There is deliberately no NavigationStack here: the shell owns navigation.
 struct SessionRecordView: View {
     let client: AppClient
@@ -15,7 +15,6 @@ struct SessionRecordView: View {
 
 enum NativeResourceEntry: Hashable {
     case message(String, String)
-    case collection(String)
     case record(String, String)
 }
 
@@ -80,14 +79,13 @@ private struct ResourceRow: Identifiable {
     }
 
     private var prefix: String {
-        switch entry { case .message: "native_record"; case .collection, .record: "collection" }
+        switch entry { case .message: "native_record"; case .record: "collection" }
     }
 
     private var context: [String: Any] {
         var args: [String: Any] = ["generation": generation, "surface": surfaceID]
         switch entry {
         case let .message(thread, message): args["thread"] = thread; args["message"] = message
-        case let .collection(id): args["collection"] = id
         case let .record(collection, id): args["collection"] = collection; args["record"] = id
         }
         return args
@@ -147,11 +145,6 @@ private struct ResourceRow: Identifiable {
 
 struct NativeResourceView: View {
     @State private var resource: NativeResource
-    @State private var search = ""
-    @State private var searching = false
-    @State private var filters: [String: String] = [:]
-    @State private var sort = ""
-    @State private var direction = "asc"
     @Environment(\.scenePhase) private var scenePhase
 
     init(client: AppClient, generation: UInt64, entry: NativeResourceEntry) {
@@ -159,78 +152,14 @@ struct NativeResourceView: View {
     }
 
     var body: some View {
-        Group {
-            if case .collection = resource.entry {
-                List {
-                    ResourceStatus(resource: resource)
-                    ForEach(resource.items) { row in
-                        NavigationLink {
-                            NativeResourceDetail(resource: resource, recordID: row.id)
-                        } label: {
-                            Text(verbatim: row.values["_display_title"] ?? row.id)
-                        }
-                    }
-                    ForEach(resource.actions.filter { $0.operation == "create" }) { action in
-                        NavigationLink {
-                            ResourceForm(resource: resource, action: action, record: nil)
-                        } label: { Text(verbatim: action.title) }
-                            .disabled(resource.busy || resource.canRetry || resource.warning != nil)
-                    }
-                    if resource.connected, resource.items.isEmpty { Text("No records") }
-                    if resource.hasMore {
-                        Button("Load more records") { Task { await resource.call("query", ["input": ["next": true]]) } }
-                            .disabled(resource.busy)
-                    }
-                }
-                .refreshable { await refreshList() }
-                .searchable(text: $search, isPresented: $searching, prompt: "Search records")
-                .onSubmit(of: .search) { Task { await refreshList() } }
-                .onDisappear { searching = false }
-                .onChange(of: resource.client.view.navigation.tab) { _, tab in
-                    if tab != .profile { searching = false }
-                }
-                .toolbar {
-                    ToolbarItem {
-                        Menu {
-                            ForEach(resource.filterFields.filter { $0.values != nil }) { field in
-                                Picker(selection: Binding(get: { filters[field.id] ?? "" }, set: { filters[field.id] = $0 })) {
-                                    Text("All records").tag("")
-                                    ForEach(field.values ?? [], id: \.self) { Text(verbatim: $0).tag($0) }
-                                } label: { Text(verbatim: field.title) }
-                            }
-                            Picker("Sort records", selection: $sort) {
-                                Text("Default order").tag("")
-                                ForEach(resource.sortFields) { Text(verbatim: $0.title).tag($0.id) }
-                            }
-                            Picker("Sort direction", selection: $direction) {
-                                Text("Ascending").tag("asc")
-                                Text("Descending").tag("desc")
-                            }
-                        } label: { Label("Filter and sort", systemImage: "line.3.horizontal.decrease") }
-                            .disabled(resource.busy || !resource.connected)
-                    }
-                }
-                .onChange(of: filters) { Task { await refreshList() } }
-                .onChange(of: sort) { Task { await refreshList() } }
-                .onChange(of: direction) { Task { await refreshList() } }
-            } else {
-                NativeResourceDetail(resource: resource, recordID: nil)
+        NativeResourceDetail(resource: resource, recordID: nil)
+            .navigationTitle(resource.title.isEmpty ? String(localized: "Record") : resource.title)
+            .overlay { if resource.busy { ProgressView() } }
+            .task { await resource.call("open") }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { resource.setActive(false) }
+                if phase == .active { resource.setActive(true) }
             }
-        }
-        .navigationTitle(resource.title.isEmpty ? String(localized: "Record") : resource.title)
-        .overlay { if resource.busy { ProgressView() } }
-        .task { await resource.call("open") }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { resource.setActive(false) }
-            if phase == .active { resource.setActive(true) }
-        }
-    }
-
-    private func refreshList() async {
-        var input: [String: Any] = ["search": search, "filters": filters.filter { !$0.value.isEmpty }]
-        if !sort.isEmpty { input["sort"] = sort; input["direction"] = direction }
-        if let query = resource.listQuery { await resource.call("query", ["query": query, "input": input]) }
-        else { await resource.call("open") }
     }
 }
 
@@ -289,13 +218,13 @@ private struct NativeResourceDetail: View {
 private struct ResourceStatus: View {
     let resource: NativeResource
     var body: some View {
-        if let error = resource.error { Text(LocalizedStringKey(error)).foregroundStyle(.red) }
+        if let error = resource.error { Text(LocalizedStringKey(error)).foregroundStyle(Noora.labelDestructive) }
         if let warning = resource.warning { Text(LocalizedStringKey(warning)).foregroundStyle(.secondary) }
         if resource.canRetry {
-            Button("Retry submission") { Task { await resource.call("retry") } }.disabled(resource.busy)
+            Button("Retry Submission") { Task { await resource.call("retry") } }.disabled(resource.busy)
         }
         if !resource.connected, !resource.busy {
-            Button("Open again") { Task { await resource.call("open") } }
+            Button("Open Again") { Task { await resource.call("open") } }
         }
     }
 }
@@ -351,45 +280,5 @@ private struct ResourceForm: View {
                 values = Dictionary(uniqueKeysWithValues: action.fields.map { ($0.id, record?.values[$0.id] ?? "") })
             }
         }
-    }
-}
-
-struct CollectionsView: View {
-    let client: AppClient
-    @State private var collections: [Collection] = []
-    @State private var error: String?
-    @State private var loading = false
-    private struct Collection: Decodable, Identifiable { let id: String; let title: String }
-
-    var body: some View {
-        List {
-            if let error { Text(LocalizedStringKey(error)).foregroundStyle(.red) }
-            ForEach(collections) { collection in
-                NavigationLink {
-                    NativeResourceView(client: client, generation: client.view.generation, entry: .collection(collection.id))
-                } label: { Text(verbatim: collection.title) }
-            }
-            if collections.isEmpty, !loading, error == nil { Text("No collections") }
-            if error != nil { Button("Try again") { Task { await load() } } }
-        }
-        .navigationTitle("Collections")
-        .overlay { if loading { ProgressView() } }
-        .task(id: client.view.generation) { await load() }
-        .refreshable { await load() }
-    }
-
-    private func load() async {
-        guard !loading else { return }
-        let generation = client.view.generation
-        collections = []; error = nil; loading = true
-        defer { loading = false }
-        do {
-            let response = try await client.call("collections", ["generation": generation])
-            guard generation == client.view.generation, !Task.isCancelled else { return }
-            collections = try JSONDecoder().decode(
-                [Collection].self,
-                from: JSONSerialization.data(withJSONObject: response["collections"] ?? [])
-            )
-        } catch { self.error = error.localizedDescription }
     }
 }

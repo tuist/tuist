@@ -9,6 +9,7 @@ CLAUDE.md
 Dockerfile
 README.md
 data/
+laws/
 log/
 ops/
 # Keep the bundled adopter auth hook in the build context (the Dockerfile copies

@@ -146,6 +146,7 @@ jobs:
         with:
           working_directory: condukt
           install_args: "erlang elixir git-cliff"
+          cache: "false"
       - run: |
           mix local.hex --force
           mix local.rebar --force

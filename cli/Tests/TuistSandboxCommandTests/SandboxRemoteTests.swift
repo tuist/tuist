@@ -1,9 +1,11 @@
 import Foundation
 import Mockable
+import TestCoverageAttribution
 import Testing
 import TuistServer
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxRemoteTests {
     private static let serverURL = URL(string: "https://sandbox-tests.tuist.dev")!
     private static let sandboxID = "a57a427c-1ffc-476f-9282-558ff3f61585"
@@ -101,18 +103,18 @@ struct SandboxRemoteTests {
         ).called(1)
     }
 
-    @Test
-    func startDoesNotWaitForAMacThatWasReplaced() async throws {
-        let replaced = SandboxesServiceError.unavailable(.init(message: "The Mac was replaced.", code: "host_replaced"))
+    @Test(arguments: ["host_replaced", "archived_image_downloading"])
+    func startDoesNotWaitForAnUnavailableAnswerThatWaitingDoesNotClear(code: String) async throws {
+        let unavailable = SandboxesServiceError.unavailable(.init(message: "Not now.", code: code))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
-        ).willThrow(replaced)
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willThrow(unavailable)
 
-        await #expect(throws: replaced) { _ = try await remote.start("make") }
+        await #expect(throws: unavailable) { _ = try await remote.start("make") }
         verify(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
         ).called(1)
     }
 
@@ -128,8 +130,8 @@ struct SandboxRemoteTests {
         )
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .value("make"), cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _ in
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _ in
             // Retries back off 2, 4 and then 5 seconds, so the fourteenth refusal comes a minute in.
             if calls.increment() <= 14 { throw SandboxesServiceError.unavailable("The Mac is busy with CI jobs.") }
             return command
@@ -163,7 +165,7 @@ struct SandboxRemoteTests {
         )
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .value(["TUIST_UPLOAD": "/remote/upload"]), stdin: .value(true), timeoutMs: .any
+            environment: .value(["TUIST_UPLOAD": "/remote/upload"]), stdin: .value(true), timeoutMs: .any, waitSeconds: .any
         ).willReturn(command)
         let writes = Recorder()
         given(sandboxesService).writeSandboxCommandStdin(
@@ -194,8 +196,8 @@ struct SandboxRemoteTests {
         let ids = Recorder()
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
-        ).willProduce { _, _, _, id, _, _, _, _, _ in
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willProduce { _, _, _, id, _, _, _, _, _, _ in
             ids.append(Data(id.utf8), 0, false)
             if ids.entries.count == 1 { throw SandboxesServiceError.unknownError(502) }
             return command

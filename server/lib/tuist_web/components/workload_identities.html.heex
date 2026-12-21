@@ -60,8 +60,28 @@
           >
             <:item value="custom" label={dgettext("dashboard_account", "Custom provider")} />
             <:item value="fly" label="Fly.io Machines" />
+            <:item
+              value="wag"
+              label={
+                dgettext("dashboard_account", "AI agent platform (Workload Authorization Grant)")
+              }
+            />
           </.select>
         </div>
+        <.alert
+          :if={@oidc_template == "wag"}
+          id="oidc-wag-access"
+          status="information"
+          type="secondary"
+          size="small"
+          title={
+            dgettext(
+              "dashboard_account",
+              "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}.",
+              handle: @selected_account.name
+            )
+          }
+        />
         <.text_input
           label={dgettext("dashboard_account", "Name")}
           field={@oidc_trust_policy_form[:name]}
@@ -102,7 +122,32 @@
             />
           </div>
         </div>
+        <div :if={@oidc_template == "wag"} id="oidc-wag-fields" data-part="identity-fields">
+          <.text_input
+            label={dgettext("dashboard_account", "Issuer URL")}
+            field={@oidc_trust_policy_form[:issuer]}
+            error={field_error(@oidc_trust_policy_form[:issuer])}
+            type="basic"
+            placeholder="https://identity.anthropic.com/issuers/iss_..."
+          />
+          <.json_input
+            id="oidc-trust-policy-wag-claims"
+            label={dgettext("dashboard_account", "Claims")}
+            sublabel={dgettext("dashboard_account", "(Optional)")}
+            name={@oidc_trust_policy_form[:claims].name}
+            value={@claims_input}
+            error={field_error(@oidc_trust_policy_form[:claims])}
+            hint={
+              dgettext(
+                "dashboard_account",
+                "Leave empty to trust every agent of this issuer, or narrow access with exact claims such as a workspace or agent ID."
+              )
+            }
+            placeholder={~s({"workspace": "wrkspc_..."})}
+          />
+        </div>
         <.text_input
+          :if={@oidc_template != "wag"}
           label={dgettext("dashboard_account", "Audience")}
           field={@oidc_trust_policy_form[:audience]}
           error={field_error(@oidc_trust_policy_form[:audience])}
@@ -156,7 +201,11 @@
         <div data-part="policy-header">
           <div data-part="policy-title">
             <h3 id={"oidc-trust-policy-#{policy.id}-title"}>{policy.name}</h3>
-            <.badge label="OIDC" color="focus" size="medium" />
+            <.badge
+              label={if policy.grant_profile == :wag, do: "WAG", else: "OIDC"}
+              color="focus"
+              size="medium"
+            />
           </div>
           <.button
             icon_only
@@ -174,9 +223,13 @@
             <dt>{dgettext("dashboard_account", "Issuer URL")}</dt>
             <dd>{policy.issuer}</dd>
           </div>
-          <div data-field="jwks">
+          <div :if={policy.jwks_url} data-field="jwks">
             <dt>{dgettext("dashboard_account", "JWKS URL")}</dt>
             <dd>{policy.jwks_url}</dd>
+          </div>
+          <div :if={policy.grant_profile == :wag} data-field="tenant">
+            <dt>aud_tenant</dt>
+            <dd>{@selected_account.name}</dd>
           </div>
           <div data-field="audience">
             <dt>{dgettext("dashboard_account", "Audience")}</dt>
@@ -184,11 +237,20 @@
           </div>
           <div data-field="claims">
             <dt>{dgettext("dashboard_account", "Claims")}</dt>
-            <dd><pre>{format_claims(policy.claims)}</pre></dd>
+            <dd :if={policy.claims == %{}}>
+              {dgettext("dashboard_account", "Every agent of this issuer")}
+            </dd>
+            <dd :if={policy.claims != %{}}><pre>{format_claims(policy.claims)}</pre></dd>
           </div>
         </dl>
         <div data-part="policy-footer">
-          <p data-scope="account">
+          <p :if={policy.grant_profile == :wag} data-scope="account">
+            {dgettext(
+              "dashboard_account",
+              "Access: read-only, through the MCP server, to all current and future projects in this account."
+            )}
+          </p>
+          <p :if={policy.grant_profile != :wag} data-scope="account">
             {dgettext(
               "dashboard_account",
               "Access: all current and future projects in this account."

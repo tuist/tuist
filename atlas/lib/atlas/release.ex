@@ -74,6 +74,26 @@ defmodule Atlas.Release do
     counts
   end
 
+  @doc """
+  Revokes at the upstream and deletes every stored session of an upstream with
+  `discard_refresh_token` that still holds a refresh token (the
+  `cloudflare-tokens` sessions connected before that option):
+
+      bin/atlas eval 'Atlas.Release.end_discarded_refresh_sessions()'
+
+  Safe to rerun; people reconnect at /admin/mcps.
+  """
+  def end_discarded_refresh_sessions do
+    load_app()
+    {:ok, _apps} = Application.ensure_all_started(:req)
+
+    {:ok, counts, _apps} =
+      Ecto.Migrator.with_repo(Repo, fn _repo -> with_vault(&Atlas.MCP.end_discarded_refresh_sessions/0) end)
+
+    IO.puts("#{counts.ended} session(s) ended, #{counts.revoked} confirmed revoked by the upstream.")
+    counts
+  end
+
   def migrate do
     load_app()
 

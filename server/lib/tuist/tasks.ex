@@ -7,21 +7,24 @@ defmodule Tuist.Tasks do
 
   @task_timeout 60_000
 
-  def run_async(fun) do
+  # Under a `supervisor`, a shutdown waits for the task instead of killing it.
+  def run_async(fun, supervisor \\ nil) do
     snapshot = Observability.snapshot()
 
     if sync?() do
       Observability.with_snapshot(snapshot, fun)
       {:ok, self()}
     else
-      Task.start(fn ->
+      task = fn ->
         Observability.attach(snapshot)
 
         OpenTelemetry.Tracer.with_span "tuist.task" do
           Observability.refresh()
           fun.()
         end
-      end)
+      end
+
+      if supervisor, do: Task.Supervisor.start_child(supervisor, task), else: Task.start(task)
     end
   end
 

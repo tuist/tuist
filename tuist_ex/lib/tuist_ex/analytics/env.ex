@@ -189,19 +189,31 @@ defmodule TuistEx.Analytics.Env do
 
   # A remote can carry a token (`https://user:token@host/repo.git`), which
   # identifies nothing about the repository and must not leave the machine.
+  # Git also takes `<transport>::<address>` (`https::https://user:token@host/repo`),
+  # which `URI.parse/1` reads as a scheme with no authority, so the address of
+  # an http(s) or ftp(s) one is stripped on its own, as the server and the
+  # Gradle plugin do. Other helpers' userinfo names no secret
+  # (`codecommit::us-east-1://profile@repo`) and stays.
   @doc false
   def without_credentials(remote) when is_binary(remote) do
+    case Regex.run(~r/^([a-z][a-z0-9+.-]*::)((?:https?|ftps?):\/\/.+)$/is, remote) do
+      [_, helper, address] -> helper <> without_url_credentials(address)
+      nil -> without_url_credentials(remote)
+    end
+  end
+
+  def without_credentials(remote), do: remote
+
+  defp without_url_credentials(remote) do
     case URI.parse(remote) do
       %URI{scheme: scheme, userinfo: userinfo, host: host} = uri
-      when scheme in ["http", "https"] and is_binary(userinfo) and is_binary(host) ->
+      when scheme in ["http", "https", "ftp", "ftps"] and is_binary(userinfo) and is_binary(host) ->
         URI.to_string(%{uri | userinfo: nil, authority: nil})
 
       _ ->
         remote
     end
   end
-
-  def without_credentials(remote), do: remote
 
   defp joined_handle(environment, owner_variable, name_variable) do
     owner = environment.(owner_variable)

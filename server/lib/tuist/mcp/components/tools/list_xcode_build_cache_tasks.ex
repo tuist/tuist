@@ -46,8 +46,8 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildCacheTasks do
               "type" => %{"type" => "string", "enum" => ["clang", "swift"]},
               "status" => %{"type" => "string", "enum" => ["hit_local", "hit_remote", "miss"]},
               "key" => %{"type" => "string"},
-              "read_duration" => %{"type" => ["number", "null"]},
-              "write_duration" => %{"type" => ["number", "null"]},
+              "read_duration" => %{"type" => ["number", "null"], "description" => "Duration in milliseconds."},
+              "write_duration" => %{"type" => ["number", "null"], "description" => "Duration in milliseconds."},
               "description" => %{"type" => ["string", "null"]},
               "cas_output_node_ids" => %{
                 "type" => "array",
@@ -78,7 +78,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildCacheTasks do
   @impl EMCP.Tool
   def description,
     do:
-      "List cacheable tasks (cache hits/misses) for a specific Xcode build run. Only available for projects with build_system=xcode. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/builds/build-runs/{id}."
+      "Inspect Xcode compilation cache hits and misses per task, with keys, read/write times (ms) and node IDs linking to CAS outputs."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))

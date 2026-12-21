@@ -12,6 +12,11 @@ on:
       - ".swiftpm/**"
       - "Package.swift"
       - "Package.resolved"
+      # The app compiles the CLI's modules (TuistServer among them), so the
+      # simulator build on main keeps their compilation cache warm for remote
+      # builds of TuistApp, which only read it. app-changes keeps the device
+      # build to the app's own paths.
+      - "cli/Sources/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -32,6 +37,10 @@ env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
   TUIST_ENABLE_CACHING: ${{ github.event.pull_request.head.repo.fork != true }}
   MISE_GITHUB_ATTESTATIONS: 0
+  # Without it mise draws a random dev instance each run, and the TUIST_* values
+  # derived from it change the manifest fingerprint, so `tuist install` never
+  # reused the dependency manifests and lockfile validation its volume keeps.
+  TUIST_DEV_INSTANCE: "1"
   # Skip mise's SLSA provenance verification for github-backend tools only.
   # The verification resolves the release through
   # api.github.com/repos/<owner>/<repo>/releases/tags/<tag>, which mise.lock
@@ -153,10 +162,38 @@ jobs:
           (github.event_name == 'pull_request' && needs.check-team-membership.outputs.is-team-member == 'true')
         run: mise x -- tuist share TuistApp
 
+  app-changes:
+    name: App Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      # Whether the push touched the app's own paths rather than only
+      # cli/Sources. Anything it can't tell (an unknown base, a comparison
+      # GitHub truncates at 300 files) counts as changed.
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          changed=true
+          if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" --jq '.files[].filename') &&
+             [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] &&
+             ! printf '%s\n' "$files" | grep -Eq '^(app/|Tuist/|\.swiftpm/|\.github/workflows/app\.yml$|\.xcode-version$|Package\.(swift|resolved)$)'; then
+            changed=false
+          fi
+          echo "changed=$changed" >>"$GITHUB_OUTPUT"
+
   app-device-build:
     name: Device Build
     runs-on: tuist-macos
     timeout-minutes: 30
+    needs: [app-changes]
     # Only main's runs enter the main-only apple-signing environment and get its
     # token; pull requests and branch dispatches build without signing secrets.
     environment: ${{ github.ref == 'refs/heads/main' && 'apple-signing' || '' }}
@@ -164,7 +201,10 @@ jobs:
       contents: read
       id-token: write
     if: |
+      always() &&
+      !cancelled() &&
       github.repository == 'tuist/tuist' &&
+      (github.event_name != 'push' || needs.app-changes.outputs.changed != 'false') &&
       (github.event.pull_request.draft == false || github.event_name != 'pull_request')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -177,6 +217,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+          cache: "false"
       - name: Authenticate with Tuist
         if: github.event.pull_request.head.repo.fork != true
         run: tuist auth login

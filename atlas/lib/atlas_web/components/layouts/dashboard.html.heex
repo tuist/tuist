@@ -28,12 +28,6 @@
         collapsible={false}
       >
         <.sidebar_item
-          label={gettext("Tuist")}
-          icon="chart_dots"
-          navigate={~p"/"}
-          selected={@current_path == ~p"/"}
-        />
-        <.sidebar_item
           label={gettext("Tasks")}
           icon="circle_check"
           navigate={~p"/tasks"}
@@ -52,6 +46,46 @@
           navigate={~p"/orbit"}
           selected={String.starts_with?(@current_path, "/orbit")}
         />
+      </.sidebar_group>
+      <.sidebar_group
+        id="sidebar-analytics"
+        label={gettext("Analytics")}
+        icon="chart_dots"
+        collapsible={false}
+      >
+        <.sidebar_item
+          label={gettext("Overview")}
+          icon="chart_dots"
+          navigate={~p"/"}
+          selected={@current_path == ~p"/"}
+        />
+        <.sidebar_item
+          label={gettext("Acquisition")}
+          icon="filter"
+          navigate={~p"/commercial/gtm/acquisition"}
+          selected={String.starts_with?(@current_path, "/commercial/gtm/acquisition")}
+        />
+        <%= if Atlas.Users.has_scope?(@current_user, "tuist_data:read") do %>
+          <.sidebar_item
+            label={gettext("Website")}
+            icon="world"
+            navigate={~p"/analytics/website"}
+            selected={@current_path == ~p"/analytics/website"}
+          />
+          <.sidebar_item
+            label={gettext("Journeys")}
+            icon="trending_up"
+            navigate={~p"/analytics/journeys"}
+            selected={@current_path == ~p"/analytics/journeys"}
+          />
+          <.sidebar_item
+            id="mcp-analytics-link"
+            label={gettext("MCP")}
+            icon="chart_arcs"
+            navigate={~p"/tuist/mcp"}
+            selected={@current_path == ~p"/tuist/mcp"}
+          />
+        <% end %>
       </.sidebar_group>
       <.sidebar_group
         id="sidebar-commercial"
@@ -82,6 +116,13 @@
             selected={String.starts_with?(@current_path, "/commercial/sales/feature-interests")}
           />
           <.sidebar_item
+            :if={Atlas.Users.has_scope?(@current_user, "accounts:read")}
+            label={gettext("Unverified mail")}
+            icon="mail"
+            navigate={~p"/commercial/sales/unverified-mail"}
+            selected={@current_path == ~p"/commercial/sales/unverified-mail"}
+          />
+          <.sidebar_item
             :if={Atlas.Users.has_scope?(@current_user, "licenses:read")}
             label={gettext("Licenses")}
             icon="lock"
@@ -109,14 +150,11 @@
           id="sidebar-gtm"
           label={gettext("GTM")}
           icon="bulb"
-          default_open={String.starts_with?(@current_path, "/commercial/gtm")}
+          default_open={
+            String.starts_with?(@current_path, "/commercial/gtm") and
+              not String.starts_with?(@current_path, "/commercial/gtm/acquisition")
+          }
         >
-          <.sidebar_item
-            label={gettext("Acquisition")}
-            icon="filter"
-            navigate={~p"/commercial/gtm/acquisition"}
-            selected={String.starts_with?(@current_path, "/commercial/gtm/acquisition")}
-          />
           <.sidebar_item
             label={gettext("Content")}
             icon="file_text"

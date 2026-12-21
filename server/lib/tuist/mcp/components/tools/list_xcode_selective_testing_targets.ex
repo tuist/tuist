@@ -59,7 +59,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeTestTargets do
   @impl EMCP.Tool
   def description,
     do:
-      "List Xcode test targets with their selective testing status (hit/miss) and hash for a given test run. The test_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/tests/test-runs/{id}."
+      "Inspect Xcode module-based selective testing by target hash and hit/miss status. For coverage-based decisions per test use list_selective_testing_tests."
 
   def execute(conn, %{"test_run_id" => test_run_id} = args) do
     test_run_id = MCPTool.resource_id(test_run_id)

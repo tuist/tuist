@@ -559,31 +559,39 @@ defmodule TuistEx.Git do
           env: Enum.map(@hardened_env, fn {key, value} -> {~c"#{key}", ~c"#{value}"} end)
         ])
 
-      os_pid = port |> Port.info(:os_pid) |> elem(1)
-      await_port(port, os_pid, deadline, [])
+      await_port(port, deadline, [])
     end
   end
 
-  defp await_port(port, os_pid, deadline, output) do
+  defp await_port(port, deadline, output) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     receive do
-      {^port, {:data, data}} -> await_port(port, os_pid, deadline, [output, data])
+      {^port, {:data, data}} -> await_port(port, deadline, [output, data])
       {^port, {:exit_status, 0}} -> {:succeeded, IO.iodata_to_binary(output)}
       {^port, {:exit_status, _}} -> :failed
     after
       remaining ->
-        System.cmd("kill", ["-TERM", to_string(os_pid)], stderr_to_stdout: true)
-
-        receive do
-          {^port, {:exit_status, _}} -> :ok
-        after
-          1000 ->
-            System.cmd("kill", ["-KILL", to_string(os_pid)], stderr_to_stdout: true)
-            Port.close(port)
-        end
-
+        stop(port)
         :timed_out
+    end
+  end
+
+  # The pid is read only now, while git is still running: right after
+  # `Port.open/2`, a git that already exited has closed its port and has none.
+  # One that exits from here on leaves the port without a pid too, and its
+  # exit status in the mailbox: nothing is left to stop.
+  defp stop(port) do
+    with {:os_pid, os_pid} <- Port.info(port, :os_pid) do
+      System.cmd("kill", ["-TERM", to_string(os_pid)], stderr_to_stdout: true)
+
+      receive do
+        {^port, {:exit_status, _}} -> :ok
+      after
+        1000 ->
+          System.cmd("kill", ["-KILL", to_string(os_pid)], stderr_to_stdout: true)
+          Port.close(port)
+      end
     end
   end
 
@@ -773,6 +781,35 @@ defmodule TuistEx.Git do
     end)
     |> Map.values()
     |> Enum.sort_by(& &1.path)
+  end
+
+  @doc """
+  Every tracked file the working tree (or the index) changed against HEAD, in
+  path order, as `%{path, status, blob, head_blob}`: `blob` the working tree's
+  (nil when deleted) and `head_blob` HEAD's (nil when added). Unlike
+  `changed_files/4` it keeps a change whatever the baseline holds, so the
+  server can lay a dirty baseline's files over later diffs. Untracked files
+  are left out, as `dirty?/1` leaves them out. `:error` when Git fails.
+  """
+  def uncommitted_files(dir) do
+    with {:ok, output} <-
+           capture(dir, ~w(diff --raw -z --no-renames --no-abbrev --ignore-submodules=dirty HEAD)) do
+      changes = parse_raw_diff(output)
+
+      hashed =
+        hash_objects(
+          dir,
+          for(%{status: status, dst: nil, path: path} <- changes, status != "D", do: path)
+        )
+
+      {:ok,
+       changes
+       |> Enum.map(fn change ->
+         blob = if change.status != "D", do: change.dst || Map.get(hashed, change.path)
+         %{path: change.path, status: change.status, blob: blob, head_blob: change.src}
+       end)
+       |> Enum.sort_by(& &1.path)}
+    end
   end
 
   @doc """

@@ -443,14 +443,33 @@ defmodule Tuist.Runners.ActionsCache do
     )
   end
 
+  # Marks a restored entry used, at most hourly. The same hourly pass checks
+  # the store still holds the object: a store that lost its data (larch's
+  # `/data` is emptied by a host reinstall) leaves rows whose every lookup is a
+  # hit that restores nothing, keeps the row fresh and refuses the save that
+  # would replace it. A lost object's row goes, so the job misses and saves.
   defp touch(entry) do
     now = DateTime.utc_now()
 
-    if DateTime.diff(now, entry.last_used_at) > @touch_seconds do
-      Repo.update_all(from(e in Entry, where: e.id == ^entry.id), set: [last_used_at: now])
-    end
+    cond do
+      DateTime.diff(now, entry.last_used_at) <= @touch_seconds ->
+        :ok
 
-    entry
+      lost?(entry) ->
+        Repo.delete_all(from(e in Entry, where: e.id == ^entry.id))
+        :lost
+
+      true ->
+        Repo.update_all(from(e in Entry, where: e.id == ^entry.id), set: [last_used_at: now])
+        :ok
+    end
+  end
+
+  defp lost?(entry) do
+    case actor(entry) do
+      {:ok, actor} -> Storage.object_missing?(object_key(entry), actor)
+      _ -> false
+    end
   end
 
   defp restorable(nil, _node), do: nil
@@ -460,8 +479,8 @@ defmodule Tuist.Runners.ActionsCache do
          {:ok, actor} <- host_actor(entry, node),
          url when is_binary(url) <-
            Storage.generate_download_url(object_key(entry), actor, expires_in: @url_ttl_seconds),
-         true <- trusted_url?(entry, url) do
-      touch(entry)
+         true <- trusted_url?(entry, url),
+         :ok <- touch(entry) do
       %{id: entry.id, key: entry.key, size_bytes: entry.size_bytes, download_url: url}
     else
       _ -> nil

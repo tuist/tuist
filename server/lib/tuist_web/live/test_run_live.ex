@@ -17,6 +17,7 @@ defmodule TuistWeb.TestRunLive do
   import TuistWeb.Runs.SelectiveTestingTab
 
   alias Noora.Filter
+  alias Tuist.Authorization
   alias Tuist.Bazel
   alias Tuist.ClickHouseRepo
   alias Tuist.CommandEvents
@@ -176,6 +177,9 @@ defmodule TuistWeb.TestRunLive do
 
     binary_cache_event = binary_cache_command_event(run, command_event)
 
+    can_download_session? =
+      Authorization.authorize(:run_read_session, socket.assigns[:current_user], project) == :ok
+
     socket =
       socket
       |> assign(:selected_project, project)
@@ -223,7 +227,10 @@ defmodule TuistWeb.TestRunLive do
         {:ok, %{has_result_bundle: resolve_result_bundle_run_id(command_event, run, project)}}
       end)
       |> assign_async(:has_session, fn ->
-        {:ok, %{has_session: (command_event && CommandEvents.has_session?(command_event)) || false}}
+        {:ok,
+         %{
+           has_session: (can_download_session? && command_event && CommandEvents.has_session?(command_event)) || false
+         }}
       end)
 
     if connected?(socket) and transient?(run.status) do
@@ -1347,6 +1354,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_case_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1354,6 +1362,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_case_status",
         field: :test_case_status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -1368,6 +1377,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_case_trait",
         field: :test_case_trait,
         display_name: dgettext("dashboard_tests", "Test Case"),
+        searchable: false,
         type: :option,
         options: [:new, :flaky],
         options_display_names: %{
@@ -1401,6 +1411,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_suite_avg_test_case_duration,
         display_name: dgettext("dashboard_tests", "Avg. test case duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1409,6 +1420,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_suite_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1416,6 +1428,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_suite_status",
         field: :test_suite_status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -1458,6 +1471,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_module_avg_test_case_duration,
         display_name: dgettext("dashboard_tests", "Avg. test case duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1466,6 +1480,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_module_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1473,6 +1488,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_module_status",
         field: :test_module_status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{
@@ -1525,6 +1541,7 @@ defmodule TuistWeb.TestRunLive do
         id: "binary_cache_hit",
         field: :binary_cache_hit,
         display_name: dgettext("dashboard_builds", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{
@@ -1544,6 +1561,7 @@ defmodule TuistWeb.TestRunLive do
         id: "selective_testing_hit",
         field: :selective_testing_hit,
         display_name: dgettext("dashboard_tests", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{

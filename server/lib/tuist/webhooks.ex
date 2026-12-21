@@ -76,6 +76,26 @@ defmodule Tuist.Webhooks do
   end
 
   @doc """
+  Whether every id in `endpoint_ids` is an endpoint of the account that owns
+  `project_id`. Automations use it to reject `send_webhook` actions that point
+  at another account's endpoint.
+  """
+  def endpoints_belong_to_project_account?(endpoint_ids, project_id) do
+    with true <- Enum.all?(endpoint_ids, &match?({:ok, _}, Ecto.UUID.cast(&1))),
+         %{account_id: account_id} <- Repo.get(Tuist.Projects.Project, project_id) do
+      count =
+        Repo.aggregate(
+          from(e in WebhookEndpoint, where: e.account_id == ^account_id and e.id in ^endpoint_ids),
+          :count
+        )
+
+      count == length(endpoint_ids)
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
   Loads an endpoint scoped to `account_id`, ensuring the caller can only
   observe rows that belong to their account. Dashboard-facing — omits
   `signing_secret` so the plaintext key never enters LiveView assigns.
@@ -100,8 +120,18 @@ defmodule Tuist.Webhooks do
   without leaking the plaintext key into process state.
   """
   def create_endpoint(account_id, attrs) do
-    plaintext_secret = Signature.generate_secret()
+    # A caller that already holds a secret (an agent's plugin that keeps it out of
+    # its transcript) can supply one; otherwise the server generates it.
+    {supplied_secret, attrs} = Map.pop(attrs, "signing_secret")
 
+    case supplied_secret do
+      nil -> insert_endpoint(account_id, attrs, Signature.generate_secret())
+      secret when is_binary(secret) and byte_size(secret) >= 32 -> insert_endpoint(account_id, attrs, secret)
+      _ -> {:error, :invalid_signing_secret}
+    end
+  end
+
+  defp insert_endpoint(account_id, attrs, plaintext_secret) do
     attrs =
       attrs
       |> Map.put("account_id", account_id)

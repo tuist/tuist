@@ -1,14 +1,17 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistConfig
 import TuistEnvironment
 import TuistTesting
 import XcodeGraph
 import XCResultParser
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestCoverageEvidenceServiceTests {
     private func output(_ records: [CoverageObserverOutput.Record]) -> CoverageObserverOutput {
         CoverageObserverOutput(
@@ -287,8 +290,46 @@ struct TestCoverageEvidenceServiceTests {
         #expect(evidence == TestCoverageEvidence(paths: [], scopes: [], status: .failed))
     }
 
+    @Test(.withMockedEnvironment()) func recordsOnlyWithCoverageScopedToTests() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let scopedToTests = Tuist.test(testInsights: .init(coverage: .init(upload: true, scope: .test)))
+
+        // Scoped to the run (the default), by the configuration or the environment: nothing is recorded.
+        #expect(await TestCoverageEvidenceService().prepare(platform: .macOS, config: .test()) == nil)
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE_SCOPE"] = "run"
+        #expect(await TestCoverageEvidenceService().prepare(platform: .macOS, config: scopedToTests) == nil)
+    }
+
+    @Test(.withMockedEnvironment()) func followsTheScopeTheBranchRulesChoseOnlyWhenTheRunSetNone() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let unset = Tuist.test(testInsights: .init(coverage: .init(upload: true, scope: .test)))
+        let explicit = Tuist.test(testInsights: .init(coverage: .init(upload: true, scope: .test, scopeIsExplicit: true)))
+
+        #expect(!TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: "run")))
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(.test(), answeredScope: "test")))
+        // A scope this client doesn't know, or none, leaves the run's own.
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: "line")))
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: nil)))
+        // An explicit scope wins, from `Tuist.swift` or the environment.
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(explicit, answeredScope: "run")))
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE_SCOPE"] = "test"
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: "run")))
+    }
+
+    @Test(.withMockedEnvironment()) func readsTheSharedCoverageVariableUnderTheUploadOne() async throws {
+        let scopedToTests = Tuist.test(testInsights: .init(coverage: .init(upload: false, scope: .test)))
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE"] = "1"
+        let session = try #require(await TestCoverageEvidenceService().prepare(platform: .macOS, config: scopedToTests))
+        try? FileManager.default.removeItem(atPath: session.directory.pathString)
+
+        // TUIST_COVERAGE_UPLOAD wins.
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "0"
+        #expect(await TestCoverageEvidenceService().prepare(platform: .macOS, config: scopedToTests) == nil)
+    }
+
     @Test(.withMockedEnvironment()) func tellsTheTestProcessesWhereToRecord() async throws {
         Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE_SCOPE"] = "test"
 
         let session = try #require(await TestCoverageEvidenceService().prepare(platform: .iOSSimulator, config: .test()))
         defer { try? FileManager.default.removeItem(atPath: session.directory.pathString) }

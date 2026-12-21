@@ -76,6 +76,76 @@ build:
 <!-- -->
 :::
 
+#### Share it through the remote cache {#xcode-remote-cache}
+
+The volume keeps compilation outputs on the runner, so only jobs that restore a
+warm volume reuse them. To share them between runners and with developer
+machines, also turn on Tuist's
+<.localized_link href="/guides/features/cache/xcode-cache">remote Xcode cache</.localized_link>:
+set `enableCaching` in `Tuist.swift` and run `tuist setup cache` before
+building. `tuist generate` adds the cache settings; for a project Tuist doesn't
+generate, add the ones `tuist setup cache` prints.
+
+::: code-group
+
+```yaml [GitHub Actions]
+jobs:
+  build:
+    runs-on: tuist-macos
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: tuist/xcode-cache@v1
+      - uses: jdx/mise-action@v4
+      - run: tuist auth login
+      - run: tuist setup cache
+      - run: tuist generate --no-open
+      - run: tuist test
+```
+
+```yaml [Buildkite]
+steps:
+  - label: Test
+    agents:
+      queue: tuist-macos
+    plugins:
+      - tuist/xcode-cache#v1: ~
+    command: |
+      mise install
+      tuist auth login
+      tuist setup cache
+      tuist generate --no-open
+      tuist test
+```
+
+```yaml [GitLab CI]
+include:
+  - remote: https://raw.githubusercontent.com/tuist/xcode-cache-gitlab/v1/xcode-cache.yml
+
+test:
+  tags: [tuist-macos]
+  before_script:
+    - !reference [.tuist-xcode-cache, before_script]
+  script:
+    - mise install
+    - tuist auth login
+    - tuist setup cache
+    - tuist generate --no-open
+    - tuist test
+```
+<!-- -->
+:::
+
+The store stays on the volume: a job that restores a warm volume reuses it
+locally, and one that starts with an empty volume fetches outputs from the
+remote cache. Before the volume is saved, the runner waits up to two minutes for
+the job's uploads to reach the remote cache, so a saved store never names
+outputs the remote cache doesn't have. If the uploads don't finish in time, the
+job's changes to the volume are discarded. To upload only from CI, see
+<.localized_link href="/guides/features/cache/xcode-cache#cache-upload-policy">Cache upload policy</.localized_link>.
+
 ### Module cache {#module-cache}
 
 Keeps Tuist's local cache on macOS runners:
@@ -214,6 +284,11 @@ test:
 ```
 <!-- -->
 :::
+
+The Gradle cache takes a `key` too (`TUIST_GRADLE_CACHE_KEY` in GitLab CI), so
+projects of one repository keep separate caches (`tuist-gradle-<key>`). Gradle
+cleans its user home only when its daemon stops, so the step has the job's
+first build clean instead and leaves later builds alone.
 
 ## Custom volumes {#custom-volumes}
 
@@ -457,7 +532,7 @@ one place.
 All of them expire after **7 days without a job mount**, and the next job
 starts with an empty volume after expiry. Tuist prunes the Xcode and module
 caches to fit their capacity, and the Gradle cache step has Gradle remove
-entries unused for seven days after every build.
+entries unused for seven days after each job's first build.
 
 Custom volumes do not prune old dependencies: use your tool's cleanup settings
 to keep them small. Writes to a full volume can fail the job. When saved

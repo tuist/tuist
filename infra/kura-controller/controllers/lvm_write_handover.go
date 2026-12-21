@@ -262,5 +262,6 @@ func (r *KuraInstanceReconciler) lvmSourceSelected(ctx context.Context, instance
 	if err := r.Get(ctx, client.ObjectKey{Name: hosts[0]}, node); err != nil {
 		return true, client.IgnoreNotFound(err)
 	}
-	return node.Annotations[lvmMigrationNodeAnnotation] == "true", nil
+	mark := node.Annotations[lvmMigrationNodeAnnotation]
+	return mark == "true" || mark == lvmMigrationInPlace, nil
 }

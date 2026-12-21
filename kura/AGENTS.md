@@ -71,6 +71,11 @@ does not repair embedded/native verification or qualify running processes.
   never trigger this delay. Preserve legacy canonical discovery semantics.
   Reuse a status response as private health only when discovery queried the actual
   private origin; an equal advertised node URL behind a gateway is insufficient.
+  Every peer client comes from `PeerClientFactory`, which applies the managed
+  dial policy (`crates/kura-core/src/peer_dial.rs`, TUIST-X8-06) through its
+  resolver; a new dial path must also call `check_url`, because reqwest skips
+  the resolver for IP-literal hosts. Managed peer clients are https-only in
+  every policy mode, so a peer-advertised URL never receives a plain request.
   Analytics outbox delivery uses its own control-plane client, independent of
   peer certificates, proxy suppression and redirect policy.
   Rollout gates and unresolved provider setup are in
@@ -132,6 +137,26 @@ does not repair embedded/native verification or qualify running processes.
   changing Rust deps just updates `Cargo.lock` as usual and Bazel picks it up on the next build
 - Run the end-to-end suite with `docker compose build && mise exec -- shellspec`
 - Wait for `/ready` (`wait_for_node_ready` in `spec/e2e/support.sh`) before seeding or measuring an E2E node: the bootstrap listener answers `/up` successfully during store recovery while cache routes still return 503 and are never counted by the serving router's metrics middleware. Keep mid-backfill observations on joining nodes independent of readiness.
+
+### When to add runtime regression tests
+
+- Add or extend a runtime test when a change can lose acknowledged writes,
+  corrupt a resumed download, expose another tenant's data, or acknowledge a
+  write before a replacement peer has proved it holds the data. Use the smallest
+  test that crosses the affected boundary: a Rust test with a real socket and file
+  for transfers, or ShellSpec with real Kura processes for crashes and peer handoffs.
+  Reuse [the runtime safety suite](spec/e2e/runtime_safety_spec.sh) and its CI shard
+  for process-level cases, and exercise every affected serving mode and fallback.
+- Put the fault at the boundary the change affects. Synchronize on observable
+  state or test-only hooks, with bounded waits, rather than guessing when an
+  operation has reached a checkpoint. Check that the fault happened, then check
+  both the failure and recovery through the client interface: exact bytes,
+  status and headers, or what the peer could read at acknowledgment. Killing and
+  restarting a process tests crash recovery without simulating power loss.
+- Use unit tests for local behavior and [Lean laws](laws/README.md) for pure
+  arithmetic and policy invariants. Lean does not test kernel I/O, concurrency,
+  or process recovery. Extend existing coverage when it can catch the regression;
+  add a heavier test only when a lighter one would miss it.
 
 ## Resource Budgets
 Kura is bound by memory, disk, CPU, and egress, and each of those is a hard, shared bound on a mesh node. A change that buys latency by keeping more bytes resident, writing more segments, spending more CPU per request, or moving the same artifact across peers twice is a regression even when every test passes. Staying inside the four budgets is part of the change, not a follow-up.
@@ -212,6 +237,14 @@ An empty cohort is also not a data-transfer receipt: staging still observed
 fresh-write GET misses at handoff. Zero-error migration needs destination-bound
 write completion and serving coordination; do not claim asynchronous replication
 is synchronized by closing the donor's connections.
+
+A demoted primary keeps running and may be promoted again, so
+`/_internal/connections/retire-demoted` (same mTLS and incarnation rules, plus
+the controller's `demotion` name) retires only the connections open at each
+named demotion and never sets the node-wide HTTP/1 close: retired HTTP/1
+connections close through their own lease, carried on each request. Rollout
+status advertises it as `demoted_connection_retirement`. The donor receipt above
+also counts demoted connections still open.
 
 The pending migration acknowledgment path in `crates/kura-node/src/migration.rs` binds a legacy
 storage move to one destination process. Preparation pins the source feed at its

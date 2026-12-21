@@ -554,7 +554,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
     end
 
     test "computes reliability on the project's default branch" do
-      project = %{id: "project-id", name: "project-name", default_branch: "develop"}
+      project = %{id: "project-id", name: "project-name", default_branch: "develop", account: %{name: "acme"}}
       project_id = project.id
 
       test_case = %{
@@ -579,12 +579,95 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       stub(Analytics, :test_case_reliability_by_id, fn ^project_id, "test-case-id", "develop" -> 75.0 end)
       stub(Analytics, :get_test_case_flakiness_rate, fn ^test_case -> 0.0 end)
 
+      # The card's last 30 days: the previous window is the one with an upper bound.
+      stub(Analytics, :test_case_analytics_by_id, fn ^project_id, "test-case-id", opts ->
+        if opts[:end_datetime] do
+          send(self(), {:previous_window, opts})
+
+          %{
+            total_count: 2,
+            flaky_count: 0,
+            outcome_counts: %{failed: 0, flaky: 0},
+            avg_duration: 10,
+            p50_duration: 10,
+            p90_duration: 10,
+            p99_duration: 10
+          }
+        else
+          send(self(), {:current_window, opts})
+
+          %{
+            total_count: 4,
+            flaky_count: 1,
+            outcome_counts: %{failed: 1, flaky: 1},
+            avg_duration: 15,
+            p50_duration: 14,
+            p90_duration: 20,
+            p99_duration: 22
+          }
+        end
+      end)
+
+      stub(Analytics, :test_case_reliability_by_id, fn ^project_id, "test-case-id", "develop", opts ->
+        if opts[:end_datetime], do: 50.0, else: 75.0
+      end)
+
+      stub(Analytics, :test_case_run_series_by_id, fn ^project_id, "test-case-id", _opts ->
+        %{
+          dates: [~D[2024-01-01]],
+          successful_counts: [2],
+          failed_counts: [1],
+          flaky_counts: [1],
+          quarantined_counts: [0],
+          skipped_counts: [0],
+          flakiness_rates: [25.0]
+        }
+      end)
+
+      stub(Analytics, :test_case_duration_series_by_id, fn ^project_id, "test-case-id", _opts ->
+        %{values: [15], p50_values: [14], p90_values: [20], p99_values: [22]}
+      end)
+
+      stub(Analytics, :test_case_reliability_series_by_id, fn ^project_id, "test-case-id", "develop", _opts ->
+        %{values: [75.0]}
+      end)
+
+      # Newest first from storage; the card draws them oldest first.
+      stub(Tests, :list_test_case_runs, fn %{filters: filters, order_by: [:ran_at], order_directions: [:desc]} ->
+        assert %{field: :test_case_id, op: :==, value: "test-case-id"} in filters
+
+        runs =
+          for {id, status, ran_at} <- [
+                {"run-2", :failure, ~N[2024-01-02 00:00:00]},
+                {"run-1", :success, ~N[2024-01-01 00:00:00]}
+              ] do
+            %{id: id, status: status, is_flaky: false, is_ci: true, git_branch: "main", duration: 10, ran_at: ran_at}
+          end
+
+        {runs, %{}}
+      end)
+
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
 
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
                GetTestCase.call(conn, %{"test_case_id" => "test-case-id"})
 
-      assert JSON.decode!(text)["reliability_rate"] == 75.0
+      result = JSON.decode!(text)
+      assert result["reliability_rate"] == 75.0
+      assert Enum.map(result["recent_runs"], &{&1["id"], &1["status"]}) == [{"run-1", "success"}, {"run-2", "failure"}]
+
+      # Each trend compares the last 30 days with the 30 before, which end before the current window opens.
+      analytics = result["analytics"]
+      assert analytics["runs"] == %{"total" => 4, "failed" => 1, "flaky" => 1, "trend" => 100.0}
+      assert analytics["flakiness_rate"]["value"] == 25.0
+      assert analytics["reliability"] == %{"value" => 75.0, "trend" => 50.0}
+      assert analytics["duration"]["trend"] == 50.0
+      assert analytics["series"]["dates"] == ["2024-01-01"]
+
+      assert_received {:current_window, current}
+      assert_received {:previous_window, previous}
+      assert DateTime.before?(previous[:end_datetime], current[:start_datetime])
+      assert DateTime.diff(current[:start_datetime], previous[:start_datetime], :day) == 30
     end
 
     test "returns error without test_case_id or identifier" do
@@ -670,7 +753,11 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       end)
 
       stub(Projects, :get_project_by_id, fn 1 -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_read, :subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+                                               when action in [:test_read, :run_read_session] ->
+        :ok
+      end)
 
       stub(Analytics, :get_test_run_metrics, fn %{id: "run-1"} ->
         %{total_count: 50, failed_count: 2, flaky_count: 1, avg_duration: 300}
@@ -706,6 +793,25 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
         {:ok, %{id: "command-event-1"}}
       end)
 
+      stub(Tests, :list_test_case_runs, fn %{filters: filters}, [test_run: %{id: "run-1"}, preload: [:failures]] ->
+        assert %{field: :status, op: :==, value: "failure"} in filters
+
+        {[
+           %{
+             id: "case-run-1",
+             module_name: "AppTests",
+             suite_name: "LoginTests",
+             name: "testLogin",
+             is_flaky: true,
+             failures: [
+               %{message: "XCTAssertEqual failed", path: "Tests/LoginTests.swift", line_number: 12},
+               %{message: "second failure", path: "Tests/LoginTests.swift", line_number: 20}
+             ]
+           },
+           %{id: "case-run-2", module_name: "AppTests", suite_name: "", name: "testLogout", is_flaky: false, failures: []}
+         ], %{}}
+      end)
+
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
 
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
@@ -713,6 +819,30 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
 
       result = JSON.decode!(text)
       assert result["id"] == "run-1"
+
+      assert result["failures"] == [
+               %{
+                 "test_case_run_id" => "case-run-1",
+                 "module_name" => "AppTests",
+                 "suite_name" => "LoginTests",
+                 "name" => "testLogin",
+                 "is_flaky" => true,
+                 "message" => "XCTAssertEqual failed",
+                 "path" => "Tests/LoginTests.swift",
+                 "line_number" => 12
+               },
+               %{
+                 "test_case_run_id" => "case-run-2",
+                 "module_name" => "AppTests",
+                 "suite_name" => nil,
+                 "name" => "testLogout",
+                 "is_flaky" => false,
+                 "message" => nil,
+                 "path" => nil,
+                 "line_number" => nil
+               }
+             ]
+
       assert result["total_test_count"] == 50
       assert result["failed_test_count"] == 2
       assert result["result_bundle_url"] == "https://storage.test/acme/app/runs/run-1/result_bundle.zip"
@@ -720,6 +850,68 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       assert result["shard_result_bundles"] == []
       assert result["coverage"]["coverage"] == 75.0
       assert result["selective_testing"]["strategy"] == "coverage"
+    end
+
+    test "returns a null session URL to callers who can read the run but aren't project members" do
+      project = %{id: 1, name: "app", account: %{name: "acme"}}
+
+      stub(Tests, :get_test, fn "run-1" ->
+        {:ok,
+         %{
+           id: "run-1",
+           status: :success,
+           duration: 10_000,
+           is_ci: true,
+           is_flaky: false,
+           scheme: "AppTests",
+           git_branch: "main",
+           git_commit_sha: "abc123",
+           ran_at: ~N[2024-01-01 12:00:00],
+           project_id: 1
+         }}
+      end)
+
+      stub(Projects, :get_project_by_id, fn 1 -> project end)
+
+      stub(Tuist.Authorization, :authorize, fn
+        :test_read, :subject, ^project -> :ok
+        :run_read_session, :subject, ^project -> {:error, :forbidden}
+      end)
+
+      stub(Analytics, :get_test_run_metrics, fn _ ->
+        %{total_count: 1, failed_count: 0, flaky_count: 0, avg_duration: 1}
+      end)
+
+      stub(CoverageQuery, :test_run, fn _ ->
+        %{
+          enabled: false,
+          git_dirty: false,
+          measured: false,
+          partial: false,
+          covered_lines: 0,
+          executable_lines: 0,
+          coverage: nil
+        }
+      end)
+
+      stub(SelectionQuery, :test_run, fn _ ->
+        %{strategy: "coverage", baseline_sha: "0f0f", requested: 1, selected: 1, skipped: 0, estimated: 0}
+      end)
+
+      stub(Storage, :generate_download_url, fn object_key, _actor, _opts -> "https://storage.test/#{object_key}" end)
+
+      stub(CommandEvents, :get_command_event_by_test_run_id, fn "run-1", [project_id: 1] ->
+        {:ok, %{id: "command-event-1"}}
+      end)
+
+      conn = %Plug.Conn{assigns: %{current_subject: :subject}}
+
+      assert %{"content" => [%{"type" => "text", "text" => text}]} =
+               GetTestRun.call(conn, %{"test_run_id" => "run-1"})
+
+      result = JSON.decode!(text)
+      assert result["result_bundle_url"] == "https://storage.test/acme/app/runs/run-1/result_bundle.zip"
+      assert result["session_url"] == nil
     end
 
     test "returns a null session URL when no command event ran the test run" do
@@ -742,7 +934,11 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       end)
 
       stub(Projects, :get_project_by_id, fn 1 -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_read, :subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+                                               when action in [:test_read, :run_read_session] ->
+        :ok
+      end)
 
       stub(Analytics, :get_test_run_metrics, fn _ ->
         %{total_count: 1, failed_count: 0, flaky_count: 0, avg_duration: 1}
@@ -796,7 +992,11 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
 
       stub(Tests, :get_test, fn "run-1" -> {:ok, run} end)
       stub(Projects, :get_project_by_id, fn 1 -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_read, :subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+                                               when action in [:test_read, :run_read_session] ->
+        :ok
+      end)
 
       stub(Analytics, :get_test_run_metrics, fn _ ->
         %{total_count: 1, failed_count: 0, flaky_count: 0, avg_duration: 1}
@@ -899,7 +1099,12 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
                issue_type: "assertion_failure"
              }
            ],
-           repetitions: []
+           repetitions: [
+             %{test_case_run_argument_id: "b", source: "run", repetition_number: 1, status: "success", duration: 30},
+             %{test_case_run_argument_id: "a", source: "stress", repetition_number: 1, status: "success", duration: 40},
+             %{test_case_run_argument_id: "a", source: "run", repetition_number: 2, status: "failure", duration: 50},
+             %{test_case_run_argument_id: "a", source: "run", repetition_number: 1, status: "failure", duration: 60}
+           ]
          }}
       end)
 
@@ -922,6 +1127,16 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       assert length(result["failures"]) == 1
       assert hd(result["failures"])["message"] == "XCTAssertEqual failed"
       assert result["selective_testing"]["reason"] == "impacted"
+
+      assert Enum.map(
+               result["repetitions"],
+               &{&1["test_case_run_argument_id"], &1["source"], &1["repetition_number"], &1["status"]}
+             ) == [
+               {"a", "run", 1, "failure"},
+               {"a", "run", 2, "failure"},
+               {"a", "stress", 1, "success"},
+               {"b", "run", 1, "success"}
+             ]
     end
 
     test "requires :test_read authorization" do

@@ -194,7 +194,7 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
     {:ok, lv, _} = live(conn, ~p"/#{account.name}/settings/authentication")
     assert has_element?(lv, "#oidc-trust-policy-form")
 
-    for tab <- ["", "/notifications", "/automations", "/bundles"] do
+    for tab <- ["", "/notifications", "/bundles"] do
       {:ok, settings, _} = live(conn, "/#{account.name}/#{project.name}/settings#{tab}")
       refute has_element?(settings, "#oidc-trust-policy-form")
       refute has_element?(settings, "a[href='/#{account.name}/#{project.name}/settings/authentication']")
@@ -355,6 +355,30 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
     assert policy.account_id == context.account.id
     assert has_element?(lv, "#oidc-template-select-custom", "Custom provider")
     refute has_element?(lv, "#oidc-projects")
+  end
+
+  test "agent platform template creates a read-only workload authorization grant identity", context do
+    {:ok, lv, _} = live(context.conn, path(context.account))
+    select_template(lv, "wag")
+
+    assert has_element?(lv, "#oidc-wag-fields")
+    refute has_element?(lv, "#oidc-trust-policy-form input[name='oidc_trust_policy[jwks_url]']")
+    refute has_element?(lv, "#oidc-trust-policy-form input[name='oidc_trust_policy[audience]']")
+
+    submit(lv, %{
+      "name" => "Claude Managed Agents",
+      "issuer" => "https://identity.anthropic.com/issuers/iss_abc",
+      "claims" => ""
+    })
+
+    assert [policy] = Accounts.list_oidc_trust_policies(context.account)
+    assert policy.grant_profile == :wag
+    assert policy.claims == %{}
+    assert policy.jwks_url == nil
+    assert has_element?(lv, "#oidc-trust-policy-#{policy.id}", "WAG")
+    assert has_element?(lv, "#oidc-trust-policy-#{policy.id}", "read-only, through the MCP server")
+    assert has_element?(lv, "#oidc-trust-policy-#{policy.id}", "Every agent of this issuer")
+    refute has_element?(lv, "#oidc-trust-policy-#{policy.id} [data-field=jwks]")
   end
 
   test "helper edits and queued stale events never restore obsolete generated identity values", context do
@@ -526,7 +550,7 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
   test "requires account-update permission on mount and both mutations against a fresh account", context do
     socket = %Socket{assigns: %{selected_account: %{context.account | name: "stale"}, current_user: context.user}}
 
-    expect(Authorization, :authorize, 3, fn :account_update, user, account ->
+    expect(Authorization, :authorize, 3, fn :account_workload_identities_update, user, account ->
       assert user.id == context.user.id
       assert account.name == context.account.name
       {:error, :forbidden}
@@ -546,7 +570,10 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
 
   test "an administrator demoted with the page open cannot create an identity", context do
     lv = open(context)
-    {:ok, _} = Accounts.update_user_role_in_organization(context.user, context.organization, :viewer)
+
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(context.user, context.organization, :viewer, enforce_last_admin: false)
+
     Process.flag(:trap_exit, true)
     assert catch_exit(submit(lv, context.params))
     assert [] = Accounts.list_oidc_trust_policies(context.account)

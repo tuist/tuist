@@ -215,7 +215,7 @@ enum NativeRegistryAuthentication {
     shift
     command=$1
     shift
-    "$executable" "$command" --netrc --netrc-file "$directory/netrc" "$@" </dev/null &
+    "$executable" "$command" --netrc-file "$directory/netrc" "$@" </dev/null &
     child=$!
     status=0
     wait "$child" || status=$?

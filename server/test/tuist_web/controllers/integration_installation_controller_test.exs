@@ -149,9 +149,9 @@ defmodule TuistWeb.IntegrationInstallationControllerTest do
     user_id = user.id
     conn = put_personal_github_installation(conn, pending)
 
-    expect(Authorization, :authorize, fn :account_update, %{id: ^user_id}, %{id: ^account_id} -> :ok end)
+    expect(Authorization, :authorize, fn :account_integrations_update, %{id: ^user_id}, %{id: ^account_id} -> :ok end)
 
-    expect(Authorization, :authorize, fn :account_update, %{id: ^user_id}, %{id: ^account_id} ->
+    expect(Authorization, :authorize, fn :account_integrations_update, %{id: ^user_id}, %{id: ^account_id} ->
       {:error, :forbidden}
     end)
 

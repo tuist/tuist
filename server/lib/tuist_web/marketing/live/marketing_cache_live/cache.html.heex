@@ -136,7 +136,7 @@
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "A cache lookup and download take time. Compare that overhead with the work avoided on representative cold and repeat builds. Include compute minutes and cache traffic when comparing total build cost; runner compute is billed separately. The chart is illustrative, not a benchmark."
+                "Compare the time a cache lookup and download take with the build work they avoid."
               )}
             </p>
           </div>
@@ -226,13 +226,7 @@
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Reuse outputs from nearby cache regions, replicated across locations over time. On Tuist Runners, your cache is on the same private network for low-overhead lookups and restores."
-              )}
-            </p>
-            <p data-part="description">
-              {dgettext(
-                "marketing",
-                "Enterprise teams can also place cache nodes near their own compute."
+                "Reuse outputs from nearby cache regions. On Tuist Runners, the cache sits on the same private network."
               )}
             </p>
             <.link_button
@@ -297,7 +291,7 @@
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "See cache hits, misses, and build performance so you can understand what's being reused and where builds can improve."
+                "See cache hits, misses, and build performance, and where builds can improve."
               )}
             </p>
             <.link_button

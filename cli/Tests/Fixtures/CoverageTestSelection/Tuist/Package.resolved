@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tuist/TestCoverageAttribution",
       "state" : {
-        "revision" : "5a28f48f0531380170f0f4f1adde7e5d812156ab",
-        "version" : "0.5.3"
+        "revision" : "ae9e09b22f0fa9de0b167e7a73a140bfff875232",
+        "version" : "0.6.0"
       }
     }
   ],

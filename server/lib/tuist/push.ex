@@ -46,6 +46,7 @@ defmodule Tuist.Push do
   alias Boruta.Ecto.Token
   alias Boruta.Oauth.Client
   alias Tuist.Accounts.User
+  alias Tuist.AppBuilds.Preview
   alias Tuist.Environment
   alias Tuist.MCP.Events.OAuthGrants
   alias Tuist.OAuth.Clients
@@ -276,7 +277,20 @@ defmodule Tuist.Push do
   """
   def notify_new_preview(%{id: preview_id}) do
     if APNs.configured?() or FCM.configured?() do
-      {:ok, _job} = %{"preview_id" => preview_id} |> NewPreviewWorker.new() |> Oban.insert()
+      # Stamping the preview, rather than an Oban unique check, keeps a preview
+      # with several builds to one notification: that check queried
+      # `oban_jobs` on every build upload, and saw the first job only until
+      # the pruner removed it two hours later.
+      {:ok, _} =
+        Repo.transaction(fn ->
+          case Repo.update_all(
+                 from(p in Preview, where: p.id == ^preview_id and is_nil(p.new_preview_notified_at)),
+                 set: [new_preview_notified_at: DateTime.utc_now(:second)]
+               ) do
+            {1, _} -> {:ok, _job} = %{"preview_id" => preview_id} |> NewPreviewWorker.new() |> Oban.insert()
+            {0, _} -> :ok
+          end
+        end)
     end
 
     :ok

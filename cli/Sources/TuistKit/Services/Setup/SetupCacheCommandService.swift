@@ -629,10 +629,24 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
             // it. A CI machine is ephemeral and the job bounds it.
             environmentVariables["TUIST_CAS_LOG"] = Environment.current.casLogPath().pathString
         }
-        // Fetch artifact bytes while Xcode plans the build, so a fresh CI runner
-        // does not pay for demand reads on each cache hit.
-        if Environment.current.isCI {
-            environmentVariables["TUIST_CAS_PREFETCH"] = "full"
+        // A fresh CI machine fetches artifact bytes while Xcode plans the build, so
+        // it does not pay for demand reads on each cache hit. A machine whose
+        // compilation cache already sits on a durable store, such as a Tuist
+        // runner's attached volume, prefetches only keys: its bytes are mostly
+        // local, and a full prefetch competes with the reads the build waits on.
+        // On Riverside's runners it raised the share of remote reads over 150 ms
+        // from 1% to 11%.
+        if let prefetch = Environment.current.variables["TUIST_CAS_PREFETCH"] {
+            environmentVariables["TUIST_CAS_PREFETCH"] = prefetch
+        } else if Environment.current.isCI {
+            let hasDurableStore = !(Environment.current.variables["TUIST_COMPILATION_CACHE_CAS_PATH"] ?? "").isEmpty
+            environmentVariables["TUIST_CAS_PREFETCH"] = hasDurableStore ? "keys" : "full"
+        }
+
+        // Keeps the post-quantum key share out of the proxy's TLS handshake with
+        // the cache, for networks whose middleboxes drop the larger ClientHello.
+        if let classicalKeyExchange = Environment.current.variables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] {
+            environmentVariables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] = classicalKeyExchange
         }
 
         for key in ["TUIST_CAS_PLUGIN_PATH", "TUIST_CAS_PROXY_PATH", "TUIST_CAS_UPSTREAM_PLUGIN"] {

@@ -71,13 +71,109 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   `runnersFleet.runnerImageCandidateDigests` (or the stacked map) renders a
   second rack pool on that image, `<pool>-candidate`, on the default shape
   only. Accounts on `runner_image_candidate_rollout` queue on it; everyone
-  else, and every other shape, keeps the line's pool. Removing the entry
+  else, and every other shape, keeps the line's pool. The line's own pool
+  also claims the candidate's queued jobs (`Catalog.claimable_fleet_names/1`),
+  so they run on whichever image has a runner free first; the candidate claims
+  only its own. Explicit `shape-macos-…` labels stay on their requested pool, so image probes cannot fall back to the line's old image.
+  Claims record the claiming pool, so attribute a job's outcome
+  to an image by its claim, not its `fleet_name`
+  (`ImageCandidates.outcomes/2`, the deploy's promotion gate). The candidate
+  learns no warm floor and keeps no warm runner: its jobs count
+  toward the line's learned floor (`LearnedWarmFloors`), so warm seats stay
+  on the image every account of the line can use. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag
   off and let them drain first, whether promoting or rolling back.
-  Production deploys set the maps themselves
-  (`.github/scripts/runner-image-candidates.sh`): a staged release image
-  becomes its line's candidate and is promoted by the first deploy two hours
-  later.
+  Nothing sets those maps anymore; the rollouts below create candidate pools
+  themselves.
+- `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout per platform (`platform`
+  `:macos` for `runner-image`, `:linux` for `linux-runner-image`), account waves frozen at
+  creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
+  macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
+  a `judge()` per line against its control: the routed accounts' jobs on
+  the line's own runners over the week before staging, since a rollout
+  routes too few jobs to compare against the line's share alone. A
+  candidate's few jobs are tested exactly (binomial, 1%) against the
+  control's rate, with a floor of three failures. A line without 3
+  candidate and 30 control jobs passes on its soak, and its
+  `line_promoted` event records `gate: soak_only`. Expedited rollouts
+  (`skip_staging`, an operator's `expedite/4`) skip the waves but, in
+  production, still open the candidates and promote only once every line's
+  probe passed; a failed probe or none within two hours pauses them, and
+  only `expedite/4` with `waive_probes: true` passes a line without one.
+  Every promoted line is then watched for a day: sessions record the image
+  their Pod ran (`runner_sessions.image`, read from the Pod at dispatch), and
+  every 15 minutes the line's jobs on the target image since promotion are
+  tested against the same accounts' jobs on the line the week before
+  staging (`ImageCandidates.promoted_outcomes/5`), with the same binomial
+  test at 0.1% and 20 jobs, since it looks 96 times. A regressed line is
+  re-pinned to its baseline when three quarters of its hosts still hold it
+  (`ImageStaging.baseline_cached?/2`), and dispatch then 410s idle Pods still
+  on the withdrawn image at their next poll instead of at the controller's
+  5% roll pace (`withdrawn_image?/1`); otherwise it stays and
+  `tuist_runners_image_rollout_attention` alerts. `revert_line/5` does the
+  same by hand (`force: true` re-pins without the baseline cached, so jobs
+  wait on a pull). Fast draining is only for a withdrawn image: draining
+  every promotion at once would boot the warm pools cold. A newer rollout
+  of the platform ends the watch. Dispatch routes a candidate pool
+  by the newest rollout that owns it (`candidate_routing/2`: started waves
+  only, nobody once it ended) and by the flag only before any rollout owns
+  it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts
+  one for `runner-image-release.yml` on main, proven by its GitHub OIDC
+  token from the server's own `server-k8s-<env>` environment; a re-run with
+  the same images returns the existing rollout. `ImageStaging` marks a line
+  staged from the Nodes' golden labels, leaving out hosts whose
+  `tuist.dev/budget-golden-*` labels (tart-kubelet) do not keep the target;
+  the line probes report to `.../image-releases/probes`.
+- Linux rollouts move one line per shape, the default Ubuntu release's pool
+  (`linux.<vcpus>vcpu-<gb>gb`); other releases and `-images` pools still move
+  with the deploy. `linux-runner-image-release.yml` reports them after its
+  stage job, so a Linux line counts as staged at once; its `probe` job then
+  dispatches `runner-image-line-probes.yml` with `platform=linux`, whose report
+  carries `"platform": "linux"`, and the gate is the macOS one. Linux hosts
+  have no spare seat at peak, so a Linux candidate keeps no runner warm
+  (`minWarmPoolFloor` 0, created with 0 replicas). Its scaling signals
+  (`Runners.scaling_signals_for_fleet/1`) report only pinned jobs (explicit
+  labels, such as the probe's), those past the account's headroom as
+  `withheld` so the candidate keeps the runner that will take them, and
+  nothing while a customer job waits on the line, its own or routed to the
+  candidate (the peak guard). The routed
+  customer jobs count in the line pool's queue instead, since its runners take
+  them, so the line's scale-up, preemption and reservations serve them. The controller sets
+  no Pod priority, so a Pod already asked for can still take a seat. Dispatch
+  routes a Linux profile to `<pool>-candidate` only while a rollout has it
+  open.
+- A rollout owns its pools through `LineImages`, not Helm. Reporting a
+  release pins each line to its baseline in the `tuist-runner-line-images`
+  ConfigMap, which the chart renders the line's pools on, so the deploy that
+  resolves the release's tags moves nothing. Wave 0 opens only once the
+  server created every line's `<pool>-candidate` (a copy of the line's pool,
+  `tuist.dev/managed-by: server`, no Helm ownership); completing the rollout
+  records the target there first, then patches `spec.image` on every shape
+  of the line. A candidate pool closes after its rollout ends and no job is
+  queued, claimed or running on it, unless a newer active rollout holds the
+  same pool, even before opening it: a deleted pool waits on its drain
+  finalizer, and an open that lands on it then disappears with it. Opening
+  refuses a pool still terminating and retries on the next tick.
+  `Catalog.candidate_pool_name/1` knows these pools from the database, not
+  `TUIST_RUNNERS_SITE_POOLS`; `Catalog.fleet_site/1` gives one its line's site.
+- Roll a line back with `LineHolds.rollback_line/5` (Atlas
+  `rollback_tuist_runner_image_line`), never by patching pools: the image
+  must be one rollout history shows the line ran, it is staged as the line's
+  upcoming image and the line switches once three quarters of its hosts hold
+  it (`now: true` switches at once and accepts the pull). The line then stays
+  held until `lift/3`: `ImageReleases` drops it, its active rollout skips it,
+  its watch ends, and `tuist.dev/runner-image-held-lines` on
+  `tuist-upcoming-runner-images` tells the release workflow, next to
+  `.github/runner-image-held-lines.json`; tart-kubelet stages a held line
+  from that annotation over its data key. The data key is written once per
+  rollback, for hosts that read only data keys; when a release run overwrites
+  it the hold records `upcoming_lost_at`, shows as `blocked` and raises the
+  attention alert instead of writing it back each minute, since a key that
+  flips makes hosts drop and pull the image again. `LineImages.promote/2` never moves a
+  sandbox warm pool (`tuist.dev/macos-sandbox-warm`): its VMs boot only the
+  hosts' prepared templates, which follow the chart's values. The deploy's
+  staging gate keeps a held line's values on the image its pools run, so its
+  templates and warm pools stay on an image the hosts hold.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
@@ -148,6 +244,25 @@ and tart-kubelet call it.
   moving its profiles and unclaimed queued jobs first; see
   `infra/linux-runner-image/image-rollout.md`.
 - OS does not change billing: metering is per shape (`billing_multiplier/3`).
+
+## Account images on runners
+
+- A Linux profile with `account_image_id` (one of the account's own
+  `converted` or `expired` `Tuist.Images`) queues on its shape's shared
+  `-images` pool (`Catalog.pool_name/1`), and the job row records the image's
+  digest-pinned source in `runner_image`. Profiles may select one only while
+  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`) and, on canary
+  and production, the account has the `:account_images` flag
+  (`FeatureFlags.account_images_enabled?/1`), which also gates the image API
+  and MCP tools. Clearing an image is always allowed.
+- An `-images` Pod runs one job's image, so it claims only jobs whose
+  `runner_image` equals its runner container's image, read from the Pod the
+  controller created, never from the guest; an unreadable Pod takes nothing.
+  Its Pods are never stale against the pool's `spec.image`.
+- The scaling signals add `images` for those pools: queued jobs per image,
+  oldest first, within each account's headroom and the pool's dispatchable
+  count. The controller creates one Pod per job from it.
+- An image a profile references cannot be deleted (409).
 
 ## API jobs
 

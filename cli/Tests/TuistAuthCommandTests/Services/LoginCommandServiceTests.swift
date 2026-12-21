@@ -15,9 +15,11 @@ import TuistUserInputReader
     import TuistTesting
 #endif
 
+import TestCoverageAttribution
 @testable import TuistAuthCommand
 
-struct LoginCommandServiceTests {
+@Suite(.coverageAttribution)
+struct LoginCommandServiceTests { // swiftlint:disable:this type_body_length
     private let serverURL = URL(string: "https://test.tuist.dev")!
     private let serverSessionController: MockServerSessionControlling
     private let serverEnvironmentService: MockServerEnvironmentServicing
@@ -59,6 +61,9 @@ struct LoginCommandServiceTests {
     @Test(.withMockedEnvironment())
     func run_authenticates_with_browser() async throws {
         // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardInputInteractive = true
+        environment.isStandardOutputInteractive = false
         given(serverSessionController)
             .authenticate(
                 serverURL: .any,
@@ -88,10 +93,44 @@ struct LoginCommandServiceTests {
             .called(1)
     }
 
+    @Test(.withMockedEnvironment())
+    func run_throws_when_browser_login_is_invoked_non_interactively() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardInputInteractive = false
+
+        // When/Then
+        await #expect(throws: LoginCommandServiceError.browserLoginRequiresInteractiveTerminal) {
+            try await subject.run(
+                email: nil,
+                password: nil,
+                serverURL: serverURL.absoluteString
+            )
+        }
+    }
+
+    @Test(.withMockedEnvironment())
+    func run_throws_when_email_only_is_provided_non_interactively() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardInputInteractive = false
+
+        // When/Then
+        await #expect(throws: LoginCommandServiceError.missingCredentialsInNonInteractiveMode) {
+            try await subject.run(
+                email: "email@tuist.dev",
+                password: nil,
+                serverURL: serverURL.absoluteString
+            )
+        }
+    }
+
     #if os(macOS)
-        @Test(.withMockedDependencies())
+        @Test(.withMockedEnvironment(), .withMockedDependencies())
         func authenticate_when_password_is_provided() async throws {
             // Given
+            let environment = try #require(Environment.mocked)
+            environment.isStandardInputInteractive = true
             given(userInputReader)
                 .readString(asking: .value("Email:"))
                 .willReturn("email@tuist.dev")
@@ -139,9 +178,11 @@ struct LoginCommandServiceTests {
                 .called(1)
         }
 
-        @Test(.withMockedDependencies())
+        @Test(.withMockedEnvironment(), .withMockedDependencies())
         func authenticate_when_email_is_provided() async throws {
             // Given
+            let environment = try #require(Environment.mocked)
+            environment.isStandardInputInteractive = true
             given(userInputReader)
                 .readString(asking: .value("Password:"))
                 .willReturn("password")
@@ -244,6 +285,7 @@ struct LoginCommandServiceTests {
     func run_uses_tuist_url_env_variable_when_no_server_url_argument() async throws {
         // Given
         let environment = try #require(Environment.mocked)
+        environment.isStandardInputInteractive = true
         environment.variables["TUIST_URL"] = "https://env.tuist.dev"
 
         given(serverSessionController)
@@ -272,6 +314,8 @@ struct LoginCommandServiceTests {
     @Test(.withMockedEnvironment())
     func run_uses_config_url_when_no_server_url_argument_and_no_env_variable() async throws {
         // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardInputInteractive = true
         given(serverSessionController)
             .authenticate(
                 serverURL: .any,

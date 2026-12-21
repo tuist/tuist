@@ -42,6 +42,18 @@ at most eight reads in flight. A toolchain tree of a few hundred directories
 therefore costs a round trip per tree level, not two per directory, which is
 what made input fetch about a second for every Rust action.
 
+An input the CAS reports missing is read once more on a new connection to the
+same endpoint before the action fails with `FAILED_PRECONDITION`, and the
+action's later reads and output uploads use that connection. The Kura Service
+routes to one primary pod, but a connection opened before the primary moved
+(a warm VM's prepared connection, say) can still reach the old one, which
+lacks what the client uploaded since. The executor reconnects at most once per
+action; `cas_reads` counts it as `reconnect`. A blob the new primary still
+lacks may have been uploaded to the old one just before the move and reaches
+the new one when its replica pulls it, normally within a second, so the
+executor then reads it again after 250 ms, 500 ms and 1 s (`replica_wait`),
+waiting at most two seconds per action before it fails.
+
 ### Scheduling
 
 Each account has one `Tuist.RemoteExecution.Scheduler` process in the server
@@ -61,7 +73,10 @@ the same scheduler.
 
 A submission waits up to five seconds for its result, so most actions need one
 gateway request. Longer actions continue with five-second `WaitExecution`-style
-long polls that return as soon as the state changes. Completed operations stay
+long polls that return as soon as the state changes. Each poll reuses the
+client's Execute credential, so when it expires during a long action the
+gateway ends the stream with `UNAVAILABLE`, and the client resumes the
+operation with `WaitExecution` and a current credential. Completed operations stay
 readable for one minute. Queued operations fail after 15 minutes. The queue is
 bounded to sixteen times the account concurrency, at most 2048 actions, so
 several cold clients at `--jobs` of twice the concurrency fit at once; a full
@@ -185,11 +200,16 @@ neither relies on the other's default while one of them is rolled out.
 
 Only successful, cacheable actions (exit code zero, `do_not_cache` unset) are
 stored in the action cache, after their outputs are in CAS. The guest reports
-whether a result is cacheable. The gateway sends the result to Bazel first and
-then publishes the action-cache entry to the account's Kura with the client's
-credential, in the background. Publication is best-effort: a gateway restart or
-saturation (256 pending publications) drops it, which only costs a later cache
-miss. Bazel does not depend on the entry; dependent actions read outputs from CAS.
+whether a result is cacheable. The executor stores the entry itself, from
+beside the cache and before it answers, so a client that asks the action cache
+as soon as `Execute` returns finds it; the stored copy leaves out the
+executor's usage metadata. It then reports the result as not cacheable, and
+only when that write failed (or took over five seconds) does the gateway send
+the result to the client first and publish the entry with the client's
+credential in the background. That fallback is best-effort: a gateway restart
+or saturation (256 pending publications) drops it, which only costs a later
+cache miss. Bazel does not depend on the entry; dependent actions read outputs
+from CAS.
 
 ### Action records
 
@@ -255,13 +275,19 @@ compiler pages before any credentials or inputs arrive. Used VMs, disks and
 action caches are never incorporated into the template. Pin a new template tag
 when changing the image.
 
-An image build option, `--build-arg EMBEDDED_EXECUTOR=1`, runs the executor inside
-the guest agent's already-started Go runtime. It defaults off. Only the exact host
+The workers run the executor inside the guest agent's already-started Go
+runtime (`workers.embeddedExecutor`, on by default): sandboxd boots their template
+snapshots with `sbx.embedded_executor=1`, which only remote-execution daemons add,
+so the `default` template's other sandboxes keep an ordinary agent. The action
+then uses the CAS connection the VM prepared, which a separately started
+`sbx-executor` could not. An image build option, `--build-arg EMBEDDED_EXECUTOR=1`,
+bakes the same mode into an image instead. Only the exact host
 request for `/usr/local/bin/sbx-executor` uses this path. An exclusive
 `/run/tuist-executor.claim` file permits one invocation and survives an agent
 restart. Credentials arrive after assignment and stay in root process memory. The
 executor uses a dedicated locked OS thread for `no_new_privs` and terminates that
-thread afterward. Roll it out only through an enabled account's image pin.
+thread afterward. The credential therefore lives in the agent, a root process
+the action cannot signal or trace, for the action's duration.
 
 A pristine guest also accepts `/usr/local/bin/sbx-executor --prepare-cas ENDPOINT`,
 which establishes only a transport connection, bounded to three seconds, for the
@@ -310,6 +336,27 @@ frame follows the ordinary guest fallback. This reduces cold-fill traffic
 without adding connections or changing the account's egress ceiling. Stored
 bytes, `sandboxd_blob_cache_fetched_bytes_total` and the action's `host` read
 totals still count uncompressed content, not network bytes.
+
+Small inputs (up to 64 KiB) are still read from Kura in batches, which is
+faster than a vsock round trip per file. Before sealing, the guest lists them
+to sandboxd, which counts them toward the project's inputs image and downloads
+the ones it lacks while the action runs. Once two actions on a node have read
+an input, the node's next inputs image holds it, so a warm incremental action
+hard-links nearly all its inputs and reads only the files that changed.
+
+The guest also lists the Directory digests it walks. sandboxd materializes each
+directory two actions walked as `.sbx-dirs/<sha256>-<size>` in the inputs image,
+built only from the scope's verified Directory messages and blobs, its files hard
+links to the image's blobs and its directories already owned by the action user,
+with its entry count in the `user.sbx.entries` attribute. The guest renames an
+unchanged subtree into the action root instead of reading and linking it, so a
+warm incremental action reads only the directories on the path to what changed.
+On a 6,000-file, 1 GB tree on staging (2026-12-15) input fetch took 18 ms,
+against 120 ms linking every file. Trees share 400,000 entries per image, spent
+on the most requested directories first; directories with symlinks or with one
+blob at two modes are left out. An image rebuilds at most every ten times its
+last build's duration, and at least a minute apart, because `mkfs` rewrites
+every byte of it.
 
 The host serves only while the action exec runs, only VMs of the template the
 worker is configured with, and only until the executor seals the channel
@@ -391,9 +438,15 @@ Placement requires the deployment's image ready on the node, memory/disk capacit
 `execution_deadlines` capability; old daemons are rejected. Each slot is 2 vCPUs,
 4 GiB guest RAM, 64 MiB VM overhead and a 10 GiB workspace; the daemon reserves
 another 512 MiB. On shared hosts only the floor's CPU is requested; guests above
-it use idle cores. Disk budgets must cover templates, rootfs clones, workspaces
-and host headroom, and on shared hosts must leave room beside the agent daemon's
-budget and runner caches on the same filesystem. Workers jail guests from UID
+it use idle cores. Placement reserves each VM's memory image plus 6 GiB of
+writes against the worker's disk budget and the filesystem's free space above
+the disk guard's line, not its sparse rootfs and workspace: VMs are single-use
+and never paused, and in the week to 2026-12-14 none held more than its memory
+image plus 1 GiB, while the full 44 GiB let three hosts hold 0 to 6 VMs. Disk
+budgets must cover templates and host headroom, and on shared hosts must leave
+room beside the agent daemon's budget and runner caches on the same filesystem.
+A no-room placement counts each worker's first failed check in
+`tuist_remote_execution_placement_refusals_total` (`reason`). Workers jail guests from UID
 30000 so their jails never share a UID with the agent daemon's.
 
 Disconnecting a client does not cancel its operation. The API does not implement
@@ -557,8 +610,9 @@ reads three sources, none labelled by account or project:
   `reapi_gateway_action_phase_seconds{phase}` splits each executed action into
   `queued` (admission to worker start, including VM creation), `input_fetch`,
   `execution` and `output_upload` from the executor's metadata; gateways also
-  log one `action phases:` line per action with the same durations. When
-  `input_fetch` takes 5 s or more, the line ends with the executor's
+  log one `action phases:` line per action with the same durations and the
+  `account/project` it ran for. When
+  `input_fetch` takes 500 ms or more, the line ends with the executor's
   `cas_reads` summary. The executor carries it in the result's
   `auxiliary_metadata`, and the gateway removes it before answering the client
   or publishing to the action cache, so it is never stored. It has input reads

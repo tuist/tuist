@@ -41,7 +41,7 @@ func (s *Service) withPreparingControl(parent context.Context, control *corev1.P
 				}
 				// Fetching template bytes grants no VM capacity. Keep a healthy
 				// download through transient API outages, then revalidate below
-				// before permitting a native connection or readiness report.
+				// before reporting the template ready.
 				if !reportedFailure && ctx.Err() == nil {
 					slog.Warn("retrying preparing control Pod check", "error", err)
 				}
@@ -84,9 +84,8 @@ func (s *Service) checkPreparingControl(ctx context.Context, control *corev1.Pod
 const defaultImageFile = "default-image"
 
 // prepareDefault prepares the default template's image and answers the image
-// the default serves. A host connects only once its default is prepared, so
-// when the new image cannot be had yet (a cold pull below the disk floor, a
-// failed pull) it serves the previous default while that is still in its
+// the default serves. When the new image cannot be had yet (a cold pull below
+// the disk floor, a failed pull) it serves the previous default still in its
 // store, and prepareTemplates switches it to the new one later. On 2026-11-27
 // a deploy moved the default to an image 16 of 23 rack hosts had not staged
 // and had no disk floor to pull, and they all left placement for as long.
@@ -134,20 +133,33 @@ func rememberDefault(root string, configData []byte) {
 // cold-pull disk floor.
 var templateRetryInterval = 5 * time.Minute
 
-// prepareTemplates prepares the templates after the default, one at a time,
+// prepareTemplates prepares all templates, default first, one at a time,
 // while the control Pod that configured them stays current, and adds each to
 // templates once its image is in the sandbox store. Each one is usually a CI
 // runner image the host already holds, so seeding it from the CI store takes
 // seconds. A template that fails is retried after the others. previous is
 // the image each template cloned before this configuration, which a release
 // of the same Xcode pulls only an overlay over (ensureImage).
+//
+// Only the default template falls back to the previous default. Another
+// template that shares its image, such as a macOS release's bundle template
+// when that release becomes the default, waits for the new image: on
+// 2026-12-11 hosts served macOS 26 under the macOS 27 templates while they
+// pulled it.
 func (s *Service) prepareTemplates(ctx context.Context, control *corev1.Pod, runtime *TartRuntime, templates *Templates, pending []TemplateConfig, previous map[string]string) {
+	defaultTemplate := pending[0].Template
 	for len(pending) > 0 {
 		var failed []TemplateConfig
 		for _, t := range pending {
-			err := s.withPreparingControl(ctx, control, func(prepareCtx context.Context) error {
-				return ensureImage(prepareCtx, runtime.Client, s.CIStore, t.Image, previous[t.Template])
-			})
+			served := t.Image
+			var err error
+			if t.Template == defaultTemplate {
+				served, err = s.prepareDefault(ctx, control, runtime, t.Image)
+			} else {
+				err = s.withPreparingControl(ctx, control, func(prepareCtx context.Context) error {
+					return ensureImage(prepareCtx, runtime.Client, s.CIStore, t.Image, previous[t.Template])
+				})
+			}
 			if ctx.Err() != nil {
 				return
 			}
@@ -156,8 +168,14 @@ func (s *Service) prepareTemplates(ctx context.Context, control *corev1.Pod, run
 				failed = append(failed, t)
 				continue
 			}
-			templates.set(t.Template, t.Image)
-			slog.Info("macOS sandbox template ready", "template", t.Template, "image", t.Image)
+			templates.set(t.Template, served)
+			if err := runtime.learnRootDisk(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("macOS sandbox root disk size unknown", "image", served, "error", err)
+			}
+			slog.Info("macOS sandbox template ready", "template", t.Template, "image", served)
+			if served != t.Image {
+				failed = append(failed, t)
+			}
 		}
 		pending = failed
 		if len(pending) == 0 {

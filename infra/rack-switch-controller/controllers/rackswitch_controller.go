@@ -27,6 +27,7 @@ import (
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/converge"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/omada"
 	"github.com/tuist/tuist/infra/rack-switch-controller/internal/picos"
+	"github.com/tuist/tuist/infra/rack-switch-controller/internal/telemetry"
 )
 
 const (
@@ -61,6 +62,9 @@ type RackSwitchReconciler struct {
 	PicOS              *picos.Engine
 	PicOSAdminPassword func() (string, error)
 	Credentials        func() (converge.Credentials, error)
+	// Telemetry exports what each PicOS reconcile reads of the switch's ports;
+	// nil reads nothing.
+	Telemetry *telemetry.Poller
 	// Egress is how PicOS switches are dialled; empty dials their addresses.
 	Egress         Egress
 	ResyncInterval time.Duration
@@ -75,6 +79,7 @@ func (r *RackSwitchReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.Get(ctx, req.NamespacedName, &rs); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.setAttempt(req.NamespacedName, nil)
+			r.forgetTelemetry(req.Name)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -83,11 +88,13 @@ func (r *RackSwitchReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	if !rs.DeletionTimestamp.IsZero() {
 		r.setAttempt(req.NamespacedName, nil)
+		r.forgetTelemetry(rs.Name)
 		return ctrl.Result{}, r.releaseEgress(ctx, &rs)
 	}
 
 	if rs.Spec.ManagedBy != v1alpha1.ManagedByController {
 		r.setAttempt(req.NamespacedName, nil)
+		r.forgetTelemetry(rs.Name)
 		rs.Status.Message = StandaloneMessage
 		return ctrl.Result{}, r.patchStatus(ctx, before, &rs)
 	}

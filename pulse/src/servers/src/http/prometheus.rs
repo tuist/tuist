@@ -20,6 +20,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::time::Duration;
 
 use arrow::array::{Array, AsArray};
 use arrow::datatypes::{
@@ -624,8 +625,43 @@ pub async fn range_query(
     }
 }
 
-/// Executes a single range query and returns response
+/// Tuist: range queries longer than this run as consecutive pieces of at most
+/// this span (`ParsedPromQuery::split_by_time`), as Mimir's query frontend
+/// splits them. A PromQL scan opens every SST of its range at once, so an
+/// unsplit query over weeks needs memory for weeks of files.
+const RANGE_QUERY_SPLIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// Pieces of one split range query running at once, which bounds its scans
+/// to this many days of files.
+const RANGE_QUERY_PIECES_IN_FLIGHT: usize = 2;
+
+/// Executes a range query, split by time when it is long, and returns response
 async fn do_range_query(
+    handler: &PrometheusHandlerRef,
+    prom_query: ParsedPromQuery,
+    query_ctx: QueryContextRef,
+) -> PrometheusJsonResponse {
+    let Some(pieces) = prom_query.split_by_time(RANGE_QUERY_SPLIT) else {
+        return do_range_query_piece(handler, prom_query, query_ctx).await;
+    };
+    let mut responses = futures::stream::iter(pieces)
+        .map(|piece| do_range_query_piece(handler, piece, query_ctx.clone()))
+        .buffered(RANGE_QUERY_PIECES_IN_FLIGHT);
+    let mut merged: Option<PrometheusJsonResponse> = None;
+    while let Some(response) = responses.next().await {
+        if response.error.is_some() {
+            return response;
+        }
+        match &mut merged {
+            Some(merged) => merged.append_range_piece(response),
+            None => merged = Some(response),
+        }
+    }
+    // A split query has at least two pieces.
+    merged.unwrap_or_default()
+}
+
+/// Executes one range query and returns response
+async fn do_range_query_piece(
     handler: &PrometheusHandlerRef,
     prom_query: ParsedPromQuery,
     query_ctx: QueryContextRef,
@@ -2836,6 +2872,49 @@ mod tests {
             *handler.ordered_outputs.lock().unwrap(),
             vec![true, false, false]
         );
+    }
+
+    #[tokio::test]
+    async fn range_query_runs_long_ranges_by_day() {
+        let handler = Arc::new(TestPrometheusHandler {
+            catalog_manager: MemoryCatalogManager::new(),
+            deny_operation: false,
+            denied_table: None,
+            metric_names: Vec::new(),
+            label_metric_names: Vec::new(),
+            label_lookups: Mutex::new(Vec::new()),
+            queries: Mutex::new(Vec::new()),
+            ordered_outputs: Mutex::new(Vec::new()),
+        });
+        let state: PrometheusHandlerRef = handler.clone();
+        // One day runs whole. Longer ranges take pieces of 288 five-minute
+        // steps: a day and a step (290 steps) two, three days (865) four.
+        for (end, pieces) in [("86400", 1), ("86700", 2), ("259200", 4)] {
+            handler.ordered_outputs.lock().unwrap().clear();
+            let response = range_query(
+                State(state.clone()),
+                Query(RangeQuery {
+                    query: Some("vector(1)".to_string()),
+                    start: Some("0".to_string()),
+                    end: Some(end.to_string()),
+                    step: Some("300s".to_string()),
+                    ..Default::default()
+                }),
+                Extension(QueryContext::with(
+                    DEFAULT_CATALOG_NAME,
+                    DEFAULT_SCHEMA_NAME,
+                )),
+                Form(RangeQuery::default()),
+            )
+            .await;
+
+            assert!(response.error.is_none(), "end={end}: {:?}", response.error);
+            assert_eq!(
+                handler.ordered_outputs.lock().unwrap().len(),
+                pieces,
+                "end={end}"
+            );
+        }
     }
 
     #[tokio::test]

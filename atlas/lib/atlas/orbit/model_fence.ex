@@ -8,7 +8,11 @@ defmodule Atlas.Orbit.ModelFence do
   inside it. Before each request this plug:
 
     * links the calling process to the run's worker, so the loop dies with the
-      worker, and reports it so the worker can kill it on cancel or fencing;
+      worker, and reports it so the worker can kill it on cancel or fencing.
+      Research children (`research_child: true`) are neither linked nor
+      reported: the root loop's death takes down their parent tool call, and
+      their guardian then kills them. Stopping a child first would let the
+      parent tool record the child's failure while the run is torn down;
     * refuses the request unless the attempt still owns the run and the run was
       not cancelled, so a superseded or stopped loop cannot make another model
       call.
@@ -40,7 +44,7 @@ defmodule Atlas.Orbit.ModelFence do
   def call(conn, opts) do
     worker = Keyword.fetch!(opts, :worker)
 
-    if Process.alive?(worker) do
+    if not Keyword.get(opts, :research_child, false) and Process.alive?(worker) do
       Process.link(worker)
       send(worker, {:thread_model_process, self()})
     end

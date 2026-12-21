@@ -416,4 +416,25 @@ class TuistTestQuarantineTest {
 
         assertTrue(collector.hasNonQuarantinedFailures(":app"))
     }
+
+    @Test
+    fun `hasNonQuarantinedFailures ignores a test that passed on retry`() {
+        val collector = TestReportCollector()
+        collector.collectTestResult(":app", "testFlaky", "com.example.FooTest", TestResult.ResultType.FAILURE, 0, 100, null)
+        collector.collectTestResult(":app", "testFlaky", "com.example.FooTest", TestResult.ResultType.SUCCESS, 100, 200, null)
+
+        assertFalse(collector.hasNonQuarantinedFailures(":app"))
+        assertTrue(collector.hasNonQuarantinedFailures(":app", failOnPassedAfterRetry = true))
+    }
+
+    @Test
+    fun `hasNonQuarantinedFailures counts a test whose retries all failed`() {
+        val collector = TestReportCollector()
+        collector.collectTestResult(":app", "testBroken", "com.example.FooTest", TestResult.ResultType.FAILURE, 0, 100, null)
+        collector.collectTestResult(":app", "testBroken", "com.example.FooTest", TestResult.ResultType.FAILURE, 100, 200, null)
+        // Same method name in another class passed: it must not mask the failing one.
+        collector.collectTestResult(":app", "testBroken", "com.example.BarTest", TestResult.ResultType.SUCCESS, 200, 300, null)
+
+        assertTrue(collector.hasNonQuarantinedFailures(":app"))
+    }
 }

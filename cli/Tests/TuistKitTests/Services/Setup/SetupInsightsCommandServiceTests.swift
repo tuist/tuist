@@ -6,8 +6,10 @@ import TuistLaunchctl
 import TuistLoggerTesting
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct SetupInsightsCommandServiceTests {
     private let subject: SetupInsightsCommandService
     private let launchAgentService = MockLaunchAgentServicing()

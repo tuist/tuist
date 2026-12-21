@@ -144,7 +144,7 @@ metrics_payload() {
 # post_sample TS CPU IOWAIT
 #
 # Reads the network and OOM counters, builds the payload, and POSTs it.
-# Uses the globals main sets up: metrics_url, prev_rx/prev_tx, and
+# Uses the globals main sets up: metrics_url, metrics_tls, prev_rx/prev_tx, and
 # oom_base (the oom_kill count when the job was claimed).
 post_sample() {
   local ts="$1" cpu="$2" iowait="$3"
@@ -176,6 +176,7 @@ post_sample() {
     --header "Authorization: Bearer ${token}" \
     --header "Content-Type: application/json" \
     --data "${payload}" \
+    "${metrics_tls[@]}" \
     "${metrics_url}" || true
 }
 
@@ -185,7 +186,14 @@ main() {
     exit 0
   fi
 
-  metrics_url="${TUIST_RUNNER_DISPATCH_URL%/dispatch}/pods/${TUIST_RUNNER_POD_NAME}/metrics"
+  # The internal API's TLS URL when the controller sets one
+  # (server.internalTLS.runnerDispatch), with its CA.
+  local dispatch_url="${TUIST_RUNNER_DISPATCH_TLS_URL:-${TUIST_RUNNER_DISPATCH_URL}}"
+  metrics_url="${dispatch_url%/dispatch}/pods/${TUIST_RUNNER_POD_NAME}/metrics"
+  metrics_tls=()
+  if [ -n "${TUIST_RUNNER_DISPATCH_TLS_URL:-}" ] && [ -n "${TUIST_RUNNER_DISPATCH_CA_FILE:-}" ]; then
+    metrics_tls=(--cacert "${TUIST_RUNNER_DISPATCH_CA_FILE}")
+  fi
 
   # The sidecar starts at Pod boot, but a warm-standby Pod has no job
   # yet — sampling then would just no-op against the server and add load

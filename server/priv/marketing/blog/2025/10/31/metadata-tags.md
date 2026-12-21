@@ -79,7 +79,7 @@ You can combine multiple dimensions on a single target, creating a rich metadata
 
 Once you have tagged your targets, you can use these tags to focus your development workflow. Here's a quick walkthrough showing how this works in practice:
 
-<iframe title="Product Walkthroughs - Group your targets by tags" width="560" height="315" src="https://videos.tuist.dev/videos/embed/vfhqz7P1JbDw2tk97aUGVe" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
+<iframe title="Product Walkthroughs - Group your targets by tags" width="560" height="315" src="https://www.youtube-nocookie.com/embed/qitT2F2NE0c" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 
 Want to work exclusively on the networking layer? Simply generate a focused workspace:

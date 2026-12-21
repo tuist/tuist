@@ -18,7 +18,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Utilities.MarketingMarkdown
 
-  @home_description "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
+  @home_description "Tuist offers managed CI runners, coding agent sandboxes, build caching, and test insights for Xcode, Gradle, Bazel, and more."
 
   @iphone_user_agent "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 
@@ -168,6 +168,29 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       assert html =~ "Tuist — Faster builds and reliable tests for every build system"
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
+    end
+
+    @tag :locale
+    test "links the dismissible homepage banner title to the English-only Wrapped recap", %{conn: conn} do
+      for path <- ["/", "/ko"] do
+        document = conn |> get(path) |> html_response(200) |> Floki.parse_document!()
+        banner = Floki.find(document, "#home-wrapped-banner")
+        assert Floki.attribute(banner, ~s(a[data-part="title"]), "href") == ["/wrapped"]
+        assert [_] = Floki.find(banner, "button.noora-dismiss-icon")
+        assert [_] = Floki.find(document, "#home-wrapped-banner + #marketing-navbar-root")
+      end
+    end
+
+    test "links to the runners guide followed by the sandboxes page", %{conn: conn} do
+      document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+      link = Floki.find(document, ~s([data-part="compute"] a))
+
+      assert Floki.attribute(link, "href") == ["/en/docs/guides/features/runners"]
+      assert link |> Floki.text() |> String.trim() == "Learn more"
+
+      sandboxes = Floki.find(document, ~s([data-part="compute"] + [data-part="sandboxes"]))
+      assert Floki.attribute(sandboxes, "a", "href") == ["/sandboxes"]
+      assert sandboxes |> Floki.find("a") |> Floki.text() |> String.trim() == "Learn more"
     end
 
     test "preserves signup and contact actions in the homepage hero", %{conn: conn} do
@@ -568,9 +591,12 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
         assert xml =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
       end
 
-      for path <- ["/about", "/brand", "/newsletter"] do
+      for path <- ["/about", "/brand", "/newsletter", "/wrapped"] do
         assert xml =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
       end
+
+      # English-only.
+      refute xml =~ "<loc>#{Tuist.Environment.app_url(path: "/ko/wrapped")}</loc>"
 
       # Retired pages redirect and are not advertised.
       for path <- ["/flaky-tests", "/test-insights"] do
@@ -657,7 +683,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       title = "About Tuist: build infrastructure"
 
       description =
-        "Tuist is build infrastructure for engineering teams and coding agents."
+        "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
 
       assert document |> Floki.find("title") |> Floki.text() |> String.trim() == title
       assert Floki.attribute(document, ~s(meta[property="og:title"]), "content") == [title]
@@ -675,11 +701,127 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       markdown = conn |> recycle() |> get("/marketing-markdown/about") |> response(200)
 
       for content <- [copy, markdown] do
-        assert content =~ description
+        assert content =~ "Tuist is build infrastructure for engineering teams and coding agents."
+        assert content =~ "agent sandboxes"
         assert content =~ "shared caching, build and test insights, and app previews"
         assert content =~ "open-source developer toolkit"
         refute content =~ "seconds instead of minutes"
       end
+    end
+  end
+
+  describe "GET /wrapped" do
+    test "is an English-only page whose title is in the document", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      assert Floki.find(document, "#marketing-wrapped[data-dev]") == []
+      assert Floki.attribute(document, "html", "data-theme") == ["dark"]
+      assert Floki.find(document, "link[hreflang]") == []
+      refute match?(%{type: :marketing}, Phoenix.Router.route_info(TuistWeb.Router, "GET", "/ko/wrapped", ""))
+
+      # The canvas draws the title; without WebGL the heading is all there is.
+      assert document |> Floki.find("#marketing-wrapped h1") |> Floki.text() == "Tuist Wrapped"
+    end
+
+    test "shares the whole story with the same bento preview as social cards", %{conn: conn} do
+      document = conn |> get("/wrapped?utm_source=test") |> html_response(200) |> Floki.parse_document!()
+      path = "/marketing/images/og/wrapped.png"
+      image = Tuist.Environment.app_url(path: path, marketing: true)
+
+      assert Floki.attribute(document, "meta[property='og:image']", "content") == [image]
+      assert Floki.attribute(document, "meta[name='twitter:image']", "content") == [image]
+      assert Floki.attribute(document, "meta[property='og:image:width']", "content") == ["1200"]
+      assert Floki.attribute(document, "meta[property='og:image:height']", "content") == ["630"]
+      assert Floki.attribute(document, "#wrapped-share img", "src") == [path]
+      assert Floki.attribute(document, "#wrapped-share input[readonly]", "value") == ["https://tuist.dev/wrapped"]
+    end
+
+    test "has the cache's four figures in the document, in the order the world places them", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      # The world stands them on the hourglass by their order (the cache's `markers` in presets.js).
+      figures = document |> Floki.find(~s(#cache [data-part="marker"] dd)) |> Enum.map(&Floki.text/1)
+      assert figures == ["453M", "38.8%", "50.3 TB", "29.2 TB"]
+    end
+
+    test "has Kura's regions in the document, in the order the world places them", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      # The world stands each over its region's bars by their order (the globe's `markers` in presets.js).
+      regions =
+        document
+        |> Floki.find(~s(#kura [data-part="marker"]))
+        |> Enum.map(fn marker ->
+          {marker |> Floki.find("dt") |> Floki.text(), marker |> Floki.find("dd") |> Floki.text()}
+        end)
+
+      assert regions == [
+               {"US Central", "190.3 TB"},
+               {"EU West", "124.0 TB"},
+               {"US West", "67.3 TB"},
+               {"EU East", "58.5 TB"},
+               {"Asia Pacific Southeast", "1.4 TB"}
+             ]
+    end
+
+    test "says how many tests were skipped in one heading, and tells the picture in words", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      # The figure and what it counts are one heading, so it reads as a sentence without the picture.
+      assert [heading] = Floki.find(document, "#selective-testing h2")
+      assert heading |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ") == "4.2B Tests didn't need to run"
+
+      # The world draws the blinds: the page has a sentence that tells it instead.
+      assert document |> Floki.find("#selective-testing p.sr-only") |> Floki.text() =~ "blind of fine horizontal lines"
+    end
+
+    test "shows recurring flaky tests immediately after selective testing", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      assert [section] = Floki.find(document, "#selective-testing + #flaky-tests")
+      assert [heading] = Floki.find(section, "h2")
+      assert heading |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ") == "105,745 Flaky tests flagged by Tuist"
+      assert section |> Floki.find(~s([data-part="body"])) |> Floki.text() == "58% flaked on more than one day."
+      assert section |> Floki.find(~s(a[href="/tests"])) |> Floki.text() =~ "Catch flaky tests early"
+    end
+
+    test "shows cumulative CI build time after flaky tests", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      assert [section] = Floki.find(document, "#flaky-tests + #ci-build-time")
+      assert [heading] = Floki.find(section, "h2")
+
+      assert heading |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ") ==
+               "25 years of CI build time in just 11 months."
+    end
+
+    test "pairs each particle logo with its build system after CI build time", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      assert document |> Floki.find("#build-systems h2") |> Floki.text() == "From one build system to six"
+      logos = Floki.find(document, "#ci-build-time + #build-systems li")
+      assert Enum.map(logos, &String.trim(Floki.text(&1))) == ~w(Xcode Gradle Bazel Mix Cargo Struo)
+      assert Enum.all?(logos, &(Floki.find(&1, "svg path") != []))
+    end
+
+    test "recaps only the illustrated sections of the story", %{conn: conn} do
+      document = conn |> get("/wrapped") |> html_response(200) |> Floki.parse_document!()
+
+      assert [_] = Floki.find(document, ~s(html[data-theme="dark"]))
+      assert [recap] = Floki.find(document, "#build-systems + #recap")
+      assert recap |> Floki.find("h2 span") |> Floki.text(sep: " ") == "Tuist Wrapped 2026"
+
+      assert recap |> Floki.find("[data-tile] strong") |> Enum.map(&Floki.text/1) ==
+               ["6.5×", "3.05M", "995 TB", "453M", "105,745", "4.2B", "Six build systems", "25 years"]
+
+      assert recap |> Floki.find(~s([data-tile="tools"] span)) |> Floki.text() ==
+               "Xcode, Gradle, Bazel, Mix, Cargo and Struo"
+
+      assert recap |> Floki.find(~s([data-tile="build-time"] span)) |> Floki.text() ==
+               "of CI build time\nin just 11 months"
+
+      assert Floki.attribute(recap, "[data-art]", "data-art") ==
+               ~w(vortex rings mini globe cache signal blinds systems sand)
     end
   end
 
@@ -880,7 +1022,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert html =~ "All compute machines and rates"
       assert html =~ "1 vCPU · 2 GB: $0.001/min"
       assert html =~ "16 vCPU · 48 GB: $0.10/min"
-      assert html =~ "8 vCPU · 24 GB"
+      assert html =~ "9 vCPU · 24 GB"
       assert html =~ "16 vCPU · 48 GB"
       assert html =~ "See every machine and rate"
       assert html =~ "+ from $0.05/min on macOS and $0.001/min on Linux"

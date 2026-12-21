@@ -8,7 +8,7 @@ cd "$fixture/source"
 git init -q --initial-branch=main
 git config user.name test
 git config user.email test@example.com
-for path in .github/actions/cache-volume ci/cache-volume/buildkite ci/cache-volume/gitlab; do
+for path in .github/actions/cache-volume ci/cache-volume/buildkite ci/cache-volume/gitlab ci/cache-volume/bitrise; do
   mkdir -p "$(dirname "$path")"
   cp -R "$source_root/$path" "$path"
 done
@@ -16,7 +16,7 @@ cp "$source_root/LICENSE.md" .
 git add .
 git commit -qm 'feat: initial integrations'
 original=$(git rev-parse HEAD)
-for provider in github buildkite gitlab; do
+for provider in github buildkite gitlab bitrise; do
   git init -q --bare "$fixture/$provider.git"
   git clone -q "$fixture/$provider.git" "$fixture/distributions/$provider"
   git -C "$fixture/distributions/$provider" config user.name test
@@ -44,7 +44,7 @@ printf '\nLater source\n' >> .github/actions/cache-volume/README.md
 git add .
 git commit -qm 'feat: later wrapper changes'
 # Fresh checkouts model a new dispatch, with no original run artifacts.
-for provider in github buildkite gitlab; do
+for provider in github buildkite gitlab bitrise; do
   rm -rf "$fixture/distributions/$provider"
   git clone -q --branch main "$fixture/$provider.git" "$fixture/distributions/$provider"
   git -C "$fixture/distributions/$provider" config user.name test
@@ -55,7 +55,7 @@ prepare v1.1.0 recovery
 grep -qx "source-commit=$original" "$fixture/output"
 grep -qx 'version=v1.0.0' "$fixture/output"
 grep -qx 'tag=cache-volume@1.0.0' "$fixture/output"
-for entry in github:action buildkite:buildkite gitlab:gitlab; do
+for entry in github:action buildkite:buildkite gitlab:gitlab bitrise:bitrise; do
   provider=${entry%:*}; package=${entry#*:}
   bash "$source_root/ci/cache-volume/publish.sh" "$fixture/recovery/cache-volume-$package" "$fixture/distributions/$provider" v1.0.0 "$original" >/dev/null
   [[ $(git -C "$fixture/distributions/$provider" show v1.0.0:SOURCE_COMMIT) == "$original" ]]

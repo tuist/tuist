@@ -23,19 +23,40 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
          {:user, %User{} = user} <- {:user, conn.assigns[:current_user]},
          {:ok, job} <- Jobs.get_for_account(account.id, args["workflow_job_id"]),
          :ok <- requestable(job) do
-      # Logged before it runs, like a sandbox guest action: the session row
-      # records the user, and this line records the action and the client.
-      Logger.info(
-        "runners: mcp exec in job #{job.workflow_job_id} of account #{account.id} by " <>
-          Sandboxes.guest_actor(MCPTool.authenticated_subject(conn.assigns), bearer(conn))
-      )
+      # Logged before it runs, like a sandbox guest action, and again with its
+      # outcome: the session row records the user, and these lines the client
+      # and what ran. The command is identified by its hash and length only,
+      # because it may carry the job's secrets.
+      command = args["command"]
+      exec = "mcp exec in job #{job.workflow_job_id} of account #{account.id}"
+      actor = Sandboxes.guest_actor(MCPTool.authenticated_subject(conn.assigns), bearer(conn))
+      command_sha256 = :sha256 |> :crypto.hash(command) |> Base.encode16(case: :lower)
+      Logger.info("runners: #{exec} by #{actor}: command sha256 #{command_sha256} (#{byte_size(command)} bytes)")
 
       timeout_ms = Map.get(args, "timeout_seconds", @default_timeout_seconds) * 1000
+      started_at = System.monotonic_time(:millisecond)
+      caller = self()
 
-      case ShellCommands.run(job, account, user, args["command"],
-             timeout_ms: timeout_ms,
-             max_output_bytes: @max_output_bytes
-           ) do
+      outcome =
+        ShellCommands.run(job, account, user, command,
+          timeout_ms: timeout_ms,
+          max_output_bytes: @max_output_bytes,
+          on_start: &send(caller, {:mcp_exec_session, &1.id})
+        )
+
+      session_id =
+        receive do
+          {:mcp_exec_session, id} -> id
+        after
+          0 -> "none"
+        end
+
+      Logger.info(
+        "runners: #{exec} by #{actor} finished in shell session #{session_id} after " <>
+          "#{System.monotonic_time(:millisecond) - started_at} ms: #{outcome_text(outcome)}"
+      )
+
+      case outcome do
         {:ok, result} -> {:ok, Map.put(result, :workflow_job_id, job.workflow_job_id)}
         {:error, reason} -> {:error, error_text(reason)}
       end
@@ -55,6 +76,10 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
       true -> {:error, :job_not_running}
     end
   end
+
+  defp outcome_text({:ok, %{timed_out: true}}), do: "timed out"
+  defp outcome_text({:ok, %{exit_status: status}}), do: "exit status #{status}"
+  defp outcome_text({:error, reason}), do: "failed (#{inspect(reason)})"
 
   defp bearer(conn) do
     case Plug.Conn.get_req_header(conn, "authorization") do
@@ -90,6 +115,7 @@ defmodule Tuist.MCP.Components.Tools.RunRunnerJobCommand do
     name: "run_runner_job_command",
     title: "Run Command in Runner Job",
     read_only_hint: false,
+    untrusted_output: true,
     destructive_hint: true,
     schema: %{
       "type" => "object",

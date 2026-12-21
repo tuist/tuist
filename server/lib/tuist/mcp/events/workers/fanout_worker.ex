@@ -27,14 +27,14 @@ defmodule Tuist.MCP.Events.Workers.FanoutWorker do
       nil ->
         :ok
 
-      {scope, data} ->
-        enqueue_subscriptions(scope, name, args["source_id"], Payload.data(name, args, data), now, nil)
+      data ->
+        query = Subscription.active_query(name, args, now)
+        enqueue_subscriptions(query, name, args["source_id"], Payload.data(name, args, data), now, nil)
     end
   end
 
-  defp enqueue_subscriptions(scope, name, source_id, data, now, cursor) do
-    query = subscriptions(scope, name, now)
-    query = if cursor, do: where(query, [s], s.id > ^cursor), else: query
+  defp enqueue_subscriptions(base_query, name, source_id, data, now, cursor) do
+    query = if cursor, do: where(base_query, [s], s.id > ^cursor), else: base_query
 
     subscriptions = Repo.all(from s in query, order_by: [asc: s.id], limit: 100, select: {s.id, s.protocol})
 
@@ -71,7 +71,7 @@ defmodule Tuist.MCP.Events.Workers.FanoutWorker do
         case Queue.enqueue(jobs) do
           :ok ->
             if length(subscriptions) == 100,
-              do: enqueue_subscriptions(scope, name, source_id, data, now, subscriptions |> List.last() |> elem(0)),
+              do: enqueue_subscriptions(base_query, name, source_id, data, now, subscriptions |> List.last() |> elem(0)),
               else: :ok
 
           {:error, reason} ->
@@ -83,26 +83,14 @@ defmodule Tuist.MCP.Events.Workers.FanoutWorker do
   defp target(%{"project_id" => project_id}) do
     case Repo.get(Project, project_id) do
       nil -> nil
-      project -> {{:project, project.id}, {Repo.preload(project, :account).account.name, project.name}}
+      project -> {Repo.preload(project, :account).account.name, project.name}
     end
   end
 
   defp target(%{"account_id" => account_id}) do
     case Repo.get(Account, account_id) do
       nil -> nil
-      account -> {{:account, account.id}, account.name}
+      account -> account.name
     end
-  end
-
-  defp subscriptions({:project, project_id}, name, now) do
-    from s in Subscription,
-      where: s.project_id == ^project_id and s.event_name == ^name and s.refresh_before > ^now
-  end
-
-  defp subscriptions({:account, account_id}, name, now) do
-    from s in Subscription,
-      where:
-        s.account_id == ^account_id and is_nil(s.project_id) and s.event_name == ^name and
-          s.refresh_before > ^now
   end
 end

@@ -971,7 +971,29 @@ defmodule Tuist.Kura do
          )}
 
       true ->
-        :ok
+        claim_provisioner_node_ref(account, ref)
+    end
+  end
+
+  # An instance name belongs to one account for good: telemetry binds a managed
+  # pod's eviction and snapshot ids to the account by its instances' names
+  # (`Tuist.Kura.Usage.bind_managed_event_ids/3`), and destroyed rows still
+  # count there. Names are `kura-<tenant>-<cluster_id>`, so two tenants could
+  # only meet through a cluster id ending in `-<another cluster id>`, which
+  # the regions test rules out; this refuses one anyway. Both callers run in a
+  # transaction, and the lock holds a concurrent claim of the same name by
+  # another account until this one commits or rolls back.
+  defp claim_provisioner_node_ref(%Account{id: account_id} = account, ref) do
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["kura_provisioner_node_ref:" <> ref])
+
+    taken? =
+      Repo.exists?(from(s in Server, where: s.provisioner_node_ref == ^ref and s.account_id != ^account_id))
+
+    if taken? do
+      {:error,
+       account_handle_error(account, "produces a Kura instance name another account already uses; contact Tuist support")}
+    else
+      :ok
     end
   end
 
@@ -1453,7 +1475,7 @@ defmodule Tuist.Kura do
   defp public_in_cluster_runner_cache_url(%Account{} = account, :linux) do
     servers = managed_cli_endpoint_servers(account)
 
-    server = Enum.find(servers, &(&1.region == "eu-west")) || List.first(servers)
+    server = Enum.find(servers, &(&1.region == Regions.linux_compute_region())) || List.first(servers)
 
     in_cluster_url(server, account)
   end
@@ -2601,20 +2623,30 @@ defmodule Tuist.Kura do
   # copy: the reconciler holds a deployment across Kubernetes calls, and a
   # drain or a newer image may have closed it in between. A closed row stays
   # closed: closing it again keeps the first outcome, and reopening it fails.
+  # A row deleted in between, with its server, is treated the same way:
+  # closing it is a no-op, and reopening it fails with `:not_found`.
   defp update_deployment_status(deployment, %{status: status} = attrs) do
     Repo.transaction(fn ->
-      current = Repo.one!(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE"))
+      case Repo.one(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE")) do
+        nil ->
+          if status in @open_deployment_statuses, do: Repo.rollback(:not_found), else: deployment
 
-      if current.status == status or
-           (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
-        current
-      else
-        case current |> Deployment.status_changeset(attrs) |> Repo.update() do
-          {:ok, updated} -> updated
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
+        current ->
+          transition_stored_deployment(current, attrs)
       end
     end)
+  end
+
+  defp transition_stored_deployment(current, %{status: status} = attrs) do
+    if current.status == status or
+         (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
+      current
+    else
+      case current |> Deployment.status_changeset(attrs) |> Repo.update() do
+        {:ok, updated} -> updated
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end
   end
 
   defp now_truncated, do: DateTime.truncate(DateTime.utc_now(), :second)

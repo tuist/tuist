@@ -1,12 +1,14 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistConstants
 import TuistCore
 import XcodeGraph
 @testable import TuistGenerator
 
+@Suite(.coverageAttribution)
 struct DeleteDerivedDirectoryProjectMapperTests {
     @Test(.inTemporaryDirectory) func regeneration_preservesGeneratedTestPlanCoverage() async throws {
         let projectPath = try #require(FileSystem.temporaryTestDirectory)
@@ -38,10 +40,16 @@ struct DeleteDerivedDirectoryProjectMapperTests {
             Constants.DerivedDirectory.sources,
             Constants.DerivedDirectory.infoPlists,
             Constants.DerivedDirectory.entitlements,
+            Constants.DerivedDirectory.testPlans,
         ]
         for directory in preservedDirectories {
             try await fileSystem.makeDirectory(at: derivedDirectory.appending(component: directory))
         }
+        try await fileSystem.touch(
+            derivedDirectory
+                .appending(component: Constants.DerivedDirectory.testPlans)
+                .appending(component: "UnitTests.xctestplan")
+        )
         try await fileSystem.touch(derivedDirectory.appending(component: "TargetA.modulemap"))
         let obsoleteDirectory = derivedDirectory.appending(component: "Obsolete")
         try await fileSystem.makeDirectory(at: obsoleteDirectory)

@@ -39,6 +39,7 @@ defmodule TuistWeb.API.AuthControllerTest do
 
       assert %{"device_code" => device_code, "user_code" => user_code, "expires_in" => 300, "interval" => 1} = response
       assert response["verification_uri"] =~ ~r{/auth/device$}
+      assert response["verification_uri_complete"] == response["verification_uri"] <> "?code=" <> user_code
       assert user_code =~ ~r/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/
       assert byte_size(device_code) >= 43
       assert Accounts.get_device_code(device_code).user_code == String.replace(user_code, "-", "")
@@ -82,7 +83,7 @@ defmodule TuistWeb.API.AuthControllerTest do
         AccountsFixtures.user_fixture(email: "poll-race-#{System.unique_integer([:positive])}@apiauth-example.com")
 
       device_code = Accounts.create_device_code("RACE-#{squatter.id}")
-      Accounts.authenticate_device_code(device_code.code, squatter)
+      Accounts.authenticate_device_code(device_code.code, squatter, nil, "127.0.0.1")
 
       # The owner's proof commits after the poll read the code, before it reads the user.
       expect(Accounts, :get_user!, fn id, opts ->
@@ -120,7 +121,7 @@ defmodule TuistWeb.API.AuthControllerTest do
         Accounts.create_device_code("AOKJ-1234", created_at: ~U[2024-04-30 10:14:30Z])
 
       stub(Tuist.Time, :utc_now, fn -> ~U[2024-04-30 10:15:32Z] end)
-      Accounts.authenticate_device_code(device_code.code, user)
+      Accounts.authenticate_device_code(device_code.code, user, nil, "127.0.0.1")
 
       # When
       conn = get(conn, ~p"/api/auth/device_code/#{device_code.code}")
@@ -574,11 +575,43 @@ defmodule TuistWeb.API.AuthControllerTest do
     end
   end
 
+  describe "link sign-in deprecation" do
+    test "old clients finishing a link sign-in are told when it stops working", %{conn: conn} do
+      user = AccountsFixtures.user_fixture()
+      device_code = Accounts.create_device_code("LINK-#{System.unique_integer([:positive])}")
+      {:ok, _} = Accounts.authenticate_device_code(device_code.code, user, nil, "127.0.0.1")
+
+      conn =
+        conn
+        |> put_req_header("x-tuist-cli-version", "4.216.10")
+        |> get(~p"/api/auth/device_code/#{device_code.code}")
+
+      assert json_response(conn, :ok)["access_token"]
+      [header] = get_resp_header(conn, "x-tuist-warnings")
+      assert [warning] = header |> Base.decode64!() |> JSON.decode!()
+      assert warning =~ "stops working on February 22, 2027"
+    end
+
+    test "clients on the standard device flow get no warning", %{conn: conn} do
+      user = AccountsFixtures.user_fixture()
+      {:ok, device_code} = Accounts.create_device_authorization()
+      {:ok, _} = Accounts.approve_device_code_by_user_code(device_code.user_code, user)
+
+      conn =
+        conn
+        |> put_req_header("x-tuist-cli-version", "4.217.0")
+        |> get(~p"/api/auth/device_code/#{device_code.code}")
+
+      assert json_response(conn, :ok)["access_token"]
+      assert get_resp_header(conn, "x-tuist-warnings") == []
+    end
+  end
+
   describe "device codes and credential revocation" do
     test "a device code approved before a password reset grants nothing after it", %{conn: conn} do
       user = AccountsFixtures.user_fixture()
       device_code = Accounts.create_device_code("RESET-#{System.unique_integer([:positive])}")
-      Accounts.authenticate_device_code(device_code.code, user, session(user, %{auth_method: :password}))
+      Accounts.authenticate_device_code(device_code.code, user, session(user, %{auth_method: :password}), "127.0.0.1")
 
       {:ok, _} = Accounts.reset_user_password(reset_password_token(user), %{password: "new valid password"})
 
@@ -985,7 +1018,7 @@ defmodule TuistWeb.API.AuthControllerTest do
 
   defp device_code_tokens(conn, user, session) do
     device_code = Accounts.create_device_code("SSO-#{System.unique_integer([:positive])}")
-    Accounts.authenticate_device_code(device_code.code, user, session)
+    Accounts.authenticate_device_code(device_code.code, user, session, "127.0.0.1")
 
     conn |> get(~p"/api/auth/device_code/#{device_code.code}") |> json_response(:ok)
   end

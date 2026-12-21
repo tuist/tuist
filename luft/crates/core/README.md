@@ -92,65 +92,11 @@ On Android, generic `cached` calls have a local executor separate from blocking
 HTTP workers; mutation/platform commands keep their existing serial ordering.
 
 Threads owns its first-three-rows policy, 60-second lifetime, revision checks and
-offline outbox. Home registers reads but opts out of store access and prefetch.
+offline outbox. Home keeps the last briefing per account in the store and opts out of prefetch.
 The registry does not invent storage schemas, write replay, conflict resolution,
 or a replacement server sync protocol: those semantics belong to each feature.
 Production feature objects should be stateless policies; persist customer data
 only in the profile-bound store, not in shared registry objects.
-
-## Native release review
-
-Profile → Releases → Release review uses the shell's existing native stack.
-Release operations use the authenticated selected account and require `generation`
-and a host-generated UUID `surface`. Detail operations also require the immutable
-`hash`, never a list index, title or the current active-release alias.
-
-| Operation | Behavior |
-| --- | --- |
-| `releases` | GET `/api/accounts/{account}/releases`; replaces list and clears detail authority |
-| `release_open` | GET `/api/accounts/{account}/releases/{hash}`; validates and loads exact review |
-| `release_approve` | POST that hash's `/approve` with `{}`, only for the loaded review's Rust-selected `approve` action |
-| `release_merge` | POST that hash's `/merge` with `{}`, only for the loaded review's Rust-selected `merge` action; does not activate |
-| `release_activate` | POST that hash's `/activate` with `{}`, only for the loaded review's Rust-selected `activate` action |
-| `release_close` | Clears this generation/surface; a stale close cannot clear a newer surface |
-
-The ordinary response's `data` is `{surface:{list,detail},error}`. `list` is null
-or `{active,releases:[metadata]}`; `detail` is null or the validated API detail,
-plus `actions:["approve"|"merge"|"activate"]`, `review_changes:[{path,kind,before,after}]`
-(the before/after values are exact pretty-printed JSON strings), `definition_text`
-and `baseline_text` (complete pretty-printed JSON). Swift adapts these values,
-localizes stable state/kind/action IDs, and displays server blockers verbatim.
-It does not infer permissions, author a summary, or execute candidate source.
-
-The core validates metadata, identities, JSON pointers, before/after values and
-coverage of all differing definition subtrees. It refuses a review that secret
-scrubbing would alter. Approval requires a proposed candidate and excludes the author.
-Merge requires `can_merge: true`, empty `merge_blockers`, and state `approved` or
-`merging`. Missing merge fields remain readable but never grant merge authority.
-`merging` means the uncertain merge awaits reconciliation; `merged` means merged
-but not active; `merge_conflict` means main moved and a new proposal is needed.
-Activation requires a merged, compatible, never-activated candidate without blockers. Server capability
-booleans remain required and the server rechecks current grants, runtime and
-baseline at POST time. Approval, merge and activation are separate deliberate actions.
-After each successful POST the core GETs the list and the exact hash's detail;
-any failed reload clears authority rather than showing a guessed success state.
-Writes are online-only, never automatically replayed or queued offline. After an
-uncertain outcome, reload and inspect current state before another deliberate action.
-Every failed/stale request clears review authority. Profile/account generation
-commits, `release_close`, and background `presence_disconnect` clear it as well.
-
-GPUI calls the public `ReleaseReviews` state machine directly with its existing
-authenticated `Session` transport; it does not synthesize a mobile profile or
-duplicate release validation. Its authority binds the server, account, actor,
-generation and surface. Deactivation invalidates queued transport work, clears
-the review and confirmation, and requires a fresh list on return.
-
-Each native edge presents approval separately from activation. Apple and Android
-show a system activation dialog naming the exact hash and an explicit Cancel;
-GPUI uses an inline confirmation with initial focus on Cancel, Escape to cancel,
-and focus restored to the activation button. Back reloads the list rather than
-restoring stale review authority. Android discards review data on pause and
-restores only an open-route flag after Activity recreation, never a pending write.
 
 ## Authenticated session records
 
@@ -254,6 +200,18 @@ the entire operation, including native callbacks. A callback must not reenter.
 
 ## Bridges
 
+Before submitting a message, edges call the lock-free `compose` function with
+`{"submission": {"content": "…", "id": "…", "attachments": [...]}}` (omit `id`
+for a new thread). It returns `{args, message}` synchronously, adding a UUID
+`request_id` to the unchanged arguments and a user-message receipt. Immediately
+show the receipt in the conversation and clear the submitted draft, then deliver
+`args` in the background through `start_thread`, `send_message`, or
+`send_lounge_message`. Keep the same arguments on failure for explicit Retry;
+acknowledgement replaces the receipt and must not clear a newer draft. This
+receipt is transient UI state, not an additional durable outbox. Apple calls
+`tuist_app_compose`, Android calls `AppCore.compose`, and GPUI calls
+`compose::compose` directly; none waits behind a network operation.
+
 Apple uses `include/tuist_app.h`. `tuist_app_call(request_json, host, context)`
 returns an owned NUL-terminated UTF-8 string, freed once with `tuist_app_free`.
 The host's NUL-terminated response remains **host-owned** and valid until the next
@@ -271,9 +229,13 @@ The theme catalog is `tuist_app_theme()` on Apple (static process-lifetime JSON;
 never free it) and `AppCore.theme()` on Android
 (`Java_dev_tuist_guild_AppCore_theme`). Both return `theme::json()`:
 `{"default": "noora", "themes": [{"id", "name", "appearance": null | "light" | "dark",
-"light": {"<token>": "#rrggbb", ...}, "dark": {...}}, ...]}`. Noora comes first and
-follows the system (`appearance` null); Omarchy themes have one appearance, and
-edges should force it on system chrome. Edges store only the chosen `id` and fall
+"light": {"<token>": "#rrggbb", ...}, "dark": {...}, "contrast": {"light": {...}, "dark": {...}},
+"card": {...}}, ...]}`. Noora comes first (`appearance` null). Omarchy and custom themes
+are made for one appearance, which `appearance` names; for the other, `light` or
+`dark` holds a companion palette (Noora's, with the theme's accent where it stays
+legible), so an edge can follow the system appearance with any theme, as the Apple
+edge does. `contrast` holds both palettes with text and borders strengthened for
+the system's Increase Contrast setting. Edges store only the chosen `id` and fall
 back to `default` for an unknown one.
 
 A thread's agent can restyle the app with the `set_theme` tool the live socket
@@ -336,8 +298,8 @@ and GPUI renders Lucide. Missing icons stay text-only; platform symbol names
 never cross the bridge. The server preserves its string-valued `suggestions`
 array for older clients and stores the optional icon metadata separately.
 
-The tab catalog is `threads` (index 0, the default), `lounges`, `dms`, `profile`, then `ops` (index 4); its C/JNI symbols are unchanged. Edges label `dms` **DMs** and `ops` **Ops**, which holds Collections and Releases.
-Rust callers can instantiate `MobileClient` and implement `Host` independently. The lounge operations live in `Lounges`, behind the same `Transport`, with `organizations` for frontends that have no account menu. Presence lives in `Presence`, behind a `Socket` the caller implements. The thread operations live in `Threads`, behind a `Transport` that sends authorized JSON requests; GPUI calls it directly with its desktop session. AI subscriptions live in `ai_subscriptions::call` and MCP servers in `mcp_servers::call`, behind the same `Transport`.
+The tab catalog is `threads` (index 0, the default), `lounges`, `dms`, `profile`, then `home` (index 4); edges read the IDs by index up to the count. Edges label `dms` **DMs**.
+Rust callers can instantiate `MobileClient` and implement `Host` independently. The lounge operations live in `Lounges`, behind the same `Transport`, with `organizations` for frontends that have no account menu. Presence lives in `Presence`, behind a `Socket` the caller implements. The thread operations live in `Threads`, behind a `Transport` that sends authorized JSON requests; GPUI calls it directly with its desktop session. AI subscriptions live in `ai_subscriptions::call`, model routing in `model_routing::call`, and MCP servers in `mcp_servers::call`, behind the same `Transport`.
 
 ## Native host actions
 
@@ -418,14 +380,15 @@ callbacks and live subscription refreshes.
 | Operation | Args | Data |
 | --- | --- | --- |
 | `snapshot` | none | null |
-| `home`, `refresh_home` | required `if_generation` | Network-only GET/POST to the selected account's `/home`; accepts no account override. Returns `{status,snapshot,refresh_after_seconds,expires_at_seconds?}` with validated items and their internal `path`, bounded expiry, and `reason:"sign_in_required"` for 401/403. `snapshot.briefing` groups the first `needs_you` row as `lead` (null when absent), remaining asks as `asks`, and informational rows as `updates`; preserves order within groups and retains `snapshot.items`. 404/503 return unavailable. Never cached in SQLite or credentials. Edges clear on failures, session/account changes, offline and expiry; follow the supplied retry interval. |
-| `routes` | none | `{routes:["/home","/threads","/threads/new","/threads/new/dictation","/threads/{id}","/threads/{id}/snooze","/lounges","/lounges/{id}","/dms","/dms/{id}","/profile","/ops"]}`; the shared addressable screen catalog |
+| `home`, `refresh_home` | required `if_generation` | Network-only GET/POST to the selected account's `/home`; accepts no account override. Returns `{status,reason?,stale?,snapshot,refresh_after_seconds,expires_at_seconds?}` with validated items and their internal `path`, bounded expiry, `reason:"sign_in_required"` for 401/403, and the server's failure `reason` (`chatgpt_not_connected`, `chatgpt_reconnect`, `generation_failed`). `stale` marks a briefing past its expiry or one answered from the store because the request failed (offline, 503). `snapshot.briefing` groups the first `needs_you` row as `lead` (null when absent), remaining asks as `asks`, and informational rows as `updates`; preserves order within groups and retains `snapshot.items`. 404 returns unavailable. The store keeps the last briefing per account and forgets it on an answer without a snapshot; `cached` with `operation:"home"` returns it (or null) without the network. Edges show it until replaced and follow the supplied retry interval. |
+| `routes` | none | `{routes:["/home","/threads","/threads/new","/threads/new/dictation","/threads/{id}","/threads/{id}/snooze","/lounges","/lounges/{id}","/dms","/dms/{id}","/profile","/profile/github"]}`; the shared addressable screen catalog |
 | `navigate` | `url`: internal path, `luft://app/…`, or HTTPS `{server}/luft/…`; optional `if_generation` and `if_revision` | null; updates navigation, or queues a signed-out link until sign-in; a mismatched version makes an async completion a no-op |
-| `select_tab` | `tab`: `home`, `threads`, `lounges`, `dms`, `profile` or `ops` | null; each conversation tab keeps its own open conversation across tab changes |
+| `select_tab` | `tab`: `home`, `threads`, `lounges`, `dms` or `profile` | null; each conversation tab keeps its own open conversation across tab changes |
 | `navigation_back` | none | null; returns to the selected tab's list (Threads from Profile) |
 | `boot` | none | `{stores:[{profile,migrated:[…]},…]}`. Call it first at launch: it migrates every profile's local store and logs each step; a store that fails to open is logged, left out of `stores`, and retried when used |
-| `begin_sign_in` | `server`, optional `provider`: `tuist` (default), `github`, `google`, `apple` | `{url,callback_scheme:"luft"}`; the URL uses the Luft client (`tuist_oauth::LUFT_CLIENT_ID`) and requests no scope; it first reads `/.well-known/luft.json` and fails unless `luft_oauth_client_id` names that fixed client. Authorization uses the Luft server's `/oauth2/authorize`, `/oauth2/github`, `/oauth2/google` or `/oauth2/apple` |
-| `finish_sign_in` | `url` | null |
+| `begin_sign_in` | `server`, optional `provider`: `tuist` (default), `github`, `google`, `apple` | `{url,callback_scheme:"luft"}`; the URL uses the Luft client (`tuist_oauth::LUFT_CLIENT_ID`) and requests no scope; it first reads `/.well-known/luft.json` and fails unless `luft_oauth_client_id` names that fixed client. Authorization uses the Luft server's `/oauth2/authorize`, `/oauth2/github`, `/oauth2/google` or `/oauth2/apple`. With `profile_id` and `provider` `github`, it connects GitHub to that profile instead of signing in: it starts a Tuist GitHub connection through `POST /api/me/github-connection/attempts` with a fresh PKCE challenge, and returns Tuist's URL. Any GitHub account works, including one another Tuist account signs in with |
+| `finish_sign_in` | `url` | null; for a GitHub connection, `{github:{connected,login}}` after redeeming the callback's short-lived code with the attempt's verifier, leaving every profile as it was |
+| `github_connection`, `disconnect_github` | optional `profile_id` | `{connected,login}` from Tuist's GitHub connection for the profile's person (`GET`/`DELETE /api/me/github-connection` on the Luft server); disconnecting leaves the profile's sign-in and every other Tuist account connected to the same GitHub account as they were |
 | `cancel_sign_in` | none | null |
 | `switch_profile` | `id` | null |
 | `select_organization` | profile `id`, `name` (null or account handle selects personal account) | null |
@@ -437,12 +400,15 @@ callbacks and live subscription refreshes.
 | `sync` | required `if_generation` | `{fresh}`; refreshes the selected account's inbox and open thread into the local store without changing navigation or sending queued writes. Rejects a changed account; `fresh` is false when either read falls back to cached data. Safe for OS-scheduled background refresh. Home is never persisted by this operation. |
 | `flush_outbox` | none | `{sent}`; sends writes queued offline in order with their original `request_id`, stops at the first failure that may clear up (offline, 5xx, a busy thread, credentials) and keeps the rest, and marks writes the server refuses (400, 404, 422) as `failed`. A queued `start_thread` that is sent moves its replies to the server's thread id; the local id keeps working as an alias for `thread`, `cached_thread` and `send_message` |
 | `start_thread` | `content` (at most 16,000 bytes), optional `attachments`, optional `runner_id` | the created thread, as `thread` returns it; starts a server-side conversation with no repository (its agent checks one out in the thread's workspace when the conversation needs it), or on the runner when `runner_id` is set (the server's 409 `runner_offline` reports the runner offline; with no network it fails rather than queueing), using the first model from `/threads/models`. A 404 reports threads unavailable; no available model asks to connect a ChatGPT subscription in Profile. A retry of the same text and attachments after a failure reuses its `request_id`, so it never creates two threads |
-| `ai_subscriptions` | none | `{subscriptions:[{provider,connected,updated_at,login_available,runs_threads},…]}` from `/api/me/ai-subscriptions`, which the Luft server keeps. `provider` is `claude` or `chatgpt` (open: show unknown ones by name); `runs_threads` says whether threads can run on it (only ChatGPT: Claude refuses third-party use of its subscriptions). A 404 is "not available for this account". Keep it live with `live_connect` and `id` `ai_subscriptions` |
+| `ai_subscriptions` | none | `{subscriptions:[{id,provider,name,account,runs_threads},…],available:[{provider},…]}` from `/api/me/ai-subscriptions`, which the Luft server keeps: the connected subscriptions in the order they were added, then the providers one can be added for (sign-in works on this server). A person may connect several of one provider. `provider` is `claude` or `chatgpt` (open: show unknown ones by name); `name` is what the person called it, or null to show the provider's name; `account` is who it signed in as (the ChatGPT account's email), or null when unknown, as for every Claude token; `runs_threads` is true for the one subscription new threads run on: the one model routing's `threads` route pins, or else the first ChatGPT subscription connected (Claude refuses third-party use of its subscriptions). Signing in again to a ChatGPT account already connected renews that subscription. A 404 is "not available for this account". Keep it live with `live_connect` and `id` `ai_subscriptions` |
 | `connect_claude` | `token`: what `claude setup-token` prints (trimmed) | the updated list; a token the server refuses fails with a message asking for the setup token. The token never enters a view, the vault or the store |
 | `start_chatgpt_login` | none | `{login_id,user_code,verification_url,interval,expires_at}`: an OpenAI device sign-in. Show the code and the URL, then poll |
 | `poll_chatgpt_login` | `login_id` | `{status}`: `pending`, `connected`, or `failed` once it expired or OpenAI refused it. Poll no faster than `interval` |
 | `cancel_chatgpt_login` | `login_id` | null; a sign-in the server already forgot counts as cancelled |
-| `disconnect_ai_subscription` | `provider`: `claude` or `chatgpt` | the updated list |
+| `rename_ai_subscription` | `id`, `name` (trimmed, at most 60 characters on one line; empty goes back to the provider's name) | the updated list |
+| `disconnect_ai_subscription` | `id` | the updated list |
+| `model_routing` | none | `{available,routes:[{route,title,detail,summary,warning,subscription_id,model,effort,subscriptions,models,efforts},…]}` from `/api/me/model-routing`: what each route runs on, `threads` (new threads, which keep it for their whole life) then `home` (the Home briefing). `subscription_id`, `model` and `effort` are what the person pinned, null for Auto. `subscriptions`, `models` and `efforts` are the choices, each `{id,label}`, starting with Auto (`id` null) labeled with what it runs on now; a subscription choice's `label` is its name or ChatGPT and its `detail` the account it signed in as (null when unknown), shown as a second line so menus stay narrow; `efforts` only lists the efforts both the route and its model allow (Home stops at medium). `summary` is one line, such as `Work · GPT-6 Sol · High`. `warning` is set when the pinned subscription was disconnected: the route doesn't fall back to another, so its runs fail until the person picks one. `available` is false until a ChatGPT subscription is connected; Account settings hide routing meanwhile, keeping the saved routes. Keep it live with `live_connect` and `id` `ai_subscriptions` |
+| `set_model_route` | `route`, and only what changed: `subscription_id`, `model` or `effort` (null for Auto) | the updated routing; changing the subscription sets model and effort back to Auto unless given too, and a model that can't run at the saved effort sets it back to Auto. A choice the subscription can't run fails with a message |
 | `prompt_draft` | `name`, `content` (may be empty) | `{content}`; inserts `/name ` before the draft, replacing a leading slash command and preserving additional instructions. Pure: does not send a message or grant publication approval |
 | `prompts` | `account_handle`, optional `if_generation` | `{prompts:[{name,title,body,standard,updated_at}],can_edit}` from Luft's organization prompt library. No personal prompts. Members read/use; only admins edit. Never stored in Tuist or the offline outbox. Pass the opening session's `if_generation` on library calls to reject queued requests after an account switch |
 | `prompt` | `account_handle`, `name`, optional `if_generation` | `{prompt:{name,title,body,standard,updated_at}}` |

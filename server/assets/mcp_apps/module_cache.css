@@ -1,0 +1,48 @@
+@import "./base.css";
+
+.tuist-app [data-part="rows"] {
+  margin-top: var(--noora-spacing-4);
+}
+
+.tuist-app [data-part="row-link"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-2);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+
+  &:hover [data-part="row-title"] {
+    text-decoration: underline;
+  }
+}
+
+.tuist-app [data-part="row-title"] {
+  color: var(--noora-surface-label-primary);
+  font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+  overflow-wrap: anywhere;
+}
+
+.tuist-app [data-part="row-detail"] {
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}
+
+.tuist-app [data-part="miss-bar"] {
+  display: flex;
+  border-radius: var(--noora-radius-1);
+  height: 6px;
+  overflow: hidden;
+
+  & > [data-part="self"] {
+    background: var(--noora-chart-destructive);
+  }
+
+  & > [data-part="upstream"] {
+    background: var(--noora-chart-secondary);
+  }
+
+  & > [data-part="other"] {
+    background: var(--noora-surface-label-disabled);
+  }
+}

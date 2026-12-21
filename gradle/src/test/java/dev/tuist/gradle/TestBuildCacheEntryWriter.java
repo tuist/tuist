@@ -15,7 +15,11 @@ class TestBuildCacheEntryWriter implements BuildCacheEntryWriter {
     private int writeCount = 0;
 
     TestBuildCacheEntryWriter(String content) {
-        this.content = content.getBytes(StandardCharsets.UTF_8);
+        this(content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    TestBuildCacheEntryWriter(byte[] content) {
+        this.content = content;
     }
 
     int getWriteCount() {

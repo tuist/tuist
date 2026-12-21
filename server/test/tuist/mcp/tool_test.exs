@@ -4,7 +4,12 @@ defmodule Tuist.MCP.ToolTest do
 
   import ExUnit.CaptureLog
 
+  alias Tuist.Environment
+  alias Tuist.MCP.Components.Resources.PreviewApp
+  alias Tuist.MCP.Components.Tools.GetLatestPreview
+  alias Tuist.MCP.Components.Tools.GetPreview
   alias Tuist.MCP.Components.Tools.ListBundles
+  alias Tuist.MCP.Server
   alias Tuist.MCP.Tool
 
   defmodule TupleTool do
@@ -93,8 +98,8 @@ defmodule Tuist.MCP.ToolTest do
     end
 
     test "logs an error and still serves the payload outside dev and test" do
-      stub(Tuist.Environment, :dev?, fn -> false end)
-      stub(Tuist.Environment, :test?, fn -> false end)
+      stub(Environment, :dev?, fn -> false end)
+      stub(Environment, :test?, fn -> false end)
 
       payload = put_in(valid_payload(), [:bundles, Access.at(0), :install_size], nil)
 
@@ -146,6 +151,23 @@ defmodule Tuist.MCP.ToolTest do
 
       assert descriptor["outputSchema"] == ListBundles.output_schema()
       assert descriptor["name"] == "list_bundles"
+      refute Map.has_key?(descriptor, "_meta")
+    end
+
+    test "links the tools that have an MCP Apps view to its resource" do
+      uri = PreviewApp.uri()
+
+      for tool <- [GetPreview, GetLatestPreview] do
+        assert Tool.descriptor(tool)["_meta"] == %{"ui" => %{"resourceUri" => uri}}
+      end
+
+      assert %{resources: %{^uri => _}} = Server.server()
+    end
+
+    test "lets the preview card load icons from the server's origin" do
+      stub(Environment, :app_url, fn _opts -> "https://tuist.example:8443/" end)
+
+      assert PreviewApp.meta() == %{"ui" => %{"csp" => %{"resourceDomains" => ["https://tuist.example:8443"]}}}
     end
   end
 
@@ -235,7 +257,7 @@ defmodule Tuist.MCP.ToolTest do
 
   describe "resolved_output_schema/0" do
     test "every tool pre-resolves its output schema at compile time" do
-      for {name, module} <- Tuist.MCP.Server.server().tools do
+      for {name, module} <- Server.server().tools do
         assert is_struct(module.resolved_output_schema(), JSV.Root),
                "tool #{name} does not pre-resolve its output schema"
       end

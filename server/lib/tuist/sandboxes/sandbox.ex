@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.Sandbox do
 
   alias Tuist.Accounts.Account
   alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.Egress
 
   @states [:creating, :running, :resuming, :paused, :archived, :error, :deleted]
   # The shapes (vcpus, memory_mb) accounts can request. Each one costs a
@@ -48,6 +49,19 @@ defmodule Tuist.Sandboxes.Sandbox do
   # How long a sandbox created through the account API may run after each
   # create or resume (`lifetime_seconds`): two hours unless its creator asks
   # for between five minutes and a day, and extendable within the same range.
+  # Names and labels the creator chooses (`create_changeset/2`), to find a
+  # sandbox again without storing its id. The forms are permissive enough
+  # for a LangGraph thread id or a ComputeSDK name, and leave out spaces and
+  # `/` so a name works as an SSH user (`ssh <name>@tuist.run`).
+  @name_format ~r/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
+  # What `ssh <target>@tuist.run` reads as an id prefix, so no name takes this
+  # form: another member's sandbox would answer to the prefix of yours.
+  @id_like ~r/\A[0-9a-f-]+\z/i
+  @max_name_length 128
+  @label_key_format ~r/\A[A-Za-z0-9]([A-Za-z0-9._\/-]*[A-Za-z0-9])?\z/
+  @max_label_key_length 63
+  @max_label_value_length 255
+  @max_labels 32
   @default_lifetime_seconds 7200
   @min_lifetime_seconds 300
   @max_lifetime_seconds 86_400
@@ -61,8 +75,13 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :amp_orb_id, :string
     field :amp_base_snapshot_id, :string
     field :amp_snapshot_lineage_id, :string
+    # The Amp snapshot ID a Linux Orb last paused with when its repository
+    # has a `[sandbox.linux]` prebuild: Tuist records it, with `repository`,
+    # instead of saving the Orb's disks (`Tuist.Sandboxes.AmpOrbs`).
+    field :amp_paused_snapshot_id, :string
     # The repository a Mac created through the account API was prepared
-    # for, whose macOS snapshot it boots from or would have.
+    # for, whose macOS snapshot it boots from or would have, or the one a
+    # Linux Orb's checkout tracks.
     field :repository, :string
     field :amp_creator_user_id, :string
     field :amp_creator_username, :string
@@ -73,6 +92,13 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The Xcode a create asked for, which picked `template`; not stored, the
     # template is what a macOS sandbox keeps (`Tuist.Sandboxes.Xcode`).
     field :xcode_version, :string, virtual: true
+    # The macOS release a create asked for next to it, which picked the
+    # template among the images holding that Xcode; not stored either.
+    field :os_version, :string, virtual: true
+    # The disk snapshot a create's boot cloned or restored, which can differ
+    # from the one it asked for: a snapshot only its busy host holds boots
+    # the template. Set only on the struct the create answers.
+    field :booted_disk_snapshot_id, :binary_id, virtual: true
     field :template_tag, :string
     field :vcpus, :integer
     # The memory the sandbox is guaranteed (its request) and billed for at
@@ -103,6 +129,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     # (`Capacity.charge_bytes/1`), and a resume brings that memory back.
     field :metered_memory_bytes, :integer
     field :paused_at, :utc_datetime
+    # Set by `Capacity.reclaim_one/2`; every pause write resets it.
+    field :paused_for_room, :boolean, default: false
     # When the sandbox last started running; nil while it is not running.
     # `Tuist.Sandboxes.pause_long_running/0` pauses Orbs and agent sandboxes
     # that ran too long by it.
@@ -125,6 +153,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :archive_seal, :map
     # See `Tuist.Sandboxes.CommandCredentials`: set once, never by a caller's params.
     field :guest_grant, :map
+    # What the guest may reach (`Tuist.Sandboxes.Egress`); nil is open.
+    field :egress, :map
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
     # Set when a paused sandbox's archive was uploaded and its jail kept on
@@ -138,15 +168,36 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :cache_generation, :integer
     # A sandbox created through the account API runs at most this long after
     # each create or resume, until `expires_at`; then it is paused and
-    # archived (`Tuist.Sandboxes.pause_expired/0`). Integration-owned
-    # sandboxes have neither and never expire.
+    # archived (`Tuist.Sandboxes.pause_expired/0`). Most integration-owned
+    # sandboxes have neither and never expire; a Devin session's keeps an
+    # hour's lifetime its session worker extends.
     field :lifetime_seconds, :integer
     field :expires_at, :utc_datetime
+    # Chosen by the creator or generated (`Names`), unique among the account's sandboxes that are
+    # not deleted (`sandboxes_account_id_name_index`).
+    field :name, :string
+    # String keys to string values, chosen by the creator and filtered on
+    # with containment. NULL on rows created before labels.
+    field :labels, :map
 
     belongs_to :account, Account
     belongs_to :provider_environment, Tuist.Sandboxes.ProviderEnvironment, type: :binary_id
     belongs_to :amp_integration, Tuist.Sandboxes.AmpIntegration, type: :binary_id
+    # The Devin integration and session the sandbox runs Devin's worker for
+    # (`Tuist.Sandboxes.Workers.DevinSessionWorker`).
+    belongs_to :devin_integration, Tuist.Sandboxes.DevinIntegration, type: :binary_id
+    field :devin_session_id, :string
     belongs_to :agent_environment, AgentEnvironment
+    # The Tuist user whose per-member limit the sandbox counts against
+    # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
+    belongs_to :created_by_user, Tuist.Accounts.User
+    # The account token that created it when no user did, which alone
+    # reaches inside under creator-only access (`Tuist.Sandboxes.creator_access?/2`).
+    field :created_by_account_token_id, Ecto.UUID
+    # A Mac or Android host of the account's cloud simulators
+    # (`Tuist.Sandboxes.Simulators`), set by the server and never cast, so a
+    # caller cannot take its own sandbox off billing.
+    field :simulator_host, :boolean, default: false
 
     timestamps(type: :utc_datetime)
   end
@@ -157,6 +208,10 @@ defmodule Tuist.Sandboxes.Sandbox do
   def shapes(_platform), do: @shapes
   def max_workspace_gb, do: @max_workspace_gb
   def burst_vcpus, do: @burst_vcpus
+  def max_name_length, do: @max_name_length
+  def max_labels, do: @max_labels
+  def max_label_key_length, do: @max_label_key_length
+  def max_label_value_length, do: @max_label_value_length
   def guaranteed_cpu_choices, do: @guaranteed_cpu_choices
 
   @doc """
@@ -224,6 +279,11 @@ defmodule Tuist.Sandboxes.Sandbox do
     validate_number(changeset, :workspace_gb, greater_than: 0, less_than_or_equal_to: @max_workspace_gb)
   end
 
+  # A simulator host may boot without an account, for the warm pool
+  # (`Tuist.Sandboxes.create_unowned_sandbox/2`).
+  defp required_on_create(%__MODULE__{simulator_host: true}), do: [:template, :vcpus, :memory_mb, :workspace_gb]
+  defp required_on_create(_sandbox), do: [:account_id, :template, :vcpus, :memory_mb, :workspace_gb]
+
   def create_changeset(sandbox, attrs) do
     sandbox
     |> cast(attrs, [
@@ -237,18 +297,29 @@ defmodule Tuist.Sandboxes.Sandbox do
       :amp_snapshot_lineage_id,
       :repository,
       :amp_integration_id,
+      :devin_integration_id,
+      :devin_session_id,
       :provider_environment_id,
       :template,
       :xcode_version,
+      :os_version,
       :vcpus,
       :memory_mb,
       :workspace_gb,
       :guaranteed_cpu_milli,
       :lifetime_seconds,
-      :guest_grant
+      :name,
+      :labels,
+      :guest_grant,
+      :egress,
+      :created_by_user_id,
+      :created_by_account_token_id
     ])
-    |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
+    |> validate_required(required_on_create(sandbox))
+    |> validate_egress()
     |> validate_lifetime()
+    |> validate_name()
+    |> validate_labels()
     |> validate_guaranteed_cpu()
     |> validate_format(:template, ~r/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
     |> Tuist.Sandboxes.Xcode.validate()
@@ -258,6 +329,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
+    |> unique_constraint([:devin_integration_id, :devin_session_id])
+    |> unique_constraint(:name, name: :sandboxes_account_id_name_index, message: "is taken")
+    |> foreign_key_constraint(:created_by_account_token_id)
   end
 
   @doc """
@@ -288,6 +362,58 @@ defmodule Tuist.Sandboxes.Sandbox do
       _ ->
         changeset
     end
+  end
+
+  def name_valid?(name), do: is_binary(name) and String.length(name) in 1..@max_name_length and name =~ @name_format
+
+  @doc "Whether `target` could be (part of) a sandbox id: only hex digits and `-`."
+  def id_like?(target), do: is_binary(target) and target =~ @id_like
+
+  defp validate_name(changeset) do
+    changeset
+    |> validate_length(:name, min: 1, max: @max_name_length)
+    |> validate_format(:name, @name_format,
+      message: "must start with a letter or digit and hold only letters, digits, `.`, `_` and `-`"
+    )
+    |> validate_change(:name, fn :name, name ->
+      if id_like?(name), do: [name: "must not look like a sandbox id: use a letter after f, `.` or `_`"], else: []
+    end)
+  end
+
+  @doc "Whether `labels` is a map of label keys to label values, at most `max_labels/0` of them."
+  def labels_valid?(labels) when is_map(labels) do
+    map_size(labels) <= @max_labels and Enum.all?(labels, fn {key, value} -> label_key?(key) and label_value?(value) end)
+  end
+
+  def labels_valid?(_labels), do: false
+
+  defp label_key?(key), do: is_binary(key) and String.length(key) <= @max_label_key_length and key =~ @label_key_format
+  defp label_value?(value), do: is_binary(value) and String.length(value) <= @max_label_value_length
+
+  defp validate_egress(changeset) do
+    case Egress.normalize(get_change(changeset, :egress)) do
+      {:ok, nil} ->
+        changeset
+
+      {:ok, egress} ->
+        if get_field(changeset, :platform) == :darwin,
+          do: add_error(changeset, :egress, "is Linux only for now"),
+          else: put_change(changeset, :egress, egress)
+
+      {:error, message} ->
+        add_error(changeset, :egress, message)
+    end
+  end
+
+  defp validate_labels(changeset) do
+    validate_change(changeset, :labels, fn :labels, labels ->
+      if labels_valid?(labels),
+        do: [],
+        else: [
+          labels:
+            "must hold at most #{@max_labels} keys of letters, digits, `.`, `_`, `/` and `-` (at most #{@max_label_key_length} characters, starting and ending with a letter or digit) to strings of at most #{@max_label_value_length} characters"
+        ]
+    end)
   end
 
   # Only a Linux agent sandbox bursts, so only its guarantee is picked; a
@@ -346,6 +472,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :last_active_at,
       :guest_cpu_ms,
       :paused_at,
+      :paused_for_room,
       :error_message,
       :delete_requested_at,
       :archive_key,

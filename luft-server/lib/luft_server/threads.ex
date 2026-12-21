@@ -14,6 +14,7 @@ defmodule LuftServer.Threads do
 
   alias Ecto.Changeset
   alias LuftServer.Agents.Lease
+  alias LuftServer.ModelRouting
   alias LuftServer.Notifications
   alias LuftServer.Repo
   alias LuftServer.Sessions
@@ -158,7 +159,22 @@ defmodule LuftServer.Threads do
 
           nil ->
             {body, prompt} = expand_prompt!(scope, body)
-            selection = admit!(opts, scope, session, session, selection)
+            # The thread keeps the subscription and effort its route chose
+            # now, so a later routing change never moves it.
+            route = ModelRouting.resolve(session, "threads")
+
+            selection =
+              admit!(
+                opts,
+                scope,
+                session,
+                session,
+                Map.merge(selection, %{
+                  subscription_id: route.subscription_id,
+                  reasoning_effort: route.effort
+                })
+              )
+
             id = Ecto.UUID.generate()
 
             thread =
@@ -1124,7 +1140,10 @@ defmodule LuftServer.Threads do
       scope,
       owner_session,
       session,
-      Map.take(thread, ~w(provider model repository base_branch runner_id account_handle)a)
+      Map.take(
+        thread,
+        ~w(provider model subscription_id repository base_branch runner_id account_handle)a
+      )
     )
 
     case pending_question(thread, attrs["question_id"]) do
@@ -1986,8 +2005,16 @@ defmodule LuftServer.Threads do
 
       {:ok, normalized} when is_map(normalized) ->
         case selection(Map.new(normalized, fn {key, value} -> {to_string(key), value} end)) do
-          {:ok, normalized} -> Map.put(normalized, :account_handle, selection.account_handle)
-          {:error, reason} -> Repo.rollback(reason)
+          # The route's subscription and effort come from the server, not the
+          # adapter, so they pass through unchanged.
+          {:ok, normalized} ->
+            Map.merge(
+              normalized,
+              Map.take(selection, [:account_handle, :subscription_id, :reasoning_effort])
+            )
+
+          {:error, reason} ->
+            Repo.rollback(reason)
         end
 
       {:error, reason} ->

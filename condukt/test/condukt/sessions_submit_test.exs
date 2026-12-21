@@ -79,7 +79,7 @@ defmodule Condukt.SessionsSubmitTest do
     on_exit(fn -> send(inference, :continue) end)
     await(fn -> Condukt.Session.waiting(Sessions.via(parent)) end)
 
-    assert Sessions.abort(child) == :ok
+    assert {:ok, _} = Sessions.abort(child)
 
     assert Task.await(run) == {:ok, "parent done"}
     assert tool_result(parent, "call_1") == {:error, "child stopped"}
@@ -123,11 +123,11 @@ defmodule Condukt.SessionsSubmitTest do
     assert_receive {:inference, second}, 1_000
     on_exit(fn -> Enum.each([first, second], &send(&1, :continue)) end)
 
-    assert Sessions.abort(parent, children: false) == :ok
+    assert {:ok, _} = Sessions.abort(parent, children: false)
     refute streaming?(parent)
     assert streaming?(child)
 
-    assert Sessions.abort(parent) == :ok
+    assert {:ok, _} = Sessions.abort(parent)
     refute streaming?(child)
     assert Sessions.whereis(child) == child_pid
     assert Sessions.abort("no-such-session") == {:error, :not_found}

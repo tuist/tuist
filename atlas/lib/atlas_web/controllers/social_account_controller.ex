@@ -28,7 +28,8 @@ defmodule AtlasWeb.SocialAccountController do
     with true <- SocialAccounts.can_manage?(user),
          true <- platform in SocialAccount.platforms(),
          true <- kind in SocialAccount.kinds(),
-         {:ok, location} <- Provider.authorization_url(platform, callback_url(platform), state, verifier) do
+         {:ok, location} <-
+           Provider.authorization_url(platform, callback_url(platform), state, verifier, scope_opts(platform, kind)) do
       conn
       |> put_session(:social_account_connection, %{
         user_id: user.id,
@@ -80,6 +81,9 @@ defmodule AtlasWeb.SocialAccountController do
   end
 
   defp verify_state(_conn, _state, _pending, _user_id, _platform), do: {:error, :invalid_state}
+
+  defp scope_opts("linkedin", "personal"), do: [scopes: SocialAccounts.linkedin_personal_scopes()]
+  defp scope_opts(_platform, _kind), do: []
 
   defp callback_url(platform), do: AtlasWeb.Endpoint.url() <> "/connections/#{platform}/callback"
 

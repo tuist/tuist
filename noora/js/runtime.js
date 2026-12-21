@@ -1,4 +1,9 @@
-import { PlaceCursorAtEnd } from "./hooks.js";
+import {
+  PlaceCursorAtEnd,
+  NooraFilterNumber,
+  NooraFilterValueForm,
+  NooraFilterChip,
+} from "./hooks.js";
 import NooraAvatar from "./Avatar.js";
 import NooraChart from "./Chart.js";
 import NooraCheckbox from "./Checkbox.js";
@@ -31,10 +36,13 @@ const Hooks = {
   NooraDigitInput,
   NooraDitherWave,
   NooraDropdown,
+  NooraFilterChip,
+  NooraFilterValueForm,
   // The shared menu hook; Noora.Menu uses this name.
   NooraMenu: NooraDropdown,
   NooraIconTransition,
   NooraModal,
+  NooraFilterNumber,
   NooraPopover,
   NooraScrollArea,
   NooraSelect,

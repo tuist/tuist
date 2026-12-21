@@ -122,6 +122,72 @@ defmodule Tuist.Kura.PlacementTest do
     end
   end
 
+  describe "Linux compute" do
+    test "opens the compute region beside a paid account's primary" do
+      context = context(plan: :pro, primary: "us-east", serving: ["us-east"], compute_region: "eu-west")
+
+      assert {:expand, "eu-west", %{"signal" => "linux_compute"}} = Placement.evaluate(context)
+    end
+
+    test "moves an Air account's only region to the compute region" do
+      context = context(plan: :air, primary: "ap-southeast", serving: ["ap-southeast"], compute_region: "eu-west")
+
+      assert {:relocate, "ap-southeast", "eu-west", %{"signal" => "linux_compute", "retire_source" => true}} =
+               Placement.evaluate(context)
+    end
+
+    test "never opens it against the account's residency or without room" do
+      context =
+        context(plan: :pro, primary: "us-east", serving: ["us-east"], permitted: ["us-east"], compute_region: "eu-west")
+
+      assert Placement.evaluate(context) == :none
+    end
+
+    test "does not correct a first placement off the compute region" do
+      context =
+        context(
+          plan: :air,
+          primary: "eu-west",
+          primary_decided?: false,
+          serving: ["eu-west"],
+          held_since: %{"eu-west" => Date.add(@today, -3)},
+          rollups: daily("US-VA", 7, 90)
+        )
+
+      assert {:correct, "eu-west", "us-east", _evidence} = Placement.evaluate(context)
+      assert Placement.evaluate(Map.put(context, :compute_region, "eu-west")) == :none
+    end
+
+    test "keeps the compute region when an Air account holds more than its cap" do
+      context =
+        context(
+          plan: :air,
+          primary: "us-east",
+          serving: ["us-east", "eu-west"],
+          rollups: daily_hits("US-VA", 28, 1_000),
+          compute_region: "eu-west"
+        )
+
+      refute match?({:retire, "eu-west", _evidence}, Placement.evaluate(context))
+    end
+
+    test "does not retire a compute region that served nothing" do
+      context =
+        context(
+          plan: :enterprise,
+          primary: "us-east",
+          serving: ["us-east", "eu-west"],
+          held_since: %{"eu-west" => Date.add(@today, -40)},
+          served: %{"us-east" => served_daily(28, 20_000)},
+          reported: reported(["us-east", "eu-west"], 28),
+          reserved_gib: %{"us-east" => 128, "eu-west" => 128}
+        )
+
+      assert {:retire, "eu-west", _evidence} = Placement.evaluate(context)
+      assert Placement.evaluate(Map.put(context, :compute_region, "eu-west")) == :none
+    end
+  end
+
   describe "plan cap" do
     test "never opens a second Air region, however busy its second site" do
       context =
@@ -466,6 +532,30 @@ defmodule Tuist.Kura.PlacementTest do
 
       assert {:expand, "eu-west", evidence} = Placement.evaluate(context)
       assert evidence["share"] < 0.1
+    end
+
+    test "does not open a region for traffic from outside every permitted area" do
+      # An EU-resident account served from Warsaw, with a CI fleet in Virginia.
+      # Virginia's nearest permitted region is eu-west only because the table
+      # lists it before eu-east; it is no nearer to either.
+      context =
+        context(
+          plan: :pro,
+          permitted: ["eu-west", "eu-east"],
+          primary: "eu-east",
+          serving: ["eu-east"],
+          rollups: daily_hits("LT", 14, 15_000) ++ daily_hits("US-VA", 14, 5_000),
+          served: %{"eu-east" => served_daily(28, 20_000)},
+          reported: reported(["eu-east"], 28),
+          reserved_gib: %{"eu-east" => 8},
+          projected_gib: %{"eu-west" => 8}
+        )
+
+      assert Placement.evaluate(context) == :none
+
+      # The same share from a western European origin does open it.
+      assert {:expand, "eu-west", _evidence} =
+               Placement.evaluate(%{context | rollups: daily_hits("LT", 14, 15_000) ++ daily_hits("FR", 14, 5_000)})
     end
 
     test "opens nothing while too few of the account's hits carry an origin" do
