@@ -938,8 +938,13 @@ defmodule Tuist.Sandboxes.Capacity do
   """
   def disk_snapshot_ceiling_bytes(%{workspace_gb: workspace_gb, template: template} = snapshot, node) do
     (workspace_gb || 0) * @gib + rootfs_bytes(node, template) + @sandbox_disk_overhead_bytes +
-      (Map.get(snapshot, :memory_mb) || 0) * @mib
+      saved_memory_bytes(snapshot)
   end
+
+  # A sandbox's `memory_mb` is its request, not a saved image: archiving one
+  # adds its memory separately (`Archives`).
+  defp saved_memory_bytes(%Sandbox{}), do: 0
+  defp saved_memory_bytes(snapshot), do: (Map.get(snapshot, :memory_mb) || 0) * @mib
 
   # What a disk snapshot reserves on its node: the source's disks as the
   # save measured them (a Linux snapshot's `disk_bytes`), or its ceiling
