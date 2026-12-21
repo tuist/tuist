@@ -51,6 +51,11 @@ defmodule TuistWeb.SimulatorLive do
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    {:noreply, assign(socket, selected_tab: if(params["tab"] == "logs", do: :logs, else: :live))}
+  end
+
+  @impl true
   # The hook asks again when its socket drops, for a fresh grant.
   def handle_event("reopen", _params, %{assigns: %{state: state}} = socket) when state != :starting do
     {:noreply, open(socket)}

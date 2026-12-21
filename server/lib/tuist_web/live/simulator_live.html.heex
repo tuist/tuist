@@ -27,7 +27,24 @@
 
   <.flash_alerts flash={@flash} />
 
-  <div data-part="workspace">
+  <.tab_menu_horizontal data-part="tabs">
+    <.tab_menu_horizontal_item
+      id="simulator-tab-live"
+      label={dgettext("dashboard_sandboxes", "Live view")}
+      selected={@selected_tab == :live}
+      patch={~p"/#{@selected_account.name}/simulators/#{@simulator.id}"}
+    />
+    <.tab_menu_horizontal_item
+      id="simulator-tab-logs"
+      label={dgettext("dashboard_sandboxes", "Logs")}
+      selected={@selected_tab == :logs}
+      patch={~p"/#{@selected_account.name}/simulators/#{@simulator.id}?tab=logs"}
+    />
+  </.tab_menu_horizontal>
+
+  <%!-- Both tabs stay rendered: the SimulatorScreen hook streams the device and
+  follows the log, so hiding a tab keeps the stream and the log's lines. --%>
+  <div data-part="workspace" hidden={@selected_tab != :live}>
     <.card
       id="simulator-card"
       title={dgettext("dashboard_sandboxes", "Live view")}
@@ -209,7 +226,11 @@
     </.card>
 
     <div data-part="panel">
-      <.card title={dgettext("dashboard_sandboxes", "Details")} icon="info_circle">
+      <.card
+        id="simulator-details-card"
+        title={dgettext("dashboard_sandboxes", "Details")}
+        icon="info_circle"
+      >
         <.card_section>
           <dl data-part="details">
             <div>
@@ -270,119 +291,122 @@
           </dl>
         </.card_section>
       </.card>
+    </div>
+  </div>
 
-      <.card
-        title={dgettext("dashboard_sandboxes", "App log")}
-        icon="file_text"
-        data-part="logs-card"
-      >
-        <:actions>
-          <.button
-            id="simulator-apps-refresh"
-            variant="secondary"
-            size="small"
-            icon_only
-            disabled={@state != :streaming or @apps_loading}
-            phx-click="refresh_apps"
-            aria-label={dgettext("dashboard_sandboxes", "Refresh installed apps")}
-            title={dgettext("dashboard_sandboxes", "Refresh installed apps")}
+  <div data-part="logs-panel" hidden={@selected_tab != :logs}>
+    <.card
+      id="simulator-logs-card"
+      title={dgettext("dashboard_sandboxes", "App log")}
+      icon="file_text"
+      data-part="logs-card"
+    >
+      <:actions>
+        <.button
+          id="simulator-apps-refresh"
+          variant="secondary"
+          size="small"
+          icon_only
+          disabled={@state != :streaming or @apps_loading}
+          phx-click="refresh_apps"
+          aria-label={dgettext("dashboard_sandboxes", "Refresh installed apps")}
+          title={dgettext("dashboard_sandboxes", "Refresh installed apps")}
+        >
+          <.icon name="reload" />
+        </.button>
+      </:actions>
+      <.card_section>
+        <div data-part="logs-picker">
+          <.select
+            id="simulator-logs-app-select"
+            name="log_app"
+            label={dgettext("dashboard_sandboxes", "Choose an app")}
+            value={@selected_log_app}
+            on_value_change="select_log_app"
           >
-            <.icon name="reload" />
-          </.button>
-        </:actions>
-        <.card_section>
-          <div data-part="logs-picker">
-            <.select
-              id="simulator-logs-app-select"
-              name="log_app"
-              label={dgettext("dashboard_sandboxes", "Choose an app")}
-              value={@selected_log_app}
-              on_value_change="select_log_app"
-            >
-              <:item
-                :for={option <- @log_app_options}
-                value={option.value}
-                label={option.label}
-                icon={option.icon}
-              />
-            </.select>
-            <form :if={@selected_log_app == custom_log_app_value()} data-part="logs-form">
-              <.text_input
-                id="simulator-logs-app-id"
-                name="app_id"
-                value=""
-                placeholder="dev.tuist.app"
-                autocomplete="off"
-                aria-label={
-                  if @simulator.platform == :android,
-                    do: dgettext("dashboard_sandboxes", "Package name"),
-                    else: dgettext("dashboard_sandboxes", "Bundle ID")
-                }
+            <:item
+              :for={option <- @log_app_options}
+              value={option.value}
+              label={option.label}
+              icon={option.icon}
+            />
+          </.select>
+          <form :if={@selected_log_app == custom_log_app_value()} data-part="logs-form">
+            <.text_input
+              id="simulator-logs-app-id"
+              name="app_id"
+              value=""
+              placeholder="dev.tuist.app"
+              autocomplete="off"
+              aria-label={
+                if @simulator.platform == :android,
+                  do: dgettext("dashboard_sandboxes", "Package name"),
+                  else: dgettext("dashboard_sandboxes", "Bundle ID")
+              }
+            />
+            <.button
+              type="submit"
+              variant="secondary"
+              size="medium"
+              label={dgettext("dashboard_sandboxes", "Follow")}
+              data-part="logs-custom-submit"
+            />
+          </form>
+        </div>
+        <%!-- The SimulatorScreen hook asks simstream for the app's log over the
+        stream's socket and fills this in, so LiveView leaves it alone. --%>
+        <div
+          id="simulator-logs"
+          phx-update="ignore"
+          data-simulator-logs
+          data-state="idle"
+          data-label-follow={dgettext("dashboard_sandboxes", "Follow")}
+          data-label-stop={dgettext("dashboard_sandboxes", "Stop")}
+          data-status-idle={@logs_idle}
+          data-status-following={
+            dgettext("dashboard_sandboxes", "Following %{app}.", app: "{app}")
+          }
+          data-status-stopped={
+            dgettext("dashboard_sandboxes", "Stopped following %{app}.", app: "{app}")
+          }
+          data-status-waiting={
+            dgettext(
+              "dashboard_sandboxes",
+              "Waiting for the live view before following the log."
+            )
+          }
+          data-status-ended={
+            dgettext("dashboard_sandboxes", "The log stopped. Follow it again to resume.")
+          }
+          data-status-missing={
+            if @simulator.platform == :android,
+              do: dgettext("dashboard_sandboxes", "Enter the app's package name."),
+              else: dgettext("dashboard_sandboxes", "Enter the app's bundle ID.")
+          }
+        >
+          <div data-part="logs-bar">
+            <p data-part="logs-status">{@logs_idle}</p>
+            <div data-part="logs-controls" hidden>
+              <.button
+                type="button"
+                variant="secondary"
+                size="small"
+                label={dgettext("dashboard_sandboxes", "Stop")}
+                data-part="logs-toggle"
               />
               <.button
-                type="submit"
+                type="button"
                 variant="secondary"
-                size="medium"
-                label={dgettext("dashboard_sandboxes", "Follow")}
-                data-part="logs-custom-submit"
+                size="small"
+                label={dgettext("dashboard_sandboxes", "Clear")}
+                data-part="logs-clear"
+                hidden
               />
-            </form>
-          </div>
-          <%!-- The SimulatorScreen hook asks simstream for the app's log over the
-          stream's socket and fills this in, so LiveView leaves it alone. --%>
-          <div
-            id="simulator-logs"
-            phx-update="ignore"
-            data-simulator-logs
-            data-state="idle"
-            data-label-follow={dgettext("dashboard_sandboxes", "Follow")}
-            data-label-stop={dgettext("dashboard_sandboxes", "Stop")}
-            data-status-idle={@logs_idle}
-            data-status-following={
-              dgettext("dashboard_sandboxes", "Following %{app}.", app: "{app}")
-            }
-            data-status-stopped={
-              dgettext("dashboard_sandboxes", "Stopped following %{app}.", app: "{app}")
-            }
-            data-status-waiting={
-              dgettext(
-                "dashboard_sandboxes",
-                "Waiting for the live view before following the log."
-              )
-            }
-            data-status-ended={
-              dgettext("dashboard_sandboxes", "The log stopped. Follow it again to resume.")
-            }
-            data-status-missing={
-              if @simulator.platform == :android,
-                do: dgettext("dashboard_sandboxes", "Enter the app's package name."),
-                else: dgettext("dashboard_sandboxes", "Enter the app's bundle ID.")
-            }
-          >
-            <div data-part="logs-bar">
-              <p data-part="logs-status">{@logs_idle}</p>
-              <div data-part="logs-controls" hidden>
-                <.button
-                  type="button"
-                  variant="secondary"
-                  size="small"
-                  label={dgettext("dashboard_sandboxes", "Stop")}
-                  data-part="logs-toggle"
-                />
-                <.button
-                  type="button"
-                  variant="secondary"
-                  size="small"
-                  label={dgettext("dashboard_sandboxes", "Clear")}
-                  data-part="logs-clear"
-                  hidden
-                />
-              </div>
             </div>
-            <pre data-part="logs" hidden></pre>
           </div>
-        </.card_section>
-      </.card>
-    </div>
+          <pre data-part="logs" hidden></pre>
+        </div>
+      </.card_section>
+    </.card>
   </div>
 </div>

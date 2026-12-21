@@ -31,6 +31,11 @@
     @media (width <= 1100px) {
       grid-template-columns: minmax(0, 1fr);
     }
+
+    /* Hidden on the Logs tab, where the stream keeps running. */
+    &[hidden] {
+      display: none;
+    }
   }
 
   & [data-part="panel"] {
@@ -401,6 +406,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--noora-spacing-4);
+    max-inline-size: 480px;
 
     & > .noora-dropdown {
       width: 100%;
@@ -452,8 +458,8 @@
     border-radius: var(--noora-radius-3);
     background: light-dark(var(--noora-neutral-light-200), var(--noora-neutral-dark-1200));
     padding: var(--noora-spacing-5);
-    min-height: 120px;
-    max-height: 360px;
+    /* The Logs tab gives the log the rest of the window. */
+    height: max(360px, calc(100vh - 440px));
     overflow: auto;
     overscroll-behavior: contain;
     color: var(--noora-surface-label-primary);

@@ -84,6 +84,26 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-device[data-frame='pixel'] [data-part='cutout'][data-kind='hole']")
   end
 
+  test "Live view and Logs are page tabs that keep the stream and the log rendered", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(view, "#simulator-tab-live[data-selected]")
+    refute has_element?(view, "[data-part='workspace'][hidden]")
+    assert has_element?(view, "[data-part='logs-panel'][hidden] #simulator-logs")
+
+    view |> element("#simulator-tab-logs") |> render_click()
+    assert_patch(view, ~p"/#{account.name}/simulators/#{simulator.id}?tab=logs")
+    refute has_element?(view, "[data-part='logs-panel'][hidden]")
+    # Hidden, not removed, so the hook keeps streaming the device.
+    assert has_element?(view, "[data-part='workspace'][hidden] #simulator-card")
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?tab=logs")
+    assert has_element?(view, "#simulator-tab-logs[data-selected]")
+  end
+
   test "shows who created the simulator", %{conn: conn, user: user, account: account, simulator: simulator} do
     simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
