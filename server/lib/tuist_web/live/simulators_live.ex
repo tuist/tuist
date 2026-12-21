@@ -61,7 +61,7 @@ defmodule TuistWeb.SimulatorsLive do
   # 0), and the simulator's page follows it while it boots.
   def handle_event(
         "create",
-        params,
+        _params,
         %{assigns: %{selected_account: account, current_user: user, creating: false}} = socket
       ) do
     if FeatureFlags.cloud_simulators_enabled?(account) and can_create?(user, account) do

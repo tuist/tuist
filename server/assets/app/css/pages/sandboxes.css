@@ -36,6 +36,10 @@
 #sandboxes,
 #sandbox,
 #sandbox-instances,
+#create-simulator-modal > [data-part="positioner"] > [data-part="content"] {
+  width: min(560px, 90vw);
+}
+
 #simulators [data-part="create-simulator-body"] {
   display: flex;
   flex-direction: column;
