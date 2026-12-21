@@ -1387,7 +1387,9 @@ defmodule Tuist.Sandboxes.Devices do
                                 """
 
   # Waits for Android to finish booting, then wakes, unlocks and keeps the
-  # screen on, as for the SDK emulator.
+  # screen on, as for the SDK emulator. Cuttlefish shows its lock screen
+  # again after boot (and after the screen sleeps), hiding the app a first
+  # launch opens, so the lock screen is turned off.
   @cuttlefish_await_boot_script @cuttlefish_prelude <>
                                   """
                                   for _ in $(seq 20); do [ -s "$dir/started" ] && break; sleep 0.5; done
@@ -1401,6 +1403,7 @@ defmodule Tuist.Sandboxes.Devices do
                                   booted "$s" || { echo "The emulator did not boot in #{@cuttlefish_boot_seconds} s." >&2; tail -n 20 "$dir/log" >&2; exit 1; }
                                   a shell getprop ro.build.version.release | tr -d '\\r' > "$dir/release"
                                   a shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+                                  a shell locksettings set-disabled true >/dev/null 2>&1
                                   a shell wm dismiss-keyguard >/dev/null 2>&1
                                   a shell svc power stayon true >/dev/null 2>&1
                                   printf '%s\\n' "$s"
