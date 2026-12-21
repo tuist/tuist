@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<!-- Animated walkthrough of the seven strategies in the blog post
+     "Picking a selective testing strategy" (/blog/2026/12/19/selective-testing-strategies).
+     The grid follows Asmit's cover artwork: one change (the purple line) cuts through
+     the job, its commands, modules, files and tests. Each scene marks the level a
+     strategy decides at and the tests it runs. The project is illustrative: 32 tests.
+     Driven by window.renderFrame(seconds) for socials/render-video.mjs; a static
+     render shows the coverage scene. -->
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="card-sizes" content="x,linkedin" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+        padding: 56px 72px;
+        background: var(--noora-surface-background-tertiary, var(--noora-surface-background-secondary));
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      [data-theme="light"] .brand.dark,
+      [data-theme="dark"] .brand.light {
+        display: none;
+      }
+
+      .kicker {
+        color: var(--noora-surface-label-tertiary);
+        font: 20px/1 var(--noora-font-code);
+      }
+
+      .copy {
+        position: relative;
+        height: 112px;
+      }
+
+      .scene-copy {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        opacity: 0;
+      }
+
+      h1 {
+        font-weight: var(--noora-font-weight-medium);
+        font-size: 52px;
+        line-height: 1.05;
+        letter-spacing: -0.035em;
+        color: var(--noora-surface-label-primary);
+        white-space: nowrap;
+      }
+
+      h1 .quiet {
+        color: var(--noora-surface-label-tertiary);
+        font-weight: var(--noora-font-weight-regular, 400);
+      }
+
+      .lede {
+        font-size: 24px;
+        line-height: 1.3;
+        color: var(--noora-surface-label-secondary);
+      }
+
+      .stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .label {
+        position: absolute;
+        left: 0;
+        width: 120px;
+        color: var(--noora-surface-label-tertiary);
+        font: 20px/1 var(--noora-font-code);
+        transition: none;
+      }
+
+      .label.active {
+        color: var(--noora-chart-primary);
+      }
+
+      .cell {
+        position: absolute;
+        border-radius: 5px;
+        border: 2px solid var(--noora-border-neutral, rgba(0, 0, 0, 0.12));
+        background: transparent;
+      }
+
+      .line {
+        position: absolute;
+        width: 2px;
+        background: var(--noora-chart-primary);
+        transform-origin: top;
+      }
+
+      .line::before {
+        content: "";
+        position: absolute;
+        top: -5px;
+        left: -4px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--noora-chart-primary);
+      }
+
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        color: var(--noora-surface-label-tertiary);
+        font: 20px/1 var(--noora-font-code);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .count strong {
+        color: var(--noora-surface-label-primary);
+        font-weight: var(--noora-font-weight-medium);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img class="brand light" src="../../server/priv/static/marketing/images/brand/tuist-wordmark.svg" alt="Tuist" />
+      <img class="brand dark" src="../../server/priv/static/marketing/images/brand/tuist-wordmark-dark.svg" alt="Tuist" />
+      <span class="kicker">Selective testing</span>
+    </header>
+
+    <div class="copy" id="copy"></div>
+
+    <div class="stage" id="stage"></div>
+
+    <footer>
+      <span class="count" id="count"></span>
+      <span>tuist.dev/blog</span>
+    </footer>
+
+    <script>
+      (function () {
+        const TESTS = 32;
+        const LEVELS = [
+          { name: "Job", size: 32 },
+          { name: "Commands", size: 16 },
+          { name: "Modules", size: 8 },
+          { name: "Files", size: 4 },
+          { name: "Tests", size: 1 },
+        ];
+        // The change sits in test 9: file 2, module 1, command 0.
+        const CHANGED = 9;
+
+        const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+        const SCENES = [
+          {
+            title: "Seven ways to skip tests",
+            quiet: "",
+            lede: "One change. Which of these 32 tests need to run?",
+            level: -1,
+            run: [],
+            intro: true,
+          },
+          {
+            title: "1. Rules",
+            quiet: " written by hand",
+            lede: "A path rule matches the change, so the whole job runs.",
+            level: 0,
+            run: range(0, 32),
+          },
+          {
+            title: "2. Dependency graph",
+            quiet: " from the build",
+            lede: "Run the tests of the changed module and the modules that depend on it.",
+            level: 2,
+            run: [...range(8, 16), ...range(24, 32)],
+          },
+          {
+            title: "3. Static analysis",
+            quiet: " from the source",
+            lede: "Run the test files that import the changed file.",
+            level: 3,
+            run: [...range(8, 12), ...range(20, 24)],
+          },
+          {
+            title: "4. File-access tracing",
+            quiet: " observed",
+            lede: "Rerun every command that read the changed file.",
+            level: 1,
+            run: range(0, 16),
+          },
+          {
+            title: "5. Code coverage",
+            quiet: " observed",
+            lede: "Run only the tests that executed the changed file.",
+            level: 4,
+            run: [9, 10, 22],
+          },
+          {
+            title: "6. Predictive selection",
+            quiet: " a bet",
+            lede: "Run the tests a model thinks are likely to fail.",
+            level: 4,
+            run: [9, 14, 3, 27],
+          },
+          {
+            title: "7. Time budget",
+            quiet: " a bet",
+            lede: "Rank the tests and run what fits in the budget.",
+            level: 4,
+            run: [9, 14, 22, 3, 10, 27],
+            budget: true,
+          },
+          {
+            title: "No strategy wins everywhere",
+            quiet: "",
+            lede: "How each one decides, and when to use it, on the Tuist blog.",
+            level: -1,
+            run: [],
+            outro: true,
+          },
+        ];
+
+        // Scenes change on the bar of the soundtrack: BPM and the first
+        // downbeat (OFFSET, seconds) come from the track the video is cut to.
+        const BPM = 129.2;
+        const OFFSET = 0;
+        const BEAT = 60 / BPM;
+        const SCENE = 8 * BEAT;
+        const starts = SCENES.map((_, i) => (i === 0 ? 0 : OFFSET + i * SCENE));
+        window.TOTAL_DURATION = OFFSET + SCENES.length * SCENE;
+
+        // Copy blocks
+        const copy = document.getElementById("copy");
+        const copies = SCENES.map((s) => {
+          const el = document.createElement("div");
+          el.className = "scene-copy";
+          el.innerHTML = `<h1>${s.title}<span class="quiet">${s.quiet}</span></h1><div class="lede">${s.lede}</div>`;
+          copy.appendChild(el);
+          return el;
+        });
+
+        // Grid: irregular test widths (deterministic) like the cover artwork.
+        const stage = document.getElementById("stage");
+        const LEFT = 140;
+        const GAP = 4;
+        const ROW_H = 40;
+        let seed = 7;
+        const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const weights = range(0, TESTS).map(() => 0.7 + rnd() * 0.6);
+        const sum = weights.reduce((a, b) => a + b, 0);
+
+        const cells = LEVELS.map((lvl) => {
+          const label = document.createElement("div");
+          label.className = "label";
+          label.textContent = lvl.name;
+          stage.appendChild(label);
+          const row = [];
+          for (let start = 0; start < TESTS; start += lvl.size) {
+            const el = document.createElement("div");
+            el.className = "cell";
+            stage.appendChild(el);
+            row.push({ el, start, end: start + lvl.size });
+          }
+          return { label, row, lvl };
+        });
+
+        const line = document.createElement("div");
+        line.className = "line";
+        stage.appendChild(line);
+
+        // Positions depend on the stage size, which the renderer sets after
+        // the page loads, so they are recomputed whenever it changes.
+        let laidOut = "";
+        function layout() {
+          const W = stage.clientWidth;
+          const H = stage.clientHeight;
+          if (laidOut === `${W}x${H}`) return;
+          laidOut = `${W}x${H}`;
+          const gridW = W - LEFT;
+          const xs = [0];
+          weights.forEach((w, i) => xs.push(xs[i] + (w / sum) * gridW));
+          const rowGap = Math.min(36, (H - LEVELS.length * ROW_H) / (LEVELS.length - 1));
+          const top = (H - (LEVELS.length * ROW_H + (LEVELS.length - 1) * rowGap)) / 2;
+          const rowY = (r) => top + r * (ROW_H + rowGap);
+          cells.forEach(({ label, row }, r) => {
+            label.style.top = `${rowY(r) + ROW_H / 2 - 10}px`;
+            row.forEach((c) => {
+              const x0 = LEFT + xs[c.start] + GAP / 2;
+              const x1 = LEFT + xs[c.end] - GAP / 2;
+              c.el.style.left = `${x0}px`;
+              c.el.style.width = `${x1 - x0}px`;
+              c.el.style.top = `${rowY(r)}px`;
+              c.el.style.height = `${ROW_H}px`;
+            });
+          });
+          line.style.left = `${LEFT + (xs[CHANGED] + xs[CHANGED + 1]) / 2 - 1}px`;
+          line.style.top = `${rowY(0)}px`;
+          line.style.height = `${rowY(LEVELS.length - 1) - rowY(0) + ROW_H / 2}px`;
+        }
+
+        const css = getComputedStyle(document.documentElement);
+        const purple = css.getPropertyValue("--noora-chart-primary").trim() || "#6F2CFF";
+        const count = document.getElementById("count");
+
+        const clamp = (v) => Math.max(0, Math.min(1, v));
+        const ease = (t) => 1 - Math.pow(1 - clamp(t), 3);
+        const mix = (alpha) => `color-mix(in oklch, ${purple} ${Math.round(alpha * 100)}%, transparent)`;
+
+        function sceneAt(sec) {
+          let i = 0;
+          for (let k = 0; k < starts.length; k++) if (sec >= starts[k]) i = k;
+          return i;
+        }
+
+        window.renderFrame = function (sec) {
+          layout();
+          const i = sceneAt(sec);
+          const s = SCENES[i];
+          const local = sec - starts[i];
+
+          copies.forEach((el, k) => {
+            const on = k === i ? ease(local / 0.35) : 0;
+            el.style.opacity = on;
+            el.style.transform = `translateY(${(1 - on) * 10}px)`;
+          });
+
+          // The change line drops in during the intro and stays.
+          const drop = ease((sec - 0.8) / 0.9);
+          line.style.transform = `scaleY(${drop})`;
+          line.style.opacity = drop > 0 ? 1 : 0;
+
+          const levelOn = ease((local - 0.3) / 0.4);
+          cells.forEach(({ label, row }, r) => {
+            label.classList.toggle("active", r === s.level && levelOn > 0.5);
+            row.forEach((c) => {
+              const selectedHere = s.level === r && s.run.some((t) => t >= c.start && t < c.end);
+              const hasChange = CHANGED >= c.start && CHANGED < c.end;
+              c.el.style.borderColor = selectedHere
+                ? mix(0.35 + 0.65 * levelOn)
+                : hasChange && drop > 0.99
+                  ? "var(--noora-surface-label-tertiary)"
+                  : "";
+              c.el.style.background = selectedHere ? mix(0.12 * levelOn) : "";
+            });
+          });
+
+          // Tests fill in, in the order the strategy picks them.
+          const testRow = cells[LEVELS.length - 1].row;
+          const order = s.run;
+          const fillStart = 0.6;
+          const per = order.length ? Math.min(BEAT / 4, 1.3 / order.length) : 0;
+          let shown = 0;
+          testRow.forEach((c) => {
+            const k = order.indexOf(c.start);
+            const on = k < 0 ? 0 : ease((local - fillStart - k * per) / 0.25);
+            if (on > 0.5) shown++;
+            c.el.style.background = on > 0 ? mix(0.85 * on) : "";
+            if (on > 0) c.el.style.borderColor = mix(on);
+          });
+
+          if (s.intro || s.outro) {
+            count.innerHTML = s.outro ? "<strong>Picking a selective testing strategy</strong>" : `<strong>32</strong> tests`;
+          } else {
+            const skipped = TESTS - shown;
+            count.innerHTML = `Runs <strong>${shown}</strong> of 32 · skips ${skipped}${s.budget ? " · budget: 6 tests" : ""}`;
+          }
+        };
+
+        // Static render: the coverage scene, settled.
+        window.renderFrame(starts[5] + 3);
+        window.addEventListener("load", () => window.renderFrame(starts[5] + 3));
+      })();
+    </script>
+  </body>
+</html>
