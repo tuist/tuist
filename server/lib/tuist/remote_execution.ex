@@ -69,7 +69,8 @@ defmodule Tuist.RemoteExecution do
   template, or no Linux cache for the account. The image is the one the
   workers report, the CAS is the account's Linux runner cache and the
   executor endpoint is the server's configuration. `:darwin` settings
-  (`MacosScheduler`) need no Linux worker and have no image.
+  (`MacosScheduler`) need no Linux worker and have no image, and reach
+  that cache through its public alias, without which they are unavailable.
   """
   def available_settings(account_id, platform \\ :linux) do
     with %Account{} = account <- Repo.get(Account, account_id),
@@ -80,15 +81,20 @@ defmodule Tuist.RemoteExecution do
          {:image, image_tag} when is_binary(image_tag) or platform == :darwin <-
            {:image, if(platform == :linux, do: Capacity.execution_image_tag())},
          cache_url when is_binary(cache_url) <- Kura.runner_cache_endpoint_url(account, :linux),
-         cas_endpoint when is_binary(cas_endpoint) <- cas_endpoint(cache_url) do
+         cas_endpoint when is_binary(cas_endpoint) <- cas_endpoint(cache_url),
+         client_cas_endpoint = account |> Kura.public_cache_endpoint_url(cache_url) |> cas_endpoint(),
+         # A Mac is outside the cluster, so its VMs read the same instance
+         # through the public alias the client uploads to.
+         executor_cas_endpoint when is_binary(executor_cas_endpoint) <-
+           if(platform == :darwin, do: client_cas_endpoint, else: cas_endpoint) do
       {:ok,
        %Settings{
          vcpus: limits.vcpus,
          memory_gb: limits.memory_gb,
          max_concurrency: concurrency,
          image_tag: image_tag,
-         cas_endpoint: cas_endpoint,
-         client_cas_endpoint: account |> Kura.public_cache_endpoint_url(cache_url) |> cas_endpoint(),
+         cas_endpoint: executor_cas_endpoint,
+         client_cas_endpoint: client_cas_endpoint,
          executor_endpoint: Environment.remote_execution_endpoint(),
          burst: FeatureFlags.remote_execution_task_sizing_enabled?(account)
        }}
