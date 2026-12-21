@@ -86,7 +86,7 @@ defmodule Tuist.RemoteExecutionTest do
         "exec" ->
           if args.cmd == ["/usr/local/bin/sbx-executor"] do
             run_action(test, call_opts, result, opts)
-            {:ok, %{"exit_code" => 0, "duration_ms" => 1_500}}
+            {:ok, %{"exit_code" => 0, "duration_ms" => 1_500, "cpu_ms" => 2_250}}
           else
             {:ok, %{"exit_code" => 0}}
           end
@@ -1022,15 +1022,21 @@ defmodule Tuist.RemoteExecutionTest do
       assert {:ok, %{done: true}} = submit(project)
 
       eventually(fn ->
-        match?([%{mode: "scheduled", duration_ms: 1_500, vcpus: 2, memory_mb: 4096}], usage_events(project))
+        match?(
+          [%{mode: "scheduled", duration_ms: 1_500, cpu_ms: 2_250, vcpus: 2, memory_mb: 4096}],
+          usage_events(project)
+        )
       end)
 
       assert {:ok, %{sandbox_id: id}} = RemoteExecution.lease(project, wait: 5_000)
       assert_receive {:claim_pending, node_call}
-      send(node_call, {:claim, {:ok, %{"exit_code" => 0, "duration_ms" => 2_500}}})
+      send(node_call, {:claim, {:ok, %{"exit_code" => 0, "duration_ms" => 2_500, "cpu_ms" => 600}}})
 
       eventually(fn ->
-        Enum.any?(usage_events(project), &(&1.mode == "leased" and &1.duration_ms == 2_500 and &1.sandbox_id == id))
+        Enum.any?(
+          usage_events(project),
+          &(&1.mode == "leased" and &1.duration_ms == 2_500 and &1.cpu_ms == 600 and &1.sandbox_id == id)
+        )
       end)
     end
 
