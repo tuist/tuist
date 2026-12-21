@@ -31,11 +31,6 @@ on:
         description: "SHA-256 of the restore image."
         required: true
         default: "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"
-      sip:
-        description: "`disabled` (the runner images' base, also tagged :latest) or `enabled` for shared simulator VMs, which publishes only :<version dashes>-sip-on and leaves :latest alone."
-        type: choice
-        options: [disabled, enabled]
-        default: disabled
 
 concurrency:
   group: macos-golden-gate-base
@@ -64,18 +59,12 @@ jobs:
           MACOS_VERSION: ${{ inputs.macos_version }}
           IPSW_URL: ${{ inputs.ipsw_url }}
           IPSW_SHA256: ${{ inputs.ipsw_sha256 }}
-          SIP: ${{ inputs.sip }}
         run: |
           set -euo pipefail
           [[ "$MACOS_VERSION" =~ ^27\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::macos_version must look like 27.2.1, not ${MACOS_VERSION}"; exit 1; }
           [[ "$IPSW_URL" =~ ^https://updates\.cdn-apple\.com/.+\.ipsw$ ]] || { echo "::error::ipsw_url must be an updates.cdn-apple.com .ipsw"; exit 1; }
           [[ "$IPSW_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::ipsw_sha256 must be 64 hex characters"; exit 1; }
-          tag="${MACOS_VERSION//./-}"
-          if [ "$SIP" = enabled ]; then
-            echo "tags=${REPOSITORY}:${tag}-sip-on" >> "$GITHUB_OUTPUT"
-          else
-            printf 'tags<<EOF\n%s\n%s\nEOF\n' "${REPOSITORY}:${tag}" "${REPOSITORY}:latest" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tag=${MACOS_VERSION//./-}" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/reclaim-tart-disk
         with:
@@ -118,7 +107,6 @@ jobs:
           packer build -var "vm_name=${VM_NAME}" -var "ipsw=${{ steps.ipsw.outputs.path }}" vanilla.pkr.hcl
 
       - name: Disable SIP
-        if: inputs.sip != 'enabled'
         working-directory: infra/macos-golden-gate-base
         run: |
           packer init disable-sip.pkr.hcl
@@ -130,7 +118,7 @@ jobs:
           MACOS_VERSION: ${{ inputs.macos_version }}
         run: |
           packer init base.pkr.hcl
-          env -u GITHUB_TOKEN packer build -var "vm_name=${VM_NAME}" -var "expected_macos=${MACOS_VERSION}" -var "sip_enabled=${{ inputs.sip == 'enabled' }}" base.pkr.hcl
+          env -u GITHUB_TOKEN packer build -var "vm_name=${VM_NAME}" -var "expected_macos=${MACOS_VERSION}" base.pkr.hcl
 
       - name: Push image to GHCR
         timeout-minutes: 60
@@ -141,7 +129,9 @@ jobs:
         uses: ./.github/actions/tart-push
         with:
           local-name: ${{ env.VM_NAME }}
-          remote-names: ${{ steps.inputs.outputs.tags }}
+          remote-names: |
+            ${{ env.REPOSITORY }}:${{ steps.inputs.outputs.tag }}
+            ${{ env.REPOSITORY }}:latest
           populate-cache: "true"
 
       - name: Cleanup

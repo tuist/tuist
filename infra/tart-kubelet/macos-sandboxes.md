@@ -633,19 +633,6 @@ Qualification on a rack host (`TestAppleRuntimeAcceptance`) is still owed:
 clone of a saved or copied snapshot, cold boot and the workspace remount have
 only been exercised with fakes and, for the remount commands, in a guest.
 
-### Disposable sandboxes
-
-A create with `disposable` (`protocol.CreateArgs.Disposable`) makes the VM's
-disks die with it, for the shared simulator tier, where several accounts'
-tenants share one VM. With SIP on, a deleted tenant leaves files even root
-can't remove (`infra/runner-image/shared-tenants/README.md`), so the VM is
-deleted after its tenants and never reused. The host refuses to create a
-disposable sandbox from a disk snapshot or archive, to save its disks as a
-disk snapshot, and to archive it, after a restart too, since the flag is
-journalled with the create. Pause, eviction and resume work as for any
-sandbox: they keep the VM for the same tenants. The server sets nothing yet;
-the shared tier's placement will.
-
 ## Cached checkouts
 
 With the runner cache enabled (`--custom-cache-url`), every sandbox VM, warm

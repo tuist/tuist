@@ -41,11 +41,7 @@ func init() {
 }
 
 var (
-	ErrNotArchivable = errors.New("sandbox is not archivable")
-	// errDisposable refuses anything that would keep a disposable sandbox's
-	// disks after its VM, or start it from disks other than its template's
-	// (protocol.CreateArgs.Disposable).
-	errDisposable         = errors.New("sandbox is disposable: its disks are never saved, archived or restored")
+	ErrNotArchivable      = errors.New("sandbox is not archivable")
 	ErrArchiveInterrupted = errors.New("archive interrupted by a resume or delete")
 	ErrArchiveMismatch    = errors.New("archive does not match the sandbox")
 )
@@ -58,8 +54,6 @@ func (m *Manager) Archive(ctx context.Context, a protocol.ArchiveArgs) (protocol
 	r, err := m.get(a.SandboxID)
 	switch {
 	case err != nil:
-	case r.Disposable:
-		err = fmt.Errorf("%w: %w", ErrNotArchivable, errDisposable)
 	case r.State != "paused" || r.Resident || r.Operation != "":
 		err = fmt.Errorf("%w: it is %s and resident=%t", ErrNotArchivable, r.State, r.Resident)
 	case !r.DisksSynced:

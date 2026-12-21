@@ -76,12 +76,6 @@ variable "base_image" {
   default     = "ghcr.io/cirruslabs/macos-tahoe-base:latest"
 }
 
-variable "sip_enabled" {
-  type        = bool
-  default     = false
-  description = "The base kept SIP on (shared simulator tier): fail unless the guest still reports it on."
-}
-
 variable "output_image" {
   type        = string
   description = "Output image name. The push tag uses xcode_version with dots → dashes (e.g. `:26-4-1`)."
@@ -337,8 +331,7 @@ build {
       # the line below proves `xcrun` can actually resolve
       # Xcode tools against the active developer dir.
       "/bin/zsh -lc '/usr/bin/xcrun xcresulttool version'",
-      "/bin/zsh -lc '/usr/bin/xcrun metal --version'",
-      "if ${var.sip_enabled}; then csrutil status | grep -q 'enabled' || { csrutil status >&2; exit 1; }; fi"
+      "/bin/zsh -lc '/usr/bin/xcrun metal --version'"
     ]
   }
 

@@ -1033,62 +1033,6 @@ func TestSaveDisksRequiresSyncedPauseAndEvictsFirst(t *testing.T) {
 	}
 }
 
-// A disposable sandbox (a shared simulator VM) pauses and checkpoints like
-// any other, but its disks never outlive the VM, even after the host
-// restarts: no disk snapshot, no archive, and no boot from either.
-func TestDisposableSandboxDisksNeverOutliveItsVM(t *testing.T) {
-	m, r, c, a := harness(t)
-	m.Grace = time.Nanosecond
-	ctx := t.Context()
-	a.Disposable = true
-	fromSnapshot := a
-	fromSnapshot.FromDiskSnapshot = uuid.NewString()
-	if err := m.Create(ctx, fromSnapshot); !errors.Is(err, errDisposable) {
-		t.Fatalf("created a disposable sandbox from a disk snapshot: %v", err)
-	}
-	fromArchive := a
-	fromArchive.FromArchive = &protocol.ArchiveSource{URL: "https://example.com/a"}
-	if err := m.Create(ctx, fromArchive); !errors.Is(err, errDisposable) {
-		t.Fatalf("created a disposable sandbox from an archive: %v", err)
-	}
-	if err := m.Create(ctx, a); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Pause(ctx, a.SandboxID); err != nil {
-		t.Fatal(err)
-	}
-	// Evicted with flushed disks, it is what Archive and SaveDisks take from
-	// any other sandbox; the host restarts first, from its journal.
-	if err := m.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	recovered := &Manager{Root: m.Root, NodeUID: m.NodeUID, Runtime: r, Capacity: c}
-	if err := recovered.Load(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if rec := recovered.records[a.SandboxID]; rec == nil || rec.Resident || !rec.DisksSynced {
-		t.Fatalf("not an evicted, flushed sandbox: %+v", rec)
-	}
-	if _, err := recovered.SaveDisks(ctx, a.SandboxID, uuid.NewString(), false); !errors.Is(err, errDisposable) {
-		t.Fatalf("saved a disposable sandbox's disks: %v", err)
-	}
-	if _, err := recovered.Archive(ctx, protocol.ArchiveArgs{SandboxID: a.SandboxID}); !errors.Is(err, ErrNotArchivable) {
-		t.Fatalf("archived a disposable sandbox: %v", err)
-	}
-	if got := recovered.DiskSnapshots(); len(got) != 0 {
-		t.Fatalf("a disposable sandbox left disk snapshots: %+v", got)
-	}
-	if err := recovered.Resume(ctx, a.SandboxID); err != nil {
-		t.Fatal(err)
-	}
-	if err := recovered.Delete(ctx, a.SandboxID); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.held) != 0 || len(recovered.Snapshot()) != 0 {
-		t.Fatal("delete left the sandbox behind")
-	}
-}
-
 // A save that asks for a shutdown stops the guest cleanly instead of
 // checkpointing it, gives the slot back, and the sandbox never resumes.
 func TestSaveDisksWithShutdownStopsTheGuestAndRefusesResume(t *testing.T) {

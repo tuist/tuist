@@ -18,12 +18,6 @@ variable "expected_macos" {
   description = "The guest's `sw_vers -productVersion`, such as 27.2.1."
 }
 
-variable "sip_enabled" {
-  type        = bool
-  default     = false
-  description = "Build for a guest that kept SIP on (shared simulator VMs): skip the TCC grants, which SIP protects, and check SIP is enabled."
-}
-
 source "tart-cli" "tart" {
   vm_name      = "${var.vm_name}"
   cpu_count    = 4
@@ -213,14 +207,13 @@ build {
 
   # Update TCC.db and allow automation tools
   provisioner "shell" {
-    script           = "scripts/update-tcc-database.sh"
-    environment_vars = ["TUIST_SKIP_TCC=${var.sip_enabled}"]
+    script = "scripts/update-tcc-database.sh"
   }
 
   provisioner "shell" {
     inline = [
       "test \"$(sw_vers -productVersion)\" = '${var.expected_macos}' || { echo \"guest runs macOS $(sw_vers -productVersion), not ${var.expected_macos}\" >&2; exit 1; }",
-      "csrutil status | grep -q '${var.sip_enabled ? "enabled" : "disabled"}'",
+      "csrutil status | grep -q 'disabled'",
     ]
   }
 }

@@ -12,13 +12,6 @@ source ~/.zprofile
 #
 set -euo pipefail
 
-# With SIP on, root cannot write the TCC databases, so a SIP-on base ships
-# without these grants (base.pkr.hcl `sip_enabled`).
-if [[ "${TUIST_SKIP_TCC:-false}" == "true" ]]; then
-  echo "SIP is on: leaving TCC unchanged"
-  exit 0
-fi
-
 resolve_user_tcc_database() {
   local macos_version macos_major user_id open_files line candidate database=""
   macos_version="$(sw_vers -productVersion)"
