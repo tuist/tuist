@@ -829,6 +829,12 @@ func (m *Manager) evict(ctx context.Context, r *Record) error {
 	if !r.Resident || r.WorkerID != "" || r.HoldID != "" || m.active[r.SandboxID] > 0 {
 		return nil
 	}
+	// A Linux guest cannot be checkpointed, so it stays resident: evicting it
+	// would fail the sandbox and kill what it runs between commands, such as
+	// an emulator. It keeps its slot until it is deleted.
+	if linuxTemplate(r.Template) {
+		return nil
+	}
 	if err := m.begin(r, "evict"); err != nil {
 		return err
 	}

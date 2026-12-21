@@ -106,6 +106,31 @@ func TestLinuxSandboxRefusesCheckpoints(t *testing.T) {
 	}
 }
 
+// An idle Linux sandbox outlives the idle grace in memory, running or paused,
+// where a macOS one would be checkpointed.
+func TestIdleLinuxSandboxStaysResident(t *testing.T) {
+	m, r, c, a := harness(t)
+	m.Grace = time.Nanosecond
+	a.Template = "linux-arm64"
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"running", "paused"} {
+		if want == "paused" {
+			if err := m.Pause(ctx, a.SandboxID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := m.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if r.states[a.SandboxID] != want || !c.held[a.SandboxID] || !m.Snapshot()[0].Resident {
+			t.Fatalf("idle %s Linux sandbox: state %q, held %v", want, r.states[a.SandboxID], c.held[a.SandboxID])
+		}
+	}
+}
+
 func TestNestedVirtualizationNeedsM3OrLater(t *testing.T) {
 	for brand, want := range map[string]bool{
 		"Apple M1\n":     false,
