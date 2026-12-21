@@ -103,7 +103,7 @@ spec:
       # same way back. Never remove this entry; see "Encryption at rest" in
       # infra/k8s/clusters/README.md.
       - name: etcdEncryptionAtRest
-        value: "off"
+        value: identity-first
     workers:
       machineDeployments:
         - class: hcloud-worker
