@@ -170,6 +170,13 @@ defmodule TuistWeb.RunnersControllerTest do
       assert_receive {:guest, guest}
       assert guest == %{}
 
+      dispatch.(%{os_version: "26.6", attempt: 3})
+      assert_receive {:guest, %{os_version: "26.6", attempt: 3}}
+
+      dispatch.(%{attempt: "3"})
+      assert_receive {:guest, guest}
+      assert guest == %{}
+
       dispatch.(%{})
       assert_receive {:guest, guest}
       assert guest == %{}

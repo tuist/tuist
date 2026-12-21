@@ -290,6 +290,13 @@ defmodule TuistWeb.RunnersController do
           %{}
       end
 
-    if params["execution_grant"] == true, do: Map.put(os_version, :execution_grant, true), else: os_version
+    guest = if params["execution_grant"] == true, do: Map.put(os_version, :execution_grant, true), else: os_version
+
+    # The guest's poll count since boot, which the server logs for a runner's
+    # first polls (`Tuist.Runners.dispatch_for_sa/3`).
+    case params["attempt"] do
+      attempt when is_integer(attempt) and attempt > 0 -> Map.put(guest, :attempt, attempt)
+      _ -> guest
+    end
   end
 end

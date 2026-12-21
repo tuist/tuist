@@ -1022,6 +1022,8 @@ defmodule Tuist.Runners do
   `guest` carries what the polling VM reports about itself. `:os_version`
   (the guest's `sw_vers -productVersion`) goes into the name of the runner
   a macOS job runs on; a VM that reports nothing gets a name without it.
+  `:attempt` (the guest's poll count since boot) gets a runner's first
+  polls and its claiming poll logged.
 
   Returns `{:ok, %{credential, account, runner_name}}` on success, where
   `credential` carries a `:kind` of `:github` or `:buildkite`.
@@ -1048,10 +1050,30 @@ defmodule Tuist.Runners do
   """
   def dispatch_for_sa(namespace, sa_name, guest \\ %{}) when is_binary(namespace) and is_binary(sa_name) do
     :telemetry.span(Telemetry.event_name_dispatch_request(), %{}, fn ->
+      started = System.monotonic_time()
       {result, fleet_name} = do_dispatch_for_sa(namespace, sa_name, guest)
-      {to_caller_result(result), %{outcome: dispatch_outcome(result), fleet: fleet_name || "unknown"}}
+      outcome = dispatch_outcome(result)
+      log_early_poll(guest, sa_name, fleet_name, outcome, started)
+      {to_caller_result(result), %{outcome: outcome, fleet: fleet_name || "unknown"}}
     end)
   end
+
+  # Cold macOS runners measured 6 to 9 s between their first poll and their
+  # claim. Logging a runner's first polls and the one that claims, next to the
+  # guest's own timings for them (dispatch-poll.sh), says whether that time is
+  # spent reaching the server or in polls answered with no work.
+  defp log_early_poll(%{attempt: attempt}, sa_name, fleet_name, outcome, started)
+       when attempt <= 5 or outcome == "served" do
+    Logger.info("runners: dispatch poll",
+      sa: sa_name,
+      fleet: fleet_name,
+      attempt: attempt,
+      outcome: outcome,
+      duration_ms: System.convert_time_unit(System.monotonic_time() - started, :native, :millisecond)
+    )
+  end
+
+  defp log_early_poll(_guest, _sa_name, _fleet_name, _outcome, _started), do: :ok
 
   # Returns `{result, fleet_name}`. `result` carries the *granular*
   # reason (`:empty`, `:lost_race`, `:pod_in_use`, …) so the dispatch
