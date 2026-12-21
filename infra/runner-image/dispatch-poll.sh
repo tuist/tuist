@@ -1101,16 +1101,30 @@ while true; do
   # never reaches the case statement. We need 401/403/5xx as
   # numeric statuses so the case can branch on them. stderr is
   # redirected so curl's "The requested URL returned error: …" line
-  # doesn't end up in the captured %{http_code}. The `|| http="000"`
-  # fallback now fires only on transport failure (DNS, TCP, TLS,
+  # doesn't end up in the captured %{http_code}. The `poll_failed`
+  # fallback to "000" fires only on transport failure (DNS, TCP, TLS,
   # timeout), where %{http_code} is "000" anyway.
-  http=$(curl -sS -o /tmp/dispatch.json -D "${DISPATCH_HEADERS}" -w '%{http_code}' \
+  #
+  # The phase timings after the status code say where a slow poll spends its
+  # time: name lookup, TCP connect, TLS, then the server's answer. The attempt
+  # rides in the body so the server's log of the same poll can be matched.
+  poll_failed=0
+  poll_result=$(curl -sS -o /tmp/dispatch.json -D "${DISPATCH_HEADERS}" \
+    -w '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}' \
     --max-time 10 \
     --request POST \
     --header "Authorization: Bearer ${SA_TOKEN}" \
     --header "Content-Type: application/json" \
-    --data "{\"os_version\":\"${os_version}\"}" \
-    "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || http="000"
+    --data "{\"os_version\":\"${os_version}\",\"attempt\":${attempt}}" \
+    "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || poll_failed=1
+  read -r http poll_dns poll_connect poll_tls poll_ttfb poll_total <<<"${poll_result}"
+  [ "${poll_failed}" = 1 ] && http="000"
+  # Cold runners measured 6 to 9 s between their first poll and their claim.
+  # The first polls and the claiming one say whether that is a slow first
+  # connection or polls answered with no work.
+  if [ "${attempt}" -le 5 ] || [ "${http}" = 200 ]; then
+    echo "$(date -u +%FT%TZ) dispatch-poll: poll pod=${TUIST_RUNNER_POD_NAME:-} attempt=${attempt} http=${http} dns=${poll_dns:-} connect=${poll_connect:-} tls=${poll_tls:-} ttfb=${poll_ttfb:-} total=${poll_total:-}"
+  fi
 
   case "${http}" in
     200)
