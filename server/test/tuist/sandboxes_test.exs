@@ -17,6 +17,7 @@ defmodule Tuist.SandboxesTest do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.SandboxEvent
@@ -2518,6 +2519,33 @@ defmodule Tuist.SandboxesTest do
 
       assert %Sandbox{state: :paused} = Repo.reload!(expired)
       for sandbox <- [live, unbounded, orb], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
+    end
+
+    test "a simulator host is deleted when its lifetime ends, and the API never pauses, archives or extends it" do
+      # Paused or archived, its simulators would keep billing until reaped;
+      # extended, they could outlive what billing reads.
+      account = account_fixture()
+
+      host =
+        sandbox_fixture(
+          account: account,
+          node_name: "node-a",
+          simulator_host: true,
+          lifetime_seconds: 300,
+          expires_at: ago(-600)
+        )
+
+      params = %{"sandbox_id" => host.id}
+
+      for action <- [:pause, :resume, :archive, :extend],
+          do: assert({:error, :simulator_host} = Query.run(action, account, params))
+
+      host |> Ecto.Changeset.change(expires_at: DateTime.truncate(ago(10), :second)) |> Repo.update!()
+      stub(Nodes, :call, fn "node-a", _action, _args, _opts -> {:ok, %{}} end)
+
+      Sandboxes.expire_sandboxes()
+
+      refute Repo.reload(host)
     end
 
     test "expire_sandboxes/0 cancels a running command with a note, pauses, and a read does not resume it" do

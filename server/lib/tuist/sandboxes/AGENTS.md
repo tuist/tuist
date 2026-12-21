@@ -1875,11 +1875,16 @@ socket, the poller and the caller share a replica:
   it: the API's guest actions (`require_guest_access/2`), the ports API, the
   MCP command, port, view and snapshot tools and SSH refuse it
   (`:simulator_host`, code `forbidden`), or a simulator would buy a whole
-  Mac. Billing skips their usage until
+  Mac. The API and MCP also refuse to pause, resume, archive or extend it
+  (`Query.not_simulator_host/1`): paused or archived, its simulators would
+  bill while unusable; extended, they could outlive billing's 7-day
+  lookback. When its day-long lifetime ends, `expire_sandboxes/0` deletes it
+  instead of pausing it. Billing skips their usage until
   `TUIST_SIMULATORS_BILLING_STARTS_AT` (Helm `sandboxes.simulatorsBillingStartsAt`,
-  unset everywhere until simulators and emulators are generally available),
-  and the allowance refuses them only from then; the Usage page shows it as
-  early access. The Usage page gives simulators their own card
+  set in production from 2026-12-21), and the allowance refuses them only
+  from then, on every `Simulators.create/3`: a simulator that packs onto the
+  account's running Mac creates no sandbox, so the sandbox create's check
+  never runs for it. The Usage page gives simulators their own card
   (`:cloud_simulators`) beside the Sandbox usage card:
   `Pricing.period_breakdown/2` keeps the meter rows whole for spend, prepaid
   credit and the MCP usage tool, and splits each meter's trial, free minutes

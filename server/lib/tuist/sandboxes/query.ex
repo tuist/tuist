@@ -147,6 +147,7 @@ defmodule Tuist.Sandboxes.Query do
 
   def run(:extend, account, params) do
     with {:ok, found} <- find(account, params),
+         :ok <- not_simulator_host(found),
          {:ok, extended} <- Sandboxes.extend(found, params["lifetime_seconds"]) do
       {:ok, sandbox(extended)}
     end
@@ -154,6 +155,7 @@ defmodule Tuist.Sandboxes.Query do
 
   def run(:archive, account, params) do
     with {:ok, found} <- find(account, params),
+         :ok <- not_simulator_host(found),
          :ok <- Sandboxes.archive(found) do
       {:ok, sandbox(found)}
     end
@@ -1101,7 +1103,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:simulator_host),
     do:
       {:forbidden, "forbidden",
-       "The sandbox hosts cloud simulators or emulators: drive them with the simulator and device tools. Commands, files, ports, shells and snapshots need a sandbox of your own."}
+       "The sandbox hosts cloud simulators or emulators: drive them with the simulator and device tools. Commands, files, ports, shells and snapshots need a sandbox of your own, and it isn't paused, archived or extended: it lives until its last simulator is deleted, for at most a day."}
 
   defp describe({:invalid_cwd, cwd}),
     do: {:bad_request, "invalid_cwd", "The working directory #{cwd} does not exist in the sandbox or is not a directory."}
@@ -1502,10 +1504,17 @@ defmodule Tuist.Sandboxes.Query do
 
   defp transition(account, params, fun) do
     with {:ok, found} <- find(account, params),
+         :ok <- not_simulator_host(found),
          {:ok, updated} <- fun.(found) do
       {:ok, sandbox(updated)}
     end
   end
+
+  # A simulator host runs until its last simulator goes and lives at most a
+  # day: paused, archived or extended, its simulators would keep billing
+  # while unusable, or outlive what billing reads. Deleting it is allowed.
+  defp not_simulator_host(%Sandbox{simulator_host: true}), do: {:error, :simulator_host}
+  defp not_simulator_host(_sandbox), do: :ok
 
   defp resume_and_keep(sandbox) do
     with {:ok, resumed} <- Sandboxes.resume(sandbox), do: {:ok, kept(resumed)}

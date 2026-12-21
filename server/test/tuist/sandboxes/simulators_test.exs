@@ -88,6 +88,17 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert Repo.get!(Sandbox, others.sandbox_id).account_id == other.id
   end
 
+  test "an account out of free minutes can't add a simulator to its running Mac" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
+
+    stub(Tuist.Sandboxes.Pricing, :simulators_billing_started?, fn -> true end)
+    stub(Tuist.Runners.Allowance, :exhausted?, fn ^account -> true end)
+
+    assert Simulators.create(account, "iPhone 18 Pro") == {:error, :allowance_exhausted}
+    assert Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^first.sandbox_id), :count) == 1
+  end
+
   test "records who created a simulator: a user, or an account token that names nobody" do
     user = AccountsFixtures.user_fixture(preload: [:account])
     account = user.account

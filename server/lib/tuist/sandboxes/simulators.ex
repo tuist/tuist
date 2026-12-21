@@ -30,12 +30,14 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Repo
+  alias Tuist.Runners.Allowance
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.DeviceFrame
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
@@ -154,7 +156,8 @@ defmodule Tuist.Sandboxes.Simulators do
     platform = Keyword.get(opts, :platform, :ios)
     device_type = device_type || default_device(platform)
 
-    with :ok <- platform_enabled(account, platform) do
+    with :ok <- platform_enabled(account, platform),
+         :ok <- allowance(account) do
       # An iOS simulator packs onto the account's running Mac first, which
       # clones a device there in seconds and holds no new slot; a warm Mac
       # comes next. An emulator always has a host of its own.
@@ -744,6 +747,14 @@ defmodule Tuist.Sandboxes.Simulators do
       {:error, reason} ->
         Logger.warning("sandboxes: simulator host not held", sandbox_id: host.id, reason: inspect(reason))
     end
+  end
+
+  # A new Mac checks the allowance as it is created, but a simulator that
+  # packs onto the account's running Mac creates none, so every create checks.
+  defp allowance(account) do
+    if Pricing.simulators_billing_started?() and Allowance.exhausted?(account),
+      do: {:error, :allowance_exhausted},
+      else: :ok
   end
 
   defp platform_enabled(account, platform) do

@@ -2716,6 +2716,21 @@ defmodule Tuist.Sandboxes do
     |> Enum.each(&expire/1)
   end
 
+  # A simulator host ends with its simulators: paused or archived, they would
+  # keep billing while nothing can use them (`Analytics.simulator_runs/3`
+  # counts them until the host's `deleted`), and nothing resumes it.
+  defp expire(%Sandbox{simulator_host: true} = host) do
+    case delete(host) do
+      {:ok, _deleted} ->
+        Logger.info("sandboxes: deleted a simulator host whose lifetime ended", sandbox_id: host.id)
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: could not delete a simulator host whose lifetime ended: #{inspect(reason)}",
+          sandbox_id: host.id
+        )
+    end
+  end
+
   defp expire(%Sandbox{state: :running, id: id}) do
     result =
       with_sandbox_lock(
