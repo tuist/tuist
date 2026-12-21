@@ -422,9 +422,12 @@ else
   expect_denied "tenant cannot change the watchdog's settings" as "$A" /bin/sh -c "echo {} > $WCFG"
   "$T" create "$C" >/dev/null; uidc=$(id -u "$C")
   # Short graces so every stage happens within seconds.
-  watchdog_config '{"mem_gib": 1, "mem_grace_s": 6, "cpu_grace_s": 10, "kill_after_s": 6, "recover_s": 4}'
+  # A 512 MiB hog over a 256 MiB budget: on the 8 GiB builder a 1.5 GiB hog
+  # was gone within 5 s with no watchdog action (run 50797524946), before
+  # its 6 s grace, so something else, likely jetsam, ended it.
+  watchdog_config '{"mem_gib": 0.25, "mem_grace_s": 6, "cpu_grace_s": 10, "kill_after_s": 6, "recover_s": 4}'
 
-  printf 'import time\nb = b"\\x01" * (3 << 29)\ntime.sleep(600)\n' > "$WORK/hog-mem.py"
+  printf 'import time\nb = b"\\x01" * (1 << 29)\ntime.sleep(600)\n' > "$WORK/hog-mem.py"
   as "$C" /usr/bin/python3 "$WORK/hog-mem.py" >/dev/null 2>&1 &
   hog=$!
   sleep 3
@@ -436,6 +439,14 @@ else
     result FAIL "memory hog over budget is stopped" "still running after 90 s"
   fi
   for a in throttle shutdown_devices kill; do watchdog_acted "watchdog logged $a for the memory hog" "$a"; done
+  # If the watchdog didn't end it, say what did.
+  if ! grep "\"uid\": $uidc," "$WLOG" 2>/dev/null | grep -q '"action": "kill"'; then
+    wait "$hog" 2>/dev/null; echo "      memory hog exit status: $?" >&2
+    /usr/bin/perl -e 'alarm shift; exec @ARGV' 60 log show --last 3m --style compact --predicate \
+      'eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "memorystatus_kill" OR process == "python3"' 2>/dev/null |
+      grep -v '^Timestamp' | tail -10 | cut -c1-220 | sed 's/^/      memhog-log: /' >&2
+    tail -5 "$WLOG" 2>/dev/null | cut -c1-220 | sed 's/^/      watchdog-log: /' >&2
+  fi
   pkill -9 -U "$uidc" 2>/dev/null; wait "$hog" 2>/dev/null
   # Back under budget for recover_s, so the CPU hog starts from a clean slate.
   sleep 8
