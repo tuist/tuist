@@ -72,11 +72,16 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # is a member action.
   @admin_actions [:list_prebuilds, :show_prebuild, :update_settings]
 
+  # Figures the dashboard shows anyone who may see the account's sandboxes
+  # (`:sandboxes_read`), which also lets operators read them through Atlas,
+  # whose elevation covers reads only.
+  @read_actions [:usage, :analytics]
+
   # The same rule as the HTTP API (`TuistWeb.API.SandboxesController`):
   # members (`:sandboxes_write`) use every sandbox in the account, and only
   # admins reach inside one that serves an integration.
   def execute(action, conn, args) do
-    with {:ok, account} <- MCPTool.resolve_and_authorize_account(args, conn.assigns, :write, :sandboxes),
+    with {:ok, account} <- authorize_account(action, args, conn.assigns),
          {:enabled, true} <- {:enabled, enabled?(action, account, args)},
          :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
@@ -97,6 +102,17 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       {:error, _message} = error -> error
     end
   end
+
+  # Account tokens hold `account:sandboxes:write` but no read grant, so the
+  # write check stays first.
+  defp authorize_account(action, args, assigns) when action in @read_actions do
+    with {:error, _message} <- MCPTool.resolve_and_authorize_account(args, assigns, :write, :sandboxes) do
+      MCPTool.resolve_and_authorize_account(args, assigns, :read, :sandboxes)
+    end
+  end
+
+  defp authorize_account(_action, args, assigns),
+    do: MCPTool.resolve_and_authorize_account(args, assigns, :write, :sandboxes)
 
   # The `Query` action a simulator's timeline knows the tool by.
   defp activity_action(:open_simulator_view), do: {:simulator, :view}
