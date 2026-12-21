@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -677,6 +678,7 @@ func TestRepeatedInputBlobIsReadOnce(t *testing.T) {
 	w, m := harness(t)
 	shared := m.put(bytes.Repeat([]byte("libLLVM"), 100_000))
 	other := m.put([]byte("other\n"))
+	tool := m.put(bytes.Repeat([]byte("llvm"), 100_000))
 	var reads sync.Map
 	m.beforeRead = func(_ context.Context, hash string) error {
 		n, _ := reads.LoadOrStore(hash, new(atomic.Int32))
@@ -687,7 +689,11 @@ func TestRepeatedInputBlobIsReadOnce(t *testing.T) {
 	libDigest := m.message(t, lib)
 	// Two copies beside each other download concurrently; two more sit in sibling directories.
 	inputs := &re.Directory{
-		Files:       []*re.FileNode{{Name: "a.so", Digest: shared}, {Name: "b.so", Digest: shared, IsExecutable: true}, {Name: "other", Digest: other}},
+		Files: []*re.FileNode{
+			{Name: "a.so", Digest: shared}, {Name: "b.so", Digest: shared, IsExecutable: true},
+			{Name: "clang", Digest: tool, IsExecutable: true}, {Name: "clang++", Digest: tool, IsExecutable: true}, {Name: "ld.lld", Digest: tool, IsExecutable: true},
+			{Name: "other", Digest: other},
+		},
 		Directories: []*re.DirectoryNode{{Name: "exec", Digest: libDigest}, {Name: "target", Digest: libDigest}},
 	}
 	response, _ := w.Execute(context.Background(), action(t, m, "cat a.so b.so exec/lib.so target/lib.so other > output", inputs, []string{"output"}))
@@ -705,6 +711,20 @@ func TestRepeatedInputBlobIsReadOnce(t *testing.T) {
 		info, err := os.Stat(filepath.Join(w.Root, p))
 		if err != nil || (info.Mode()&0111 != 0) != executable {
 			t.Fatalf("mode of %s: %v %v", p, info, err)
+		}
+	}
+	// Copies of one mode are links to one file, so a multi-call toolchain
+	// binary takes its size once in the workspace, not once per name.
+	var inode uint64
+	for _, p := range []string{"clang", "clang++", "ld.lld"} {
+		info, err := os.Stat(filepath.Join(w.Root, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ino := info.Sys().(*syscall.Stat_t).Ino; inode == 0 {
+			inode = ino
+		} else if ino != inode {
+			t.Fatalf("%s is a separate copy", p)
 		}
 	}
 }
@@ -758,6 +778,18 @@ func TestInputDownloadFailureCancelsPeersAndDoesNotExecute(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "executed")); !os.IsNotExist(err) {
 		t.Fatal("command ran after input download failed")
+	}
+}
+
+// Bazel prints only the status message, so a refusal has to say which limit.
+func TestTransferBudgetRefusalNamesTheLimit(t *testing.T) {
+	w, m := harness(t)
+	input := m.put(bytes.Repeat([]byte("x"), 4096))
+	d := action(t, m, "true", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: input}}}, nil)
+	w.CAS.transferred = MaxTransfer - 2048
+	response, _ := w.Execute(context.Background(), d)
+	if response.Status.Code != int32(codes.ResourceExhausted) || response.Status.Message != "action transfer budget exceeded" {
+		t.Fatalf("budget refusal: %v", response.Status)
 	}
 }
 

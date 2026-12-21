@@ -68,9 +68,10 @@ type Worker struct {
 }
 
 type streamedInput struct {
-	done chan struct{}
-	path string
-	err  error
+	done       chan struct{}
+	path       string
+	executable bool
+	err        error
 }
 
 // Execute reports whether the result may be published to the action cache.
@@ -91,9 +92,14 @@ func (w *Worker) Execute(ctx context.Context, digest *re.Digest) (*re.ExecuteRes
 			code = codes.Internal
 		}
 		// Paths and command output belong in CAS, not in control-plane errors.
+		// A status error made here or by the CAS carries a fixed message, such
+		// as which limit refused the action, so Bazel shows it; anything else,
+		// a wrapped error included, reports only its code.
 		response.Status = status.Convert(err).Proto()
 		response.Status.Code = int32(code)
-		response.Status.Message = code.String()
+		if s, ok := err.(interface{ GRPCStatus() *status.Status }); !ok || s.GRPCStatus().Message() == "" {
+			response.Status.Message = code.String()
+		}
 	}
 	if proto.Size(response) > MaxResponse {
 		return &re.ExecuteResponse{Status: &rpc.Status{Code: int32(codes.ResourceExhausted), Message: "action result too large"}}, false
@@ -857,7 +863,7 @@ func (w *Worker) materializeFile(ctx context.Context, root *os.Root, p string, f
 	}
 	first, ok := w.streamed[key]
 	if !ok {
-		first = &streamedInput{done: make(chan struct{}), path: p}
+		first = &streamedInput{done: make(chan struct{}), path: p, executable: f.IsExecutable}
 		w.streamed[key] = first
 	}
 	w.streamedMu.Unlock()
@@ -873,6 +879,11 @@ func (w *Worker) materializeFile(ctx context.Context, root *os.Root, p string, f
 	}
 	if first.err != nil {
 		return first.err
+	}
+	// A link shares the first copy's mode, so only an equal one links; a
+	// toolchain's multi-call binary otherwise fills the workspace with copies.
+	if first.executable == f.IsExecutable && root.Link(first.path, p) == nil {
+		return nil
 	}
 	return w.materializeContent(root, p, f, func(out io.Writer) error {
 		in, err := root.Open(first.path)
@@ -1160,7 +1171,7 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		if w.streamed == nil {
 			w.streamed = map[string]*streamedInput{}
 		}
-		w.streamed[first.node.Digest.Hash+"/"+strconv.FormatInt(first.node.Digest.SizeBytes, 10)] = &streamedInput{done: ready, path: linked[j]}
+		w.streamed[first.node.Digest.Hash+"/"+strconv.FormatInt(first.node.Digest.SizeBytes, 10)] = &streamedInput{done: ready, path: linked[j], executable: first.node.IsExecutable}
 		w.streamedMu.Unlock()
 	}
 	rest := files[:0:0]

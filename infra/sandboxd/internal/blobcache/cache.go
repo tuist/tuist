@@ -37,7 +37,7 @@ import (
 )
 
 // MaxBlob matches the executor's per-blob bound.
-const MaxBlob = 1 << 30
+const MaxBlob = 2 << 30
 
 // fillTimeout bounds one CAS download. It does not depend on the requesting
 // action, whose cancellation must not fail the other actions waiting on it.

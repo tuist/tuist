@@ -28,7 +28,9 @@ import (
 )
 
 const MaxMetadata = 4 << 20
-const MaxBlob = 1 << 30
+
+// MaxBlob matches Kura's max_cas_blob_size_bytes: a debug Rust binary passes 1 GiB.
+const MaxBlob = 2 << 30
 const MaxTransfer = 8 << 30
 const MaxEntries = 50_000
 const MaxResponse = 128 << 10

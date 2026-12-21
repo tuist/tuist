@@ -459,7 +459,7 @@ removal and VM termination, waits for both, then removes files and releases its
 slot. An unreachable node keeps its VMs' slots until it reconnects and deletion
 succeeds; node orphan reconciliation removes VMs whose rows are gone.
 
-Per-action bounds: 4 MiB protobuf metadata, 1 GiB individual blob, 8 GiB combined
+Per-action bounds: 4 MiB protobuf metadata, 2 GiB individual blob (Kura's own limit), 8 GiB combined
 input/output transfer, 50,000 filesystem entries, depth 128, 64 MiB per log and
 128 KiB result protobuf. Exceeding a bound fails explicitly. Each gateway replica
 serves 512 requests/streams at once; further ones wait for a free slot until
