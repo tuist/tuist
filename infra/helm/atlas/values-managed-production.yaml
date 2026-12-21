@@ -401,6 +401,13 @@ postgres:
   # infra/cnpg/README.md. The application still writes to one primary
   # through `-rw`; backups below stay the recovery path.
   instances: 2
+  # `restart` only for the move to the Barman Cloud Plugin: the old primary
+  # has no plugin sidecar, so a switchover would wait forever for it to
+  # archive its last WAL (it wedged Tuist's canary on 2026-07-04; see
+  # infra/cnpg/README.md). Restarting the primary in place costs up to about
+  # three minutes of writes. Remove this once the cluster archives through
+  # the plugin, to go back to the template's `switchover`.
+  primaryUpdateMethod: restart
   storageSize: 100Gi
   storageClass: hcloud-volumes
   imageName: ghcr.io/cloudnative-pg/postgresql:18.0

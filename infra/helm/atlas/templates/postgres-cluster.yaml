@@ -48,9 +48,9 @@ spec:
       owner: {{ .Values.postgres.owner }}
   resources:
     {{- toYaml .Values.postgres.resources | nindent 4 }}
-  # Switch over to a standby for spec changes instead of restarting the
-  # primary in place, as Tuist's main chart does.
-  primaryUpdateMethod: switchover
+  # By default switch over to a standby for spec changes instead of
+  # restarting the primary in place, as Tuist's main chart does.
+  primaryUpdateMethod: {{ .Values.postgres.primaryUpdateMethod | default "switchover" }}
   # Hard anti-affinity across hostnames, matching Tuist's charts, so
   # instances never share a node and a drain has a candidate.
   affinity:
@@ -58,24 +58,41 @@ spec:
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
   {{- if .Values.postgres.backup.enabled }}
-  backup:
-    retentionPolicy: {{ .Values.postgres.backup.retention | quote }}
-    barmanObjectStore:
-      destinationPath: {{ .Values.postgres.backup.destinationPath | quote }}
-      endpointURL: {{ .Values.postgres.backup.endpointURL | quote }}
-      s3Credentials:
-        accessKeyId:
-          name: {{ .Values.postgres.backup.credentialsSecretName }}
-          key: ACCESS_KEY_ID
-        secretAccessKey:
-          name: {{ .Values.postgres.backup.credentialsSecretName }}
-          key: ACCESS_SECRET_KEY
-      wal:
-        compression: gzip
-      data:
-        compression: gzip
+  # Barman Cloud Plugin (CNPG-I), as in Tuist's charts. The plugin runs next
+  # to the operator in cnpg-system (infra/k8s/atlas/onboarding.md).
+  # `serverName` stays the cluster name, the prefix the in-tree
+  # barmanObjectStore wrote to, so the plugin continues the same archive.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ include "atlas.postgresClusterName" . }}-backup-store
+        serverName: {{ include "atlas.postgresClusterName" . | quote }}
 {{- end }}
 {{- if .Values.postgres.backup.enabled }}
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: {{ include "atlas.postgresClusterName" . }}-backup-store
+  labels:
+    {{- include "atlas.labels" . | nindent 4 }}
+spec:
+  retentionPolicy: {{ .Values.postgres.backup.retention | quote }}
+  configuration:
+    destinationPath: {{ .Values.postgres.backup.destinationPath | quote }}
+    endpointURL: {{ .Values.postgres.backup.endpointURL | quote }}
+    s3Credentials:
+      accessKeyId:
+        name: {{ .Values.postgres.backup.credentialsSecretName }}
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: {{ .Values.postgres.backup.credentialsSecretName }}
+        key: ACCESS_SECRET_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
@@ -86,6 +103,9 @@ metadata:
 spec:
   schedule: {{ .Values.postgres.backup.schedule | quote }}
   backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   cluster:
     name: {{ include "atlas.postgresClusterName" . }}
   immediate: true

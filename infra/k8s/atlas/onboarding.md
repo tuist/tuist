@@ -164,6 +164,13 @@ helm upgrade --install external-secrets external-secrets/external-secrets \
 helm repo add cnpg https://cloudnative-pg.github.io/charts
 helm upgrade --install cnpg cnpg/cloudnative-pg \
   -n cnpg-system --create-namespace
+
+# Barman Cloud Plugin, which archives WAL and takes the base backups for the
+# chart's Cluster. It must run in the operator's namespace and needs
+# cert-manager. Chart 0.8.1 is plugin v0.15.1, the newest that supports
+# CloudNativePG 1.29; move to Tuist's platform pin with the operator.
+helm upgrade --install plugin-barman-cloud cnpg/plugin-barman-cloud \
+  -n cnpg-system --version 0.8.1
 ```
 
 ### Let's Encrypt ClusterIssuer
@@ -425,14 +432,16 @@ and runs the same `helm upgrade` against `production`.
 
 ## 9. Restoring Postgres from a backup
 
-CNPG handles PITR via the same `barmanObjectStore`. To restore into a
-new Cluster (e.g. for a clone or after a destructive incident):
+CNPG handles PITR through the Barman Cloud Plugin and the
+`atlas-postgres-backup-store` ObjectStore. To restore into a new Cluster
+(e.g. for a clone or after a destructive incident):
 
 ```bash
 # Create an alternate Cluster CR with `bootstrap.recovery.source` pointing
-# at the existing cluster's backup catalog, and an `externalClusters`
-# entry referencing the same S3 bucket + credentials Secret.
-# Reference: https://cloudnative-pg.io/documentation/current/recovery/
+# at an `externalClusters` entry that uses the barman-cloud.cloudnative-pg.io
+# plugin with barmanObjectName atlas-postgres-backup-store and serverName
+# atlas-postgres. infra/cnpg/README.md covers Tuist's restore drill.
+# Reference: https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/
 ```
 
 Don't try to restore in-place over a live cluster — bootstrap a sibling,
