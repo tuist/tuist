@@ -25,7 +25,10 @@ on:
     branches: [main]
     types: [completed]
   schedule:
-    - cron: "0 5 * * 1"
+    # After the Monday 06:00 UTC promotes (server-promote.yml,
+    # kura-promote.yml), which take about 20 minutes and move the :latest
+    # tags. An earlier slot scans the week-old :latest they replace.
+    - cron: "0 9 * * 1"
   workflow_dispatch:
     inputs:
       server_sha:
