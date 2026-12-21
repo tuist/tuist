@@ -1050,7 +1050,7 @@ defmodule Tuist.MCP.Components.Tools.OpenSandboxView do
   @impl EMCP.Tool
   def description,
     do:
-      "Open a live view of a macOS sandbox's whole screen, by its `sandbox_id`: a WebSocket that streams the screen as H.264 and takes mouse, scroll, keys, text and paste, for a program that shows it to a person. To let a person watch or use the sandbox, give them `dashboard_url`, whose Screen card shows it in their browser once they sign in to Tuist. Agents check the screen with `get_sandbox_screenshot` and `target: screen` instead. Opening it resumes a paused sandbox; the view stops 5 minutes after its last viewer leaves and opening it again restarts it. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Open a live view of a macOS sandbox's whole screen, by its `sandbox_id`: a WebSocket that streams the screen as H.264 and takes mouse, scroll, keys, text and paste, for a program that shows it to a person. To let a person watch or use the sandbox, give them `dashboard_url`, the sandbox page's Screen tab, which shows it in their browser once they sign in to Tuist; a person with the Tuist CLI can also run `tuist sandbox screen <sandbox_id>`. Agents check the screen with `get_sandbox_screenshot` and `target: screen` instead. Opening it resumes a paused sandbox; the view stops 5 minutes after its last viewer leaves and opening it again restarts it. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_sandbox_view, conn, args)
 end

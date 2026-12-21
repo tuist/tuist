@@ -1230,6 +1230,7 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/pause", SandboxesController, :pause
         post "/:sandbox_id/resume", SandboxesController, :resume
         post "/:sandbox_id/extend", SandboxesController, :extend
+        post "/:sandbox_id/view", SandboxesController, :view
         post "/:sandbox_id/archive", SandboxesController, :archive
         post "/:sandbox_id/snapshots", SandboxesController, :create_snapshot
         delete "/:sandbox_id", SandboxesController, :delete

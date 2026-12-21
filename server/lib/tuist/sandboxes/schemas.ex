@@ -509,7 +509,7 @@ defmodule Tuist.Sandboxes.Schemas do
         dashboard_url: %Schema{
           type: :string,
           description:
-            "The sandbox's page on the Tuist dashboard, whose Screen card shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret."
+            "The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret."
         }
       })
 

@@ -94,7 +94,24 @@
     }
   />
 
-  <.card title={dgettext("dashboard_sandboxes", "Sandbox details")} icon="stack_2">
+  <.tab_menu_horizontal :if={@screen_tab} data-part="tabs">
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_sandboxes", "Overview")}
+      selected={@selected_tab == "overview"}
+      patch="?tab=overview"
+    />
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_sandboxes", "Screen")}
+      selected={@selected_tab == "screen"}
+      patch="?tab=screen"
+    />
+  </.tab_menu_horizontal>
+
+  <.card
+    :if={@selected_tab == "overview"}
+    title={dgettext("dashboard_sandboxes", "Sandbox details")}
+    icon="stack_2"
+  >
     <.card_section>
       <div data-part="metadata-grid">
         <div data-part="metadata">
@@ -154,12 +171,27 @@
   </.card>
 
   <.card
-    :if={@desktop_view and @sandbox.state in [:running, :paused]}
+    :if={@selected_tab == "screen"}
     id="sandbox-screen-card"
     title={dgettext("dashboard_sandboxes", "Screen")}
     icon="device_desktop"
   >
     <:actions>
+      <.button
+        :if={@view_state == :streaming}
+        id="sandbox-screen-fullscreen"
+        phx-hook="RunnerVNCFullscreen"
+        variant="secondary"
+        size="medium"
+        label={dgettext("dashboard_sandboxes", "Full screen")}
+        aria-label={dgettext("dashboard_sandboxes", "Full screen")}
+        data-fullscreen-toggle
+        data-fullscreen-target="#sandbox-screen"
+        data-fullscreen-enter-label={dgettext("dashboard_sandboxes", "Full screen")}
+        data-fullscreen-exit-label={dgettext("dashboard_sandboxes", "Exit full screen")}
+      >
+        <:icon_left><.icon name="device_desktop_share" /></:icon_left>
+      </.button>
       <.button
         :if={@view_state in [:idle, :failed]}
         id="sandbox-screen-start"
@@ -179,7 +211,7 @@
       <p :if={@view_state == :idle} data-part="screen-hint">
         {dgettext(
           "dashboard_sandboxes",
-          "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave."
+          "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave this tab."
         )}
       </p>
       <%!-- LiveView still patches an ignored element's own attributes, which

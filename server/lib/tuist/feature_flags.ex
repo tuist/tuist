@@ -228,8 +228,8 @@ defmodule Tuist.FeatureFlags do
 
   @doc """
   Whether the account may watch and use a macOS sandbox's whole screen live
-  (`Tuist.Sandboxes.DesktopView`): the sandbox page's Live view card and
-  the `open_sandbox_view` MCP tool. Canary and production require the
+  (`Tuist.Sandboxes.DesktopView`): the sandbox page's Screen tab,
+  `POST .../view`, `tuist sandbox screen` and the `open_sandbox_view` MCP tool. Canary and production require the
   account's `:sandbox_desktop_view` flag; development, test, and staging
   default to enabled.
   """

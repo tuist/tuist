@@ -52,7 +52,7 @@ defmodule Tuist.Sandboxes.DesktopViewTest do
     assert params.timeout_ms == to_timeout(hour: 6)
     assert [%{port: 3290, visibility: "members"}] = Ports.list(sandbox)
     assert view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
-    assert view.dashboard_url == Environment.app_url(path: "/#{account.name}/sandboxes/#{sandbox.id}")
+    assert view.dashboard_url == Environment.app_url(path: "/#{account.name}/sandboxes/#{sandbox.id}?tab=screen")
 
     # A view that already serves is reused: no second daemon, the same tokens.
     guest_answers(%{status: %{exit_code: 0, stdout: "running\n", stderr: ""}, wait: nil})

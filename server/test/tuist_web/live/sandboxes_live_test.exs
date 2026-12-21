@@ -434,7 +434,7 @@ defmodule TuistWeb.SandboxesLiveTest do
   end
 
   describe "sandbox" do
-    test "a macOS sandbox's Screen card streams its screen once asked", %{conn: conn, account: account} do
+    test "a macOS sandbox's Screen tab streams its screen as it opens", %{conn: conn, account: account} do
       stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
       # simstream already serves, so opening the view runs one status check.
       stub(Tuist.Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
@@ -443,9 +443,11 @@ defmodule TuistWeb.SandboxesLiveTest do
       linux = sandbox_fixture(account: account)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{mac.id}")
-      refute has_element?(lv, "#sandbox-screen")
+      assert has_element?(lv, "[data-part='tabs']")
+      refute has_element?(lv, "#sandbox-screen-card")
 
-      lv |> element("#sandbox-screen-start") |> render_click()
+      lv |> element("[data-part='tabs'] a", "Screen") |> render_click()
+      assert_patch(lv, "/#{account.name}/sandboxes/#{mac.id}?tab=screen")
       assert has_element?(lv, "#sandbox-screen[phx-hook='DesktopScreen']")
       render_async(lv)
 
@@ -458,8 +460,18 @@ defmodule TuistWeb.SandboxesLiveTest do
 
       assert byte_size(token) > 20
       refute has_element?(lv, "#sandbox-screen-start")
+      assert has_element?(lv, "#sandbox-screen-fullscreen")
 
-      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{linux.id}")
+      render_patch(lv, ~p"/#{account.name}/sandboxes/#{mac.id}?tab=overview")
+      refute has_element?(lv, "#sandbox-screen-card")
+
+      # The view's dashboard_url opens straight onto the streaming tab.
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{mac.id}?tab=screen")
+      render_async(lv)
+      assert_push_event(lv, "desktop-view", %{url: _})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{linux.id}?tab=screen")
+      refute has_element?(lv, "[data-part='tabs']")
       refute has_element?(lv, "#sandbox-screen-card")
     end
 

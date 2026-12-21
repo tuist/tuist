@@ -83,10 +83,10 @@ defmodule Tuist.Sandboxes.DesktopView do
 
   def available?(%Sandbox{}), do: false
 
-  @doc "The sandbox's page on the dashboard, whose Live view card shows its screen."
+  @doc "The sandbox page's Screen tab, which starts showing its screen as it opens."
   def dashboard_url(%Sandbox{} = sandbox) do
     %{account: account} = Repo.preload(sandbox, :account)
-    Environment.app_url(path: "/#{account.name}/sandboxes/#{sandbox.id}", route_type: :app)
+    Environment.app_url(path: "/#{account.name}/sandboxes/#{sandbox.id}?tab=screen", route_type: :app)
   end
 
   defp open(sandbox) do

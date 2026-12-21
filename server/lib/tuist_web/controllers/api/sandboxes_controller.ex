@@ -87,6 +87,7 @@ defmodule TuistWeb.API.SandboxesController do
     :pause,
     :resume,
     :extend,
+    :view,
     :delete,
     :archive,
     :list_snapshots,
@@ -104,6 +105,7 @@ defmodule TuistWeb.API.SandboxesController do
   # files. A snapshot copies everything the guest holds.
   @guest_actions [
     :create_snapshot,
+    :view,
     :exec,
     :connect_port,
     :tunnel_port,
@@ -2353,6 +2355,38 @@ defmodule TuistWeb.API.SandboxesController do
 
   def extend(%{assigns: %{selected_account: account}, body_params: body_params} = conn, params),
     do: respond(conn, Query.run(:extend, account, params |> Map.merge(body_params) |> string_keys()))
+
+  operation(:view,
+    tags: ["Sandboxes"],
+    summary: "Open a macOS sandbox's live view.",
+    description:
+      "Starts streaming the sandbox's whole screen and returns a WebSocket that sends it as H.264 and takes mouse, scroll, key, text and paste messages. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. Opening it resumes a paused sandbox; the stream stops 5 minutes after its last viewer leaves, and opening it again restarts it. `desktop_view_unsupported` (422) for a sandbox that has no screen to show, `desktop_view_unavailable` (409) for one whose image predates live view.",
+    operation_id: "openSandboxView",
+    parameters: @sandbox_parameters,
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        ok: {"View", "application/json", SandboxSchemas.response(:open_sandbox_view)},
+        not_found: {"The sandbox was not found", "application/json", Error},
+        unprocessable_entity: {"The sandbox has no screen to show", "application/json", Error}
+      })
+  )
+
+  # The access token names the caller and the OAuth grant it came through, as
+  # the port endpoints' does.
+  def view(%{assigns: %{selected_account: account}} = conn, params) do
+    viewer =
+      Sandboxes.Ports.viewer(
+        TuistWeb.Authentication.authenticated_subject(conn),
+        TuistWeb.Authentication.get_authorization_token_from_conn(conn)
+      )
+
+    with {:ok, sandbox} <- Sandboxes.get_sandbox(account, params[:sandbox_id]),
+         do: log_guest_command(conn, sandbox, "live view")
+
+    respond(conn, Query.run(:open_sandbox_view, account, string_keys(params), viewer))
+  end
 
   operation(:delete,
     tags: ["Sandboxes"],

@@ -1698,6 +1698,27 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/exec", %{})
       |> json_response(:bad_request)
     end
+
+    test "opens a macOS sandbox's live view, and refuses a simulator's Mac", %{conn: conn, account: account} do
+      stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+      # simstream already serves, so opening the view runs one status check.
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+      mac = sandbox_fixture(account: account, platform: :darwin, template: "macos")
+      host = sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)
+      linux = sandbox_fixture(account: account)
+
+      view = conn |> post(~p"/api/accounts/#{account.name}/sandboxes/#{mac.id}/view") |> json_response(:ok)
+
+      assert view["sandbox_id"] == mac.id
+      assert view["websocket_url"] =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
+      assert is_binary(view["access_token"]) and is_binary(view["stream_token"])
+      assert view["dashboard_url"] =~ "/#{account.name}/sandboxes/#{mac.id}?tab=screen"
+
+      assert %{"code" => "desktop_view_unsupported"} =
+               conn |> post(~p"/api/accounts/#{account.name}/sandboxes/#{linux.id}/view") |> json_response(422)
+
+      assert conn |> post(~p"/api/accounts/#{account.name}/sandboxes/#{host.id}/view") |> json_response(403)
+    end
   end
 
   describe "commands" do

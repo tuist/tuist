@@ -1989,12 +1989,14 @@ socket, the poller and the caller share a replica:
   seconds, so signing out or losing access ends the stream. The router's CSP
   allows `wss://*.<ports domain>` in `connect-src` for it.
   A macOS sandbox's whole screen streams the same way (`DesktopView`,
-  `simstream display`, the sandbox page's Screen card with the
-  `DesktopScreen` hook, and `open_sandbox_view`), on guest port 3290 with a
-  token derived from the sandbox's ID. It runs as a sandbox command, so a
-  watched sandbox does not pause; simstream exits 5 minutes after its last
-  viewer, and the card starts it only when asked, since starting resumes a
-  paused sandbox. Simulator hosts have none: their screen shows every
+  `simstream display`, the sandbox page's Screen tab with the
+  `DesktopScreen` hook, `open_sandbox_view`, `POST .../sandboxes/:id/view` and
+  `tuist sandbox screen`), on guest port 3290 with a token derived from the
+  sandbox's ID. It runs as a sandbox command, so a watched sandbox does not
+  pause; simstream exits 5 minutes after its last viewer. The Screen tab
+  starts it as it opens, like a runner job's VNC tab, so `dashboard_url`
+  (`?tab=screen`) shows the screen at once; only the Overview tab is safe to
+  leave open on a paused sandbox, since starting resumes it. Simulator hosts have none: their screen shows every
   simulator on them. Gated by `FeatureFlags.sandbox_desktop_view_enabled?/1`;
   an image without the mode answers `desktop_view_unavailable`.
 

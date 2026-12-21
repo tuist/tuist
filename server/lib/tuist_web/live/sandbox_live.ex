@@ -43,9 +43,33 @@ defmodule TuistWeb.SandboxLive do
        can_manage: Authorization.authorize(:sandboxes_update, user, account) == :ok,
        pending: nil,
        desktop_view: DesktopView.available?(sandbox),
-       view_state: :idle
+       view_state: :idle,
+       selected_tab: "overview"
      )
      |> assign_sandbox(sandbox)}
+  end
+
+  # The Screen tab starts the stream as it opens, as a runner job's VNC tab
+  # does, so a `?tab=screen` link (the view's `dashboard_url`) shows the
+  # screen at once. Leaving the tab drops the stream; simstream stops five
+  # minutes later unless someone comes back.
+  @impl true
+  def handle_params(params, _uri, socket) do
+    tab = if params["tab"] == "screen" and socket.assigns.screen_tab, do: "screen", else: "overview"
+
+    socket =
+      cond do
+        tab == "screen" and connected?(socket) and socket.assigns.view_state == :idle ->
+          open_view(socket)
+
+        tab == "overview" and socket.assigns.view_state != :idle ->
+          socket |> cancel_async(:view) |> assign(view_state: :idle)
+
+        true ->
+          socket
+      end
+
+    {:noreply, assign(socket, selected_tab: tab)}
   end
 
   @impl true
@@ -216,9 +240,16 @@ defmodule TuistWeb.SandboxLive do
     end
   end
 
+  # A sandbox archived or failed while its screen shows falls back to the
+  # Overview, which is all it has then.
   defp assign_sandbox(socket, sandbox) do
     [sandbox] = Sandboxes.preload_creators([sandbox])
-    assign(socket, sandbox: sandbox)
+    screen_tab = socket.assigns.desktop_view and sandbox.state in [:running, :paused, :resuming]
+    socket = assign(socket, sandbox: sandbox, screen_tab: screen_tab)
+
+    if screen_tab or socket.assigns.selected_tab == "overview",
+      do: socket,
+      else: socket |> cancel_async(:view) |> assign(selected_tab: "overview", view_state: :idle)
   end
 
   def can_pause?(%Sandbox{state: :running, residency_work_id: nil}), do: true

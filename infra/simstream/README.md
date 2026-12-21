@@ -74,8 +74,8 @@ cancels the running op; closing the connection cancels it and everything queued.
 ## Display
 
 `SIMSTREAM_TOKEN=<t> simstream display [--port 3290] [--bitrate 16] [--fps 60] [--idle-exit <seconds>]`
-streams the Mac's whole main display instead of a simulator: a macOS sandbox's Screen card and
-the `open_sandbox_view` MCP tool (`Tuist.Sandboxes.DesktopView`). ScreenCaptureKit captures the
+streams the Mac's whole main display instead of a simulator: a macOS sandbox's Screen tab,
+`tuist sandbox screen` and the `open_sandbox_view` MCP tool (`Tuist.Sandboxes.DesktopView`). ScreenCaptureKit captures the
 display at its native pixels (2560x1600 on a sandbox) without the cursor, since the viewer's own
 pointer stands in for it, and sends a frame only when the screen changed, so an idle desktop costs about 0.5 Mbit/s. The
 capture restarts when the display's size changes. It prints `{"port","token","width","height","input"}`;
