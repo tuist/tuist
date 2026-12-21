@@ -58,6 +58,17 @@ pub const DEFAULT_MULTIPART_JANITOR_INTERVAL_MS: u64 = 10 * 60 * 1000;
 pub const REAPI_ACTION_CACHE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const REAPI_ACTION_CACHE_EXPIRY_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
 pub const REAPI_ACTION_CACHE_EXPIRY_MAX_DELETES: usize = 100_000;
+// An action-cache entry the eviction cascade kept for on-demand backfill (its
+// writer is another region, its blob left this node) is deleted this long
+// after it was first kept unless a module lookup backfilled it or a newer
+// version replaced it. It is dead metadata until then, and Bazel clients never
+// backfill, so the 30-day TTL above let it pile up. Three days covers a pool
+// that skips a weekend; `KURA_ACTION_CACHE_KEPT_TTL_MS` overrides it.
+pub const DEFAULT_ACTION_CACHE_KEPT_TTL_MS: u64 = 3 * 24 * 60 * 60 * 1000;
+// Longest wait between kept-entry sweeps; a shorter TTL sweeps more often.
+pub const ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
+// Markers handled per batch; each batch commits before the next is read.
+pub const ACTION_CACHE_KEPT_SWEEP_BATCH: usize = 1024;
 // Clients re-publish an entry's unchanged manifest when a per-key lookup
 // reveals it fell out of the snapshot's size-capped wire view (the view ranks
 // by version, which publish-dedup never refreshes). The damping window keeps

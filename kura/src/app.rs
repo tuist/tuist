@@ -368,6 +368,7 @@ async fn initialize_and_serve(
     spawn_multipart_janitor_task(state.clone());
     spawn_cache_reverse_refs_backfill_task(state.clone());
     spawn_action_cache_expiry_task(state.clone());
+    spawn_action_cache_kept_sweep_task(state.clone());
     spawn_backfill_index_task(state.clone());
     spawn_disk_usage_metrics_task(state.clone());
     spawn_segment_promotion_task(state.clone());
@@ -1266,6 +1267,70 @@ fn spawn_action_cache_expiry_task(state: Arc<AppState>) {
                     }
                     Ok(Err(error)) => warn!("cache metadata expiry sweep failed: {error}"),
                     Err(error) => warn!("cache metadata expiry task panicked: {error}"),
+                }
+            }
+        }
+        .in_current_span(),
+    );
+}
+
+/// Deletes action-cache entries the eviction cascade kept for on-demand
+/// backfill once they have waited `action_cache_kept_ttl_ms` without a module
+/// lookup pulling their blobs back. First marks the entries an earlier binary
+/// kept without a mark, one page per step, so they are reclaimed too.
+fn spawn_action_cache_kept_sweep_task(state: Arc<AppState>) {
+    use crate::constants::ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS;
+    let ttl_ms = state.config.action_cache_kept_ttl_ms;
+    let interval =
+        Duration::from_millis((ttl_ms / 12).clamp(1_000, ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS));
+    tokio::spawn(
+        async move {
+            loop {
+                let step_state = state.clone();
+                let step = tokio::task::spawn_blocking(move || {
+                    step_state
+                        .store
+                        .mark_unmarked_kept_action_cache_entries_step(crate::utils::now_ms())
+                })
+                .await;
+                match step {
+                    Ok(Ok(true)) => break,
+                    Ok(Ok(false)) => tokio::task::yield_now().await,
+                    Ok(Err(error)) => {
+                        warn!("kept action-cache mark migration failed: {error}");
+                        tokio::time::sleep(interval).await;
+                    }
+                    Err(error) => {
+                        warn!("kept action-cache mark migration panicked: {error}");
+                        tokio::time::sleep(interval).await;
+                    }
+                }
+            }
+            loop {
+                tokio::time::sleep(interval).await;
+                let sweep_state = state.clone();
+                let swept = tokio::task::spawn_blocking(move || {
+                    sweep_state
+                        .store
+                        .sweep_kept_action_cache_entries(crate::utils::now_ms(), ttl_ms)
+                })
+                .await;
+                match swept {
+                    Ok(Ok(sweep)) => {
+                        if sweep.expired + sweep.republished + sweep.restored + sweep.missing > 0 {
+                            info!(
+                                expired = sweep.expired,
+                                republished = sweep.republished,
+                                restored = sweep.restored,
+                                missing = sweep.missing,
+                                remaining = sweep.remaining,
+                                ttl_ms,
+                                "resolved kept action-cache entries"
+                            );
+                        }
+                    }
+                    Ok(Err(error)) => warn!("kept action-cache sweep failed: {error}"),
+                    Err(error) => warn!("kept action-cache sweep panicked: {error}"),
                 }
             }
         }
