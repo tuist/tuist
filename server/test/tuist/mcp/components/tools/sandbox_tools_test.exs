@@ -739,6 +739,19 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
                ListSandboxDevices.call(conn, %{"account_handle" => account.name, "sandbox_id" => linux.id})
     end
 
+    test "a Linux sandbox on a Mac lists its Cuttlefish emulator", %{conn: conn, account: account} do
+      linux = sandbox_fixture(account: account, platform: :darwin, template: "linux-arm64")
+      list = JSON.encode!(%{devices: %{"Android-17" => [%{udid: "127.0.0.1:6520", name: "phone", state: "Booted"}]}})
+
+      expect(Sandboxes, :exec, fn _sandbox, ["/bin/bash", "-c", script], _opts ->
+        assert script =~ "/opt/cuttlefish"
+        {:ok, %{exit_code: 0, stdout: list, stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"devices" => [%{"id" => "127.0.0.1:6520", "platform" => "android"}]}} =
+               ListSandboxDevices.call(conn, %{"account_handle" => account.name, "sandbox_id" => linux.id})
+    end
+
     test "only admins reach the devices of a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
         :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}

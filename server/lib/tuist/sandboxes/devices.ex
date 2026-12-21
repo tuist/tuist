@@ -5,8 +5,10 @@ defmodule Tuist.Sandboxes.Devices do
   built in the sandbox, and open a URL.
 
   A device is an iOS (or other Apple platform) simulator on a macOS sandbox,
-  or an Android emulator on a Linux sandbox of the `android` template
-  (`android?/1`), driven by its own scripts with the same contract. Any other
+  or an Android emulator (`android?/1`), driven by its own scripts with the
+  same contract: the SDK emulator on a Linux sandbox of the `android`
+  template, or Cuttlefish on a Linux sandbox on a Mac (`cuttlefish?/1`),
+  which takes the same actions but recording and the live view. Any other
   Linux sandbox answers `:devices_unsupported`.
 
   Each action runs one fixed script with `Sandboxes.exec/3`, which resumes a
@@ -50,6 +52,7 @@ defmodule Tuist.Sandboxes.Devices do
   @max_recording_seconds 300
   @recording_stop_wait_seconds 20
   @emulator_boot_seconds 120
+  @cuttlefish_boot_seconds 300
   @android_template "android"
   # What `simctl` on Xcode 27.2 offers (`simctl location <device> list`,
   # `simctl help ui`, `simctl help privacy`; there is no camera service).
@@ -855,43 +858,11 @@ defmodule Tuist.Sandboxes.Devices do
                             xcrun simctl bootstatus "$src" -b >/dev/null
                             """
 
-  # Android emulators run on a Linux sandbox of an `android` template: the
-  # image holds the SDK under /opt/android with one x86_64 system image, and
-  # boots the KVM kernel (infra/sandbox-kvm-kernel). A session's emulator has
-  # its own AVD, named by the session, and its own console port, which
-  # `$emulators/<session>/port` records, so its device ID is the adb serial
-  # `emulator-<port>`. Every action resolves the session's serial and drives
-  # only it: adb lists every emulator of the sandbox, and the sandbox, one
-  # account's, is the boundary between accounts. Values reach the emulator's
-  # own shell (`adb shell` joins its arguments into one command line) only
-  # as numbers, validated names, or quoted by `shlex.quote`.
-  @android_prelude """
-  set -u
-  export ANDROID_HOME=/opt/android ANDROID_SDK_ROOT=/opt/android
-  [ -x "$ANDROID_HOME/emulator/emulator" ] || exit #{@unsupported}
-  export ANDROID_AVD_HOME=/workspace/.tuist/avd
-  export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-  session="${TUIST_SESSION:-device}"
-  case "$session" in .* | *[!A-Za-z0-9._-]*) exit 1 ;; esac
-  emulators=/workspace/.tuist/emulators
-  dir="$emulators/$session"
-  s=""; [ -s "$dir/port" ] && s="emulator-$(cat "$dir/port")"
-  a() { timeout 60 adb -s "$s" "$@"; }
-  booted() { [ "$(timeout 5 adb -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')" = 1 ]; }
+  # What every Android device's scripts share, after the prelude of its
+  # emulator (`@android_prelude`, `@cuttlefish_prelude`) set `s`, the
+  # session's adb serial, and `a`, adb on it.
+  @android_helpers """
   quote() { python3 -c 'import os, shlex, sys; print(shlex.quote(os.environ[sys.argv[1]]))' "$1"; }
-  # Prints the sandbox's emulators (only the session's with `TUIST_SESSION`)
-  # in simctl's JSON shape, keyed by runtime (`Android-14`).
-  list() {
-    for d in "$emulators"/*/; do
-      [ -s "$d/port" ] || continue
-      name="$(basename "$d")"
-      [ -z "${TUIST_SESSION:-}" ] || [ "$name" = "$session" ] || continue
-      id="emulator-$(cat "$d/port")"
-      if booted "$id"; then state=Booted; elif adb devices | grep -q "^$id"; then state=Booting; else state=Shutdown; fi
-      jq -cn --arg id "$id" --arg name "$(cat "$d/device" 2>/dev/null)" --arg state "$state" \\
-        --arg rt "Android-$(cat "$d/release" 2>/dev/null || echo unknown)" '{rt: $rt, d: {udid: $id, name: $name, state: $state}}'
-    done | jq -s '{devices: (group_by(.rt) | map({key: .[0].rt, value: map(.d)}) | from_entries)}'
-  }
   # The caller's device is the session's emulator, or `booted` for it.
   require_emulator() {
     [ -n "$s" ] || exit #{@not_booted}
@@ -936,6 +907,44 @@ defmodule Tuist.Sandboxes.Devices do
     return 1
   }
   """
+
+  # Android emulators run on a Linux sandbox of an `android` template: the
+  # image holds the SDK under /opt/android with one x86_64 system image, and
+  # boots the KVM kernel (infra/sandbox-kvm-kernel). A session's emulator has
+  # its own AVD, named by the session, and its own console port, which
+  # `$emulators/<session>/port` records, so its device ID is the adb serial
+  # `emulator-<port>`. Every action resolves the session's serial and drives
+  # only it: adb lists every emulator of the sandbox, and the sandbox, one
+  # account's, is the boundary between accounts. Values reach the emulator's
+  # own shell (`adb shell` joins its arguments into one command line) only
+  # as numbers, validated names, or quoted by `shlex.quote`.
+  @android_prelude """
+                   set -u
+                   export ANDROID_HOME=/opt/android ANDROID_SDK_ROOT=/opt/android
+                   [ -x "$ANDROID_HOME/emulator/emulator" ] || exit #{@unsupported}
+                   export ANDROID_AVD_HOME=/workspace/.tuist/avd
+                   export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+                   session="${TUIST_SESSION:-device}"
+                   case "$session" in .* | *[!A-Za-z0-9._-]*) exit 1 ;; esac
+                   emulators=/workspace/.tuist/emulators
+                   dir="$emulators/$session"
+                   s=""; [ -s "$dir/port" ] && s="emulator-$(cat "$dir/port")"
+                   a() { timeout 60 adb -s "$s" "$@"; }
+                   booted() { [ "$(timeout 5 adb -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')" = 1 ]; }
+                   # Prints the sandbox's emulators (only the session's with `TUIST_SESSION`)
+                   # in simctl's JSON shape, keyed by runtime (`Android-14`).
+                   list() {
+                     for d in "$emulators"/*/; do
+                       [ -s "$d/port" ] || continue
+                       name="$(basename "$d")"
+                       [ -z "${TUIST_SESSION:-}" ] || [ "$name" = "$session" ] || continue
+                       id="emulator-$(cat "$d/port")"
+                       if booted "$id"; then state=Booted; elif adb devices | grep -q "^$id"; then state=Booting; else state=Shutdown; fi
+                       jq -cn --arg id "$id" --arg name "$(cat "$d/device" 2>/dev/null)" --arg state "$state" \\
+                         --arg rt "Android-$(cat "$d/release" 2>/dev/null || echo unknown)" '{rt: $rt, d: {udid: $id, name: $name, state: $state}}'
+                     done | jq -s '{devices: (group_by(.rt) | map({key: .[0].rt, value: map(.d)}) | from_entries)}'
+                   }
+                   """ <> @android_helpers
 
   # Creates the session's AVD of the hardware profile `$TUIST_DEVICE` (such
   # as `pixel_7`, as `avdmanager list device -c` names them) on the image's
@@ -1076,19 +1085,18 @@ defmodule Tuist.Sandboxes.Devices do
                                 wc -c < "$mp4" | tr -d ' '
                                 """
 
-  @android_launch_script @android_prelude <>
-                           """
-                           require_emulator
-                           app="${TUIST_APP_ID:-}"
-                           if [ -n "${TUIST_APP_PATH:-}" ]; then
-                             [ -f "$TUIST_APP_PATH" ] || exit #{@app_not_found}
-                             installed="$(install_apk "$TUIST_APP_PATH")" || exit $?
-                             [ -n "$app" ] || app="$installed"
-                           fi
-                           require_package "$app"
-                           launch_package "$app"
-                           printf '%s' "$app"
-                           """
+  @android_launch_body """
+  require_emulator
+  app="${TUIST_APP_ID:-}"
+  if [ -n "${TUIST_APP_PATH:-}" ]; then
+    [ -f "$TUIST_APP_PATH" ] || exit #{@app_not_found}
+    installed="$(install_apk "$TUIST_APP_PATH")" || exit $?
+    [ -n "$app" ] || app="$installed"
+  fi
+  require_package "$app"
+  launch_package "$app"
+  printf '%s' "$app"
+  """
 
   # An APK is itself a zip; an archive holding one (a zip or gzipped tar,
   # as uploads may be) is unpacked first. The download is named `.apk`
@@ -1112,115 +1120,111 @@ defmodule Tuist.Sandboxes.Devices do
                             printf '%s' "$id"
                             """
 
-  @android_open_url_script @android_prelude <>
-                             """
-                             require_emulator
-                             a shell "am start -W -a android.intent.action.VIEW -d $(quote TUIST_URL)" >&2 || exit 1
-                             """
+  @android_open_url_body """
+  require_emulator
+  a shell "am start -W -a android.intent.action.VIEW -d $(quote TUIST_URL)" >&2 || exit 1
+  """
 
   # A tap by `id` (a resource ID, whole or after its `:id/`) or `label` (the
   # text or content description) taps the element's center, waiting up to 5
   # seconds for it. Keys are HID usage codes, as on iOS, mapped to Android
   # key codes: letters, digits, Return, Escape, Backspace, Tab, Space and the
   # arrows. Text goes through `input text`, which takes ASCII only.
-  @android_input_script @android_prelude <>
-                          """
-                          require_emulator
-                          case "$TUIST_INPUT" in
-                            tap)
-                              if [ -n "${TUIST_ID:-}${TUIST_LABEL:-}" ]; then
-                                xml="$(mktemp /tmp/tuist-ui.XXXXXX)"; trap 'rm -f "$xml"' EXIT
-                                point=""
-                                for _ in 1 2 3 4 5; do
-                                  dump_ui "$xml" && point="$(python3 - "$xml" <<'PY'
-                          import os, re, sys
-                          import xml.etree.ElementTree as ET
-                          want_id, want_label = os.environ.get("TUIST_ID", ""), os.environ.get("TUIST_LABEL", "")
-                          for node in ET.parse(sys.argv[1]).iter("node"):
-                              rid = node.get("resource-id", "")
-                              if (want_id and (rid == want_id or rid.endswith(":id/" + want_id))) or (
-                                  want_label and want_label in (node.get("text"), node.get("content-desc"))):
-                                  x1, y1, x2, y2 = map(int, re.findall("[0-9]+", node.get("bounds", "")))
-                                  print((x1 + x2) // 2, (y1 + y2) // 2)
-                                  break
-                          PY
-                          )"
-                                  [ -n "$point" ] && break
-                                  sleep 1
-                                done
-                                [ -n "$point" ] || exit #{@element_not_found}
-                                a shell input tap $point >&2 || exit 1
-                              else
-                                a shell input tap "${TUIST_X%.*}" "${TUIST_Y%.*}" >&2 || exit 1
-                              fi ;;
-                            swipe) a shell input swipe "${TUIST_X%.*}" "${TUIST_Y%.*}" "${TUIST_END_X%.*}" "${TUIST_END_Y%.*}" 300 >&2 || exit 1 ;;
-                            type)
-                              text="$(python3 -c 'import os, shlex; print(shlex.quote(os.environ["TUIST_TEXT"].replace(" ", "%s")))')"
-                              a shell "input text $text" >&2 || exit 1 ;;
-                            key)
-                              k="$TUIST_KEY"
-                              if [ "$k" -ge 4 ] && [ "$k" -le 29 ]; then code=$((k + 25))
-                              elif [ "$k" -ge 30 ] && [ "$k" -le 38 ]; then code=$((k - 22))
-                              else
-                                case "$k" in
-                                  39) code=7 ;; 40) code=66 ;; 41) code=111 ;; 42) code=67 ;; 43) code=61 ;; 44) code=62 ;;
-                                  79) code=22 ;; 80) code=21 ;; 81) code=20 ;; 82) code=19 ;;
-                                  *) echo "Android has no key for HID usage $k." >&2; exit 1 ;;
-                                esac
-                              fi
-                              a shell input keyevent "$code" >&2 || exit 1 ;;
-                            button)
-                              case "$TUIST_BUTTON" in
-                                home) code=KEYCODE_HOME ;; back) code=KEYCODE_BACK ;; lock | side-button) code=KEYCODE_POWER ;;
-                                *) echo "Android has no $TUIST_BUTTON button." >&2; exit 1 ;;
-                              esac
-                              a shell input keyevent "$code" >&2 || exit 1 ;;
-                            *) exit 1 ;;
-                          esac
-                          printf '%s' "$s"
-                          """
+  @android_input_body """
+  require_emulator
+  case "$TUIST_INPUT" in
+    tap)
+      if [ -n "${TUIST_ID:-}${TUIST_LABEL:-}" ]; then
+        xml="$(mktemp /tmp/tuist-ui.XXXXXX)"; trap 'rm -f "$xml"' EXIT
+        point=""
+        for _ in 1 2 3 4 5; do
+          dump_ui "$xml" && point="$(python3 - "$xml" <<'PY'
+  import os, re, sys
+  import xml.etree.ElementTree as ET
+  want_id, want_label = os.environ.get("TUIST_ID", ""), os.environ.get("TUIST_LABEL", "")
+  for node in ET.parse(sys.argv[1]).iter("node"):
+      rid = node.get("resource-id", "")
+      if (want_id and (rid == want_id or rid.endswith(":id/" + want_id))) or (
+          want_label and want_label in (node.get("text"), node.get("content-desc"))):
+          x1, y1, x2, y2 = map(int, re.findall("[0-9]+", node.get("bounds", "")))
+          print((x1 + x2) // 2, (y1 + y2) // 2)
+          break
+  PY
+  )"
+          [ -n "$point" ] && break
+          sleep 1
+        done
+        [ -n "$point" ] || exit #{@element_not_found}
+        a shell input tap $point >&2 || exit 1
+      else
+        a shell input tap "${TUIST_X%.*}" "${TUIST_Y%.*}" >&2 || exit 1
+      fi ;;
+    swipe) a shell input swipe "${TUIST_X%.*}" "${TUIST_Y%.*}" "${TUIST_END_X%.*}" "${TUIST_END_Y%.*}" 300 >&2 || exit 1 ;;
+    type)
+      text="$(python3 -c 'import os, shlex; print(shlex.quote(os.environ["TUIST_TEXT"].replace(" ", "%s")))')"
+      a shell "input text $text" >&2 || exit 1 ;;
+    key)
+      k="$TUIST_KEY"
+      if [ "$k" -ge 4 ] && [ "$k" -le 29 ]; then code=$((k + 25))
+      elif [ "$k" -ge 30 ] && [ "$k" -le 38 ]; then code=$((k - 22))
+      else
+        case "$k" in
+          39) code=7 ;; 40) code=66 ;; 41) code=111 ;; 42) code=67 ;; 43) code=61 ;; 44) code=62 ;;
+          79) code=22 ;; 80) code=21 ;; 81) code=20 ;; 82) code=19 ;;
+          *) echo "Android has no key for HID usage $k." >&2; exit 1 ;;
+        esac
+      fi
+      a shell input keyevent "$code" >&2 || exit 1 ;;
+    button)
+      case "$TUIST_BUTTON" in
+        home) code=KEYCODE_HOME ;; back) code=KEYCODE_BACK ;; lock | side-button) code=KEYCODE_POWER ;;
+        *) echo "Android has no $TUIST_BUTTON button." >&2; exit 1 ;;
+      esac
+      a shell input keyevent "$code" >&2 || exit 1 ;;
+    *) exit 1 ;;
+  esac
+  printf '%s' "$s"
+  """
 
   # The hierarchy in AXe's shape, so agents read one format on both
   # platforms: `AXLabel` is the content description or the text,
   # `AXUniqueId` the resource ID, and frames are in pixels, the units
   # `input` takes.
-  @android_describe_ui_script @android_prelude <>
-                                """
-                                require_emulator
-                                xml="$(mktemp /tmp/tuist-ui.XXXXXX)"; trap 'rm -f "$xml"' EXIT
-                                dump_ui "$xml" || exit 1
-                                printf '%s\\n' "$s"
-                                python3 - "$xml" <<'PY'
-                                import json, re, sys
-                                import xml.etree.ElementTree as ET
-                                def element(node):
-                                    x1, y1, x2, y2 = (list(map(int, re.findall("[0-9]+", node.get("bounds", "")))) + [0, 0, 0, 0])[:4]
-                                    return {
-                                        "AXLabel": node.get("content-desc") or node.get("text") or None,
-                                        "AXUniqueId": node.get("resource-id") or None,
-                                        "AXValue": node.get("text") or None,
-                                        "frame": {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1},
-                                        "role": node.get("class"),
-                                        "type": (node.get("class") or "").rsplit(".", 1)[-1],
-                                        "enabled": node.get("enabled") == "true",
-                                        "children": [element(child) for child in node if child.tag == "node"],
-                                    }
-                                root = ET.parse(sys.argv[1]).getroot()
-                                print(json.dumps([element(child) for child in root if child.tag == "node"]))
-                                PY
-                                """
+  @android_describe_ui_body """
+  require_emulator
+  xml="$(mktemp /tmp/tuist-ui.XXXXXX)"; trap 'rm -f "$xml"' EXIT
+  dump_ui "$xml" || exit 1
+  printf '%s\\n' "$s"
+  python3 - "$xml" <<'PY'
+  import json, re, sys
+  import xml.etree.ElementTree as ET
+  def element(node):
+      x1, y1, x2, y2 = (list(map(int, re.findall("[0-9]+", node.get("bounds", "")))) + [0, 0, 0, 0])[:4]
+      return {
+          "AXLabel": node.get("content-desc") or node.get("text") or None,
+          "AXUniqueId": node.get("resource-id") or None,
+          "AXValue": node.get("text") or None,
+          "frame": {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1},
+          "role": node.get("class"),
+          "type": (node.get("class") or "").rsplit(".", 1)[-1],
+          "enabled": node.get("enabled") == "true",
+          "children": [element(child) for child in node if child.tag == "node"],
+      }
+  root = ET.parse(sys.argv[1]).getroot()
+  print(json.dumps([element(child) for child in root if child.tag == "node"]))
+  PY
+  """
 
-  @android_screenshot_script @android_prelude <>
-                               """
-                               [ "$TUIST_TARGET" = device ] || exit #{@unsupported}
-                               require_emulator
-                               png="$(mktemp /tmp/tuist-screenshot.XXXXXX)"; jpg="$png.jpg"
-                               trap 'rm -f "$png" "$jpg"' EXIT
-                               a exec-out screencap -p > "$png" && [ -s "$png" ] || exit 1
-                               convert "$png" -resize '#{@max_side}x#{@max_side}>' -quality 80 "jpg:$jpg" >&2 || exit 1
-                               identify -format '%w %h\\n' "$jpg"
-                               base64 -w 0 < "$jpg"
-                               """
+  @android_screenshot_body """
+  [ "$TUIST_TARGET" = device ] || exit #{@unsupported}
+  require_emulator
+  png="$(mktemp /tmp/tuist-screenshot.XXXXXX)"; jpg="$png.jpg"
+  trap 'rm -f "$png" "$jpg"' EXIT
+  a exec-out screencap -p > "$png" && [ -s "$png" ] || exit 1
+  convert "$png" -resize '#{@max_side}x#{@max_side}>' -quality 80 "jpg:$jpg" >&2 || exit 1
+  identify -format '%w %h\\n' "$jpg"
+  base64 -w 0 < "$jpg"
+  """
 
   # The app's log: every line its user ID wrote to the main, system and
   # crash buffers, so a crash's stack trace (AndroidRuntime's FATAL
@@ -1296,6 +1300,137 @@ defmodule Tuist.Sandboxes.Devices do
                               exit 1
                               """
 
+  # Android on a `linux-*` sandbox of a rack Mac, an arm64 Linux guest with
+  # nested virtualization (`cuttlefish?/1`), is Cuttlefish: Google ships no
+  # arm64 Linux build of the SDK emulator. The image holds Cuttlefish's host
+  # tools and one Android phone build in /opt/cuttlefish
+  # (infra/linux-sandbox-image), the HOME launch_cvd runs in, so a sandbox
+  # runs one emulator, Cuttlefish's first instance, whose adb serial
+  # `127.0.0.1:6520` is its device ID. The session that created it owns it,
+  # as `$emulators/<session>` records, and the other scripts are the SDK
+  # emulator's (`@android_helpers`).
+  @cuttlefish_prelude """
+                      set -u
+                      cf=/opt/cuttlefish
+                      [ -x "$cf/bin/launch_cvd" ] || exit #{@unsupported}
+                      export HOME="$cf" PATH="$cf/bin:$PATH"
+                      session="${TUIST_SESSION:-device}"
+                      case "$session" in .* | *[!A-Za-z0-9._-]*) exit 1 ;; esac
+                      emulators=/home/runner/.tuist/emulators
+                      dir="$emulators/$session"
+                      serial=127.0.0.1:6520
+                      s=""; [ -s "$dir/started" ] && s="$serial"
+                      # A new adb server has forgotten the TCP device, so every call connects
+                      # first; connecting to a connected device changes nothing.
+                      a() { timeout 5 adb connect "$s" >/dev/null 2>&1; timeout 60 adb -s "$s" "$@"; }
+                      booted() {
+                        timeout 5 adb connect "$1" >/dev/null 2>&1
+                        [ "$(timeout 5 adb -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')" = 1 ]
+                      }
+                      # launch_cvd execs `cvd create`, whose cvd_internal_start assembles the
+                      # device before it starts run_cvd, which then runs it. Process names
+                      # are cut to 15 characters.
+                      running() { pgrep -u "$(id -u)" -x 'launch_cvd|cvd|cvd_internal_st.*|run_cvd' >/dev/null; }
+                      # Prints the sandbox's emulator (only the session's with `TUIST_SESSION`)
+                      # in simctl's JSON shape, keyed by runtime (`Android-17`).
+                      list() {
+                        for d in "$emulators"/*/; do
+                          [ -s "$d/started" ] || continue
+                          name="$(basename "$d")"
+                          [ -z "${TUIST_SESSION:-}" ] || [ "$name" = "$session" ] || continue
+                          if booted "$serial"; then state=Booted; elif running; then state=Booting; else state=Shutdown; fi
+                          jq -cn --arg id "$serial" --arg name "$(cat "$d/device" 2>/dev/null)" --arg state "$state" \\
+                            --arg rt "Android-$(cat "$d/release" 2>/dev/null || echo unknown)" '{rt: $rt, d: {udid: $id, name: $name, state: $state}}'
+                        done | jq -s '{devices: (group_by(.rt) | map({key: .[0].rt, value: map(.d)}) | from_entries)}'
+                      }
+                      """ <> @android_helpers
+
+  # Claims the sandbox's one emulator for the session, under a lock so two
+  # creates never both claim it. Cuttlefish has no hardware profiles: the
+  # image's build is a phone, and `$TUIST_DEVICE` only names it.
+  @cuttlefish_create_script @cuttlefish_prelude <>
+                              """
+                              case "$TUIST_DEVICE" in "" | *[!A-Za-z0-9._-]*) exit #{@device_not_found} ;; esac
+                              mkdir -p "$emulators" || exit 1
+                              exec 9>"$emulators/.lock"; flock 9
+                              for d in "$emulators"/*/; do
+                                [ -d "$d" ] || continue
+                                echo "The sandbox already runs an emulator, $(cat "$d/device" 2>/dev/null): a Linux sandbox on a Mac runs one. Delete it first." >&2
+                                exit 1
+                              done
+                              running && { echo "Cuttlefish already runs in the sandbox outside the device tools; stop it with stop_cvd first." >&2; exit 1; }
+                              mkdir -p "$dir" && printf '%s' "$TUIST_DEVICE" > "$dir/device"
+                              """
+
+  # Runs Cuttlefish for as long as the sandbox command lives, so the
+  # command holds the sandbox's residency. Without `--daemon`, launch_cvd
+  # streams its logs and needs a terminal, so it runs as a daemon, and the
+  # command waits for run_cvd to end. launch_cvd reads
+  # its parent's executable, which it may not when the parent is the guest
+  # bridge's sudo, so this shell stays its parent rather than exec'ing it.
+  # It takes all but two of the guest's vCPUs and all but 3 GiB of its
+  # memory, at most 8 GiB, which booted Android 17 in 43 s on an 8 vCPU,
+  # 16 GiB sandbox (production, 2026-12-21). The image turns on shmem huge
+  # pages, without which the boot took over 20 minutes.
+  @cuttlefish_emulator_script @cuttlefish_prelude <>
+                                """
+                                systemctl is-active --quiet cuttlefish-host-resources || sudo -n systemctl start cuttlefish-host-resources
+                                cpus="$(nproc)"; cpus=$((cpus > 4 ? cpus - 2 : 2))
+                                memory="$(awk '/^MemTotal:/ { m = int($2 / 1024) - 3072; if (m > 8192) m = 8192; print m }' /proc/meminfo)"
+                                [ "$memory" -ge 2048 ] || { echo "The sandbox has too little memory for an emulator; create it with 8 GB or more." >&2; exit 1; }
+                                date +%s > "$dir/started"
+                                cd "$cf" || exit 1
+                                launch_cvd --daemon --gpu_mode=guest_swiftshader --cpus="$cpus" --memory_mb="$memory" --enable_audio=false \\
+                                  --report_anonymous_usage_stats=n --resume=false --boot_timeout_secs=#{@cuttlefish_boot_seconds} \\
+                                  > "$dir/log" 2>&1 < /dev/null || exit 1
+                                while running; do sleep 5; done
+                                """
+
+  # Waits for Android to finish booting, then wakes, unlocks and keeps the
+  # screen on, as for the SDK emulator.
+  @cuttlefish_await_boot_script @cuttlefish_prelude <>
+                                  """
+                                  for _ in $(seq 20); do [ -s "$dir/started" ] && break; sleep 0.5; done
+                                  [ -s "$dir/started" ] || { echo "The emulator did not start." >&2; exit 1; }
+                                  s="$serial"
+                                  for _ in $(seq #{@cuttlefish_boot_seconds}); do
+                                    booted "$s" && break
+                                    running || { tail -n 20 "$dir/log" >&2; exit 1; }
+                                    sleep 1
+                                  done
+                                  booted "$s" || { echo "The emulator did not boot in #{@cuttlefish_boot_seconds} s." >&2; tail -n 20 "$dir/log" >&2; exit 1; }
+                                  a shell getprop ro.build.version.release | tr -d '\\r' > "$dir/release"
+                                  a shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+                                  a shell wm dismiss-keyguard >/dev/null 2>&1
+                                  a shell svc power stayon true >/dev/null 2>&1
+                                  printf '%s\\n' "$s"
+                                  list
+                                  """
+
+  # Stops Cuttlefish, which ends its command, and frees the sandbox's
+  # emulator. Without a device it cleans up after a create that failed,
+  # leaving alone an emulator another session owns.
+  @cuttlefish_delete_script @cuttlefish_prelude <>
+                              """
+                              [ -d "$dir" ] || { [ -z "${TUIST_DEVICE:-}" ] && exit 0; exit #{@device_not_found}; }
+                              [ -z "${TUIST_DEVICE:-}" ] || [ "$TUIST_DEVICE" = "$serial" ] || exit #{@device_not_found}
+                              if running; then timeout 60 stop_cvd >/dev/null 2>&1 || pkill -u "$(id -u)" -x run_cvd; fi
+                              rm -rf "$dir"
+                              """
+
+  @cuttlefish_scripts %{
+    list: @cuttlefish_prelude <> "list\n",
+    create: @cuttlefish_create_script,
+    await_boot: @cuttlefish_await_boot_script,
+    emulator: @cuttlefish_emulator_script,
+    delete: @cuttlefish_delete_script,
+    launch: @cuttlefish_prelude <> @android_launch_body,
+    open_url: @cuttlefish_prelude <> @android_open_url_body,
+    input: @cuttlefish_prelude <> @android_input_body,
+    describe_ui: @cuttlefish_prelude <> @android_describe_ui_body,
+    screenshot: @cuttlefish_prelude <> @android_screenshot_body
+  }
+
   @scripts %{
     list: @list_script,
     create: @create_script,
@@ -1330,12 +1465,12 @@ defmodule Tuist.Sandboxes.Devices do
     await_boot: @android_await_boot_script,
     emulator: @android_emulator_script,
     delete: @android_delete_script,
-    launch: @android_launch_script,
+    launch: @android_prelude <> @android_launch_body,
     install: @android_install_script,
-    open_url: @android_open_url_script,
-    input: @android_input_script,
-    describe_ui: @android_describe_ui_script,
-    screenshot: @android_screenshot_script,
+    open_url: @android_prelude <> @android_open_url_body,
+    input: @android_prelude <> @android_input_body,
+    describe_ui: @android_prelude <> @android_describe_ui_body,
+    screenshot: @android_prelude <> @android_screenshot_body,
     logs: @android_logs_script,
     apps: @android_apps_script,
     record_start: @android_record_start_script,
@@ -1366,18 +1501,24 @@ defmodule Tuist.Sandboxes.Devices do
   image warmed boots in about 4 seconds, a new one in about 30. Returns the
   device, whose `state` is still `Booting` when it took longer.
   """
-  def create(sandbox, device, session \\ nil, opts \\ [])
+  def create(%Sandbox{} = sandbox, device, session \\ nil, opts \\ []) do
+    if sandbox.platform == :linux or android?(sandbox),
+      do: create_emulator(sandbox, device, session),
+      else: create_simulator(sandbox, device, session, opts)
+  end
 
-  # An emulator is the session's AVD, run by a sandbox command that holds the
-  # sandbox's residency (so it never pauses under it), then waited on until
-  # Android reports it booted. A failure removes what the create made.
-  def create(%Sandbox{platform: :linux} = sandbox, device, session, _opts) do
+  # An emulator is the session's AVD, or a Mac's Linux sandbox's Cuttlefish,
+  # run by a sandbox command that holds the sandbox's residency (so it never
+  # pauses under it), then waited on until Android reports it booted. A
+  # failure removes what the create made.
+  defp create_emulator(sandbox, device, session) do
     env = with_session(%{"TUIST_DEVICE" => device}, session)
+    boot_seconds = if cuttlefish?(sandbox), do: @cuttlefish_boot_seconds, else: @emulator_boot_seconds
 
     result =
       with {:ok, _} <- run(sandbox, :create, env, 120, device),
            {:ok, _command} <- start_emulator(sandbox, env),
-           {:ok, stdout} <- run(sandbox, :await_boot, env, @emulator_boot_seconds + 30, device),
+           {:ok, stdout} <- run(sandbox, :await_boot, env, boot_seconds + 30, device),
            [serial, json] <- String.split(stdout, "\n", parts: 2),
            {:ok, devices} <- devices(json),
            %{} = found <- Enum.find(devices, &(&1.id == serial)) do
@@ -1396,7 +1537,7 @@ defmodule Tuist.Sandboxes.Devices do
   # With `helper: %{port: port, token: token}`, a session's device also gets
   # its resident helper on that Mac port (`@helper`), and the device answered
   # carries `helper: true` when it did.
-  def create(%Sandbox{} = sandbox, device, session, opts) do
+  defp create_simulator(sandbox, device, session, opts) do
     helper = opts[:helper]
 
     env =
@@ -1703,19 +1844,22 @@ defmodule Tuist.Sandboxes.Devices do
   #{@max_recording_seconds} seconds unless `record_stop/3` stops it first.
   Starting while recording keeps the running recording.
   """
-  def record_start(sandbox, opts)
-
-  # An emulator records itself, so a script only starts it.
-  def record_start(%Sandbox{platform: :linux} = sandbox, opts) do
+  def record_start(%Sandbox{} = sandbox, opts) do
     env = with_session(%{"TUIST_DEVICE" => opts[:device] || "booted"}, opts[:session])
 
+    if sandbox.platform == :linux or android?(sandbox),
+      do: record_emulator(sandbox, env, opts),
+      else: record_simulator(sandbox, env)
+  end
+
+  # An SDK emulator records itself, so a script only starts it. Cuttlefish
+  # has no such script and answers `:devices_unsupported`.
+  defp record_emulator(sandbox, env, opts) do
     with {:ok, _} <- run(sandbox, :record_start, env, 60, opts[:device]),
          do: {:ok, %{device: env["TUIST_DEVICE"], recording: true, max_seconds: @max_recording_seconds}}
   end
 
-  def record_start(%Sandbox{} = sandbox, opts) do
-    env = with_session(%{"TUIST_DEVICE" => opts[:device] || "booted"}, opts[:session])
-
+  defp record_simulator(sandbox, env) do
     with {:ok, _command} <-
            Commands.start(sandbox, %{
              command: "/bin/bash",
@@ -2239,7 +2383,7 @@ defmodule Tuist.Sandboxes.Devices do
   defp start_emulator(sandbox, env) do
     Commands.start(sandbox, %{
       command: "/bin/bash",
-      args: ["-c", Map.fetch!(@android_scripts, :emulator)],
+      args: ["-c", if(cuttlefish?(sandbox), do: @cuttlefish_emulator_script, else: @android_emulator_script)],
       env: env,
       timeout_ms: to_timeout(hour: 6)
     })
@@ -2250,10 +2394,18 @@ defmodule Tuist.Sandboxes.Devices do
 
   @doc """
   Whether the sandbox runs Android emulators: a Linux sandbox of the
-  `#{@android_template}` template. Other Linux sandboxes run no devices.
+  `#{@android_template}` template, or a Linux sandbox on a Mac
+  (`cuttlefish?/1`). Other Linux sandboxes run no devices.
   """
   def android?(%Sandbox{platform: :linux, template: @android_template}), do: true
-  def android?(%Sandbox{}), do: false
+  def android?(%Sandbox{} = sandbox), do: cuttlefish?(sandbox)
+
+  @doc """
+  Whether the sandbox's Android emulator is Cuttlefish: an arm64 Linux
+  sandbox on a rack Mac (`linux-*` templates), whose image holds it.
+  """
+  def cuttlefish?(%Sandbox{platform: :darwin, template: "linux-" <> _}), do: true
+  def cuttlefish?(%Sandbox{}), do: false
 
   def android_template, do: @android_template
 
@@ -2261,14 +2413,15 @@ defmodule Tuist.Sandboxes.Devices do
   # actions Android lacks, answer before exec, which would resume a paused
   # sandbox only to fail.
   defp run(sandbox, action, env, timeout_seconds \\ 60, device \\ nil) do
-    scripts = if android?(sandbox), do: @android_scripts, else: @scripts
-
-    case_result =
-      if sandbox.platform == :darwin or android?(sandbox) do
-        Map.fetch(scripts, action)
-      else
-        :error
+    scripts =
+      cond do
+        cuttlefish?(sandbox) -> @cuttlefish_scripts
+        android?(sandbox) -> @android_scripts
+        sandbox.platform == :darwin -> @scripts
+        true -> %{}
       end
+
+    case_result = Map.fetch(scripts, action)
 
     case case_result do
       {:ok, script} -> exec(sandbox, script, env, timeout_seconds, device)
