@@ -138,6 +138,13 @@ jobs:
             for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
               IMAGES="$IMAGES ghcr.io/tuist/tuist-runner:macos-${profile//./-}-${RUNNER_IMAGE_RELEASE}-stacked"
             done
+            # Then each profile's base, which the rack's zot prewarm also asks
+            # for. Its layers are nearly all in its image, so listed after the
+            # images each lands in the same lane after its image and copies
+            # little.
+            for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+              IMAGES="$IMAGES ghcr.io/tuist/tuist-runner:base-${profile//./-}"
+            done
           fi
           for ref in $IMAGES; do
             case "$ref" in
