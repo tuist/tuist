@@ -493,7 +493,8 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
     ) async throws -> ServerSimulatorView {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).openSimulatorView(.init(
-                path: .init(account_handle: accountHandle, simulator_id: simulatorID)
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID),
+                query: .init(frame: true)
             ))
         }
         switch response {

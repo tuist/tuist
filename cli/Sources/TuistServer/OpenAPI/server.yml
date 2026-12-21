@@ -78146,6 +78146,14 @@ paths:
             type: string
             x-struct:
             x-validate:
+        - description: Include the device's `frame`, for drawing its bezels around the stream.
+          in: query
+          name: frame
+          required: false
+          schema:
+            type: boolean
+            x-struct:
+            x-validate:
       responses:
         '200':
           content:
@@ -78161,6 +78169,133 @@ paths:
                   dashboard_url:
                     description: The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
                     type: string
+                    x-struct:
+                    x-validate:
+                  frame:
+                    additionalProperties: false
+                    description: "The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button."
+                    properties:
+                      bezel_x:
+                        description: The bezel beside the screen.
+                        minimum: 0
+                        type: number
+                        x-struct:
+                        x-validate:
+                      bezel_y:
+                        description: The bezel above and below the screen.
+                        minimum: 0
+                        type: number
+                        x-struct:
+                        x-validate:
+                      body_radius:
+                        description: The body's corner radius.
+                        minimum: 0
+                        type: number
+                        x-struct:
+                        x-validate:
+                      buttons:
+                        items:
+                          additionalProperties: false
+                          properties:
+                            length:
+                              description: Its length along its side, as a percentage of the frame.
+                              type: number
+                              x-struct:
+                              x-validate:
+                            side:
+                              description: '`left`, `right` or `top`.'
+                              type: string
+                              x-struct:
+                              x-validate:
+                            start:
+                              description: Where it starts along its side, as a percentage of the frame.
+                              type: number
+                              x-struct:
+                              x-validate:
+                          required:
+                            - length
+                            - side
+                            - start
+                          title: SimulatorDeviceFrameButton
+                          type: object
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      cutout:
+                        additionalProperties: false
+                        nullable: true
+                        properties:
+                          height:
+                            minimum: 0
+                            type: number
+                            x-struct:
+                            x-validate:
+                          kind:
+                            description: '`island`, `notch` or `hole`.'
+                            type: string
+                            x-struct:
+                            x-validate:
+                          top:
+                            description: From the screen's top edge.
+                            minimum: 0
+                            type: number
+                            x-struct:
+                            x-validate:
+                          width:
+                            minimum: 0
+                            type: number
+                            x-struct:
+                            x-validate:
+                        required:
+                          - height
+                          - kind
+                          - top
+                          - width
+                        title: SimulatorDeviceFrameCutout
+                        type: object
+                        x-struct:
+                        x-validate:
+                      home_button:
+                        description: Whether a home button sits below the screen.
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      kind:
+                        description: The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`.
+                        type: string
+                        x-struct:
+                        x-validate:
+                      radius:
+                        description: The screen's corner radius.
+                        minimum: 0
+                        type: number
+                        x-struct:
+                        x-validate:
+                      screen_height:
+                        description: The screen's height in pixels in its native orientation.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      screen_width:
+                        description: The screen's width in pixels in its native orientation.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - bezel_x
+                      - bezel_y
+                      - body_radius
+                      - buttons
+                      - cutout
+                      - home_button
+                      - kind
+                      - radius
+                      - screen_height
+                      - screen_width
+                    title: SimulatorDeviceFrame
+                    type: object
                     x-struct:
                     x-validate:
                   simulator_id:

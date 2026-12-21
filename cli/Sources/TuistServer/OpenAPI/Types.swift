@@ -6437,10 +6437,12 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/post(openSimulatorView)`.
     public func openSimulatorView(
         path: Operations.openSimulatorView.Input.Path,
+        query: Operations.openSimulatorView.Input.Query = .init(),
         headers: Operations.openSimulatorView.Input.Headers = .init()
     ) async throws -> Operations.openSimulatorView.Output {
         try await openSimulatorView(Operations.openSimulatorView.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -196870,6 +196872,21 @@ public enum Operations {
                 }
             }
             public var path: Operations.openSimulatorView.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/query`.
+            public struct Query: Sendable, Hashable {
+                /// Include the device's `frame`, for drawing its bezels around the stream.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/query/frame`.
+                public var frame: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - frame: Include the device's `frame`, for drawing its bezels around the stream.
+                public init(frame: Swift.Bool? = nil) {
+                    self.frame = frame
+                }
+            }
+            public var query: Operations.openSimulatorView.Input.Query
             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/header`.
             public struct Headers: Sendable, Hashable {
                 public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.openSimulatorView.AcceptableContentType>]
@@ -196886,12 +196903,15 @@ public enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             public init(
                 path: Operations.openSimulatorView.Input.Path,
+                query: Operations.openSimulatorView.Input.Query = .init(),
                 headers: Operations.openSimulatorView.Input.Headers = .init()
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }
@@ -196909,6 +196929,275 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/dashboard_url`.
                         public var dashboard_url: Swift.String
+                        /// The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame`.
+                        public struct framePayload: Codable, Hashable, Sendable {
+                            /// The bezel beside the screen.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/bezel_x`.
+                            public var bezel_x: Swift.Double
+                            /// The bezel above and below the screen.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/bezel_y`.
+                            public var bezel_y: Swift.Double
+                            /// The body's corner radius.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/body_radius`.
+                            public var body_radius: Swift.Double
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/buttonsPayload`.
+                            public struct buttonsPayloadPayload: Codable, Hashable, Sendable {
+                                /// Its length along its side, as a percentage of the frame.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/buttonsPayload/length`.
+                                public var length: Swift.Double
+                                /// `left`, `right` or `top`.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/buttonsPayload/side`.
+                                public var side: Swift.String
+                                /// Where it starts along its side, as a percentage of the frame.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/buttonsPayload/start`.
+                                public var start: Swift.Double
+                                /// Creates a new `buttonsPayloadPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - length: Its length along its side, as a percentage of the frame.
+                                ///   - side: `left`, `right` or `top`.
+                                ///   - start: Where it starts along its side, as a percentage of the frame.
+                                public init(
+                                    length: Swift.Double,
+                                    side: Swift.String,
+                                    start: Swift.Double
+                                ) {
+                                    self.length = length
+                                    self.side = side
+                                    self.start = start
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case length
+                                    case side
+                                    case start
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.length = try container.decode(
+                                        Swift.Double.self,
+                                        forKey: .length
+                                    )
+                                    self.side = try container.decode(
+                                        Swift.String.self,
+                                        forKey: .side
+                                    )
+                                    self.start = try container.decode(
+                                        Swift.Double.self,
+                                        forKey: .start
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "length",
+                                        "side",
+                                        "start"
+                                    ])
+                                }
+                            }
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/buttons`.
+                            public typealias buttonsPayload = [Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.buttonsPayloadPayload]
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/buttons`.
+                            public var buttons: Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.buttonsPayload
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/cutout`.
+                            public struct cutoutPayload: Codable, Hashable, Sendable {
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/cutout/height`.
+                                public var height: Swift.Double
+                                /// `island`, `notch` or `hole`.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/cutout/kind`.
+                                public var kind: Swift.String
+                                /// From the screen's top edge.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/cutout/top`.
+                                public var top: Swift.Double
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/cutout/width`.
+                                public var width: Swift.Double
+                                /// Creates a new `cutoutPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - height:
+                                ///   - kind: `island`, `notch` or `hole`.
+                                ///   - top: From the screen's top edge.
+                                ///   - width:
+                                public init(
+                                    height: Swift.Double,
+                                    kind: Swift.String,
+                                    top: Swift.Double,
+                                    width: Swift.Double
+                                ) {
+                                    self.height = height
+                                    self.kind = kind
+                                    self.top = top
+                                    self.width = width
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case height
+                                    case kind
+                                    case top
+                                    case width
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.height = try container.decode(
+                                        Swift.Double.self,
+                                        forKey: .height
+                                    )
+                                    self.kind = try container.decode(
+                                        Swift.String.self,
+                                        forKey: .kind
+                                    )
+                                    self.top = try container.decode(
+                                        Swift.Double.self,
+                                        forKey: .top
+                                    )
+                                    self.width = try container.decode(
+                                        Swift.Double.self,
+                                        forKey: .width
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "height",
+                                        "kind",
+                                        "top",
+                                        "width"
+                                    ])
+                                }
+                            }
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/cutout`.
+                            public var cutout: Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.cutoutPayload?
+                            /// Whether a home button sits below the screen.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/home_button`.
+                            public var home_button: Swift.Bool
+                            /// The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/kind`.
+                            public var kind: Swift.String
+                            /// The screen's corner radius.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/radius`.
+                            public var radius: Swift.Double
+                            /// The screen's height in pixels in its native orientation.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/screen_height`.
+                            public var screen_height: Swift.Int
+                            /// The screen's width in pixels in its native orientation.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame/screen_width`.
+                            public var screen_width: Swift.Int
+                            /// Creates a new `framePayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - bezel_x: The bezel beside the screen.
+                            ///   - bezel_y: The bezel above and below the screen.
+                            ///   - body_radius: The body's corner radius.
+                            ///   - buttons:
+                            ///   - cutout:
+                            ///   - home_button: Whether a home button sits below the screen.
+                            ///   - kind: The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`.
+                            ///   - radius: The screen's corner radius.
+                            ///   - screen_height: The screen's height in pixels in its native orientation.
+                            ///   - screen_width: The screen's width in pixels in its native orientation.
+                            public init(
+                                bezel_x: Swift.Double,
+                                bezel_y: Swift.Double,
+                                body_radius: Swift.Double,
+                                buttons: Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.buttonsPayload,
+                                cutout: Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.cutoutPayload? = nil,
+                                home_button: Swift.Bool,
+                                kind: Swift.String,
+                                radius: Swift.Double,
+                                screen_height: Swift.Int,
+                                screen_width: Swift.Int
+                            ) {
+                                self.bezel_x = bezel_x
+                                self.bezel_y = bezel_y
+                                self.body_radius = body_radius
+                                self.buttons = buttons
+                                self.cutout = cutout
+                                self.home_button = home_button
+                                self.kind = kind
+                                self.radius = radius
+                                self.screen_height = screen_height
+                                self.screen_width = screen_width
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case bezel_x
+                                case bezel_y
+                                case body_radius
+                                case buttons
+                                case cutout
+                                case home_button
+                                case kind
+                                case radius
+                                case screen_height
+                                case screen_width
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.bezel_x = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .bezel_x
+                                )
+                                self.bezel_y = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .bezel_y
+                                )
+                                self.body_radius = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .body_radius
+                                )
+                                self.buttons = try container.decode(
+                                    Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.buttonsPayload.self,
+                                    forKey: .buttons
+                                )
+                                self.cutout = try container.decodeIfPresent(
+                                    Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.cutoutPayload.self,
+                                    forKey: .cutout
+                                )
+                                self.home_button = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .home_button
+                                )
+                                self.kind = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .kind
+                                )
+                                self.radius = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .radius
+                                )
+                                self.screen_height = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .screen_height
+                                )
+                                self.screen_width = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .screen_width
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "bezel_x",
+                                    "bezel_y",
+                                    "body_radius",
+                                    "buttons",
+                                    "cutout",
+                                    "home_button",
+                                    "kind",
+                                    "radius",
+                                    "screen_height",
+                                    "screen_width"
+                                ])
+                            }
+                        }
+                        /// The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/frame`.
+                        public var frame: Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/200/content/json/simulator_id`.
                         public var simulator_id: Swift.String
                         /// The simulator's stream secret, the same for every viewer.
@@ -196928,6 +197217,7 @@ public enum Operations {
                         /// - Parameters:
                         ///   - access_token: Admits the caller through the gateway while they keep access to the simulator. A secret.
                         ///   - dashboard_url: The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret.
+                        ///   - frame: The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button.
                         ///   - simulator_id:
                         ///   - stream_token: The simulator's stream secret, the same for every viewer.
                         ///   - url: The view's HTTPS URL on the sandbox-ports domain.
@@ -196935,6 +197225,7 @@ public enum Operations {
                         public init(
                             access_token: Swift.String,
                             dashboard_url: Swift.String,
+                            frame: Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload? = nil,
                             simulator_id: Swift.String,
                             stream_token: Swift.String,
                             url: Swift.String,
@@ -196942,6 +197233,7 @@ public enum Operations {
                         ) {
                             self.access_token = access_token
                             self.dashboard_url = dashboard_url
+                            self.frame = frame
                             self.simulator_id = simulator_id
                             self.stream_token = stream_token
                             self.url = url
@@ -196950,6 +197242,7 @@ public enum Operations {
                         public enum CodingKeys: String, CodingKey {
                             case access_token
                             case dashboard_url
+                            case frame
                             case simulator_id
                             case stream_token
                             case url
@@ -196964,6 +197257,10 @@ public enum Operations {
                             self.dashboard_url = try container.decode(
                                 Swift.String.self,
                                 forKey: .dashboard_url
+                            )
+                            self.frame = try container.decodeIfPresent(
+                                Operations.openSimulatorView.Output.Ok.Body.jsonPayload.framePayload.self,
+                                forKey: .frame
                             )
                             self.simulator_id = try container.decode(
                                 Swift.String.self,
@@ -196984,6 +197281,7 @@ public enum Operations {
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "access_token",
                                 "dashboard_url",
+                                "frame",
                                 "simulator_id",
                                 "stream_token",
                                 "url",
