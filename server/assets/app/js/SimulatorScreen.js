@@ -15,7 +15,7 @@ import { SimulatorFramePacer } from "./SimulatorFramePacer.mjs";
 // to match and maps pointer positions back onto the unturned screen.
 
 // KeyboardEvent.code (physical position) to HID keyboard usage (page 0x07).
-const usages = (() => {
+export const usages = (() => {
   const map = {};
   "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").forEach((letter, index) => (map[`Key${letter}`] = 0x04 + index));
   "1234567890".split("").forEach((digit, index) => (map[`Digit${digit}`] = 0x1e + index));

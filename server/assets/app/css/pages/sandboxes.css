@@ -359,3 +359,75 @@
     font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
   }
 }
+
+/* The Screen card's live view of a macOS sandbox (`DesktopScreen` hook). */
+#sandbox-screen-card {
+  & [data-part="screen-hint"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  }
+
+  & [data-part="desktop"] {
+    position: relative;
+    outline: none;
+    border-radius: var(--noora-radius-4);
+    background: #000;
+    /* The hook sets the stream's own ratio once the first frame arrives. */
+    --desktop-aspect: 16 / 10;
+
+    aspect-ratio: var(--desktop-aspect);
+    width: 100%;
+    overflow: hidden;
+
+    &:focus-visible {
+      outline: var(--noora-focus-ring-width) solid var(--noora-focus-ring-color);
+      outline-offset: var(--noora-focus-ring-offset);
+    }
+
+    & > [data-part="screen"] {
+      display: block;
+      cursor: default;
+      width: 100%;
+      height: 100%;
+    }
+
+    & > [data-part="status"] {
+      display: flex;
+      position: absolute;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+      inset: 0;
+      padding-inline: var(--noora-spacing-8);
+      pointer-events: none;
+      color: #d1d1d6;
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-align: center;
+
+      & > [data-part="spinner"] {
+        animation: simulator-spin 0.9s linear infinite;
+        border: 3px solid rgb(255 255 255 / 20%);
+        border-top-color: #fff;
+        border-radius: 50%;
+        width: 28px;
+        height: 28px;
+      }
+    }
+
+    &[data-state="streaming"] > [data-part="status"] {
+      display: none;
+    }
+
+    &[data-state="reconnecting"] > [data-part="status"],
+    &[data-state="failed"] > [data-part="status"] {
+      backdrop-filter: blur(4px);
+      background: rgb(0 0 0 / 60%);
+    }
+
+    &[data-state="failed"] > [data-part="status"] > [data-part="spinner"] {
+      display: none;
+    }
+  }
+}

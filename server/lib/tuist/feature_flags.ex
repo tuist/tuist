@@ -218,6 +218,17 @@ defmodule Tuist.FeatureFlags do
     not sandboxes_flag_required?() or FunWithFlags.enabled?(:cloud_simulators, for: account)
   end
 
+  @doc """
+  Whether the account may watch and use a macOS sandbox's whole screen live
+  (`Tuist.Sandboxes.DesktopView`): the sandbox page's Live view card and
+  the `open_sandbox_view` MCP tool. Canary and production require the
+  account's `:sandbox_desktop_view` flag; development, test, and staging
+  default to enabled.
+  """
+  def sandbox_desktop_view_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:sandbox_desktop_view, for: account)
+  end
+
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 

@@ -220,16 +220,18 @@ defmodule Tuist.Sandboxes.Devices do
   else printf '%s\\n' "$booted" | grep -qF -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" || exit #{@not_booted}; fi
   """
 
+  # The whole screen is captured as JPEG: a 2560x1600 PNG took 140-180 ms
+  # to write and 45 ms more to convert, a JPEG 60 ms (2026-12-21).
   @screenshot_script @prelude <>
                        """
-                       png="$(mktemp /tmp/tuist-screenshot.XXXXXX)"; jpg="$png.jpg"
-                       trap 'rm -f "$png" "$jpg"' EXIT
+                       raw="$(mktemp /tmp/tuist-screenshot.XXXXXX)"; jpg="$raw.jpg"
+                       trap 'rm -f "$raw" "$jpg"' EXIT
                        if [ "$TUIST_TARGET" = screen ]; then
-                         screencapture -x -t png "$png" >&2 || exit 1
+                         screencapture -x -t jpg "$raw" >&2 || exit 1
                        else
-                       #{@require_booted}  sim io "$TUIST_DEVICE" screenshot --type=png "$png" >&2 || exit 1
+                       #{@require_booted}  sim io "$TUIST_DEVICE" screenshot --type=png "$raw" >&2 || exit 1
                        fi
-                       sips -Z #{@max_side} -s format jpeg -s formatOptions 80 "$png" --out "$jpg" >&2 || exit 1
+                       sips -Z #{@max_side} -s format jpeg -s formatOptions 80 "$raw" --out "$jpg" >&2 || exit 1
                        sips -g pixelWidth -g pixelHeight "$jpg" | awk '/pixelWidth/ {w=$2} /pixelHeight/ {h=$2} END {print w, h}'
                        base64 < "$jpg"
                        """
@@ -545,7 +547,7 @@ defmodule Tuist.Sandboxes.Devices do
   @view_idle_seconds 300
   @view_wait_seconds 20
   @view """
-  view="$HOME/.tuist/views/${TUIST_SESSION:-mac}"
+  view="$HOME/.tuist/views/${TUIST_VIEW_NAME:-${TUIST_SESSION:-mac}}"
   pid="$(cat "$view/pid" 2>/dev/null)"
   serving() { [ -n "$pid" ] && /usr/sbin/lsof -nP -a -p "$pid" -iTCP:"$TUIST_VIEW_PORT" -sTCP:LISTEN >/dev/null 2>&1; }
   """
@@ -582,10 +584,29 @@ defmodule Tuist.Sandboxes.Devices do
                         if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then break; fi
                         sleep 0.2
                       done
-                      echo "The simulator's view did not start." >&2
+                      echo "The live view did not start." >&2
                       tail -c 2000 "$view/log" >&2 2>/dev/null
                       exit 1
                       """
+
+  # The whole screen's view is simstream's `display` mode, which images
+  # built before it lack; `capabilities --all` lists it. It waits for the
+  # listening socket with `@view_wait_script`, under `TUIST_VIEW_NAME`.
+  @desktop_view_status_script @prelude <>
+                                @view <>
+                                """
+                                #{@view_bin} capabilities --all 2>/dev/null | grep -qw display || exit #{@view_unavailable}
+                                if serving; then echo running; else rm -f "$view/pid"; echo stopped; fi
+                                """
+
+  @desktop_view_serve_script @prelude <>
+                               @view <>
+                               """
+                               mkdir -p "$view" || exit 1
+                               echo $$ > "$view/pid"
+                               exec #{@view_bin} display --port "$TUIST_VIEW_PORT" --idle-exit #{@view_idle_seconds} \\
+                                 > "$view/out" 2> "$view/log"
+                               """
 
   # Stops the recorder, or takes the file of one that reached its limit, and
   # PUTs it to the account's storage. Prints its size in bytes.
@@ -1282,6 +1303,7 @@ defmodule Tuist.Sandboxes.Devices do
     screenshot: @screenshot_script,
     view_status: @view_status_script,
     view_wait: @view_wait_script,
+    desktop_view_status: @desktop_view_status_script,
     location: @location_script,
     push: @push_script,
     settings: @settings_script,
@@ -2080,6 +2102,37 @@ defmodule Tuist.Sandboxes.Devices do
     case Commands.start(sandbox, %{command: "/bin/bash", args: ["-c", script], env: env, await_setup: false}) do
       {:ok, _command} -> :ok
       {:error, _reason} = error -> error
+    end
+  end
+
+  @doc """
+  Makes a macOS sandbox's whole screen serve as a live view on `port` of the
+  guest's loopback (simstream's `display` mode), as a sandbox command unless
+  it already serves there, and answers once it listens. `token` is the one
+  viewers present to simstream. `{:error, :view_unavailable}` means the
+  sandbox's image predates the mode.
+  """
+  def start_desktop_view(%Sandbox{} = sandbox, opts) do
+    env = %{"TUIST_VIEW_NAME" => "desktop", "TUIST_VIEW_PORT" => Integer.to_string(opts[:port])}
+
+    with {:ok, status} <- run(sandbox, :desktop_view_status, env, 30) do
+      if String.trim(status) == "running" do
+        :ok
+      else
+        command = %{
+          command: "/bin/bash",
+          args: ["-c", @desktop_view_serve_script],
+          env: Map.put(env, "SIMSTREAM_TOKEN", opts[:token]),
+          await_setup: false,
+          # simstream exits on its own once nobody watches; the limit only
+          # caps a view someone keeps open.
+          timeout_ms: to_timeout(hour: 6)
+        }
+
+        with {:ok, _command} <- Commands.start(sandbox, command),
+             {:ok, _} <- run(sandbox, :view_wait, env, @view_wait_seconds + 30),
+             do: :ok
+      end
     end
   end
 

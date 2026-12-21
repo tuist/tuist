@@ -407,6 +407,7 @@ defmodule Tuist do
       Sandboxes.ClaudeCodeRuntime,
       Sandboxes.CommandCredentials,
       Sandboxes.Commands,
+      Sandboxes.DesktopView,
       Sandboxes.Files,
       Sandboxes.Anthropic.Client,
       Sandboxes.Anthropic.Federation,

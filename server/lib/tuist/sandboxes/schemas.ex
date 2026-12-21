@@ -459,6 +459,28 @@ defmodule Tuist.Sandboxes.Schemas do
         }
       })
 
+  def response(:open_sandbox_view),
+    do:
+      object("SandboxView", %{
+        sandbox_id: uuid(),
+        url: %Schema{type: :string, description: "The view's HTTPS URL on the sandbox-ports domain."},
+        websocket_url: %Schema{
+          type: :string,
+          description:
+            "Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON."
+        },
+        access_token: %Schema{
+          type: :string,
+          description: "Admits the caller through the gateway while they keep access to the sandbox. A secret."
+        },
+        stream_token: %Schema{type: :string, description: "The sandbox's stream secret, the same for every viewer."},
+        dashboard_url: %Schema{
+          type: :string,
+          description:
+            "The sandbox's page on the Tuist dashboard, whose Screen card shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret."
+        }
+      })
+
   def response(:simulator_crashes),
     do:
       object("SimulatorCrashes", %{

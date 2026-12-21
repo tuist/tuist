@@ -153,6 +153,62 @@
     </.card_section>
   </.card>
 
+  <.card
+    :if={@desktop_view and @sandbox.state in [:running, :paused]}
+    id="sandbox-screen-card"
+    title={dgettext("dashboard_sandboxes", "Screen")}
+    icon="device_desktop"
+  >
+    <:actions>
+      <.button
+        :if={@view_state in [:idle, :failed]}
+        id="sandbox-screen-start"
+        variant="secondary"
+        size="medium"
+        label={
+          if @view_state == :failed,
+            do: dgettext("dashboard_sandboxes", "Retry"),
+            else: dgettext("dashboard_sandboxes", "Start live view")
+        }
+        phx-click="start_view"
+      >
+        <:icon_left><.player_play /></:icon_left>
+      </.button>
+    </:actions>
+    <.card_section>
+      <p :if={@view_state == :idle} data-part="screen-hint">
+        {dgettext(
+          "dashboard_sandboxes",
+          "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave."
+        )}
+      </p>
+      <%!-- LiveView still patches an ignored element's own attributes, which
+      would drop the state the hook sets on it, so the hook sits inside. --%>
+      <div :if={@view_state != :idle} id="sandbox-screen-container" phx-update="ignore">
+        <div
+          id="sandbox-screen"
+          data-part="desktop"
+          phx-hook="DesktopScreen"
+          data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
+          data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
+          data-status-unsupported={
+            dgettext(
+              "dashboard_sandboxes",
+              "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+            )
+          }
+          tabindex="0"
+        >
+          <canvas data-part="screen"></canvas>
+          <div data-part="status">
+            <span data-part="spinner"></span>
+            <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
+          </div>
+        </div>
+      </div>
+    </.card_section>
+  </.card>
+
   <.modal
     id="sandbox-confirm-delete"
     title={dgettext("dashboard_sandboxes", "Delete sandbox")}

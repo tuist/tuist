@@ -47,6 +47,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :delete_device,
                      :install_simulator_app,
                      :open_simulator_view,
+                     :open_sandbox_view,
                      :create_snapshot
                    ] ++ Map.keys(@simulator_tools)
 
@@ -126,6 +127,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       account,
       args,
       Sandboxes.Ports.viewer(guest_subject(:open_simulator_view, conn), bearer(conn))
+    )
+  end
+
+  defp run(:open_sandbox_view, account, args, conn) do
+    Query.run(
+      :open_sandbox_view,
+      account,
+      args,
+      Sandboxes.Ports.viewer(guest_subject(:open_sandbox_view, conn), bearer(conn))
     )
   end
 
@@ -987,6 +997,24 @@ defmodule Tuist.MCP.Components.Tools.OpenSimulatorView do
       "Open a live view of a cloud simulator, by its `simulator_id`: a WebSocket that streams its screen as H.264 and takes touches, keys and text, for a program that shows it to a person. To let a person try the simulator, give them `dashboard_url`, which opens it in their browser once they sign in to Tuist. Agents drive the simulator through the device tools, such as `send_sandbox_device_input` and `get_sandbox_screenshot`, instead. The view stops 5 minutes after its last viewer leaves; opening it again restarts it. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_simulator_view, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.OpenSandboxView do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "open_sandbox_view",
+    title: "Open Sandbox Live View",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:open_sandbox_view)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:open_sandbox_view))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Open a live view of a macOS sandbox's whole screen, by its `sandbox_id`: a WebSocket that streams the screen as H.264 and takes mouse, scroll, keys, text and paste, for a program that shows it to a person. To let a person watch or use the sandbox, give them `dashboard_url`, whose Screen card shows it in their browser once they sign in to Tuist. Agents check the screen with `get_sandbox_screenshot` and `target: screen` instead. Opening it resumes a paused sandbox; the view stops 5 minutes after its last viewer leaves and opening it again restarts it. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_sandbox_view, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.StartSimulatorRecording do

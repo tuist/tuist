@@ -434,6 +434,35 @@ defmodule TuistWeb.SandboxesLiveTest do
   end
 
   describe "sandbox" do
+    test "a macOS sandbox's Screen card streams its screen once asked", %{conn: conn, account: account} do
+      stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+      # simstream already serves, so opening the view runs one status check.
+      stub(Tuist.Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+
+      mac = sandbox_fixture(account: account, platform: :darwin, template: "macos")
+      linux = sandbox_fixture(account: account)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{mac.id}")
+      refute has_element?(lv, "#sandbox-screen")
+
+      lv |> element("#sandbox-screen-start") |> render_click()
+      assert has_element?(lv, "#sandbox-screen[phx-hook='DesktopScreen']")
+      render_async(lv)
+
+      assert_push_event(lv, "desktop-view", %{url: url, token: token})
+      %URI{scheme: "wss", host: host, query: query} = URI.parse(url)
+      [exposure_id | _domain] = String.split(host, ".")
+
+      assert {:ok, %{port: 3290}} =
+               Tuist.Sandboxes.Ports.validate(exposure_id, URI.decode_query(query)["tuist_port_grant"])
+
+      assert byte_size(token) > 20
+      refute has_element?(lv, "#sandbox-screen-start")
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{linux.id}")
+      refute has_element?(lv, "#sandbox-screen-card")
+    end
+
     test "shows the sandbox's details", %{conn: conn, account: account} do
       sandbox = sandbox_fixture(account: account, amp_orb_id: "orb-details", state: :error, error_message: "jail died")
 

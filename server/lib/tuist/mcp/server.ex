@@ -110,6 +110,7 @@ defmodule Tuist.MCP.Server do
     Tools.ListSimulatorCrashes,
     Tools.GetSimulatorCrash,
     Tools.OpenSimulatorView,
+    Tools.OpenSandboxView,
     Tools.StartSimulatorRecording,
     Tools.StopSimulatorRecording,
     Tools.SetSimulatorLocation,
@@ -274,7 +275,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.129.0",
+      version: "1.130.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

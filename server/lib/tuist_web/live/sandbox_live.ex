@@ -17,6 +17,7 @@ defmodule TuistWeb.SandboxLive do
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.DesktopView
   alias Tuist.Sandboxes.Sandbox
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
@@ -40,7 +41,9 @@ defmodule TuistWeb.SandboxLive do
      |> assign(
        head_title: "#{display_name(sandbox)} · #{dgettext("dashboard_sandboxes", "Sandboxes")} · #{account.name} · Tuist",
        can_manage: Authorization.authorize(:sandboxes_update, user, account) == :ok,
-       pending: nil
+       pending: nil,
+       desktop_view: DesktopView.available?(sandbox),
+       view_state: :idle
      )
      |> assign_sandbox(sandbox)}
   end
@@ -68,9 +71,35 @@ defmodule TuistWeb.SandboxLive do
     run(push_event(socket, "close-modal", %{id: "sandbox-confirm-delete"}), :delete)
   end
 
+  # The hook asks again when its socket drops, for a fresh grant.
+  def handle_event(event, _params, %{assigns: %{desktop_view: true, view_state: state}} = socket)
+      when (event == "start_view" and state in [:idle, :failed]) or (event == "reopen" and state == :streaming) do
+    {:noreply, open_view(socket)}
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_async(:view, {:ok, {:ok, view}}, socket) do
+    {:noreply,
+     socket
+     |> assign(view_state: :streaming)
+     |> push_event("desktop-view", %{url: view.websocket_url, token: view.stream_token})}
+  end
+
+  def handle_async(:view, result, socket) do
+    reason =
+      case result do
+        {:ok, {:error, reason}} -> reason
+        {:exit, _reason} -> :unknown
+      end
+
+    {:noreply,
+     socket
+     |> assign(view_state: :failed)
+     |> push_event("desktop-failed", %{message: view_error_message(reason)})}
+  end
+
   def handle_async(:action, {:ok, {:delete, {:ok, _}}}, socket) do
     {:noreply,
      socket
@@ -126,6 +155,31 @@ defmodule TuistWeb.SandboxLive do
       {:noreply, socket}
     end
   end
+
+  # Starting simstream in the sandbox takes a few seconds, and resumes a
+  # paused sandbox, so it runs outside the LiveView process and only when the
+  # viewer asks. Access is checked again in `DesktopView.page_view/2`.
+  defp open_view(%{assigns: %{sandbox: sandbox, current_user_session: session}} = socket) do
+    socket
+    |> assign(view_state: :starting)
+    |> start_async(:view, fn -> DesktopView.page_view(sandbox, session) end)
+  end
+
+  defp view_error_message(reason) when reason in [:forbidden, :creator_only, :integration_sandbox, :guest_grant_exceeded],
+    do: dgettext("dashboard_sandboxes", "You don't have access to this sandbox's screen.")
+
+  defp view_error_message(:desktop_view_unavailable),
+    do:
+      dgettext(
+        "dashboard_sandboxes",
+        "This sandbox's image predates live view. Sandboxes created after the next image update show it."
+      )
+
+  defp view_error_message(:ports_unavailable),
+    do: dgettext("dashboard_sandboxes", "Live view is not available on this server.")
+
+  defp view_error_message(_reason),
+    do: dgettext("dashboard_sandboxes", "The live view could not start. Retry in a moment.")
 
   # An idle pause leaves a sandbox an agent is working in alone.
   defp perform(:pause, sandbox), do: Sandboxes.pause_idle(sandbox.id)

@@ -1892,6 +1892,15 @@ socket, the poller and the caller share a replica:
   tuist.dev page. `validate/2` rechecks the session and access every 30
   seconds, so signing out or losing access ends the stream. The router's CSP
   allows `wss://*.<ports domain>` in `connect-src` for it.
+  A macOS sandbox's whole screen streams the same way (`DesktopView`,
+  `simstream display`, the sandbox page's Screen card with the
+  `DesktopScreen` hook, and `open_sandbox_view`), on guest port 3290 with a
+  token derived from the sandbox's ID. It runs as a sandbox command, so a
+  watched sandbox does not pause; simstream exits 5 minutes after its last
+  viewer, and the card starts it only when asked, since starting resumes a
+  paused sandbox. Simulator hosts have none: their screen shows every
+  simulator on them. Gated by `FeatureFlags.sandbox_desktop_view_enabled?/1`;
+  an image without the mode answers `desktop_view_unavailable`.
 
 ## Related Context
 
