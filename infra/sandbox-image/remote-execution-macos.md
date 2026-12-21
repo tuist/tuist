@@ -37,6 +37,34 @@ action it reads to size it) and sends macOS actions to the server with
 `platform: darwin` and `xcode_version`. They never take a lease: leases hold
 Linux VMs. The server's `Tuist.RemoteExecution.MacosScheduler` runs them.
 
+## Scheduling and capacity
+
+`MacosScheduler` is one process per account, beside the Linux scheduler, and
+like it keeps operations only in memory. Its VMs:
+
+- Belong to one project and one Xcode. A VM is 8 vCPUs and 16 GB with three
+  slots of 2 vCPUs and 4 GB; an 8 GB action takes two slots, and a larger
+  one is refused. Queued actions take the busiest VM with room, and one VM is
+  prepared for every three slots still waiting, at most two at a time.
+- Charge the account's remote execution limits once per VM, beside its Linux
+  VMs (`VMs.reserve_macos/4`). A free account's limits (8 vCPUs, 16 GB) hold
+  one macOS VM; limits below one VM refuse macOS actions with a message.
+- Take a slot of a Mac's grant through `MacosCapacity.place/1`, so CI and
+  agent sandboxes negotiate the Mac as they do today, and are held resident
+  (`hold_residency`) so the host never pauses them between actions.
+- Retire after two minutes idle with nothing queued for them, after an hour,
+  after 1,000 actions, or once an executor fails or asks to drain. A retired
+  VM is deleted and its row removed, which frees the account's limits and
+  the Mac's slot.
+- Renew their rows' leases like Linux VMs, so a lost scheduler's VMs are
+  reaped by `VMs.reap/0`.
+
+macOS actions are not billed yet. Each action's executor time and each VM's
+lifetime, action count and slot time are logged
+(`remote execution: macOS action usage`, `remote execution: macOS VM usage`)
+for the pricing work, and nothing reaches the Linux meter. The
+`macos_remote_execution` account flag gates the whole path.
+
 ## Per-action confinement in a shared VM
 
 `sbx-executor` ships in tart-kubelet's guest tool bundle and is installed

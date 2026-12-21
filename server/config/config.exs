@@ -537,6 +537,14 @@ config :logger, :console,
     :templates,
     :pending_commands,
     :service_account,
+    # macOS remote execution usage, logged until it is priced
+    # (Tuist.RemoteExecution.MacosScheduler)
+    :project_id,
+    :lifetime_ms,
+    :actions,
+    :slot_ms,
+    :slots,
+    :drained,
     # Turnstile widget-failure signal from the signup LiveViews
     :turnstile_state,
     :turnstile_action
