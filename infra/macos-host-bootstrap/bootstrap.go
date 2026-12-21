@@ -200,9 +200,9 @@ type Config struct {
 	// ResetUserPassword lets Run set UserPassword as the SSH user's password
 	// when the user has another one and no secure token yet
 	// (ensureUserPassword). Off, Run leaves the password alone and a
-	// mismatch fails at EnableAutoLogin's kcpassword check, as it always
-	// has. The rack provider turns it on from an operator ConfigMap, for
-	// Macs the MDM enrolls with a throwaway password. Transport-only: it
+	// mismatch fails at EnableAutoLogin's kcpassword check. The rack
+	// provider always sets it, because the fleet MDM enrolls every Mac with
+	// a throwaway password; Scaleway hosts leave it off. Transport-only: it
 	// changes no rendered output, so it is not in HostConfigHash.
 	ResetUserPassword bool
 
@@ -833,8 +833,7 @@ type PerHost struct {
 	// SkipTailscaleInstall is transport-only: it gates whether
 	// installTailscale runs and changes no rendered output.
 	SkipTailscaleInstall bool
-	// ResetUserPassword is an operator switch for one bootstrap, not fleet
-	// config.
+	// ResetUserPassword is the provider's, not fleet config.
 	ResetUserPassword bool
 	// TakeOver and RuntimeOwner belong to a handover and an owner, never to
 	// the fleet.
@@ -1468,13 +1467,13 @@ sudo chmod 440 /etc/sudoers.d/%[1]s-nopasswd
 // the SSH user the operator's password when its password is a different one
 // and macOS lets root replace it, which is only while the user holds no
 // secure token. That is the state the fleet MDM
-// leaves a Mac in when it creates the account with a throwaway password
-// (ENROLLER_ACCOUNT_PASSWORD=per-enrollment in infra/mdm), so the shared
+// leaves a Mac in, since it creates the account with a throwaway password
+// (infra/mdm/README.md, "Service account password"), so the shared
 // password reaches the host over this SSH session instead of in an MDM
-// command. The new bootstrap pkg's NOPASSWD sudoers entry is what lets the
+// command. The bootstrap pkg's NOPASSWD sudoers entry is what lets the
 // session reach root without knowing the old password. A host whose password
-// already matches is left alone, which is every host the fleet-password MDM
-// mode or a provider install set up.
+// already matches is left alone: every host enrolled while the MDM still
+// sent the fleet password, and every host a provider install set up.
 //
 // It runs before EnableAutoLogin, whose kcpassword is the password the user
 // must have, and before any login gives the user a secure token. A host whose
