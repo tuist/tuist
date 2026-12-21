@@ -40,7 +40,15 @@ Per environment, done once by a person:
    `infra/tailscale/acls.json` (`tailscale-policy.yml`).
 
 Then run `vm-registry-deployment.yml` for the env (a push to `main` deploys
-staging only), with `copy_images` to fill the registry.
+staging only), with `copy_images` or `runner_image_release` to fill the
+registry.
+
+Each runner-image release copies its `-stacked` tags into the staging and
+production registries: `runner-image-release.yml`'s `mirror` job calls
+`vm-registry-deployment.yml` with `runner_image_release`. The copy keeps the
+tags, so the registry holds what the rack's zot prewarm asks for. A failed copy
+fails that job; rerun it, or dispatch `vm-registry-deployment.yml` with the
+release.
 
 ## Checks
 

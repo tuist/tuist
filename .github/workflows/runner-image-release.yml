@@ -612,6 +612,30 @@ jobs:
           # input, not GITHUB_TOKEN from env.
           token: ${{ steps.release-token.outputs.token }}
 
+  # Copies this release's stacked images into each cluster's VM image
+  # registry (infra/helm/vm-image-registry), from which the rack pulls them
+  # once ghcr.io/tuist/tuist-runner is private. A host that misses there falls
+  # back to ghcr.io while the package is public, and once it is private the
+  # deploy's gate holds a pool until its hosts hold the new image, so a slow
+  # copy delays a rollout instead of breaking it. Profiles the release carried
+  # copy in seconds: their blobs are already there.
+  mirror:
+    name: Copy to the VM image registry (${{ matrix.environment }})
+    needs: [plan, release]
+    if: always() && needs.release.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, production]
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/vm-registry-deployment.yml
+    with:
+      environment: ${{ matrix.environment }}
+      runner_image_release: ${{ needs.plan.outputs.version }}
+
   # Names this release's images to each cluster's macOS hosts as the builds
   # publish them, so hosts pull the next image of each pool they serve in the
   # background (infra/tart-kubelet/AGENTS.md) while the other builds run, and

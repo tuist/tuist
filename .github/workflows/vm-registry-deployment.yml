@@ -1,8 +1,10 @@
 name: VM Image Registry Deployment
 
 # Installs the Tigris-backed VM image registry (infra/helm/vm-image-registry)
-# on staging (on a push to main) or the env a dispatch names and, when
-# `copy_images` is set, copies those images into it with a Job in the cluster.
+# on staging (on a push to main) or the env a dispatch or caller names and,
+# when `copy_images` or `runner_image_release` is set, copies those images into
+# it with a Job in the cluster. runner-image-release.yml calls it with each
+# release.
 #
 # Signs in with GitHub OIDC as
 # github-actions:workflow:vm-registry-deployment.yml, which
@@ -31,6 +33,23 @@ on:
           Tart's mirror lookup finds the image under the same name.
         required: false
         default: ""
+      runner_image_release:
+        description: >-
+          A runner-image release (such as 0.92.3) whose `-stacked` tags, one
+          per profile in infra/runner-image/profiles.json, to copy into the
+          registry.
+        required: false
+        default: ""
+  # runner-image-release.yml calls this after each release, so the rack pulls
+  # every image a pool can move to from the registry rather than ghcr.io.
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      runner_image_release:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -98,22 +117,67 @@ jobs:
           kubectl -n "$NAMESPACE" wait --for=condition=Ready \
             externalsecret/vm-image-registry-s3 --timeout=2m
       - name: Copy images
-        if: inputs.copy_images != ''
+        if: inputs.copy_images != '' || inputs.runner_image_release != ''
         env:
-          IMAGES: ${{ inputs.copy_images }}
+          COPY_IMAGES: ${{ inputs.copy_images }}
+          RUNNER_IMAGE_RELEASE: ${{ inputs.runner_image_release }}
           GH_TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          job="copy-$RUN_ID"
+          # A rerun gets its own Job: the last attempt's stays for a day.
+          job="copy-$RUN_ID-$RUN_ATTEMPT"
+          IMAGES="$COPY_IMAGES"
+          if [ -n "$RUNNER_IMAGE_RELEASE" ]; then
+            [[ "$RUNNER_IMAGE_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "::error::Not a runner-image release: $RUNNER_IMAGE_RELEASE"; exit 1; }
+            # Only the stacked images: every rack host runs them
+            # (rackFleet.runners.stackedImages in each managed env).
+            for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+              IMAGES="$IMAGES ghcr.io/tuist/tuist-runner:macos-${profile//./-}-${RUNNER_IMAGE_RELEASE}-stacked"
+            done
+          fi
           for ref in $IMAGES; do
             case "$ref" in
               ghcr.io/tuist/*) ;;
               *) echo "::error::Only ghcr.io/tuist images can be copied: $ref"; exit 1 ;;
             esac
           done
-          jq -n --arg job "$job" --arg image "$CRANE_IMAGE" --arg images "$IMAGES" '{
+          # Two lanes, so a release's images take about half the time while
+          # the write pod buffers at most four 64 MiB parts. Each image gets
+          # three tries: ghcr.io resets a stream now and then (PROTOCOL_ERROR,
+          # 2026-12-17), and a retry skips the blobs already copied.
+          script="$(cat <<'EOF'
+          copy() {
+            dst="vm-image-registry-write:5000/${1#ghcr.io/}"
+            for try in 1 2 3; do
+              echo "copying $1 (try $try)"
+              if crane copy --insecure --jobs 2 "$1" "$dst"; then
+                echo "copied $1 $(crane digest --insecure "$dst")"
+                return 0
+              fi
+              sleep 60
+            done
+            echo "failed $1"
+            return 1
+          }
+          lane() { for ref in "$@"; do copy "$ref" || return 1; done; }
+          a=""; b=""; i=0
+          for ref in $IMAGES; do
+            if [ $((i % 2)) -eq 0 ]; then a="$a $ref"; else b="$b $ref"; fi
+            i=$((i + 1))
+          done
+          lane $a & pa=$!
+          lane $b & pb=$!
+          ok=0
+          wait $pa || ok=1
+          wait $pb || ok=1
+          exit $ok
+          EOF
+          )"
+          jq -n --arg job "$job" --arg image "$CRANE_IMAGE" --arg images "$IMAGES" --arg script "$script" '{
             apiVersion: "batch/v1", kind: "Job",
             metadata: {name: $job},
             spec: {
@@ -128,7 +192,7 @@ jobs:
                     seccompProfile: {type: "RuntimeDefault"}},
                   containers: [{
                     name: "copy", image: $image,
-                    command: ["/busybox/sh", "-ec", "for ref in $IMAGES; do dst=\"vm-image-registry-write:5000/${ref#ghcr.io/}\"; echo \"copying $ref\"; crane copy --insecure --jobs 2 \"$ref\" \"$dst\"; crane digest --insecure \"$dst\"; done"],
+                    command: ["/busybox/sh", "-c", $script],
                     env: [{name: "IMAGES", value: $images}, {name: "DOCKER_CONFIG", value: "/docker"}],
                     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
                       capabilities: {drop: ["ALL"]}},
