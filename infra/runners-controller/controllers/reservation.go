@@ -408,7 +408,7 @@ func (r *RunnerPoolReconciler) releaseSurplusReservations(
 // reservationRoom reports whether the pool may take one more host. Each
 // host it holds stands for one Pod still to place. The fleet's first
 // reservation is open to any pool; past it, up to maxParallelReservations,
-// only a large-shape pool with queued jobs may take more.
+// only a pool with queued jobs whose shape takes a whole host may take more.
 func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, pods []corev1.Pod, backed bool) bool {
 	if len(reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))) >= unplacedDemand(pool, pods) {
 		return false
@@ -417,7 +417,36 @@ func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, pods []corev
 	if total < maxFleetReservations {
 		return true
 	}
-	return pool.Spec.LargeShapeHosts && backed && total < maxParallelReservations
+	if !backed || total >= maxParallelReservations {
+		return false
+	}
+	if pool.Spec.LargeShapeHosts {
+		return true
+	}
+	return wholeHostMacOSShape(pool, nodes) && (total+1)*4 <= healthyNodes(nodes)
+}
+
+// wholeHostMacOSShape reports whether a macOS pool's guest takes a whole host
+// on every healthy host of its fleet (the rack's 16 vCPU / 48 GB shape). Such a
+// pool, like a Linux pool with spec.largeShapeHosts, is served one host per
+// drain, so with one reservation a burst waits out the jobs on one host after
+// another. On 2026-12-17 from 15:34 to 15:58 bundle-27's 16 vCPU pool held
+// the rack's one reservation on b16, b05 and b20 in turn, and
+// b27-macos-27-16vcpu-48gb, starved since about 15:42, got its first host at
+// 15:58; jobs of both waited up to 14 minutes. The fleet keeps at least three
+// quarters of its healthy hosts unreserved, so a small fleet keeps one
+// reservation.
+func wholeHostMacOSShape(pool *tuistv1.RunnerPool, nodes []corev1.Node) bool {
+	if pool.Spec.OS != "darwin" {
+		return false
+	}
+	var healthy []*corev1.Node
+	for i := range nodes {
+		if nodeFilterReason(&nodes[i]) == "" {
+			healthy = append(healthy, &nodes[i])
+		}
+	}
+	return shapeSeatsOncePerHost(healthy, podShapeOf(pool))
 }
 
 // reservationBacked reports whether the pool's unplaced Pods are waiting on

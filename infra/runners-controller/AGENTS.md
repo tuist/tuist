@@ -569,7 +569,12 @@ cancellable and leaves the reserve intact. See
     a host per Pod it still has to place, up to `maxParallelReservations`
     (3) fleet-wide (`reservationRoom`): its shape needs a whole host, and
     one drain at a time left the last 5 of a 15-job 16vcpu-32gb burst
-    waiting 437 to 1,073 s on 2026-12-11. Hosts held beyond the Pods
+    waiting 437 to 1,073 s on 2026-12-11. A macOS pool whose guest takes a
+    whole host on every healthy host (the rack's 16 vCPU shape,
+    `wholeHostMacOSShape`) may too, while at least three quarters of the
+    fleet's healthy hosts stay unreserved: on 2026-12-17 the rack's two
+    16 vCPU pools took its one reservation in turn and their jobs waited up
+    to 14 minutes. Hosts held beyond the Pods
     still to place go back at once, newest first
     (`releaseSurplusReservations`), and a pool yields only to a
     longer-starved sibling that could take the host itself.

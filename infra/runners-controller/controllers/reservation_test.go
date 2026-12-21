@@ -420,6 +420,56 @@ func TestReservation_HoldsAtMostOneHostFleetWide(t *testing.T) {
 	}
 }
 
+// A macOS shape that takes a whole host is served one drain per host like a
+// Linux large shape, so it may hold a host per Pod to place too: on
+// 2026-12-17 the rack's two 16 vCPU pools took its one reservation in turn
+// and their jobs waited up to 14 minutes. A fleet keeps three quarters of
+// its hosts unreserved, so a small one keeps a single reservation.
+func TestReservation_WholeHostMacOSPoolHoldsAHostPerPodToPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		hosts int
+		want  int
+	}{
+		{name: "rack-sized fleet", hosts: 8, want: 2},
+		{name: "small fleet", hosts: 4, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := largePool()
+			held := m4Node("m4-0")
+			held.Spec.Taints = []corev1.Taint{{
+				Key:    podtemplate.ReservationTaintKey,
+				Value:  podtemplate.ReservationValue(pool.Name),
+				Effect: corev1.TaintEffectNoSchedule,
+			}}
+			held.Annotations = map[string]string{reservationAtAnnotation: reservationNow.Add(-time.Minute).Format(time.RFC3339)}
+			objects := []client.Object{pool, smallPool(), held}
+			for i := 1; i < tc.hosts; i++ {
+				objects = append(objects, m4Node(fmt.Sprintf("m4-%d", i)))
+			}
+			var pods []corev1.Pod
+			for i := 0; i < 2; i++ {
+				pod := pendingPod(fmt.Sprintf("large-%d", i), pool.Name, 5*time.Minute)
+				objects = append(objects, pod)
+				pods = append(pods, *pod)
+			}
+
+			r := reservationReconciler(objects...)
+			if err := r.reconcileReservation(context.Background(), pool, pods); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			var nodes corev1.NodeList
+			if err := r.List(context.Background(), &nodes); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(reservedNodes(nodes.Items, podtemplate.ReservationValue(pool.Name))); got != tc.want {
+				t.Fatalf("pool holds %d hosts, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func heldLinuxNode(name, pool string, age time.Duration) *corev1.Node {
 	node := ax162Node(name)
 	node.Spec.Taints = []corev1.Taint{{
