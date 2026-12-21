@@ -279,6 +279,12 @@ jobs:
           echo "Reaching apiserver at $API"
           kubectl --request-timeout=10s get --raw /version >/dev/null
 
+      - name: Grant the API server kubelet access
+        # Kubernetes 1.35 dropped the API server's kubelet client from
+        # kubeadm:cluster-admins, which breaks logs, exec, and the smoke test's
+        # port-forward. See the comment in the applied file.
+        run: kubectl apply -f infra/k8s/atlas/apiserver-kubelet-client-rbac.yaml
+
       - name: Recover stuck release
         run: |
           status=$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" -o json 2>/dev/null \

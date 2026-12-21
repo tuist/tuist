@@ -1,0 +1,24 @@
+# Lets the Atlas API server reach the kubelets (exec, logs, port-forward).
+#
+# From Kubernetes 1.35, kubeadm no longer puts the apiserver-kubelet-client
+# certificate in the kubeadm:cluster-admins group, and Cluster API upgrades
+# never run the kubeadm step that creates kubeadm's replacement binding. Tuist's
+# clusters get the same binding from
+# infra/helm/platform/templates/apiserver-kubelet-client-rbac.yaml; Atlas does
+# not install the platform chart, so atlas-release.yml applies this file before
+# every deploy.
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist:apiserver-kubelet-client
+  labels:
+    app.kubernetes.io/component: kubelet-api-access
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kubelet-api-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: kube-apiserver-kubelet-client
