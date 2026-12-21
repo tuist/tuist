@@ -126,7 +126,7 @@ jobs:
           load: true
           tags: amp-orb-provider:test
           cache-from: type=gha,scope=amp-orb-provider
-          cache-to: type=gha,mode=max,scope=amp-orb-provider
+          cache-to: type=gha,mode=max,scope=amp-orb-provider,ignore-error=true
 
       - name: Exercise provider runtime
         run: |
@@ -141,7 +141,7 @@ jobs:
           load: true
           tags: claude-code-orchestrator:test
           cache-from: type=gha,scope=claude-code-orchestrator
-          cache-to: type=gha,mode=max,scope=claude-code-orchestrator
+          cache-to: type=gha,mode=max,scope=claude-code-orchestrator,ignore-error=true
       - name: Exercise Claude Code orchestrator runtime
         run: |
           docker run --rm --read-only --tmpfs /tmp:rw,exec,size=64m --tmpfs /state:rw,exec,uid=10001,gid=10001 --entrypoint bash claude-code-orchestrator:test -ec 'mkdir -p "$HOME"; claude --version; claude self-hosted-runner orchestrator --help >/dev/null; bash -n /opt/tuist-claude-code/run-orchestrator.sh /opt/tuist-claude-code/hooks/spawn-runner'
@@ -419,7 +419,7 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-provider
           cache-from: type=gha,scope=amp-orb-provider
-          cache-to: type=gha,mode=max,scope=amp-orb-provider
+          cache-to: type=gha,mode=max,scope=amp-orb-provider,ignore-error=true
       - name: Reuse published Claude Code orchestrator
         id: existing-claude-code
         env:
@@ -438,7 +438,10 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-claude-code-provider
           cache-from: type=gha,scope=claude-code-orchestrator
-          cache-to: type=gha,mode=max,scope=claude-code-orchestrator
+          # A refused cache save must not fail the publish. On 2026-12-21 the
+          # runner cache answered 413 (no staging room on the host), buildx
+          # canceled the image push and the production deployment failed.
+          cache-to: type=gha,mode=max,scope=claude-code-orchestrator,ignore-error=true
 
   # Signs what the build job pushed. A job of its own, so the OIDC token that
   # signing needs is never available to the build's actions and scripts.
