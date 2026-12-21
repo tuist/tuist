@@ -197,22 +197,15 @@ defmodule TuistWeb.PreviewLive do
     {:noreply, assign(socket, starting_simulator: false, simulator_error: message)}
   end
 
-  # `:hidden` when the person may not run simulators in the account,
-  # `:no_build` when the preview has no build a simulator runs, else the
-  # simulator platform it runs on.
+  # The simulator platform the preview runs on, or nil when the person may
+  # not run simulators in the account or the preview has no build a
+  # simulator runs, in which case the page offers no button.
   defp simulator_run(preview, user) do
     account = preview.project.account
 
-    cond do
-      not (FeatureFlags.sandboxes_enabled?(account) and FeatureFlags.cloud_simulators_enabled?(account) and
-               Authorization.authorize(:sandboxes_write, user, account) == :ok) ->
-        :hidden
-
-      platform = Simulators.preview_platform(preview) ->
-        platform
-
-      true ->
-        :no_build
+    if FeatureFlags.sandboxes_enabled?(account) and FeatureFlags.cloud_simulators_enabled?(account) and
+         Authorization.authorize(:sandboxes_write, user, account) == :ok do
+      Simulators.preview_platform(preview)
     end
   end
 

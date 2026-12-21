@@ -116,7 +116,7 @@
       <:icon_left><.download /></:icon_left>
     </.button>
     <.button
-      :if={@simulator_run in [:ios, :android]}
+      :if={@simulator_run}
       id="preview-run-in-simulator"
       label={
         if @starting_simulator,
@@ -129,31 +129,6 @@
     >
       <:icon_left><.icon name="device_mobile" /></:icon_left>
     </.button>
-    <.tooltip
-      :if={@simulator_run == :no_build}
-      id="preview-run-in-simulator-tooltip"
-      size="large"
-      title={dgettext("dashboard_previews", "No simulator build")}
-      description={
-        dgettext(
-          "dashboard_previews",
-          "Share a build for the iOS simulator or an Android APK to run this preview in the browser."
-        )
-      }
-    >
-      <:trigger :let={attrs}>
-        <span {attrs}>
-          <.button
-            id="preview-run-in-simulator"
-            label={dgettext("dashboard_previews", "Run in simulator")}
-            variant="secondary"
-            disabled
-          >
-            <:icon_left><.icon name="device_mobile" /></:icon_left>
-          </.button>
-        </span>
-      </:trigger>
-    </.tooltip>
     <.button
       :if={not is_nil(@run_button_href)}
       id="preview-run-button"

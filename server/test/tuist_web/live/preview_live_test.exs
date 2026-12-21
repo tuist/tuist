@@ -500,15 +500,15 @@ defmodule TuistWeb.PreviewLiveTest do
       refute has_element?(view, "#preview-run-in-simulator[disabled]")
     end
 
-    test "is disabled, with the reason, for a preview without a simulator build", %{
+    test "is not offered for a preview without a simulator build", %{
       conn: conn,
       project: project,
       preview: preview
     } do
       {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
 
-      assert has_element?(view, "#preview-run-in-simulator[disabled]")
-      assert has_element?(view, "#preview-run-in-simulator-tooltip", "No simulator build")
+      assert has_element?(view, "#preview-run-button")
+      refute has_element?(view, "#preview-run-in-simulator")
     end
 
     test "is not offered without the account's cloud simulators flag", %{conn: conn, project: project, runnable: preview} do
