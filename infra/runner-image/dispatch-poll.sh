@@ -1125,6 +1125,14 @@ while true; do
   if [ "${attempt}" -le 5 ] || [ "${http}" = 200 ]; then
     echo "$(date -u +%FT%TZ) dispatch-poll: poll pod=${TUIST_RUNNER_POD_NAME:-} attempt=${attempt} http=${http} dns=${poll_dns:-} connect=${poll_connect:-} tls=${poll_tls:-} ttfb=${poll_ttfb:-} total=${poll_total:-}"
   fi
+  # The log line above reaches Loki only in the bounded tail tart-kubelet logs
+  # when the VM exits, and a job's output pushes it out. The status share gets
+  # the first poll's timings too, for tart-kubelet's `runner boot` line.
+  if [ "${attempt}" = 1 ] && [ -d "${STATUS_SHARE:-}" ]; then
+    printf 'http=%s dns=%s connect=%s tls=%s ttfb=%s total=%s\n' \
+      "${http}" "${poll_dns:-}" "${poll_connect:-}" "${poll_tls:-}" "${poll_ttfb:-}" "${poll_total:-}" \
+      >"${STATUS_SHARE}/first-poll-timing" 2>/dev/null || true
+  fi
 
   case "${http}" in
     200)
