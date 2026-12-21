@@ -34,13 +34,16 @@ CHART = Path(__file__).resolve().parent
 HELM = CHART.parent
 CNPG_CLUSTER = HELM / "cnpg-cluster"
 KUBECTL = os.environ.get("KUBECTL", "kubectl")
-NAMESPACE = "tuist"
+# Its own namespace: K3s smoke installs the release into `tuist` afterwards.
+NAMESPACE = "cnpg-switch-test"
 OVERRIDES = "tuist-tuist-server-overrides"
 PG = "tuist-tuist-pg"
-# Staging switches the pg-active endpoints and the Cluster's own release on, and
-# turns Pulse client TLS off here (its CA lookup is a separate concern).
-OFF = ["externalSecretsPresync=false", "pulseTLS.server=false",
-       "pulseTLS.registry=false", "pulseTLS.kura=false"]
+# The self-hosted CI values with CNPG, the pg-active endpoints and the Cluster's
+# own release switched on, as the managed overlays do. The managed overlays
+# themselves also render node-level objects (Kura's local-path storage) that
+# collide with a K3s's own under --dry-run=server.
+SWITCHES = ["postgresql.mode=cnpg", "postgresql.cnpg.activeEndpoint.enabled=true",
+            "postgresql.cnpg.ownRelease=true"]
 
 # A newline-bearing value that, unquoted and unvalidated, injects a whole
 # cluster-admin ClusterRoleBinding as its own document; the trailing decoy
@@ -67,9 +70,9 @@ def run(*command, check=True):
 
 def helm_command(release, chart, server=False, extra=()):
     command = ["helm", "template", release, str(chart), "-n", NAMESPACE]
-    for value in ("values-managed-common.yaml", "values-managed-staging.yaml", "values-ci.yaml"):
+    for value in ("values-self-hosted-ci.yaml", "values-ci.yaml"):
         command.extend(["-f", str(CHART / value)])
-    for override in (*OFF, *extra):
+    for override in (*SWITCHES, *extra):
         command.extend(["--set", override])
     if server:
         command.append("--dry-run=server")
@@ -121,14 +124,13 @@ class RenderTests(unittest.TestCase):
 class LookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        servers = json.loads(run("kubectl", "version", "-o", "json").stdout)["serverVersion"]["gitVersion"]
+        servers = json.loads(run(KUBECTL, "version", "-o", "json").stdout)["serverVersion"]["gitVersion"]
         nodes = json.loads(run(KUBECTL, "get", "nodes", "-o", "json").stdout)["items"]
         if nodes:
             assert all("k3s" in n["status"]["nodeInfo"]["kubeletVersion"] for n in nodes)
         else:
             assert "k3s" in servers, "Lookup tests require disposable K3s"
-        for namespace in (NAMESPACE, "platform", "tailscale-operator"):
-            run(KUBECTL, "create", "namespace", namespace, check=False)
+        run(KUBECTL, "create", "namespace", NAMESPACE, check=False)
         run(KUBECTL, "apply", "-f", str(CHART / "crds"), check=False)
         # --dry-run=server maps every rendered kind; stub the CRDs the cluster
         # does not serve (including the CNPG Cluster the cnpg-cluster release
@@ -142,6 +144,10 @@ class LookupTests(unittest.TestCase):
                     break
                 for kind, group, version in missing:
                     cls.stub(kind, group, version)
+
+    @classmethod
+    def tearDownClass(cls):
+        run(KUBECTL, "delete", "namespace", NAMESPACE, "--wait=false", check=False)
 
     @staticmethod
     def stub(kind, group, version):
