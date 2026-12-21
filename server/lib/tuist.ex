@@ -409,6 +409,7 @@ defmodule Tuist do
       Sandboxes.Commands,
       Sandboxes.DesktopView,
       Sandboxes.DeviceFrame,
+      Sandboxes.Xcode,
       Sandboxes.Files,
       Sandboxes.Anthropic.Client,
       Sandboxes.Anthropic.Federation,

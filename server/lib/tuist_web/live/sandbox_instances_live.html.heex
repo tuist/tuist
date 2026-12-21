@@ -4,6 +4,181 @@
     <span data-part="subtitle">
       {dgettext("dashboard_sandboxes", "Every sandbox in the account.")}
     </span>
+    <div :if={@can_create and @create_platforms != []} data-part="actions">
+      <.modal
+        id={@create_modal_id}
+        title={dgettext("dashboard_sandboxes", "New sandbox")}
+        on_dismiss="close_create_modal"
+        on_open_change="create_modal_open_changed"
+      >
+        <:trigger :let={attrs}>
+          <.button
+            label={dgettext("dashboard_sandboxes", "New sandbox")}
+            variant="secondary"
+            size="medium"
+            phx-click="open_create_modal"
+            {attrs}
+          >
+            <:icon_left><.plus /></:icon_left>
+          </.button>
+        </:trigger>
+        <.content_divider />
+        <form
+          id="sandbox-create-form"
+          data-part="modal-body"
+          phx-change="update_create_form"
+          phx-submit="create_sandbox"
+        >
+          <.alert
+            :if={@create_error}
+            id="sandbox-create-error"
+            status="error"
+            type="secondary"
+            size="small"
+            title={@create_error}
+          />
+          <.text_input
+            id="sandbox-create-name"
+            name="name"
+            type="basic"
+            label={dgettext("dashboard_sandboxes", "Name")}
+            label_tooltip={
+              dgettext(
+                "dashboard_sandboxes",
+                "Optional. Letters, digits, dots, dashes and underscores. Leave it empty for a generated name."
+              )
+            }
+            value={@create_name}
+            placeholder="my-sandbox"
+            autocomplete="off"
+            phx-debounce="200"
+          />
+          <div :if={length(@create_platforms) > 1} data-part="field">
+            <.label label={dgettext("dashboard_sandboxes", "Platform")} />
+            <.select
+              id="sandbox-create-platform"
+              name="platform"
+              label={platform_label(@create_platform)}
+              value={Atom.to_string(@create_platform)}
+              on_value_change="select_create_platform"
+            >
+              <:item
+                :for={platform <- @create_platforms}
+                value={Atom.to_string(platform)}
+                label={platform_label(platform)}
+              />
+            </.select>
+          </div>
+          <div :if={@create_platform == :darwin and @macos_releases != []} data-part="field">
+            <.label label={dgettext("dashboard_sandboxes", "macOS version")} />
+            <.select
+              id="sandbox-create-os-version"
+              name="os_version"
+              label={os_version_label(@create_os_version)}
+              value={@create_os_version}
+              on_value_change="select_create_os_version"
+            >
+              <:item
+                :for={release <- @macos_releases}
+                value={release.os_version}
+                label={os_version_label(release.os_version)}
+              />
+            </.select>
+          </div>
+          <div :if={@create_platform == :darwin and @xcode_versions != []} data-part="field">
+            <.label label={dgettext("dashboard_sandboxes", "Xcode version")} />
+            <.select
+              id={"sandbox-create-xcode-#{@create_os_version}"}
+              name="xcode_version"
+              label={@create_xcode_version}
+              value={@create_xcode_version}
+              on_value_change="select_create_xcode"
+            >
+              <:item
+                :for={
+                  version <-
+                    create_xcode_versions(@macos_releases, @create_os_version, @xcode_versions)
+                }
+                value={version}
+                label={version}
+              />
+            </.select>
+          </div>
+          <div data-part="field">
+            <.label
+              label={dgettext("dashboard_sandboxes", "Resources")}
+              tooltip={
+                if @create_platform == :linux,
+                  do:
+                    dgettext(
+                      "dashboard_sandboxes",
+                      "Every Linux sandbox can use up to %{vcpus} vCPUs when its host has them free.",
+                      vcpus: Sandbox.burst_vcpus()
+                    )
+              }
+              tooltip_id="sandbox-create-shape-tooltip"
+            />
+            <.select
+              id={"sandbox-create-shape-#{@create_platform}"}
+              name="shape"
+              label={shape_label(@create_platform, @create_shape)}
+              value={shape_value(@create_shape)}
+              on_value_change="select_create_shape"
+            >
+              <:item
+                :for={shape <- create_shapes(@create_platform)}
+                value={shape_value(shape)}
+                label={shape_label(@create_platform, shape)}
+              />
+            </.select>
+          </div>
+          <div :if={@create_platform == :linux and @persistent_available} data-part="toggle-field">
+            <.toggle
+              id={"sandbox-create-persistent-#{@create_persistent}"}
+              checked={@create_persistent}
+              phx-click="toggle_create_persistent"
+            />
+            <.label
+              label={dgettext("dashboard_sandboxes", "Persistent")}
+              tooltip={
+                dgettext(
+                  "dashboard_sandboxes",
+                  "Runs without a lifetime: it sleeps when idle, wakes on the next command and is never deleted for inactivity. Otherwise it is paused after 2 hours."
+                )
+              }
+              tooltip_id="sandbox-create-persistent-tooltip"
+            />
+          </div>
+        </form>
+        <.content_divider />
+        <:footer>
+          <.modal_footer>
+            <:action>
+              <.button
+                type="button"
+                label={dgettext("dashboard_sandboxes", "Cancel")}
+                variant="secondary"
+                phx-click="close_create_modal"
+              />
+            </:action>
+            <:action>
+              <.button
+                id="sandbox-create-submit"
+                type="submit"
+                form="sandbox-create-form"
+                label={
+                  if @creating,
+                    do: dgettext("dashboard_sandboxes", "Creating…"),
+                    else: dgettext("dashboard_sandboxes", "Create sandbox")
+                }
+                variant="primary"
+                disabled={@creating}
+              />
+            </:action>
+          </.modal_footer>
+        </:footer>
+      </.modal>
+    </div>
   </div>
 
   <.flash_alerts flash={@flash} />

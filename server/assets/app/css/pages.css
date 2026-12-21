@@ -80,4 +80,5 @@
 
 @import "./pages/runner_volumes.css";
 @import "./pages/sandboxes.css";
+@import "./pages/sandbox_instances.css";
 @import "./pages/simulator.css";

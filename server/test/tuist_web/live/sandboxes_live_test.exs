@@ -10,6 +10,7 @@ defmodule TuistWeb.SandboxesLiveTest do
   alias Tuist.Accounts
   alias Tuist.FeatureFlags
   alias Tuist.Repo
+  alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.RepositorySnapshotBuild
@@ -430,6 +431,106 @@ defmodule TuistWeb.SandboxesLiveTest do
       render_patch(lv, ~p"/#{account.name}/sandboxes/instances")
       assert has_element?(lv, "#sandbox-#{running.id}")
       assert has_element?(lv, "[data-part='pagination'] a", "Next")
+    end
+
+    test "creates a persistent Linux sandbox of the chosen shape and opens it", %{conn: conn, account: account} do
+      stub(Tuist.Environment, :sandbox_archive_after_hours, fn -> 24 end)
+
+      expect(Capacity, :place, fn %Sandbox{platform: :linux, memory_mb: 8192} = sandbox ->
+        sandbox |> Ecto.Changeset.change(node_name: "node-a", node_uid: "node-uid") |> Repo.update!()
+        {:ok, "node-a"}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances")
+      lv |> element("#sandbox-create-modal [data-part=trigger]") |> render_click()
+      render_hook(lv, "select_create_shape", %{"value" => ["4-8192"]})
+      render_hook(lv, "toggle_create_persistent", %{})
+      render_hook(lv, "create_sandbox", %{"name" => "my-box"})
+
+      {path, _flash} = assert_redirect(lv, 5_000)
+      sandbox = Repo.get_by!(Sandbox, name: "my-box")
+      assert path == "/#{account.name}/sandboxes/#{sandbox.id}"
+      assert sandbox.account_id == account.id
+      assert sandbox.persistent
+    end
+
+    test "boots a Mac with the chosen Xcode, and the default Xcode on its warm template",
+         %{conn: conn, account: account} do
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "26.1.1"] end)
+      test_pid = self()
+
+      expect(Capacity, :place, 2, fn %Sandbox{platform: :darwin} = sandbox ->
+        send(test_pid, {:template, sandbox.template})
+        sandbox |> Ecto.Changeset.change(node_name: "mac-1", node_uid: "node-uid") |> Repo.update!()
+        {:ok, "mac-1"}
+      end)
+
+      stub(Nodes, :call, fn "mac-1", "create", _args, _opts -> {:ok, %{}} end)
+
+      for {xcode, template} <- [{"26.1.1", "macos-xcode-26-1-1"}, {"26.6", "macos"}] do
+        {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances")
+        lv |> element("#sandbox-create-modal [data-part=trigger]") |> render_click()
+        html = render_hook(lv, "select_create_platform", %{"value" => ["darwin"]})
+        assert html =~ "Xcode version"
+        refute html =~ "(default)"
+        refute html =~ "sandbox-create-persistent"
+        render_hook(lv, "select_create_xcode", %{"value" => [xcode]})
+        render_hook(lv, "create_sandbox", %{"name" => ""})
+
+        assert_redirect(lv, 5_000)
+        assert_received {:template, ^template}
+      end
+    end
+
+    test "boots another macOS release's image of the Xcode chosen for it", %{conn: conn, account: account} do
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+      stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+        [%{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}]
+      end)
+
+      template = "macos-bundle-27-macos-27-xcode-27-2"
+
+      expect(Capacity, :place, fn %Sandbox{platform: :darwin, template: ^template} = sandbox ->
+        sandbox |> Ecto.Changeset.change(node_name: "mac-1", node_uid: "node-uid") |> Repo.update!()
+        {:ok, "mac-1"}
+      end)
+
+      expect(Nodes, :call, fn "mac-1", "create", %{template: ^template, xcode_version: "27.2"}, _opts -> {:ok, %{}} end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances")
+      lv |> element("#sandbox-create-modal [data-part=trigger]") |> render_click()
+      render_hook(lv, "select_create_platform", %{"value" => ["darwin"]})
+      html = render_hook(lv, "select_create_os_version", %{"value" => ["macos-27"]})
+      assert html =~ ~s(id="sandbox-create-xcode-macos-27")
+      refute html =~ ~s(data-value="26.6")
+      render_hook(lv, "create_sandbox", %{"name" => ""})
+
+      assert_redirect(lv, 5_000)
+    end
+
+    test "shows why a create was refused and keeps the form open", %{conn: conn, account: account} do
+      sandbox_fixture(account: account, name: "taken", state: :paused)
+      reject(&Capacity.place/1)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances")
+      lv |> element("#sandbox-create-modal [data-part=trigger]") |> render_click()
+      render_hook(lv, "create_sandbox", %{"name" => "taken"})
+      html = render_async(lv, 5_000)
+
+      assert html =~ "Another sandbox is already named taken."
+      assert html =~ "Create sandbox"
+      refute html =~ "Creating…"
+    end
+
+    test "offers creating only to members who may create sandboxes", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(log_in_with_role(conn, account, :user), ~p"/#{account.name}/sandboxes/instances")
+      assert has_element?(lv, "#sandbox-create-modal")
+
+      {:ok, lv, _html} = live(log_in_with_role(conn, account, :viewer), ~p"/#{account.name}/sandboxes/instances")
+      refute has_element?(lv, "#sandbox-create-modal")
     end
   end
 
