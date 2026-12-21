@@ -3,7 +3,9 @@
   flex-direction: column;
   gap: var(--noora-spacing-7);
 
-  & > :is([data-part="images-card"], [data-part="builds-card"]) > :is([data-part="images-card-section"], [data-part="builds-card-section"]) {
+  &
+    > :is([data-part="images-card"], [data-part="builds-card"])
+    > :is([data-part="images-card-section"], [data-part="builds-card-section"]) {
     gap: var(--noora-spacing-8);
 
     & > [data-part="table-toolbar"] {
@@ -170,7 +172,9 @@
 
 /* Field help lives in label tooltips, so give the modals a width of their
    own instead of letting the shortest field decide it. */
-:is(#register-image-modal, #update-image-modal, #delete-image-modal) > [data-part="positioner"] > [data-part="content"] {
+:is(#register-image-modal, #update-image-modal, #delete-image-modal)
+  > [data-part="positioner"]
+  > [data-part="content"] {
   width: min(640px, 90vw);
 }
 
@@ -217,16 +221,16 @@
 #delete-image-body [data-part="references"] {
   display: flex;
   flex-direction: column;
+
+  gap: var(--noora-spacing-5);
   margin: 0;
   padding: 0;
   list-style: none;
 
-  gap: var(--noora-spacing-5);
-
   & > li {
     display: flex;
-    align-items: center;
     justify-content: space-between;
+    align-items: center;
     gap: var(--noora-spacing-4);
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
