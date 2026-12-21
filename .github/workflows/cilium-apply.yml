@@ -68,7 +68,9 @@ jobs:
           install_args: "--locked helm kubectl jq"
           cache: "false"
 
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -178,6 +180,8 @@ jobs:
         # here, with nothing changed, if any direction is missing. Runs only
         # on the run that turns WireGuard on: afterwards cilium_wg0 holds the
         # port, and the key and reachability gates below cover the cluster.
+        # It also stops if a node's VXLAN leaves from anything but its
+        # InternalIP, which the peer's WireGuard drops once encrypted.
         run: |
           set -euo pipefail
           ENV_FILE="infra/k8s/mgmt/bootstrap/cilium-values-${{ inputs.environment }}.yaml"
@@ -196,7 +200,7 @@ jobs:
             exit 0
           fi
           if ! bash .github/scripts/cilium-udp-probe.sh wg-port > "$RUNNER_TEMP/wg-preflight.txt"; then
-            echo "ERROR: 51871/udp is not open between these nodes; open it before enabling WireGuard:" >&2
+            echo "ERROR: 51871/udp is not open between these nodes, or a node's VXLAN does not leave from its InternalIP; fix it before enabling WireGuard:" >&2
             cat "$RUNNER_TEMP/wg-preflight.txt" >&2
             exit 1
           fi

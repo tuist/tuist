@@ -129,8 +129,18 @@ type OVHDedicatedMachineReconciler struct {
 	// --kata-extra-enable-annotations (KataExtraEnableAnnotations on
 	// linuxCloudInitOptions).
 	KataExtraEnableAnnotations []string
+	// KataAVIC is the manager's --kata-avic (kata_avic.go).
+	KataAVIC string
+	// KataAVICRunScript is the test seam for the AVIC read and reload.
+	KataAVICRunScript func(context.Context, *infrav1.OVHDedicatedMachine, *corev1.Node, string) (string, error)
 	// HostSSHRunScript is the test seam for the host SSH repair.
 	HostSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
+
+	// OpenSSHBackport is the OpenSSH the image carries for hosts annotated
+	// tuist.dev/openssh=backport (host_openssh.go); nil when it has none.
+	OpenSSHBackport *OpenSSHBackportPackages
+	// OpenSSHRunScript is the test seam for the OpenSSH switch.
+	OpenSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=ovhdedicatedmachines,verbs=get;list;watch;create;update;patch;delete
@@ -422,6 +432,15 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
+			// Like the KVM repair, a failure here does not stop the checks
+			// after it; the host keeps its slot and stays cordoned instead.
+			avicRecheck, avicErr := r.reconcileKataAVIC(ctx, machine, node)
+			if avicErr != nil {
+				logger.Error(avicErr, "kata AVIC reload failed; the host stays cordoned and holds its rollout slot")
+			}
+			if avicRecheck > 0 && (drainRecheck == 0 || avicRecheck < drainRecheck) {
+				drainRecheck = avicRecheck
+			}
 			if requeue, quotaErr := reconcileLinuxContainerdQuotaDrift(ctx, r.Client, r.CredentialsManager, machine, machine.Name, fleet, r.hostOptions(machine, node.Status.NodeInfo.KubeletVersion), node); quotaErr != nil {
 				logger.Error(quotaErr, "containerd quota lift failed; will retry")
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
@@ -429,6 +448,12 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
 			r.reconcileHostSSH(ctx, machine, node)
+			reconcileHostOpenSSH(ctx, r.Client, r.Recorder, machine, node, r.OpenSSHBackport, func(ctx context.Context, script string) error {
+				if r.OpenSSHRunScript != nil {
+					return r.OpenSSHRunScript(ctx, machine, script)
+				}
+				return r.runPinnedHostScript(ctx, machine, "OpenSSH switch", script)
+			})
 			// A box draining for a kubelet config re-push, or waiting for a
 			// slot to, comes back well before the resync.
 			if drainRecheck > 0 && networkErr == nil && egressErr == nil {
@@ -465,6 +490,7 @@ func (r *OVHDedicatedMachineReconciler) hostOptions(machine *infrav1.OVHDedicate
 		InstanceType:    ovhInstanceType,
 
 		KataExtraEnableAnnotations: r.KataExtraEnableAnnotations,
+		KataAVIC:                   r.KataAVIC,
 	}
 }
 

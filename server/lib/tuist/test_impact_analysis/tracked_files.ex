@@ -41,9 +41,9 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
       Enum.map(defaults, &{&1, &1 not in configured}) ++ for(glob <- configured, glob not in defaults, do: {glob, false})
 
     %__MODULE__{
-      includes: Enum.map(includes, fn {glob, default?} -> {glob, default?, glob |> regex() |> Regex.compile!()} end),
+      includes: Enum.map(includes, fn {glob, default?} -> {glob, default?, ExcludedPaths.matcher([glob])} end),
       exclude_globs: excludes,
-      excludes: excludes |> ExcludedPaths.pattern() |> ExcludedPaths.compile(),
+      excludes: ExcludedPaths.matcher(excludes),
       include_pattern: includes |> Enum.map(&elem(&1, 0)) |> ExcludedPaths.pattern(),
       scope: Scope.new(paths)
     }
@@ -54,11 +54,11 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
   nil when none does or an exclude matches it.
   """
   def match(%__MODULE__{} = matcher, path) do
-    if ExcludedPaths.excluded?(matcher.excludes, path) or not Scope.in_scope?(matcher.scope, path) do
+    if ExcludedPaths.match?(matcher.excludes, path) or not Scope.in_scope?(matcher.scope, path) do
       nil
     else
-      Enum.find_value(matcher.includes, fn {glob, default?, regex} ->
-        if Regex.match?(regex, path), do: %{pattern: glob, default: default?}
+      Enum.find_value(matcher.includes, fn {glob, default?, glob_matcher} ->
+        if ExcludedPaths.match?(glob_matcher, path), do: %{pattern: glob, default: default?}
       end)
     end
   end
@@ -90,7 +90,7 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
 
   def reject_excluded(%__MODULE__{} = matcher, files) do
     files
-    |> Enum.reject(&ExcludedPaths.excluded?(matcher.excludes, &1.path))
+    |> Enum.reject(&ExcludedPaths.match?(matcher.excludes, &1.path))
     |> then(&Scope.filter(matcher.scope, &1))
   end
 
@@ -99,9 +99,7 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
   order they're matched, defaults first, then the excludes with their `!`.
   """
   def patterns(%__MODULE__{} = matcher) do
-    Enum.map(matcher.includes, fn {glob, default?, _regex} -> %{pattern: glob, default: default?} end) ++
+    Enum.map(matcher.includes, fn {glob, default?, _matcher} -> %{pattern: glob, default: default?} end) ++
       Enum.map(matcher.exclude_globs, &%{pattern: "!" <> &1, default: false})
   end
-
-  defp regex(glob), do: ExcludedPaths.pattern([glob])
 end

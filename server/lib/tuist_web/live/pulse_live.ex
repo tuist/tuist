@@ -406,6 +406,7 @@ defmodule TuistWeb.PulseLive do
             <.filter_dropdown
               id="pulse-filter-dropdown"
               label={dgettext("dashboard", "Filter")}
+              all_used_label={dgettext("dashboard", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
@@ -422,6 +423,10 @@ defmodule TuistWeb.PulseLive do
           </div>
           <div :if={@active_filters != []} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard", "Clear filters")}
+            />
           </div>
           <.form
             :if={@show_query && @signal != "errors"}
@@ -831,7 +836,23 @@ defmodule TuistWeb.PulseLive do
       "environment" => dgettext("dashboard_pulse", "Environment")
     }
 
-    Enum.map(fields, &%Filter.Filter{id: &1, display_name: labels[&1], type: :text, operator: :==, value: ""})
+    placeholders = %{
+      "service" => dgettext("dashboard_pulse", "Enter service"),
+      "level" => dgettext("dashboard_pulse", "Enter level"),
+      "environment" => dgettext("dashboard_pulse", "Enter environment")
+    }
+
+    Enum.map(
+      fields,
+      &%Filter.Filter{
+        id: &1,
+        display_name: labels[&1],
+        placeholder: placeholders[&1],
+        type: :text,
+        operator: :==,
+        value: ""
+      }
+    )
   end
 
   defp table_inputs(assigns) do

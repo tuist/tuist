@@ -8,12 +8,16 @@ defmodule LuftServerWeb.OrganizationsController do
 
   alias LuftServer.Sessions
   alias LuftServer.Tuist.API
+  alias LuftServer.Tuist.Scope
   alias LuftServerWeb.Plugs.Authenticate
 
+  # Tuist lists every organization the person belongs to, but only those with
+  # Luft enabled serve Luft data; the rest would fail as not found.
   def index(conn, _params) do
     with_access_token(conn, fn token ->
-      with {:ok, organizations} <- API.list_organizations(token) do
-        json(conn, %{organizations: organizations})
+      with {:ok, organizations} <- API.list_organizations(token),
+           {:ok, enabled} <- luft_enabled(conn.assigns.session, organizations) do
+        json(conn, %{organizations: enabled})
       end
     end)
   end
@@ -28,6 +32,25 @@ defmodule LuftServerWeb.OrganizationsController do
 
   def create(conn, _params),
     do: conn |> put_status(:unprocessable_entity) |> json(%{error: "name is required"})
+
+  defp luft_enabled(session, organizations) do
+    organizations
+    |> Task.async_stream(&{&1, Scope.load(session, &1.name)}, max_concurrency: 8, timeout: 30_000)
+    |> Enum.reduce_while({:ok, []}, fn
+      {:ok, {organization, {:ok, _scope}}}, {:ok, enabled} ->
+        {:cont, {:ok, [organization | enabled]}}
+
+      {:ok, {_organization, {:error, :not_found}}}, acc ->
+        {:cont, acc}
+
+      {:ok, {_organization, {:error, reason}}}, _acc ->
+        {:halt, {:error, reason}}
+    end)
+    |> case do
+      {:ok, enabled} -> {:ok, Enum.reverse(enabled)}
+      error -> error
+    end
+  end
 
   defp with_access_token(conn, fun) do
     result =

@@ -6,9 +6,10 @@ import TuistServer
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
-@Suite
+@Suite(.coverageAttribution)
 struct TestCaseListServiceTests {
     private let listTestCasesService = MockListTestCasesServicing()
     private let subject: TestCaseListService

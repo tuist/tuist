@@ -9,6 +9,7 @@ pub mod home;
 mod live;
 mod lounges;
 pub mod mcp_servers;
+pub mod model_routing;
 pub mod navigation;
 mod palette;
 mod presence;
@@ -21,7 +22,7 @@ mod threads;
 mod updates;
 pub mod workspace;
 pub use bridge::{tuist_app_call, tuist_app_free};
-pub use client::{Host, MobileClient, ReleaseReviews};
+pub use client::{Host, MobileClient};
 pub use live::{AI_SUBSCRIPTIONS, INBOX, Live};
 pub use lounges::{Lounges, organizations};
 pub use presence::{Presence, Socket};
@@ -36,19 +37,16 @@ pub enum Tab {
     Lounges = 1,
     Dms = 2,
     Profile = 3,
-    /// Collections and Releases: what the person operates, apart from their Profile.
-    Ops = 4,
     #[default]
-    Home = 5,
+    Home = 4,
 }
 
 impl Tab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Threads,
         Self::Lounges,
         Self::Dms,
         Self::Profile,
-        Self::Ops,
         Self::Home,
     ];
 
@@ -59,7 +57,6 @@ impl Tab {
             Self::Lounges => "lounges",
             Self::Dms => "dms",
             Self::Profile => "profile",
-            Self::Ops => "ops",
         }
     }
 
@@ -74,8 +71,7 @@ fn tab_id(index: i32) -> Option<&'static core::ffi::CStr> {
         1 => Some(c"lounges"),
         2 => Some(c"dms"),
         3 => Some(c"profile"),
-        4 => Some(c"ops"),
-        5 => Some(c"home"),
+        4 => Some(c"home"),
         _ => None,
     }
 }
@@ -121,8 +117,8 @@ mod tests {
 
     #[test]
     fn native_frontends_share_the_navigation_catalog() {
-        assert_eq!(tuist_app_tab_count(), 6);
-        // Native callers persist these numeric values; renaming a tab must not reorder them.
+        assert_eq!(tuist_app_tab_count(), 5);
+        // Native callers read IDs by index up to the count, so indices stay contiguous.
         assert_eq!(
             Tab::ALL.map(|tab| (tab as i32, tab.id())),
             [
@@ -130,8 +126,7 @@ mod tests {
                 (1, "lounges"),
                 (2, "dms"),
                 (3, "profile"),
-                (4, "ops"),
-                (5, "home")
+                (4, "home")
             ]
         );
         for (index, tab) in Tab::ALL.iter().enumerate() {
@@ -150,8 +145,8 @@ mod tests {
             assert_eq!(bytes, id.as_bytes());
         }
         assert!(tuist_app_tab_id(-1).is_null());
-        assert!(tuist_app_tab_id(6).is_null());
-        for (index, offset) in [(-1, 0), (6, 0), (0, -1), (0, 8)] {
+        assert!(tuist_app_tab_id(5).is_null());
+        for (index, offset) in [(-1, 0), (5, 0), (0, -1), (0, 8)] {
             assert_eq!(
                 Java_dev_tuist_guild_AppCore_tabIdByte(
                     core::ptr::null_mut(),

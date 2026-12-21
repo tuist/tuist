@@ -73,6 +73,11 @@ type Header struct {
 	// CachePlaceholder: the VM state has the template's empty cache drive,
 	// which the archive does not hold; a warm restore recreates it.
 	CachePlaceholder bool `json:"cache_placeholder,omitempty"`
+	// RootfsWorkingSet lists the rootfs chunks the guest faulted on while
+	// its last restore from an archive attached, in the order it asked for
+	// them, which a lazy-disk restore fetches first. It is a hint: older
+	// writers leave it out and readers skip what lies outside the image.
+	RootfsWorkingSet []int `json:"rootfs_working_set,omitempty"`
 }
 
 // MemoryHeader describes an archived memory image. Its VM state restores
@@ -80,6 +85,11 @@ type Header struct {
 type MemoryHeader struct {
 	Size   int64  `json:"size"`
 	Compat string `json:"compat"`
+	// WorkingSet lists memory chunks in the order the guest first touched
+	// them on its last served resume, which a warm restore fetches ahead of
+	// the rest. It is a hint: older writers leave it out and readers skip
+	// what it names outside the image.
+	WorkingSet []int `json:"working_set,omitempty"`
 }
 
 // Source is one file to archive under Name.

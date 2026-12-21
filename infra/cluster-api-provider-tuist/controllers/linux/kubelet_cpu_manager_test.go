@@ -78,7 +78,7 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 			if err := yaml.Unmarshal(config, &parsed); err != nil {
 				t.Fatal(err)
 			}
-			if parsed.High != 70 || parsed.Low != 65 {
+			if parsed.High != 77 || parsed.Low != 74 {
 				t.Fatalf("CPU policy setup lost runner image GC: high=%d low=%d", parsed.High, parsed.Low)
 			}
 			systemctl, _ := os.ReadFile(filepath.Join(dir, "systemctl.log"))
@@ -121,11 +121,12 @@ func TestKubeletConfigPodLevelResourceManagers(t *testing.T) {
 		{minor: "v1.36", tiers: true},
 	} {
 		var parsed struct {
-			FeatureGates            map[string]bool `json:"featureGates"`
-			CPUManagerPolicy        string          `json:"cpuManagerPolicy"`
-			TopologyManagerPolicy   string          `json:"topologyManagerPolicy"`
-			TopologyManagerScope    string          `json:"topologyManagerScope"`
-			MemoryReservationPolicy string          `json:"memoryReservationPolicy"`
+			FeatureGates            map[string]bool   `json:"featureGates"`
+			CPUManagerPolicy        string            `json:"cpuManagerPolicy"`
+			CPUManagerPolicyOptions map[string]string `json:"cpuManagerPolicyOptions"`
+			TopologyManagerPolicy   string            `json:"topologyManagerPolicy"`
+			TopologyManagerScope    string            `json:"topologyManagerScope"`
+			MemoryReservationPolicy string            `json:"memoryReservationPolicy"`
 		}
 		if err := yaml.Unmarshal([]byte(kubeletConfigContent("", kubeletClientCAPath, tc.minor, tc.kata)), &parsed); err != nil {
 			t.Fatalf("%s kata=%v: %v", tc.minor, tc.kata, err)
@@ -134,6 +135,13 @@ func TestKubeletConfigPodLevelResourceManagers(t *testing.T) {
 		podLevel := gate && parsed.CPUManagerPolicy == "static" && parsed.TopologyManagerScope == "pod" && parsed.TopologyManagerPolicy == "best-effort"
 		if gate != tc.podLevel || podLevel != tc.podLevel {
 			t.Fatalf("%s kata=%v: gate=%v cpuManager=%q topology=%q/%q, want pod-level=%v", tc.minor, tc.kata, gate, parsed.CPUManagerPolicy, parsed.TopologyManagerPolicy, parsed.TopologyManagerScope, tc.podLevel)
+		}
+		// L3 alignment rides with the pod-level managers, on kubelets where it is GA.
+		if align := parsed.CPUManagerPolicyOptions["prefer-align-cpus-by-uncorecache"]; (align == "true") != tc.podLevel {
+			t.Fatalf("%s kata=%v: prefer-align-cpus-by-uncorecache=%q, want set=%v", tc.minor, tc.kata, align, tc.podLevel)
+		}
+		if tc.kata && parsed.CPUManagerPolicyOptions["full-pcpus-only"] != "true" {
+			t.Fatalf("%s kata=%v: full-pcpus-only lost: %v", tc.minor, tc.kata, parsed.CPUManagerPolicyOptions)
 		}
 		// Pod-level status would count the Kata overhead twice in the scheduler.
 		if inPlace, set := parsed.FeatureGates["InPlacePodLevelResourcesVerticalScaling"]; set != tc.podLevel || inPlace {

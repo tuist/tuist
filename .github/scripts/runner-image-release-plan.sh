@@ -23,6 +23,8 @@
 #   SHOULD_RELEASE       `release:check runner-image` verdict for HEAD
 #   NEXT_VERSION_NUMBER  `release:check runner-image` next version
 #   BUILD_STANDALONE     `true` to rebuild every standalone image
+#   PROFILES             optional comma list of profiles: rebuild their stacked
+#                        images and carry every other profile unchanged
 #
 # Requires git with tags, jq, gh, and oras logged in to ghcr.io.
 set -euo pipefail
@@ -39,16 +41,24 @@ previous_manifest='[]'
 sources_changed=true
 if [ -n "$latest_tag" ]; then
   previous_manifest="$(gh release download "$latest_tag" --pattern build-manifest.json --output - 2>/dev/null || echo '[]')"
-  changed_sources="$(git diff --name-only "$latest_tag" HEAD -- infra/runner-image infra/linux-runner-image/cmd/tuist-cache-volume .github/actions/build-runner-image-binaries \
+  changed_sources="$(git diff --name-only "$latest_tag" HEAD -- infra/runner-image infra/linux-runner-image/cmd/tuist-cache-volume infra/linux-runner-image/job-runner infra/simstream .github/actions/build-runner-image-binaries \
     infra/certificate-trust/policy.json infra/certificate-trust/pem-store.sh infra/certificate-trust/controls/ \
     ':(exclude)infra/runner-image/profiles.json' \
     ':(exclude)infra/runner-image/base-xcode-versions.json' \
     ':(exclude)infra/runner-image/stacked-builders.json' \
     ':(exclude)infra/runner-image/cliff.toml' \
-    ':(glob,exclude)infra/runner-image/**/*.md')"
+    ':(glob,exclude)infra/runner-image/**/*.md' \
+    ':(glob,exclude)infra/simstream/**/*.md')"
   if [ "$SHOULD_RELEASE" != "true" ] || [ -z "$changed_sources" ]; then
     sources_changed=false
   fi
+fi
+
+selected="$(jq -c --arg profiles "${PROFILES:-}" '$profiles | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))' <<< 'null')"
+unknown="$(jq -r --slurpfile all "$profiles_file" '.[] | select(. as $p | $all[0] | index([$p]) | not)' <<< "$selected")"
+if [ -n "$unknown" ]; then
+  echo "::error::PROFILES names profiles that profiles.json does not: ${unknown//$'\n'/, }" >&2
+  exit 1
 fi
 
 manifest='[]'
@@ -60,7 +70,22 @@ while IFS= read -r xcode; do
   previous_entry="$(jq -c --arg xcode "$xcode" 'map(select(.xcode == $xcode))[0] // {}' <<< "$previous_manifest")"
   previous_digest="$(jq -r '.base_digest // ""' <<< "$previous_entry")"
   previous_stacked="$(jq -r '.stacked // false' <<< "$previous_entry")"
-  if [ "$sources_changed" = "true" ] || [ "$previous_digest" != "$digest" ] || [ "$previous_stacked" != "true" ]; then
+  # PROFILES (a dispatch's `profiles`) rebuilds only the profiles it names and
+  # carries every other one exactly as the previous release published it,
+  # even when its sources or base moved, so its lines see the same digests.
+  if [ "$selected" != '[]' ] && ! jq -e --arg xcode "$xcode" 'index([$xcode])' <<< "$selected" >/dev/null; then
+    if [ "$previous_stacked" != "true" ] || ! oras resolve "${runner_repository}:${profile}-${previous}" >/dev/null 2>&1; then
+      echo "::error::${xcode} has no image in runner-image@${previous} to carry; add it to PROFILES." >&2
+      exit 1
+    fi
+    standalone_digest="$(jq -r --arg digest "$previous_digest" '.standalone_base_digest // $digest' <<< "$previous_entry")"
+    prebooted="$(jq -c '.prebooted_simulators // null' <<< "$previous_entry")"
+    manifest="$(jq -c --arg xcode "$xcode" --arg repository "$base_repository" --arg digest "$previous_digest" --arg standalone_digest "$standalone_digest" \
+      --argjson prebooted "$prebooted" \
+      '. + [{xcode: $xcode, base_repository: $repository, base_digest: $digest, standalone_base_digest: $standalone_digest, action: "carry", stacked_action: "carry", prebooted: $prebooted}]' <<< "$manifest")"
+    continue
+  fi
+  if [ "$selected" != '[]' ] || [ "$sources_changed" = "true" ] || [ "$previous_digest" != "$digest" ] || [ "$previous_stacked" != "true" ]; then
     stacked_action=build
   else
     stacked_action=carry

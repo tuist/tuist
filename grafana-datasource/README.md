@@ -256,7 +256,7 @@ Node is pinned to 24 via `mise.toml`. See [AGENTS.md](https://github.com/tuist/t
 
 ### Qualifying backend TLS changes
 
-Run in this directory with the genuine Go 1.26.10 SDK on `PATH`, with `GOROOT` unset and `GOTOOLCHAIN=local`. Keep the plugin separate from the root infra workspace. `GOWORK=off` also tests its module independently:
+Run in this directory with the genuine Go 1.26.12 SDK on `PATH`, with `GOROOT` unset and `GOTOOLCHAIN=local`. Keep the plugin separate from the root infra workspace. `GOWORK=off` also tests its module independently:
 
 ```bash
 go version

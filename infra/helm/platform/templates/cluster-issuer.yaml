@@ -24,6 +24,18 @@ spec:
               name: {{ .Values.cacheDNS.solverSecretName }}
               key: AWS_SECRET_ACCESS_KEY
       {{- end }}
+      {{- range .Values.clusterIssuer.delegatedChallengeZones }}
+      # The zone's _acme-challenge CNAMEs into tuist.dev, so the tuist.dev
+      # token answers for it without any access to the zone itself.
+      - selector:
+          dnsZones: [{{ . | quote }}]
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: {{ $.Values.cloudflare.apiTokenSecret.name }}
+              key: {{ $.Values.cloudflare.apiTokenSecret.key }}
+      {{- end }}
       - dns01:
           cloudflare:
             apiTokenSecretRef:

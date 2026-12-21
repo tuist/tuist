@@ -170,6 +170,26 @@ defmodule Tuist.Runners.CacheVolumesTest do
     end
   end
 
+  defp building_image(account) do
+    Repo.insert!(%Tuist.Images.Image{
+      account_id: account.id,
+      name: "built-#{System.unique_integer([:positive])}",
+      dockerfile: "FROM docker.io/library/ubuntu:24.04\n",
+      state: "building",
+      build_id: Ecto.UUID.generate()
+    })
+  end
+
+  defp build_params(image, suffix \\ "abcde") do
+    %{
+      "pod_name" => "source-#{image.build_id}-#{suffix}",
+      "pod_uid" => "uid-#{image.build_id}-#{suffix}",
+      "node_name" => "node",
+      "architecture" => "amd64",
+      "uid" => 0
+    }
+  end
+
   defp identity, do: %{repository_id: 123, trusted: true, same_repository: true}
 
   defp attrs(pod \\ "pod", node \\ "node"),
@@ -394,6 +414,74 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
     Repo.update!(Ecto.Changeset.change(session, ended_at: DateTime.utc_now()))
     assert {:error, :unavailable} = CacheVolumes.allocate(params)
+  end
+
+  test "a Linux volume the host mounts never shares a lineage with one a guest wrote", %{account: account, job: job} do
+    Repo.insert!(%Buildkite.Installation{
+      account_id: account.id,
+      organization_slug: "org",
+      stack_key: "linux-#{account.id}",
+      agent_token: "test"
+    })
+
+    Repo.insert!(%Buildkite.Job{
+      account_id: account.id,
+      job_uuid: Ecto.UUID.generate(),
+      workflow_job_id: job.workflow_job_id,
+      build_uuid: Ecto.UUID.generate(),
+      build_number: 42,
+      organization_slug: "org",
+      pipeline_slug: "pipeline",
+      queue_key: "queue",
+      cache_volume_identity: %{
+        "provider" => "buildkite",
+        "provider_instance" => "org-id",
+        "scope_id" => "pipeline-id",
+        "trusted" => true
+      }
+    })
+
+    Repo.insert!(
+      struct(
+        WorkflowJob,
+        Map.merge(job, %{provider: "buildkite", status: "running", fleet_name: "linux", enqueued_at: DateTime.utc_now()})
+      )
+    )
+
+    Repo.insert!(%RunnerSession{
+      account_id: account.id,
+      workflow_job_id: job.workflow_job_id,
+      executed_workflow_job_id: job.workflow_job_id,
+      fleet_name: "linux",
+      pod_name: "linux-pod",
+      node_name: "node",
+      platform: :linux,
+      vcpus: 2,
+      memory_gb: 8,
+      billing_multiplier: 10_000,
+      started_at: DateTime.utc_now()
+    })
+
+    params = %{
+      "pod_name" => "linux-pod",
+      "pod_uid" => "linux-uid",
+      "node_name" => "node",
+      "key" => "gradle",
+      "architecture" => "amd64",
+      "uid" => 1001
+    }
+
+    # Existing rows (`sparse`) are the lineage guest-mounted uses publish into.
+    assert {:ok, guest} = CacheVolumes.allocate(params)
+    assert Repo.get!(Volume, Repo.get!(Usage, guest.id).volume_id).format == "sparse"
+
+    assert {:ok, host} = CacheVolumes.allocate(Map.put(params, "mount", "host"))
+    refute host.scope == guest.scope
+    assert Repo.get!(Volume, Repo.get!(Usage, host.id).volume_id).format == "host"
+    assert host.format == nil
+
+    # Only the agent names the mode; a guest cannot pick the host lineage by format.
+    assert {:error, :unavailable} = CacheVolumes.allocate(Map.put(params, "format", "host"))
   end
 
   test "the executed binding admits a job whose own row has not reached running yet", %{account: account, job: job} do
@@ -749,6 +837,14 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
   end
 
+  test "counts a job whose use ended at once as running until the job completed", %{job: job} do
+    now = DateTime.utc_now()
+    [volume_id] = published_mac_volumes(job, ~w(xcode))
+    concurrent_uses(volume_id, DateTime.add(now, -3 * 60 * 60, :second), ended_at_once: true)
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
+  end
+
   test "keeps an account idle for four days on the fewest Nodes until it runs again", %{job: job} do
     now = DateTime.utc_now()
     [volume_id] = published_mac_volumes(job, ~w(xcode))
@@ -769,25 +865,99 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
   end
 
-  defp concurrent_uses(volume_id, start) do
+  test "places a Linux repository on at most half the fleet, however concurrent its jobs", %{job: job} do
+    now = DateTime.utc_now()
+    {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), attrs("gradle"))
+    complete(job)
+    assert {:ok, %{action: "keep"}} = publish_report("node", use.id)
+    volume_id = Repo.get!(Usage, use.id).volume_id
+    concurrent_uses(volume_id, DateTime.add(now, -3 * 60 * 60, :second))
+    weights = Map.new(@peers, &{&1, 1})
+
+    holders =
+      Enum.filter(@peers, fn node ->
+        Enum.any?(
+          CacheVolumes.prefetch_heads("linux", @peers, now, node: node, weights: weights),
+          &(Repo.get!(Usage, &1.id).volume_id == volume_id)
+        )
+      end)
+
+    assert length(holders) == 3
+  end
+
+  test "keeps a Linux host's custom list within its byte budget, skipping heads that do not fit", %{job: job} do
+    now = DateTime.utc_now()
+
+    uses =
+      for {key, gb} <- [{"first", 60}, {"too-big", 90}, {"small", 30}] do
+        {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs(key), :key, key))
+        {use, gb * 1_000_000_000}
+      end
+
+    complete(job)
+
+    [first, too_big, small] =
+      for {use, bytes} <- uses do
+        assert {:ok, %{action: "keep"}} =
+                 publish_report("node", use.id, %{"size_bytes" => bytes, "capacity_bytes" => 2 * bytes})
+
+        Repo.get!(Usage, use.id).volume_id
+      end
+
+    used_hours_ago(first, now, [1])
+    used_hours_ago(too_big, now, [2])
+    used_hours_ago(small, now, [3])
+
+    listed = for head <- CacheVolumes.prefetch_heads("linux", ["node"], now), do: Repo.get!(Usage, head.id).volume_id
+    assert listed == [first, small]
+  end
+
+  # Three jobs ten minutes long, a minute apart. With `ended_at_once`, each
+  # job's use ends as it starts, as a host that had no cached checkout for the
+  # job reports it, and only the job's completion says how long it ran.
+  defp concurrent_uses(volume_id, start, opts \\ []) do
     start = DateTime.truncate(start, :second)
 
     for minute <- 0..2 do
       at = DateTime.add(start, minute * 60, :second)
+      ended = %{DateTime.add(at, 10 * 60, :second) | microsecond: {0, 6}}
+      workflow_job_id = System.unique_integer([:positive])
+      volume = Repo.get!(Volume, volume_id)
 
-      Repo.insert!(%Usage{
-        volume_id: volume_id,
-        generation: Repo.get!(Volume, volume_id).generation,
-        workflow_job_id: System.unique_integer([:positive]),
-        workflow_run_id: System.unique_integer([:positive]),
-        pod_name: "pod-#{minute}",
-        pod_uid: "pod-#{minute}",
-        node_name: "mac-0#{minute + 2}",
-        can_publish: false,
-        inserted_at: at,
-        updated_at: at,
-        finished_at: %{DateTime.add(at, 10 * 60, :second) | microsecond: {0, 6}}
-      })
+      use_end =
+        if opts[:ended_at_once],
+          do: [deleted_at: %{at | microsecond: {0, 6}}],
+          else: [finished_at: ended]
+
+      Repo.insert!(
+        struct!(
+          %Usage{
+            volume_id: volume_id,
+            generation: volume.generation,
+            workflow_job_id: workflow_job_id,
+            workflow_run_id: System.unique_integer([:positive]),
+            pod_name: "pod-#{minute}",
+            pod_uid: "pod-#{minute}",
+            node_name: "mac-0#{minute + 2}",
+            can_publish: false,
+            inserted_at: at,
+            updated_at: at
+          },
+          use_end
+        )
+      )
+
+      if opts[:ended_at_once] do
+        Repo.insert!(%WorkflowJob{
+          workflow_job_id: workflow_job_id,
+          workflow_run_id: System.unique_integer([:positive]),
+          account_id: volume.account_id,
+          fleet_name: "test",
+          status: "completed",
+          enqueued_at: %{at | microsecond: {0, 6}},
+          completed_at: ended
+        })
+      end
     end
   end
 
@@ -813,6 +983,22 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
     assert %Usage{mounted_generation: nil} = current = Repo.get!(Usage, current.id)
     refute CacheVolumes.older_copy?(current)
+  end
+
+  test "a use built on an older copy is discarded", %{job: job, account: account} do
+    {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
+    complete(job)
+    assert {:ok, %{action: "keep"}} = publish_report("node", first.id)
+    {:ok, second} = CacheVolumes.allocate_for_job(job, identity(), attrs("second"))
+    assert {:ok, %{action: "keep"}} = publish_report("node", second.id)
+    {:ok, stale} = CacheVolumes.allocate_for_job(job, identity(), attrs("stale"))
+    {:ok, current} = CacheVolumes.allocate_for_job(job, identity(), attrs("current"))
+    assert {:ok, _} = CacheVolumes.report("node", stale.id, Map.put(report("active", false), "mounted_generation", 1))
+
+    assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", stale.id, report())
+    assert Repo.get!(Usage, stale.id).status == "discarded"
+    assert volume(account).head_id == second.id
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", current.id, report())
   end
 
   test "records why a host had no copy of a warm use's volume, and only a known reason", %{job: job} do
@@ -844,6 +1030,39 @@ defmodule Tuist.Runners.CacheVolumesTest do
     warm_report = "active" |> report(false) |> Map.put("warm", true) |> Map.put("cold_reason", "not_on_host")
     assert {:ok, _} = CacheVolumes.report("node", warm.id, warm_report)
     assert %Usage{cold_reason: nil} = Repo.get!(Usage, warm.id)
+  end
+
+  test "a cold use without a saved head records that there was nothing to start from", %{job: job} do
+    {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
+    assert first.base_generation == 0
+
+    # Whatever the host says, a volume without a head had no copy anywhere.
+    assert {:ok, _} =
+             CacheVolumes.report("node", first.id, Map.put(report("active", false), "cold_reason", "not_on_host"))
+
+    assert %Usage{cold_reason: "no_saved_copy"} = first = Repo.get!(Usage, first.id)
+    assert CacheVolumes.cold_reason_description(first) =~ "no saved copy yet"
+  end
+
+  test "a use the host ended without a branch keeps only the reason the host gave", %{job: job} do
+    {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
+    complete(job)
+    assert {:ok, %{action: "keep"}} = publish_report("node", first.id)
+    {:ok, missing} = CacheVolumes.allocate_for_job(job, identity(), attrs("missing"))
+    {:ok, refused} = CacheVolumes.allocate_for_job(job, identity(), attrs("refused"))
+    {:ok, served} = CacheVolumes.allocate_for_job(job, identity(), attrs("served"))
+    deleted = report("deleted")
+
+    assert {:ok, %{action: "forget"}} =
+             CacheVolumes.report("node", missing.id, Map.put(deleted, "cold_reason", "not_on_host"))
+
+    assert {:ok, _} = CacheVolumes.report("node", refused.id, Map.put(deleted, "cold_reason", "refused"))
+    assert {:ok, _} = CacheVolumes.report("node", served.id, deleted)
+
+    assert %Usage{cold_reason: "not_on_host", warm: nil, attached_at: nil} = Repo.get!(Usage, missing.id)
+    assert %Usage{cold_reason: "refused"} = refused = Repo.get!(Usage, refused.id)
+    assert CacheVolumes.cold_reason_description(refused) =~ "no cached checkout"
+    assert %Usage{cold_reason: nil} = Repo.get!(Usage, served.id)
   end
 
   test "a job's download keeps its own base after the head advances", %{job: job, account: account} do
@@ -1056,6 +1275,25 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert {:ok, %{action: "keep"}} = publish_report("other-node", second.id)
     assert {:ok, %{action: "delete"}} = publish_report("node", first.id)
     assert volume(account).head_id == second.id
+  end
+
+  test "a use whose base another use's publication superseded is discarded instead of sealed", %{
+    job: job,
+    account: account
+  } do
+    {:ok, winner} = CacheVolumes.allocate_for_job(job, identity(), attrs("winner"))
+    {:ok, loser} = CacheVolumes.allocate_for_job(job, identity(), attrs("loser"))
+    complete(job)
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", loser.id, report())
+
+    assert {:ok, %{action: "keep"}} = publish_report("node", winner.id)
+
+    assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", loser.id, report())
+    assert Repo.get!(Usage, loser.id).status == "discarded"
+    assert volume(account).head_id == winner.id
+    {:ok, next} = CacheVolumes.allocate_for_job(job, identity(), attrs("next"))
+    assert next.parent_id == winner.id
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", next.id, report())
   end
 
   test "acknowledging an unmounted allocation releases its retired parent", %{job: job, account: account} do
@@ -1928,14 +2166,22 @@ defmodule Tuist.Runners.CacheVolumesTest do
             {branch_identity("feature/x"), "feature"},
             {branch_identity("release/1.0"), "release"}
           ] do
-        assert {:ok, %{can_publish: true}} = CacheVolumes.allocate_for_job(job, identity, attrs(pod))
+        assert {:ok, %{can_publish: true, read_only_reason: nil}} =
+                 CacheVolumes.allocate_for_job(job, identity, attrs(pod))
       end
 
       fork = %{branch_identity("feature/x") | same_repository: false, writer_branch: nil}
-      assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_for_job(job, fork, attrs("fork"))
+
+      assert {:ok, %{can_publish: false, read_only_reason: "no_writer_branch"}} =
+               CacheVolumes.allocate_for_job(job, fork, attrs("fork"))
 
       assert {:ok, %{can_publish: false}} =
                CacheVolumes.allocate_for_job(job, branch_identity(nil), attrs("pull-request-target"))
+
+      triggered = nil |> branch_identity() |> Map.put(:read_only_reason, "trigger_job_build")
+
+      assert {:ok, %{can_publish: false, read_only_reason: "trigger_job_build"}} =
+               CacheVolumes.allocate_for_job(job, triggered, attrs("triggered"))
     end
 
     test "limiting a profile to specific branches revokes pending saves from other branches", %{
@@ -1997,7 +2243,9 @@ defmodule Tuist.Runners.CacheVolumesTest do
                Repo.get!(Usage, main.id)
 
       assert profile_id == profile.id
-      assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_for_job(job, branch_identity("feature"), attrs("pr"))
+
+      assert {:ok, %{can_publish: false, read_only_reason: "runner_profile"}} =
+               CacheVolumes.allocate_for_job(job, branch_identity("feature"), attrs("pr"))
 
       legacy = %{job | requested_dispatch_label: "shape-linux-4vcpu-16gb"}
 
@@ -2902,8 +3150,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       {:ok, warm} = CacheVolumes.allocate_for_job(job, identity(), mac_attrs("warm", "advanced"))
       assert {:ok, %{action: "keep"}} = publish_report("node", warm.id, %{"size_bytes" => 100_000_000})
 
-      assert {:ok, decision} = finished(cold.id, 15_000_000_000)
-      assert decision == %{action: "seal"}
+      assert {:ok, %{action: "delete"}} = finished(cold.id, 15_000_000_000)
       assert {:error, :conflict} = image(cold.id, "upload")
     end
 
@@ -3297,6 +3544,87 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert %{} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
       stub(GitHubClient, :get_repository, fn _, _ -> {:error, "Not Found"} end)
       assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+    end
+  end
+
+  describe "allocate_image_build/1" do
+    test "gives every build of an account the same BuildKit volume, only while it builds", %{account: account} do
+      first = building_image(account)
+      second = building_image(account)
+
+      assert {:ok, one} = CacheVolumes.allocate_image_build(build_params(first))
+      assert {:ok, two} = CacheVolumes.allocate_image_build(build_params(second))
+      assert one.can_publish and two.can_publish
+      assert one.uid == 0
+      assert Repo.get!(Usage, one.id).volume_id == Repo.get!(Usage, two.id).volume_id
+      assert %Volume{key: "buildkit", repository_id: nil} = volume(account)
+
+      # Another account's build gets its own.
+      other = building_image(AccountsFixtures.account_fixture())
+      assert {:ok, three} = CacheVolumes.allocate_image_build(build_params(other))
+      refute Repo.get!(Usage, three.id).volume_id == Repo.get!(Usage, one.id).volume_id
+
+      pushed = building_image(account)
+      Repo.update!(Ecto.Changeset.change(pushed, source: "images.tuist.dev/x@sha256:#{String.duplicate("a", 64)}"))
+      assert {:error, :unavailable} = CacheVolumes.allocate_image_build(build_params(pushed))
+
+      assert {:error, :unavailable} =
+               CacheVolumes.allocate_image_build(%{build_params(first) | "pod_name" => "image-#{first.build_id}-abcde"})
+
+      assert {:error, :unavailable} = CacheVolumes.allocate_image_build(%{build_params(first) | "uid" => 1000})
+
+      assert {:error, :unavailable} =
+               CacheVolumes.allocate_image_build(build_params(%{first | build_id: Ecto.UUID.generate()}))
+    end
+
+    test "jobs cannot request the BuildKit key", %{job: job} do
+      assert {:error, :unavailable} =
+               CacheVolumes.allocate(%{
+                 "pod_name" => "pod",
+                 "pod_uid" => "pod",
+                 "node_name" => "node",
+                 "key" => "buildkit",
+                 "architecture" => "amd64",
+                 "uid" => 1001,
+                 "workflow_job_id" => job.workflow_job_id
+               })
+    end
+
+    test "publishes once the build pushed its image, whatever its conversion does", %{account: account} do
+      image = building_image(account)
+      {:ok, use} = CacheVolumes.allocate_image_build(build_params(image))
+      digests = %{"image_digest" => String.duplicate("1", 40), "content_digest" => String.duplicate("2", 64)}
+
+      assert {:ok, %{action: "wait"}} = CacheVolumes.report("node", use.id, report())
+      assert {:error, :conflict} = CacheVolumes.image("node", use.id, Map.put(digests, "operation", "publish"))
+
+      Repo.update!(
+        Ecto.Changeset.change(image,
+          source: "images.tuist.dev/x@sha256:#{String.duplicate("a", 64)}",
+          state: "failed",
+          build_error: "conversion_failed"
+        )
+      )
+
+      assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", use.id, report())
+      assert {:ok, %{action: "keep"}} = publish_report("node", use.id)
+      assert volume(account).head_id == use.id
+
+      {:ok, warm} = CacheVolumes.allocate_image_build(build_params(building_image(account)))
+      assert warm.base_generation == 1
+    end
+
+    test "discards the state of a failed or retried build", %{account: account} do
+      failed = building_image(account)
+      {:ok, failed_use} = CacheVolumes.allocate_image_build(build_params(failed))
+      Repo.update!(Ecto.Changeset.change(failed, state: "failed", build_error: "build_failed"))
+      assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", failed_use.id, report())
+
+      retried = building_image(account)
+      {:ok, retried_use} = CacheVolumes.allocate_image_build(build_params(retried))
+      Repo.update!(Ecto.Changeset.change(retried, build_id: Ecto.UUID.generate()))
+      assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", retried_use.id, report())
+      assert is_nil(volume(account).head_id)
     end
   end
 end

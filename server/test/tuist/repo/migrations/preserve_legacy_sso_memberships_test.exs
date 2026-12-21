@@ -32,6 +32,7 @@ defmodule Tuist.Repo.Migrations.PreserveLegacySsoMembershipsTest do
       Accounts.link_oauth_identity_to_user(hd(members), %{
         provider: provider,
         provider_organization_id: organization.sso_organization_id,
+        organization_id: organization.id,
         id_in_provider: "second-identity"
       })
 
@@ -131,12 +132,13 @@ defmodule Tuist.Repo.Migrations.PreserveLegacySsoMembershipsTest do
   defp linked_user(organization) do
     user = AccountsFixtures.user_fixture()
 
-    {:ok, _} =
-      Accounts.link_oauth_identity_to_user(user, %{
-        provider: organization.sso_provider,
-        provider_organization_id: organization.sso_organization_id,
-        id_in_provider: "identity-#{user.id}"
-      })
+    # Historical identities, written as stored rather than through a sign-in.
+    AccountsFixtures.oauth2_identity_fixture(
+      user: user,
+      provider: organization.sso_provider,
+      provider_organization_id: organization.sso_organization_id,
+      id_in_provider: "identity-#{user.id}"
+    )
 
     user
   end

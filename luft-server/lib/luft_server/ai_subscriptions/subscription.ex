@@ -1,8 +1,8 @@
 defmodule LuftServer.AISubscriptions.Subscription do
   @moduledoc """
-  A person's Claude or ChatGPT subscription credentials. Credential fields are
-  encrypted and redacted from inspection. Only `LuftServer.AISubscriptions`
-  reads these rows.
+  One of a person's Claude or ChatGPT subscriptions; a person may have
+  several of each. Credential fields are encrypted and redacted from
+  inspection. Only `LuftServer.AISubscriptions` reads these rows.
   """
   use Ecto.Schema
 
@@ -24,6 +24,10 @@ defmodule LuftServer.AISubscriptions.Subscription do
     field :pending_login, EncryptedBinary, redact: true
     field :pending_expires_at, :utc_datetime
     field :next_poll_at, :utc_datetime
+    # Who the subscription signed in as (the ChatGPT account's email), when known.
+    field :account, :string
+    # What the person calls it, or nil for the provider's name.
+    field :name, :string
 
     timestamps(type: :utc_datetime)
   end
@@ -38,9 +42,10 @@ defmodule LuftServer.AISubscriptions.Subscription do
       :refreshing_until,
       :pending_login,
       :pending_expires_at,
-      :next_poll_at
+      :next_poll_at,
+      :account,
+      :name
     ])
     |> validate_required([:user_sub, :provider])
-    |> unique_constraint([:user_sub, :provider])
   end
 end

@@ -41,6 +41,36 @@ public enum REAPI {
         }
     }
 
+    /// Copies `source` to a new file at `destination` and returns the digest of the bytes written, in one read of the
+    /// source instead of a copy followed by a read of the copy.
+    public static func digest(copying source: URL, to destination: URL) throws -> Digest {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let output = try FileHandle(forWritingTo: destination)
+        var hasher = SHA256()
+        var size: Int64 = 0
+        do {
+            while let data = try input.read(upToCount: 4 * 1024 * 1024), !data.isEmpty {
+                hasher.update(data: data)
+                try output.write(contentsOf: data)
+                size += Int64(data.count)
+            }
+        } catch {
+            try? output.close()
+            throw error
+        }
+        // The digest describes the bytes handed to `write`, so a write error reported only at close (a full quota,
+        // NFS) must fail the copy rather than leave a damaged file under that digest.
+        try output.close()
+        return Digest.with {
+            $0.hash = hashString(hasher.finalize())
+            $0.sizeBytes = size
+        }
+    }
+
     private static let hexadecimal = Array("0123456789abcdef".utf8)
 
     static func hashString(_ digest: SHA256.Digest) -> String {

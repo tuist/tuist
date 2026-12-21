@@ -34,6 +34,45 @@ public_key() {
     rm "$output.raw"
 }
 
+# DER SubjectPublicKeyInfo header for a raw 1952-byte ML-DSA-65 public key
+# (OID 2.16.840.1.101.3.4.3.18), so OpenSSL can read the key the updater pins.
+MLDSA65_SPKI_PREFIX=308207b2300b0609608648016503040312038207a100
+
+mldsa65_public_key() {
+    local value=$1 output=$2
+    printf '%s' "$value" | decode > "$output.raw"
+    test "$(wc -c < "$output.raw" | tr -d ' ')" = 1952 || fail 'Invalid ML-DSA-65 public key length'
+    { printf '%b' "$(printf '%s' "$MLDSA65_SPKI_PREFIX" | sed 's/../\\x&/g')"; cat "$output.raw"; } > "$output"
+    rm "$output.raw"
+}
+
+# The updater requires an ML-DSA-65 signature (FIPS 204, empty context) over
+# the same bytes as each minisign signature. OpenSSL signs only from 3.5 on.
+mldsa65_verify() (
+    local path=$1 signature=$2 key=$3 temp
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    grep -qi 'ML-DSA-65' <<< "$(openssl list -signature-algorithms 2>/dev/null)" || fail 'ML-DSA-65 signatures need OpenSSL 3.5 or later'
+    mldsa65_public_key "$key" "$temp/key.der"
+    decode < "$signature" > "$temp/sig"
+    test "$(wc -c < "$temp/sig" | tr -d ' ')" = 3309 || fail 'Invalid ML-DSA-65 signature length'
+    openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$temp/key.der" -in "$path" -sigfile "$temp/sig" >/dev/null ||
+        fail "ML-DSA-65 signature verification failed: $path"
+)
+
+# Writes the base64 signature to OUTPUT, then verifies it against the public
+# key the updater pins, which also refuses a private key that does not match.
+mldsa65_sign() (
+    local path=$1 output=$2 key=$3 temp
+    required DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY
+    temp=$(umask 077; mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    (umask 077; printf '%s\n' "$DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY" > "$temp/key.pem")
+    openssl pkeyutl -sign -rawin -inkey "$temp/key.pem" -in "$path" -out "$temp/sig" || fail "ML-DSA-65 signing failed: $path"
+    openssl base64 -A < "$temp/sig" > "$output"
+    mldsa65_verify "$path" "$output" "$key"
+)
+
 version() {
     local root=$1 value
     value=$(yq -p toml -r '.workspace.package.version' "$root/Cargo.toml")
@@ -45,13 +84,16 @@ version() {
 }
 
 stamp() (
-    local root=$1 key=$2 kind=$3 value temp
+    local root=$1 key=$2 mldsa65_key=$3 kind=$4 value temp
     temp=$(mktemp -d)
     trap 'rm -rf "$temp"' EXIT
     public_key "$key" "$temp/key"
+    mldsa65_public_key "$mldsa65_key" "$temp/mldsa65-key"
     value=$(version "$root") || exit 1
-    test -f "$root/crates/updater/src/public-key.txt" && test -f "$root/crates/updater/src/package-kind.txt" || fail 'Missing updater build input'
+    test -f "$root/crates/updater/src/public-key.txt" && test -f "$root/crates/updater/src/mldsa65-public-key.txt" &&
+        test -f "$root/crates/updater/src/package-kind.txt" || fail 'Missing updater build input'
     printf '%s\n' "$key" > "$root/crates/updater/src/public-key.txt"
+    printf '%s\n' "$mldsa65_key" > "$root/crates/updater/src/mldsa65-public-key.txt"
     printf '%s\n' "$kind" > "$root/crates/updater/src/package-kind.txt"
     printf '%s\n' "$value"
 )
@@ -196,8 +238,9 @@ build() (
     value=$(version "$root")
     if test "$release" = true; then
         required DESKTOP_UPDATE_PUBLIC_KEY
+        required DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY
         key=$DESKTOP_UPDATE_PUBLIC_KEY
-        stamp "$root" "$key" "$fmt" >/dev/null
+        stamp "$root" "$key" "$DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY" "$fmt" >/dev/null
         required CARGO_PACKAGER_SIGN_PRIVATE_KEY
         test "${CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD+x}" = x || fail 'Missing signing password variable'
     else
@@ -255,7 +298,7 @@ build() (
 )
 
 feed() (
-    local directory=$1 output=$2 key=$3 notes=$4 temp value target fmt name path signature
+    local directory=$1 output=$2 key=$3 mldsa65_key=$4 notes=$5 temp value target fmt name path signature
     temp=$(mktemp -d)
     trap 'rm -rf "$temp"' EXIT
     jq -se 'length == 2 and ([.[].version] | unique | length == 1)' "$directory/linux-x86_64.json" "$directory/windows-x86_64.json" >/dev/null || fail 'Platform versions differ'
@@ -272,14 +315,16 @@ feed() (
         path=$directory/$name
         verify "$path" "$key"
         signature=$(cat "$path.sig")
-        jq --arg target "$target" --arg fmt "$fmt" --arg signature "$signature" \
+        mldsa65_sign "$path" "$temp/payload.mldsa65" "$mldsa65_key"
+        jq --arg target "$target" --arg fmt "$fmt" --arg signature "$signature" --rawfile mldsa65 "$temp/payload.mldsa65" \
           --arg url "https://github.com/tuist/tuist/releases/download/desktop@$value/$name" \
-          '.platforms[$target] = {url:$url,signature:$signature,format:$fmt}' "$temp/feed" > "$temp/next"
+          '.platforms[$target] = {url:$url,signature:$signature,mldsa65_signature:$mldsa65,format:$fmt}' "$temp/feed" > "$temp/next"
         mv "$temp/next" "$temp/feed"
     done
     mkdir -p "$(dirname "$output")"
     cp "$temp/feed" "$output"
     sign "$output" "$key"
+    mldsa65_sign "$output" "$output.mldsa65" "$mldsa65_key"
     (cd "$directory"; for path in *; do
         test -f "$path" && test "$path" != SHA256SUMS || continue
         if command -v sha256sum >/dev/null; then sha256sum "$path"; else shasum -a 256 "$path"; fi
@@ -302,7 +347,11 @@ main() {
     test -n "$output" || fail 'Require --output'
     case $command in
         build) build "$output" "$release";;
-        feed) test -n "$assets" || fail 'Require --assets'; required DESKTOP_UPDATE_PUBLIC_KEY; feed "$assets" "$output" "$DESKTOP_UPDATE_PUBLIC_KEY" "$notes";;
+        feed)
+            test -n "$assets" || fail 'Require --assets'
+            required DESKTOP_UPDATE_PUBLIC_KEY
+            required DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY
+            feed "$assets" "$output" "$DESKTOP_UPDATE_PUBLIC_KEY" "$DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY" "$notes";;
         *) fail 'Expected build or feed';;
     esac
 }

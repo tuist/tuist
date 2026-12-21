@@ -212,6 +212,36 @@ defmodule TuistWeb.RunnerJobReportsControllerTest do
 
       assert json_response(conn, 401)["error"] == "invalid report token"
     end
+
+    test "answers 503 when the Postgres pool cannot serve the request", %{conn: conn, token: token} do
+      # Dec 16: the pool was exhausted platform-wide and every chunk got a
+      # 500. A 503 with Retry-After tells the hook the chunk is worth
+      # sending again.
+      stub(Repo, :get_by, fn _queryable, _clauses ->
+        raise DBConnection.ConnectionError,
+          message: "connection not available and request was dropped from queue after 1727ms",
+          reason: :queue_timeout
+      end)
+
+      conn =
+        conn
+        |> authed(token)
+        |> post("/api/internal/runners/jobs/logs", %{"lines" => ["x"], "first_line_number" => 1})
+
+      assert json_response(conn, 503)["error"] =~ "temporarily unavailable"
+      assert get_resp_header(conn, "retry-after") == ["1"]
+    end
+
+    test "answers 503 when the log store cannot take the lines", %{conn: conn, token: token} do
+      expect(JobLogs, :append, fn _lines -> raise DBConnection.ConnectionError, "ingestion deadline exceeded" end)
+
+      conn =
+        conn
+        |> authed(token)
+        |> post("/api/internal/runners/jobs/logs", %{"lines" => ["x"], "first_line_number" => 1})
+
+      assert json_response(conn, 503)["error"] =~ "temporarily unavailable"
+    end
   end
 
   describe "POST logs bounds" do

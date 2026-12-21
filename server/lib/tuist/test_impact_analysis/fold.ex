@@ -13,6 +13,17 @@ defmodule Tuist.TestImpactAnalysis.Fold do
     that skipped tests, by filter or through its impact run, isn't full,
     since it doesn't say which tests exist.
 
+  A run from a checkout with uncommitted changes records evidence like any
+  other: a version is keyed by the blobs the run executed, its working
+  tree's, so it matches wherever those contents come back, committed or not.
+  Its confirmations sit at its checkout key (`Checkout.key/3`), so they only
+  count where its uncommitted tracked files are the baseline's. It makes a
+  baseline when its client sent its whole uncommitted list, which selection
+  lays over later diffs (`Checkout.overlay/2`), as a CI job regenerating a
+  lock file needs; runs at one commit with different working trees make
+  different baselines. A dirty run of an older client, which didn't send the
+  list, makes none and confirms at a key no baseline matches.
+
   The evidence expires two days after its report
   (`Tuist.Tests.Coverage.Evidence.retention_days/0`), so a run close to that
   age records nothing: a commit folded again days later keeps what it has.
@@ -23,12 +34,14 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
+  alias Tuist.TestImpactAnalysis.Checkout
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
+  alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.Instrumentation
-  alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRun
 
@@ -51,13 +64,14 @@ defmodule Tuist.TestImpactAnalysis.Fold do
       runs = with_selection_skips(project.id, runs)
       whole = whole_evidence(project.id, runs)
       runs = Enum.filter(runs, &MapSet.member?(whole, &1.test_run_id))
+      runs = with_checkouts(project, runs)
 
       TestEvidence.record(project, Enum.sort_by(runs, & &1.ran_at, NaiveDateTime))
 
       runs
-      |> Enum.filter(&(Map.get(&1, :partial) == false))
-      |> Enum.group_by(&scope/1)
-      |> Enum.each(fn {scope, scope_runs} -> insert_baseline(project, scope, scope_runs) end)
+      |> Enum.filter(&(Map.get(&1, :partial) == false and Map.get(&1, :checkout_state) != :unknown))
+      |> Enum.group_by(&{scope(&1), &1.checkout_state})
+      |> Enum.each(fn {{scope, _state}, scope_runs} -> insert_baseline(project, scope, scope_runs) end)
 
       Repo.delete_all(from(b in Baseline, where: b.project_id == ^project.id and b.expires_at <= ^DateTime.utc_now()))
     end
@@ -66,16 +80,26 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   end
 
   # One row per scope and set of runs: the id is derived from them, so a fold
-  # that repeats writes nothing, and a later full run adds a newer row.
-  defp insert_baseline(project, {repository_id, commit_sha, scheme, platform} = scope, runs) do
+  # that repeats writes nothing, and a later full run adds a newer row. A new
+  # row keeps what the run policy reads (`RunPolicy`): its measured files,
+  # counted once here rather than at every decision, and whether a run
+  # recorded test-level evidence.
+  defp insert_baseline(project, scope, runs) do
     run_ids = runs |> Enum.map(& &1.test_run_id) |> Enum.sort()
+    id = snapshot_id(["baseline", project.id | Tuple.to_list(scope)] ++ run_ids)
+
+    if not Repo.exists?(from(b in Baseline, where: b.id == ^id)),
+      do: insert_baseline(project, scope, runs, run_ids, id)
+  end
+
+  defp insert_baseline(project, {repository_id, commit_sha, scheme, platform}, runs, run_ids, id) do
     ran_at = runs |> Enum.map(&utc(&1.ran_at)) |> Enum.max(DateTime)
 
     Repo.insert_all(
       Baseline,
       [
         %{
-          id: snapshot_id(["baseline", project.id | Tuple.to_list(scope)] ++ run_ids),
+          id: id,
           project_id: project.id,
           repository_id: repository_id,
           commit_sha: commit_sha,
@@ -83,6 +107,9 @@ defmodule Tuist.TestImpactAnalysis.Fold do
           platform: platform || "",
           git_branch: Map.get(List.first(runs), :git_branch) || "",
           test_run_ids: run_ids,
+          dirty_impact_run_id: Map.get(List.first(runs), :dirty_impact_run_id),
+          measured_files: RunPolicy.measured_files(project.id, run_ids),
+          evidence_collected: Enum.any?(runs, &(Map.get(&1, :coverage_evidence_status) == "collected")),
           ran_at: ran_at,
           expires_at: expires_at(ran_at),
           inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
@@ -90,6 +117,38 @@ defmodule Tuist.TestImpactAnalysis.Fold do
       ],
       on_conflict: :nothing
     )
+  end
+
+  # Each run's checkout: a clean one confirms at its commit, its state "";
+  # a dirty one whose impact run holds its whole uncommitted list confirms at
+  # its checkout key and makes baselines of its working-tree state, keeping
+  # that impact run; any other dirty one confirms at a key nothing matches,
+  # its state `:unknown`.
+  defp with_checkouts(project, runs) do
+    dirty = Enum.filter(runs, &(Map.get(&1, :git_dirty) == true))
+
+    checkouts =
+      Storage.checkouts(project.id, for(run <- dirty, run.test_impact_run_id, uniq: true, do: run.test_impact_run_id))
+
+    Enum.map(runs, fn run ->
+      cond do
+        Map.get(run, :git_dirty) != true ->
+          Map.merge(run, %{checkout_state: "", dirty_impact_run_id: nil})
+
+        match?(%{complete: true}, Map.get(checkouts, run.test_impact_run_id)) ->
+          %{files: files, tracked_files: patterns, paths: paths} = Map.fetch!(checkouts, run.test_impact_run_id)
+          matcher = TrackedFiles.matcher(project, patterns, paths)
+
+          Map.merge(run, %{
+            checkout_state: Checkout.state(files),
+            checkout_key: Checkout.key(run.git_commit_sha, files, matcher),
+            dirty_impact_run_id: run.test_impact_run_id
+          })
+
+        true ->
+          Map.merge(run, %{checkout_state: :unknown, checkout_key: "#{run.git_commit_sha}~unknown"})
+      end
+    end)
   end
 
   defp scope(run), do: {run.git_repository_id, run.git_commit_sha, run.scheme || "", run.platform}
@@ -116,29 +175,17 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   # `coverage_files` time-to-live), deleted part by part as merges reach it,
   # so a run past that age may have lost any of it, and a snapshot built from
   # what's left would read its tests as without evidence or with fewer files.
-  # A report's rows share one `inserted_at`, which the run's totals pin
-  # (`coverage_runs.report_inserted_at`) and outlive the evidence, so a run's
-  # oldest pinned report is read there; a run whose totals pin none counts
+  # A report's rows share one `inserted_at`, which the run's ledger row pins
+  # (`coverage_reports.report_inserted_at`) and outlives the evidence, so a
+  # run's oldest pinned report is read there; a run whose totals pin none counts
   # from when it ran. The margin covers a write's minutes and the clocks.
   defp whole_evidence(project_id, runs) do
     cutoff = DateTime.add(DateTime.utc_now(), @evidence_margin_seconds - Evidence.retention_days() * 86_400, :second)
 
     reported =
-      runs
-      |> Enum.map(& &1.test_run_id)
-      |> Coverage.id_chunks(1)
-      |> Enum.flat_map(fn ids ->
-        ClickHouseRepo.all(
-          from(c in CoverageRun,
-            where: c.project_id == ^project_id and c.test_run_id in ^ids,
-            group_by: c.test_run_id,
-            having: fragment("notEmpty(argMax(?, ?))", c.report_inserted_at, c.version),
-            select: {c.test_run_id, fragment("arrayMin(argMax(?, ?))", c.report_inserted_at, c.version)}
-          ),
-          settings: [select_sequential_consistency: 1]
-        )
-      end)
-      |> Map.new()
+      for {id, %{report_inserted_at: [_ | _] = ats}} <- Coverage.reports(project_id, Enum.map(runs, & &1.test_run_id)),
+          into: %{},
+          do: {id, Enum.min(ats, DateTime)}
 
     for run <- runs,
         reported_at = Map.get(reported, run.test_run_id, run.ran_at),
@@ -162,8 +209,7 @@ defmodule Tuist.TestImpactAnalysis.Fold do
           where: r.project_id == ^project_id and r.test_run_id in ^ids,
           distinct: true,
           select: r.test_run_id
-        ),
-        settings: [select_sequential_consistency: 1]
+        )
       )
     end)
     |> MapSet.new()
@@ -172,19 +218,7 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   defp details(_project_id, []), do: %{}
 
   defp details(project_id, run_ids) do
-    platforms =
-      run_ids
-      |> Coverage.id_chunks(1)
-      |> Enum.flat_map(fn ids ->
-        ClickHouseRepo.all(
-          from(r in CoverageRun,
-            where: r.project_id == ^project_id and r.test_run_id in ^ids,
-            group_by: r.test_run_id,
-            select: {r.test_run_id, fragment("argMax(?, ?)", r.platform, r.version)}
-          )
-        )
-      end)
-      |> Map.new()
+    platforms = project_id |> Coverage.reports(run_ids) |> Map.new(fn {id, report} -> {id, report.platform} end)
 
     tests =
       run_ids

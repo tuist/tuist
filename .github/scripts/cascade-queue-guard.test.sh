@@ -31,7 +31,7 @@ check() {
   : > "$work/out"
   PATH="$work/bin:$PATH" FAKE_GH_DIR="$work" GITHUB_OUTPUT="$work/out" \
     REPO=tuist/tuist RUN_ID=10 GH_TOKEN=x \
-    bash "$here/cascade-queue-guard.sh" "Canary / " > /dev/null
+    bash "$here/cascade-queue-guard.sh" "Canary / " "Queue for canary" > /dev/null
   if [ "$(cat "$work/out")" = "proceed=$want" ]; then
     echo "ok - $name"
   else
@@ -43,17 +43,17 @@ reset() { rm -f "$work"/*.json; }
 runs() { printf '{"workflow_runs":[%s]}' "$1" > "$work/runs.json"; }
 jobs() { printf '{"jobs":[%s]}' "$2" > "$work/jobs-$1.json"; }
 run() { printf '{"id":%s,"status":"%s"}' "$1" "$2"; }
-job() { printf '{"name":"%s","status":"%s"}' "$1" "$2"; }
+job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$(if [ -n "${3:-}" ]; then printf '"%s"' "$3"; else echo null; fi)"; }
 
 reset
 runs "$(run 10 in_progress),$(run 9 in_progress)"
 jobs 10 "$(job 'Build server image' completed)"
-jobs 9 "$(job 'Canary / Deploy only commits newer than the last' pending)"
+jobs 9 "$(job 'Canary / canary / Guard production source' pending)"
 check "an older run waiting for canary does not hold this one back" true
 
 reset
 runs "$(run 11 pending),$(run 10 in_progress)"
-jobs 11 "$(job 'Canary / Deploy only commits newer than the last' pending)"
+jobs 11 "$(job 'Canary / canary / Guard production source' pending)"
 check "skips when a newer run is already waiting for canary" false
 
 reset
@@ -63,12 +63,32 @@ check "skips when a newer run holds canary" false
 
 reset
 runs "$(run 11 in_progress),$(run 10 in_progress)"
-jobs 11 "$(job 'Canary / Deploy only commits newer than the last' completed),$(job 'Build server image' in_progress),$(job 'Production / order' pending)"
+jobs 11 "$(job 'Canary / canary / Guard production source' completed),$(job 'Build server image' in_progress),$(job 'Production / order' pending)"
 check "a newer run past canary or still building does not hold this one back" true
 
 reset
+runs "$(run 11 in_progress),$(run 10 in_progress)"
+jobs 11 "$(job 'Queue for canary' completed success),$(job 'Build server image' completed success)"
+check "skips when a newer run passed its queue and its canary jobs are not listed yet" false
+
+reset
+runs "$(run 11 in_progress),$(run 10 in_progress)"
+jobs 11 "$(job 'Queue for canary' completed success),$(job 'Canary' completed skipped)"
+check "a newer run that skipped canary does not hold this one back" true
+
+reset
+runs "$(run 11 in_progress),$(run 10 in_progress)"
+jobs 11 "$(job 'Queue for canary' completed success),$(job 'Canary / canary / Guard production source' completed success),$(job 'Production / production / Deploy to tuist' pending)"
+check "a newer run past canary does not hold this one back" true
+
+reset
+runs "$(run 11 in_progress),$(run 10 in_progress)"
+jobs 11 "$(job 'Queue for canary' in_progress),$(job 'Build server image' completed success)"
+check "a newer run still in its queue job does not hold this one back" true
+
+reset
 runs "$(run 11 completed),$(run 10 in_progress)"
-jobs 11 "$(job 'Canary / Deploy only commits newer than the last' pending)"
+jobs 11 "$(job 'Canary / canary / Guard production source' pending)"
 check "ignores completed runs" true
 
 reset

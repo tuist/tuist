@@ -8,6 +8,7 @@ import TuistTesting
 import XcodeGraph
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
 final class SettingsContentHasherTests: TuistUnitTestCase {
@@ -125,6 +126,7 @@ final class SettingsContentHasherTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SettingsContentHasherBaseDebugTests {
     @Test func hash_includesBaseDebugSettings() async throws {
         // Given
@@ -157,6 +159,7 @@ struct SettingsContentHasherBaseDebugTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SettingsContentHasherCompilationCacheTests {
     private func makeSubject() -> SettingsContentHasher {
         let contentHasher = MockContentHashing()

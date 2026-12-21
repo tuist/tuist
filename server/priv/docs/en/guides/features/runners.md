@@ -36,47 +36,13 @@ Adopting them is usually a one-line change to a job:
 
 ## Android emulators on Linux {#android-emulators}
 
-Linux runners provide hardware-accelerated virtualization through `/dev/kvm` by default. Use your ordinary Linux <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>, such as `tuist-linux`, to run x86_64 Android emulators, including Gradle Managed Devices. No special runner profile, KVM setup action, permission change, or `sudo` is needed to access the device.
-
-The runner image includes the Android SDK. Install the emulator and its runtime libraries before starting a device. For a project that already defines a Gradle Managed Device named `pixel6`, a GitHub Actions job looks like this:
-
-```yaml
-jobs:
-  android-test:
-    runs-on: tuist-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Install emulator dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 \
-            libxrender1 libpulse0 libnss3 libxkbcommon-x11-0 libxcb-cursor0 \
-            libasound2 libglu1-mesa
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator'
-      - name: Check hardware acceleration
-        run: |
-          test -r /dev/kvm && test -w /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-      - name: Run instrumented tests
-        run: ./gradlew :app:pixel6DebugAndroidTest
-```
-
-Use the Java version required by your Android Gradle Plugin and replace the test task with your project's managed-device task. Configure an **x86_64** system image. Choose a runner shape with enough memory for both Gradle and the emulators; concurrent devices share the job's CPU and memory allocation.
-
-Run the emulator as the normal runner user. `sudo` in this example is only for installing operating-system packages.
-
-Emulators use nested virtualization, so their timings can differ from a physical Android device. Treat emulator benchmarks as measurements of that CI environment, rather than physical-device performance.
+Linux runners provide hardware-accelerated virtualization through `/dev/kvm` on every profile, so x86_64 Android emulators, including Gradle Managed Devices, run without extra setup. To install the emulator and boot it from a snapshot in a few seconds, see <.localized_link href="/guides/features/runners/android-emulators">Android emulators</.localized_link>.
 
 ## Concurrency limits {#concurrency-limits}
 
 Each account has independent vCPU and memory concurrency limits for macOS and Linux. Before Tuist admits a job, it checks the job's <.localized_link href="/guides/features/runners/profiles#machine-shapes">machine shape</.localized_link> against all jobs currently running on that platform. The job starts only when both its vCPU and memory fit within the remaining capacity; otherwise it stays queued until capacity becomes available. Work on one platform never consumes the other platform's capacity.
 
-Air accounts have fixed concurrency limits: two standard macOS jobs (16 vCPU / 48 GB) and 16 vCPU / 64 GB on Linux. Pro and Enterprise accounts start at six standard macOS jobs (48 vCPU / 144 GB) and 64 vCPU / 128 GB on Linux, and Tuist automatically adds headroom based on recurring usage and recent queued work that cannot fit alongside active runners. While a limit is low (up to twelve standard macOS jobs, or 128 vCPU / 512 GB on Linux), it can grow to fit all queued work as often as once an hour. Above that, it grows at most once a day and by at most 50% at a time, up to a safety ceiling, so a sudden burst does not grant unlimited concurrency. Automatic adjustments only increase limits: existing grants and contractual minimum capacity are preserved. A higher account limit does not guarantee immediately available machines.
+Air accounts have fixed concurrency limits: two standard macOS jobs (16 vCPU / 48 GB) and 16 vCPU / 64 GB on Linux. Pro and Enterprise accounts start at six standard macOS jobs (48 vCPU / 144 GB) and 64 vCPU / 128 GB on Linux, and Tuist automatically adds headroom based on recurring usage and recent queued work that cannot fit alongside active runners. While a limit is low (up to twelve standard macOS jobs, or 128 vCPU / 512 GB on Linux), it can grow as often as once an hour, with room for the most work your account ran or queued at once in the past hour, plus a quarter more as headroom. Above that, it grows at most once a day and by at most 50% at a time, up to a safety ceiling, so a sudden burst does not grant unlimited concurrency. Automatic adjustments only increase limits: existing grants and contractual minimum capacity are preserved. A higher account limit does not guarantee immediately available machines.
 
 The **Concurrency** section of the Runners dashboard shows the peak admitted vCPU and memory usage for every hour, with a stepped line for the limit known at the start of each hour. Red bars reached that historical threshold; they do not by themselves prove a job waited. An increase during an hour can put its peak above the bucket-start line. Current limits are shown alongside each chart. Periods before history tracking began have no limit line rather than an assumed historical value.
 
@@ -174,4 +140,5 @@ Put together:
 
 - **Shared across every environment.** The runner reads and writes the same cache as your developer machines, CI, and coding agents, so work done anywhere warms the cache everywhere.
 - **Colocated with the compute.** Cache traffic stays on the internal network next to the runner, not over a public ingress.
+- **Snapshots stay on the rack.** <.localized_link href="/guides/features/snapshots">Snapshot</.localized_link> uploads and baselines stay on the same private network as the runner.
 - **One system, not bolted-on.** Caching, <.localized_link href="/guides/features/selective-testing">selective testing</.localized_link>, <.localized_link href="/guides/features/test-sharding">test sharding</.localized_link>, and <.localized_link href="/guides/features/build-insights">build insights</.localized_link> all run against the same project and account, so the runner isn't a separate silo of build data.

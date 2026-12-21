@@ -1,0 +1,436 @@
+<%!-- Sandboxes page (/sandboxes). Same structure and styles as the cache
+page (css/routes/cache.css): left-aligned hero card, logo strip of the agent
+harnesses, features frame (intro text + 2x2 hairline grid), use cases, CTA between
+dithered dividers. The illustration slots keep the cache page's sizes (the
+600px hero, 250px card figures) and stay reserved blanks until each one's
+artwork lands. --%>
+<TuistWeb.Marketing.Layouts.marketing {assigns}>
+  <main id="marketing-sandboxes">
+    <header data-part="header">
+      <div
+        id="sandboxes-hero-dunes"
+        data-part="illustration"
+        data-illustration="hero"
+        aria-hidden="true"
+        phx-hook="SandboxesHeroDunes"
+        phx-update="ignore"
+      >
+        <canvas data-part="canvas"></canvas>
+      </div>
+      <h1 data-part="title">
+        <span data-part="line">{dgettext("marketing", "Sandboxes that")}</span>
+        <span data-part="line">{dgettext("marketing", "know your build.")}</span>
+      </h1>
+      <p data-part="subtitle">
+        {dgettext(
+          "marketing",
+          "Linux and macOS machines for coding agents that reuse the cache your CI fills and read your team's build and test history, for Xcode, Gradle, Bazel, Rust, and Elixir."
+        )}
+      </p>
+      <nav data-part="actions">
+        <.button
+          href={localized_href("https://tuist.dev/en/docs/guides/features/sandboxes")}
+          label={dgettext("marketing", "Get started")}
+        />
+        <.button
+          href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="secondary"
+          label={dgettext("marketing", "Talk to us")}
+        />
+      </nav>
+    </header>
+
+    <TuistWeb.Marketing.MarketingComponents.logo_strip
+      id="sandboxes-harnesses-title"
+      title={dgettext("marketing", "Works with your agent")}
+      items={[
+        {"Amp", "brand_amp",
+         localized_href("https://tuist.dev/en/docs/guides/features/sandboxes/amp")},
+        {"Claude", "brand_claude",
+         localized_href("https://tuist.dev/en/docs/guides/features/sandboxes/claude")},
+        {"Devin", "brand_devin",
+         localized_href("https://tuist.dev/en/docs/guides/features/sandboxes/devin")},
+        {"Gemini", "brand_gemini",
+         localized_href("https://tuist.dev/en/docs/guides/features/sandboxes/gemini")},
+        {"OpenCode", "brand_opencode",
+         localized_href("https://tuist.dev/en/docs/guides/features/sandboxes/opencode")},
+        {"Pi", "brand_pi",
+         localized_href("https://tuist.dev/en/docs/guides/features/sandboxes/pi")}
+      ]}
+    />
+
+    <section data-part="features" aria-labelledby="sandboxes-features-title">
+      <div data-part="text">
+        <span data-part="eyebrow">{dgettext("marketing", "Features")}</span>
+        <h2 data-part="title" id="sandboxes-features-title">
+          {dgettext("marketing", "A machine for every agent session")}
+        </h2>
+        <p data-part="description">
+          {dgettext(
+            "marketing",
+            "Tuist is build infrastructure for engineering teams and coding agents. Each agent session gets its own sandbox, which keeps its checkout, tools, and build products, pauses when the agent goes idle, and resumes where it left off."
+          )}
+        </p>
+      </div>
+      <div data-part="grid">
+        <div data-part="cell">
+          <figure data-part="illustration" data-illustration="isolation" aria-hidden="true">
+            <span data-part="faces">
+              <span data-part="faces-desktop">
+                <.illustration name="transparency-stacked-faces" />
+              </span>
+              <span data-part="faces-wide">
+                <.illustration name="transparency-stacked-faces-wide" />
+              </span>
+            </span>
+            <span data-part="fade"></span>
+          </figure>
+          <div data-part="text">
+            <h3 data-part="title">{dgettext("marketing", "Isolated by design")}</h3>
+            <p data-part="description">
+              {dgettext(
+                "marketing",
+                "Every session runs in its own virtual machine with a dedicated kernel and filesystem."
+              )}
+            </p>
+          </div>
+        </div>
+        <div data-part="cell">
+          <figure data-part="illustration" data-illustration="ready-to-build" aria-hidden="true">
+            <svg viewBox="0 0 304 240" width="304" height="240">
+              <g transform="translate(152 152)">
+                <line
+                  :for={angle <- -120..120//4}
+                  transform={"rotate(#{angle})"}
+                  y1="-128"
+                  y2={if rem(angle, 20) == 0, do: -113, else: -120}
+                  data-fast={angle >= 80}
+                />
+                <path data-part="needle" d="M112 0L0 3.5H-23a3.5 3.5 0 0 1 0-7H0Z" />
+                <circle data-part="hub" r="8" />
+                <circle r="3" />
+              </g>
+            </svg>
+            <span data-part="fade"></span>
+          </figure>
+          <div data-part="text">
+            <h3 data-part="title">{dgettext("marketing", "Ready to build")}</h3>
+            <p data-part="description">
+              {dgettext(
+                "marketing",
+                "Start with your repository, dependencies, and build products already in place."
+              )}
+            </p>
+          </div>
+        </div>
+        <div data-part="cell">
+          <%!-- A session's activity as a stepped line: grey work up to the
+          pause, a dotted gap while it's paused, then purple work resuming
+          from the same level. Both lines run past the card's edges, where
+          they fade out. --%>
+          <figure data-part="illustration" data-illustration="pause-resume" aria-hidden="true">
+            <svg viewBox="0 0 541 150" fill="none">
+              <path
+                data-part="guide"
+                d="M198.5 0v150M346.5 0v150M202 69.5h140"
+              />
+              <path
+                data-part="before"
+                d="M-252 126.5h42v-26h42v18h42v-30h42v14h42v8h82.5v-30h42v15h42v-42h42v16h31.5"
+              />
+              <circle data-part="paused-at" cx="198.5" cy="69.5" r="4" />
+              <path
+                data-part="after"
+                d="M346.5 69.5h32v-32h42v17h42v-39h42v13h42v18h42v-12h42v22h42v-14h42v8h42"
+              />
+              <circle data-part="resumed-at" cx="346.5" cy="69.5" r="4" />
+            </svg>
+          </figure>
+          <div data-part="text">
+            <h3 data-part="title">{dgettext("marketing", "Pick up where you left off")}</h3>
+            <p data-part="description">
+              {dgettext(
+                "marketing",
+                "Sandboxes pause when idle and resume with your workspace intact."
+              )}
+            </p>
+          </div>
+        </div>
+        <div data-part="cell">
+          <figure
+            data-part="illustration"
+            data-illustration="compute-on-demand"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 224 140" fill="none" stroke="currentColor" stroke-linejoin="round">
+              <defs>
+                <g id="sandbox-rack-unit">
+                  <rect width="196" height="26" rx="3" />
+                  <circle cx="11" cy="13" r="2" fill="currentColor" stroke="none" />
+                  <circle cx="19" cy="13" r="1.5" />
+                  <g :for={i <- 0..2} transform={"translate(#{29 + i * 16} 7)"}>
+                    <rect width="14" height="12" rx="1.5" />
+                    <path d="M3 3h3m-3 6h8" />
+                  </g>
+                  <g :for={i <- 0..1} transform={"translate(#{156 + i * 16} 8)"}>
+                    <path d="M0 0h12v8H9v2H3V8H0Z" />
+                    <path d="M3 1v3m3-3v3m3-3v3" />
+                  </g>
+                </g>
+              </defs>
+              <g data-part="frame">
+                <rect x="1" y="1" width="222" height="146" rx="7" />
+                <path d="M10 1v139M214 1v139" />
+                <path d="M5.5 10v130M218.5 10v130" stroke-width="2" stroke-dasharray="2 10" />
+              </g>
+              <use
+                :for={i <- 0..3}
+                href="#sandbox-rack-unit"
+                x="14"
+                y={12 + i * 30}
+                data-demand={i < 3}
+              />
+            </svg>
+          </figure>
+          <div data-part="text">
+            <h3 data-part="title">{dgettext("marketing", "Compute on demand")}</h3>
+            <p data-part="description">
+              {dgettext(
+                "marketing",
+                "Linux sandboxes draw on spare CPU and memory when your builds need them."
+              )}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="sandboxes-use-cases" data-part="track" phx-hook="SandboxExamples">
+      <div data-part="stage">
+        <section data-part="use-cases" aria-labelledby="sandboxes-use-cases-title">
+          <% examples = [
+            {
+              dgettext("marketing", "Run your coding agent"),
+              dgettext(
+                "marketing",
+                "Give your agent a dedicated machine to edit, build, and test your project."
+              ),
+              ~s(amp -ox "Fix the failing tests" --orb-provider tuist)
+            },
+            {
+              dgettext("marketing", "Give your agent a Mac"),
+              dgettext(
+                "marketing",
+                "Keep your agent on Linux and use a Mac for Xcode builds and simulator tests."
+              ),
+              "tuist sandbox create --platform macos"
+            },
+            {
+              dgettext("marketing", "Run your own code"),
+              dgettext(
+                "marketing",
+                "Run builds, scripts, and test suites without relying on your local environment."
+              ),
+              "ssh my-app@tuist.run make test"
+            }
+          ] %>
+          <div data-part="text">
+            <span data-part="eyebrow">{dgettext("marketing", "Use cases")}</span>
+            <h2 data-part="title" id="sandboxes-use-cases-title">
+              {dgettext("marketing", "One sandbox. Many ways to work.")}
+            </h2>
+          </div>
+          <div id="sandboxes-examples" data-part="examples">
+            <div data-part="choices" role="radiogroup" aria-labelledby="sandboxes-use-cases-title">
+              <label :for={{{title, description, command}, index} <- Enum.with_index(examples)}>
+                <input
+                  type="radio"
+                  name="sandbox-example"
+                  value={command}
+                  checked={index == 0}
+                  aria-controls="sandboxes-command"
+                />
+                <span data-part="title">{title}</span>
+                <span data-part="description">{description}</span>
+              </label>
+            </div>
+
+            <div id="sandboxes-command" data-part="example">
+              <canvas
+                data-part="dither"
+                id="sandboxes-command-dither"
+                phx-hook="DitherTexture"
+                data-pitch="2"
+                data-dot="2"
+                data-top="0.1"
+                data-bottom="0.8"
+                data-wave="0.2"
+                data-wave-scale="2"
+                data-levels="0"
+                data-speed="0.6"
+                data-dither="on"
+                data-opacity="0.35"
+                data-colors="--sandboxes-dither-shallow,--sandboxes-dither-mid,--sandboxes-dither-deep"
+                aria-hidden="true"
+              ></canvas>
+              <TuistWeb.Components.Terminal.terminal
+                id="sandboxes-terminal"
+                title="bash"
+                command={elem(hd(examples), 2)}
+              />
+            </div>
+          </div>
+        </section>
+
+        <%!-- Build intelligence: the copy on the left, an illustrative exchange
+        between a developer and their agent on the right. --%>
+        <section data-part="agent-context" aria-labelledby="sandboxes-agent-context-title">
+          <div data-part="text">
+            <h2 data-part="title" id="sandboxes-agent-context-title">
+              {dgettext("marketing", "Your agent starts where CI left off.")}
+            </h2>
+            <p data-part="description">
+              {dgettext(
+                "marketing",
+                "Reuse what your team has already built and give agents the context to investigate failures."
+              )}
+            </p>
+          </div>
+          <%!-- The SandboxChat hook plays the exchange once it scrolls into view:
+          a typing indicator, then each bubble, then a sweep along the answer's
+          border. Without the hook both bubbles simply show. --%>
+          <div id="sandboxes-chat" data-part="conversation" phx-hook="SandboxChat">
+            <div data-part="message" data-from="you">
+              <span data-part="typing" aria-hidden="true"><i></i><i></i><i></i></span>
+              <p data-part="bubble">
+                {dgettext("marketing", "Why did the checkout test fail on my branch?")}
+              </p>
+            </div>
+            <div data-part="message" data-from="agent">
+              <span data-part="typing" aria-hidden="true"><i></i><i></i><i></i></span>
+              <p data-part="bubble">
+                {dgettext(
+                  "marketing",
+                  "This test also failed on the main branch in three of its last ten runs. I'll rerun it in a sandbox using your CI's cached build."
+                )}
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <%!-- Pricing calculator. Rates follow the sandboxes guide's pricing
+    section: macOS is $0.05 a minute whatever its shape; Linux is $0.048 per
+    vCPU-hour of its guaranteed CPU (a quarter vCPU per GiB) plus $0.006 per
+    GiB-hour. --%>
+    <% pricing_platforms = [
+      %{
+        id: "linux",
+        name: "Linux",
+        default: "8",
+        machines:
+          for gb <- [2, 4, 8, 16, 32, 44] do
+            # A quarter of a vCPU is guaranteed per GiB of memory.
+            vcpus = if rem(gb, 4) == 0, do: div(gb, 4), else: gb / 4
+
+            %{
+              id: "#{gb}",
+              label: dgettext("marketing", "%{memory} GB", memory: gb),
+              spec: dgettext("marketing", "%{vcpus} vCPU guaranteed, bursts to 16", vcpus: vcpus),
+              hourly: Float.round(gb / 4 * 0.048 + gb * 0.006, 4)
+            }
+          end
+      },
+      %{
+        id: "macos",
+        name: "macOS",
+        default: "8",
+        machines:
+          for gb <- [8, 16, 24] do
+            %{
+              id: "#{gb}",
+              label: dgettext("marketing", "%{memory} GB", memory: gb),
+              spec:
+                dgettext("marketing", "8 vCPU on Apple silicon, same price at any memory size"),
+              hourly: 3.0
+            }
+          end
+      }
+    ] %>
+    <.compute_pricing
+      id="sandboxes-pricing"
+      platforms={pricing_platforms}
+      machine_select={false}
+      usage_label={dgettext("marketing", "Sandbox usage")}
+      description={
+        dgettext(
+          "marketing",
+          "You pay while a sandbox runs. Paused and archived sandboxes are free."
+        )
+      }
+    />
+
+    <%!-- CTA framed by dithered divider bands, same recipe as the cache
+    page's closing CTA. --%>
+    <div data-part="features-divider" aria-hidden="true">
+      <canvas
+        data-part="dither"
+        id="sandboxes-cta-divider-top-dither"
+        phx-hook="DitherTexture"
+        data-pitch="2"
+        data-dot="2"
+        data-top="0"
+        data-bottom="0.95"
+        data-wave="0.335"
+        data-wave-scale="2.5"
+        data-levels="0"
+        data-speed="1"
+        data-phase="22.1"
+        data-dither="on"
+        data-opacity="0.3"
+      ></canvas>
+    </div>
+
+    <section data-part="cta" aria-labelledby="cta-title">
+      <span data-part="eyebrow">{dgettext("marketing", "What are you waiting for?")}</span>
+      <h2 id="cta-title">
+        {dgettext("marketing", "Give your agents a machine that knows your build")}
+      </h2>
+      <div data-part="actions" role="group" aria-labelledby="cta-title">
+        <.button
+          href={~p"/users/register"}
+          label={dgettext("marketing", "Get started")}
+        />
+        <.button
+          href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="secondary"
+          label={dgettext("marketing", "Book a call")}
+        />
+      </div>
+    </section>
+
+    <div data-part="features-divider" aria-hidden="true">
+      <canvas
+        data-part="dither"
+        id="sandboxes-cta-divider-bottom-dither"
+        phx-hook="DitherTexture"
+        data-pitch="2"
+        data-dot="2"
+        data-top="0"
+        data-bottom="0.95"
+        data-wave="0.335"
+        data-wave-scale="2.5"
+        data-levels="0"
+        data-speed="1"
+        data-phase="29.6"
+        data-dither="on"
+        data-opacity="0.3"
+      ></canvas>
+    </div>
+  </main>
+</TuistWeb.Marketing.Layouts.marketing>

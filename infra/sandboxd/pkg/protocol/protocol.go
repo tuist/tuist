@@ -17,7 +17,17 @@ const (
 	FrameEvent   = "event"
 	FrameReport  = "report"
 	FrameCommand = "command"
+	// FrameReconnect asks a node that said Hello.Handover to open a new
+	// connection while this one stays open: the server sending it is
+	// shutting down, and the commands it carries keep running and answer
+	// on the new connection, which the server hands them to.
+	FrameReconnect = "reconnect"
 )
+
+// Reconnect is the server's FrameReconnect.
+type Reconnect struct {
+	Type string `json:"type"`
+}
 
 const (
 	OpCreate      = "create"
@@ -39,6 +49,11 @@ const (
 	// snapshots, so the node can create sandboxes from it without the
 	// download. The answer is a SaveDisksResult.
 	OpCopyDisks = "copy_disks"
+	// OpInstallTemplate installs a template tag from its template image
+	// when the node lacks it (InstallTemplateArgs), so templates other than
+	// the default reach only the nodes that run them. The answer is an
+	// InstallTemplateResult.
+	OpInstallTemplate = "install_template"
 	// OpHoldResidency keeps a running macOS sandbox from idle eviction while
 	// detached guest work (an Amp Orb's turn) that the host cannot observe
 	// runs; a pause or OpReleaseResidency with the same work ID ends it.
@@ -46,8 +61,9 @@ const (
 	OpReleaseResidency = "release_residency"
 	// OpOpenPort admits one connection to a guest loopback port: the node
 	// accepts it on its port relay listener from a caller that presents the
-	// ticket whose SHA-256 the command carries. The answer is an
-	// OpenPortResult.
+	// ticket whose SHA-256 the command carries. A macOS host answers an
+	// OpenPortResult; a Linux node answers nothing and advertises its relay
+	// as Hello.PortRelayEndpoint instead, without sessions.
 	OpOpenPort = "open_port"
 	// OpOpenReversePort admits a reverse forward on a guest loopback port
 	// (`tuist sandbox port-forward -R`), the same way: without a
@@ -58,7 +74,27 @@ const (
 	// OpenPortResult. A separate op, so a host that predates reverse
 	// forwards refuses it instead of treating it as a forward.
 	OpOpenReversePort = "open_reverse_port"
+	// OpOpenPTY admits one interactive terminal in a running Linux sandbox
+	// (`ssh tuist.run`): the node accepts it on its direct endpoint
+	// (`GET /v1/pty`) from a caller that presents the ticket whose SHA-256
+	// the command carries before ExpiresAtMs. Args: OpenPTYArgs; the answer
+	// is empty.
+	OpOpenPTY = "open_pty"
+	// OpRecover makes a sandbox whose VM exited unexpectedly paused again,
+	// to cold boot on its own disks at the next resume. Args: SandboxArgs.
+	OpRecover = "recover"
+	// OpKeepImages names the images a macOS host keeps cached for archives
+	// it may restore (KeepImagesArgs), replacing the previous list, so a
+	// restore of an earlier release does not pull its image again. A host
+	// keeps only those on a base it already holds.
+	OpKeepImages = "keep_images"
 )
+
+// KeepImagesArgs are the digest-pinned images the server's archives of
+// macOS sandboxes and disk snapshots were made on.
+type KeepImagesArgs struct {
+	Images []string `json:"images"`
+}
 
 const (
 	EventWorkerExited  = "worker_exited"
@@ -128,6 +164,13 @@ type DiskReport struct {
 	TemplatesBytes uint64 `json:"templates_bytes"`
 	SnapshotsBytes uint64 `json:"snapshots_bytes"`
 	BudgetBytes    uint64 `json:"budget_bytes"`
+	// HostTotalBytes and HostAvailableBytes measure the host filesystem the
+	// data directory's volume sits on (HOST_DATA_DIR), when that is another
+	// filesystem: an encrypted sandbox volume is a sparse file on /data, which
+	// it shares with the runner cache and Kata, and the kubelet evicts on
+	// /data, not on the volume. Absent without HOST_DATA_DIR.
+	HostTotalBytes     uint64 `json:"host_total_bytes,omitempty"`
+	HostAvailableBytes uint64 `json:"host_available_bytes,omitempty"`
 	// Jails is SandboxesBytes per sandbox ID; it travels as each
 	// sandbox's SandboxInfo.DiskBytes.
 	Jails map[string]uint64 `json:"-"`
@@ -196,7 +239,14 @@ type SandboxInfo struct {
 	// template or other sandbox shares, measured with the disk report, so
 	// the server can reserve a paused sandbox's use instead of its ceiling.
 	// Omitted until the first measurement after the sandbox appears.
-	DiskBytes  uint64    `json:"disk_bytes,omitempty"`
+	DiskBytes uint64 `json:"disk_bytes,omitempty"`
+	// DisksBytes is the blocks a paused sandbox's rootfs and workspace
+	// allocate, shared or not: the most a disk snapshot cloned from them
+	// can come to hold on its own once whatever shares its blocks diverges
+	// or goes, so the server reserves it for a save instead of the
+	// snapshot's ceiling. Only OpStatus measures it, and only for a paused
+	// sandbox whose disks are plain files on the jail's filesystem.
+	DisksBytes uint64    `json:"disks_bytes,omitempty"`
 	Generation int       `json:"generation"`
 	CreatedAt  time.Time `json:"created_at"`
 	Error      string    `json:"error,omitempty"`
@@ -213,6 +263,9 @@ type DiskSnapshotInfo struct {
 	// Bytes is what the snapshot holds on its own, which a macOS host
 	// reserves against its disk budget. Linux nodes leave it out.
 	Bytes int64 `json:"bytes,omitempty"`
+	// Warm lists the shapes (`<vcpus>x<memory_mb>`) of booted macOS VMs
+	// cloned from this snapshot that a create from it claims, one per VM.
+	Warm []string `json:"warm,omitempty"`
 }
 
 type Hello struct {
@@ -238,12 +291,21 @@ type Hello struct {
 	DefaultTemplateTag string `json:"default_template_tag,omitempty"`
 	// DirectExecEndpoint serves claims of claimed execs.
 	DirectExecEndpoint string `json:"direct_exec_endpoint,omitempty"`
+	// PortRelayEndpoint is the Linux node's port relay (`host:port`), where
+	// a caller presents an open_port ticket as on a macOS host.
+	PortRelayEndpoint string `json:"port_relay_endpoint,omitempty"`
 	// SnapshotCompat is equal on nodes that can restore each other's
 	// memory snapshots; an archive with memory restores warm only on them.
 	SnapshotCompat string `json:"snapshot_compat,omitempty"`
+	// Handover: the daemon takes FrameReconnect. The client sets it.
+	Handover bool `json:"handover,omitempty"`
 	// LazyDisks: the daemon restores archives written with lazy disks
 	// (ArchiveArgs.LazyDisks), serving their disks by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// LazyDiskSnapshots: the daemon writes disk snapshot archives with lazy
+	// disks (ArchiveDisksArgs.LazyDisks) and restores and copies archives
+	// that hold lazy disks without a memory image.
+	LazyDiskSnapshots bool `json:"lazy_disk_snapshots,omitempty"`
 	// SealedArchives: the daemon seals archives when their command carries
 	// an ArchiveSeal, and opens sealed ones (ArchiveSource.Seal).
 	SealedArchives bool `json:"sealed_archives,omitempty"`
@@ -265,6 +327,22 @@ type Hello struct {
 	// image (a disk snapshot's archive) takes a CacheGrant too; it cold
 	// boots like a disk-snapshot create.
 	CacheGrantsFromArchive bool `json:"cache_grants_from_archive,omitempty"`
+	// InstallableTemplates are the templates the daemon installs on demand
+	// (OpInstallTemplate) for its current default tag: the server places a
+	// create of one on the node as if it held it and sends exactly these
+	// args first when the node does not report that tag.
+	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
+	// AccountImages: install_template takes an Artifact (ACCOUNT_IMAGES), so
+	// the server can place a create of an "img-<sha256>" template here.
+	AccountImages bool `json:"account_images,omitempty"`
+	// ExecHolds: a macOS host's exec takes ExecArgs.WorkID and holds the
+	// sandbox for it before the command runs, saving the server a separate
+	// hold_residency call, and a hold_residency carrying issued_at_ms is
+	// dropped when a newer one already reached the sandbox.
+	ExecHolds bool `json:"exec_holds,omitempty"`
+	// Egress: the daemon enforces CreateArgs.Egress. The server places a
+	// sandbox with an egress policy only on such a node.
+	Egress bool `json:"egress,omitempty"`
 }
 
 type Result struct {
@@ -273,6 +351,9 @@ type Result struct {
 	OK    bool   `json:"ok"`
 	Data  any    `json:"data,omitempty"`
 	Error string `json:"error,omitempty"`
+	// ElapsedMs is how long the node spent handling the command, so the
+	// server can tell node time from the connection's in its round trip.
+	ElapsedMs int64 `json:"elapsed_ms,omitempty"`
 }
 
 type Stream struct {
@@ -320,6 +401,9 @@ type Report struct {
 	Templates          []TemplateInfo `json:"templates,omitempty"`
 	DefaultTemplate    string         `json:"default_template,omitempty"`
 	DefaultTemplateTag string         `json:"default_template_tag,omitempty"`
+	// InstallableTemplates follows the default tag, which moves between
+	// hellos (Hello.InstallableTemplates).
+	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
 }
 
 type Command struct {
@@ -382,6 +466,26 @@ type CreateArgs struct {
 	// image directory once (CACHE_IMAGES_GIB) and attaches it like
 	// CacheImage. Not with CacheImage.
 	CacheGrant *CacheGrant `json:"cache_grant,omitempty"`
+	// Egress limits what the guest reaches over the network; nil leaves it
+	// open. The node keeps it across resumes and restarts. Only a daemon
+	// that says Hello.Egress enforces it.
+	Egress *Egress `json:"egress,omitempty"`
+	// Disposable makes the VM's disks die with it: the host never saves them
+	// as a disk snapshot or archives them, and boots the VM only from its
+	// template, never from a snapshot or archive. Shared simulator VMs are
+	// disposable, because their tenants leave files that SIP keeps even root
+	// from deleting, so the VM is deleted after them instead of reused. Only
+	// the macOS sandbox host (tart-kubelet) honours it.
+	Disposable bool `json:"disposable,omitempty"`
+}
+
+// Egress is the whole of what a guest may reach: the addresses in CIDRs, and
+// the addresses the names in Domains resolve to through the daemon's DNS
+// filter. A domain is an exact name or `*.` and a suffix, which matches the
+// suffix and its subdomains. Both empty is no network.
+type Egress struct {
+	CIDRs   []string `json:"cidrs,omitempty"`
+	Domains []string `json:"domains,omitempty"`
 }
 
 // CacheGrant is the saved head of a runner-cache volume a sandbox may read: a
@@ -405,6 +509,10 @@ type SandboxArgs struct {
 type PauseArgs struct {
 	SandboxID string `json:"sandbox_id"`
 	SyncDisks bool   `json:"sync_disks,omitempty"`
+	// Force, on macOS hosts, pauses even while the guest reports work, for a
+	// sandbox past its lifetime whose commands the server cancelled. Hosts
+	// that predate it ignore it and keep refusing.
+	Force bool `json:"force,omitempty"`
 }
 
 // SaveDisksArgs asks for a paused sandbox's disks to be saved. Shutdown, on
@@ -463,8 +571,48 @@ type ArchiveDisksArgs struct {
 	SnapshotID string   `json:"snapshot_id"`
 	PartSize   int64    `json:"part_size"`
 	PartURLs   []string `json:"part_urls"`
+	// LazyDisks chunks the rootfs and workspace ahead of the disk stream,
+	// as ArchiveArgs.LazyDisks does after a memory image, so a restore
+	// boots on them while they arrive. Only daemons whose hello sets
+	// LazyDiskSnapshots write or restore such an archive; the answer's
+	// LazyDisks and TailOffset say it was written so.
+	LazyDisks bool `json:"lazy_disks,omitempty"`
 	// Seal is ArchiveArgs.Seal.
 	Seal *ArchiveSeal `json:"seal,omitempty"`
+}
+
+// InstallTemplateArgs names a template tag and the template image that
+// carries it (the installer image's /template files). RootfsBytes is the size
+// the rootfs is grown to, as the installer's ROOTFS_SIZE.
+//
+// Artifact, instead of Image, installs a converted account image: the tar.gz
+// of rootfs.ext4 and metadata.json that Tuist.Images.Builds stores. Its name
+// is "img-" and the artifact's SHA-256, its tag that SHA-256's first 12 hex
+// digits, so a template name names one artifact on every node, and it boots
+// with the kernel, initramfs and tools drive of the default template's
+// current tag.
+type InstallTemplateArgs struct {
+	Name        string            `json:"name"`
+	Tag         string            `json:"tag"`
+	Image       string            `json:"image,omitempty"`
+	Artifact    *TemplateArtifact `json:"artifact,omitempty"`
+	RootfsBytes int64             `json:"rootfs_bytes"`
+}
+
+// TemplateArtifact is a presigned GET URL for an account image artifact and
+// the artifact's SHA-256 (lowercase hex). The URL is a credential: the daemon
+// never logs or echoes it.
+type TemplateArtifact struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+}
+
+// InstallTemplateResult: Installed is false when the node already had the
+// tag (or another install finished it), DurationMs covers this call.
+type InstallTemplateResult struct {
+	Installed   bool  `json:"installed"`
+	RootfsBytes int64 `json:"rootfs_bytes"`
+	DurationMs  int64 `json:"duration_ms"`
 }
 
 // CopyDisksArgs asks for a disk snapshot to be filled from its archive. The
@@ -489,7 +637,8 @@ type ArchiveSource struct {
 	Bytes  int64  `json:"bytes"`
 	SHA256 string `json:"sha256"`
 	// TailOffset and TailSHA256, from the ArchiveResult, locate the disk
-	// stream of an archive that holds a memory image ahead of it.
+	// stream of an archive that holds a memory image or lazy disks ahead
+	// of it.
 	TailOffset int64  `json:"tail_offset,omitempty"`
 	TailSHA256 string `json:"tail_sha256,omitempty"`
 	// LazyDisks: the disk stream holds the disks' chunk indexes, not the
@@ -511,6 +660,11 @@ type ExecArgs struct {
 	// runs: a remote execution VM is prepared before its action is known, and
 	// the guarantee is the action's.
 	CPUGuaranteeMilli uint64 `json:"cpu_guarantee_milli,omitempty"`
+	// WorkID, on a host whose hello sets ExecHolds, holds the sandbox for
+	// that work, with no expiry, before the command runs, as hold_residency
+	// does. IssuedAtMs orders it against other holds (Hello.ExecHolds).
+	WorkID     string `json:"work_id,omitempty"`
+	IssuedAtMs int64  `json:"issued_at_ms,omitempty"`
 }
 
 // ClaimArgs: the exec runs only once a caller presents the nonce whose
@@ -616,6 +770,13 @@ type OpenPortArgs struct {
 	Session      string `json:"session,omitempty"`
 }
 
+// OpenPTYArgs admits one terminal in SandboxID (OpOpenPTY).
+type OpenPTYArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
+}
+
 // OpenReversePortArgs admits a reverse forward's listener on Port, or with
 // ConnectionID one connection that listener announced.
 type OpenReversePortArgs struct {
@@ -678,13 +839,15 @@ type ArchiveResult struct {
 	StoredBytes int64         `json:"stored_bytes"`
 	DisksSynced bool          `json:"disks_synced"`
 	DurationMs  int64         `json:"duration_ms"`
-	// With a memory image: where the disk stream starts and its digest,
-	// the node's SnapshotCompat, and the memory stored before compression.
+	// With a memory image or lazy disks: where the disk stream starts and
+	// its digest. With a memory image: the node's SnapshotCompat, and the
+	// memory stored before compression.
 	TailOffset  int64  `json:"tail_offset,omitempty"`
 	TailSHA256  string `json:"tail_sha256,omitempty"`
 	Compat      string `json:"compat,omitempty"`
 	MemoryBytes int64  `json:"memory_bytes,omitempty"`
-	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks).
+	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks,
+	// ArchiveDisksArgs.LazyDisks).
 	LazyDisks bool `json:"lazy_disks,omitempty"`
 	// Sealed: the archive was sealed with ArchiveArgs.Seal.
 	Sealed bool `json:"sealed,omitempty"`
@@ -710,7 +873,7 @@ func ErrorResult(id string, err error) Result {
 }
 
 // Decode parses one text frame into its typed struct. The returned value is
-// one of *Hello, *Result, *Stream, *Event, *Report or *Command.
+// one of *Hello, *Result, *Stream, *Event, *Report, *Command or *Reconnect.
 func Decode(data []byte) (any, error) {
 	var env Envelope
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -730,6 +893,8 @@ func Decode(data []byte) (any, error) {
 		target = &Report{}
 	case FrameCommand:
 		target = &Command{}
+	case FrameReconnect:
+		target = &Reconnect{}
 	case "":
 		return nil, errors.New("frame has no type")
 	default:

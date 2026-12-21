@@ -222,10 +222,10 @@ crash instead of losing it.
 
 ```elixir
 # Aborts the parent's turn, then each child's, wherever they run.
-:ok = Condukt.Sessions.abort(parent_id)
+{:ok, _withdrawn} = Condukt.Sessions.abort(parent_id)
 
 # Only the parent's.
-:ok = Condukt.Sessions.abort(parent_id, children: false)
+{:ok, _withdrawn} = Condukt.Sessions.abort(parent_id, children: false)
 
 # Stops the parent and every descendant.
 :ok = Condukt.Sessions.stop(parent_id, children: true)

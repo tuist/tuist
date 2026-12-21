@@ -2,14 +2,14 @@ defmodule Tuist.Push.Workers.NewPreviewWorker do
   @moduledoc """
   Fans a new preview out to the devices of the users whose notification rules
   (`Tuist.Notifications`) push them `preview_published` events for it, one
-  `DeliveryWorker` job per device, even when several of a user's rules match. Devices on a platform whose provider isn't configured are skipped. Enqueued when a preview's build finishes uploading; unique per preview
-  for a day, so a preview with several builds notifies once.
+  `DeliveryWorker` job per device, even when several of a user's rules match. Devices on a platform whose provider isn't configured are skipped. Enqueued when a preview's build finishes uploading, once per preview
+  (`Tuist.Push.notify_new_preview/1`), so a preview with several builds
+  notifies once.
   """
 
   use Oban.Worker,
     queue: :push,
-    max_attempts: 3,
-    unique: [keys: [:preview_id], period: 24 * 60 * 60, states: :successful]
+    max_attempts: 3
 
   alias Tuist.AppBuilds.Preview
   alias Tuist.Notifications

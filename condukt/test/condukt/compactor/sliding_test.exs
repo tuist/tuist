@@ -13,27 +13,36 @@ defmodule Condukt.Compactor.SlidingTest do
     assert {:ok, ^messages} = Sliding.compact(messages, keep: 10)
   end
 
-  test "keeps the last N messages when over the threshold" do
+  test "cuts a batch below :keep once the history grows past it" do
     messages = for i <- 1..30, do: Message.user("hi #{i}")
-    {:ok, kept} = Sliding.compact(messages, keep: 5)
+    {:ok, kept} = Sliding.compact(messages, keep: 5, batch: 2)
 
-    assert length(kept) == 5
+    assert Enum.map(kept, & &1.content) == ["hi 28", "hi 29", "hi 30"]
+  end
+
+  test "with batch 0, keeps exactly :keep messages" do
+    messages = for i <- 1..30, do: Message.user("hi #{i}")
+    {:ok, kept} = Sliding.compact(messages, keep: 5, batch: 0)
+
     assert Enum.map(kept, & &1.content) == ["hi 26", "hi 27", "hi 28", "hi 29", "hi 30"]
   end
 
-  test "drops orphaned tool results whose tool call was discarded" do
-    old = tool_call_msg("call-old")
-    old_result = Message.tool_result("call-old", "old result")
-    recent = tool_call_msg("call-recent")
-    recent_result = Message.tool_result("call-recent", "recent result")
+  # A session feeds each compacted history into its next request. The first
+  # message must change only when a batch is cut, so a provider's prompt
+  # cache can serve the requests in between.
+  test "changes the start of a growing history only once per batch" do
+    {_history, requests} =
+      Enum.reduce(1..40, {[], []}, fn i, {history, requests} ->
+        {:ok, history} = Sliding.compact(history ++ [Message.user("hi #{i}")], keep: 10, batch: 4)
+        {history, [{i, hd(history).content, length(history)} | requests]}
+      end)
 
-    messages = [Message.user("u1"), old, old_result, Message.user("u2"), recent, recent_result]
-    {:ok, kept} = Sliding.compact(messages, keep: 4)
+    requests = Enum.reverse(requests)
+    cuts = for {{_, a, _}, {i, b, _}} <- Enum.zip(requests, tl(requests)), a != b, do: i
 
-    ids = Enum.map(kept, & &1.tool_call_id)
-    assert "call-recent" in ids
-    refute "call-old" in ids
-    assert length(kept) == 3
+    # Past 10 messages it cuts to 6, which grow back to 10 over the next 4 requests.
+    assert cuts == [11, 16, 21, 26, 31, 36]
+    assert requests |> Enum.map(&elem(&1, 2)) |> Enum.max() == 10
   end
 
   describe "after a context-length rejection" do
@@ -67,9 +76,11 @@ defmodule Condukt.Compactor.SlidingTest do
     end
   end
 
-  test "uses default keep when no option is provided" do
-    messages = for i <- 1..50, do: Message.user("hi #{i}")
-    {:ok, kept} = Sliding.compact(messages, [])
+  test "keeps 20 messages at most and cuts to 10 by default" do
+    assert {:ok, kept} = Sliding.compact(for(i <- 1..20, do: Message.user("hi #{i}")), [])
     assert length(kept) == 20
+
+    assert {:ok, kept} = Sliding.compact(for(i <- 1..21, do: Message.user("hi #{i}")), [])
+    assert length(kept) == 10
   end
 end

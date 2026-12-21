@@ -187,10 +187,14 @@ func (g *Gateway) call(ctx context.Context, method, account, project, suffix, au
 			code = codes.PermissionDenied
 		case 404:
 			code = codes.NotFound
+		case 402:
+			// Not retriable, so Bazel stops and shows the reason instead of
+			// retrying a build the account cannot pay for.
+			code = codes.FailedPrecondition
 		case 429:
 			code = codes.ResourceExhausted
 		}
-		return out, status.Error(code, "execution request refused")
+		return out, status.Error(code, refusalMessage(response))
 	}
 	b, err = io.ReadAll(io.LimitReader(response.Body, 2*worker.MaxResponse+1))
 	if err != nil || len(b) > 2*worker.MaxResponse {
@@ -399,7 +403,7 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 					}
 				}
 				if record != nil && !response.CachedResult && response.Result != nil {
-					g.metrics.observePhases(response.Result.ExecutionMetadata, op.QueueWaitsMS)
+					g.metrics.observePhases(account+"/"+project, response.Result.ExecutionMetadata, op.QueueWaitsMS)
 				}
 				// The operation itself succeeded, so the Execute call counts
 				// as OK; only the response says the executor gave up on it.
@@ -437,6 +441,13 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 		started := time.Now()
 		next, err := g.call(ctx, http.MethodGet, account, project, "/operations/"+op.ID+"?after="+url.QueryEscape(op.State), auth, nil)
 		if err != nil {
+			// The credential authorized this operation, so a refusal now means
+			// it expired while the action ran. Clients retry Unavailable with
+			// WaitExecution and a current credential; a revoked one is refused
+			// again there.
+			if c := status.Code(err); c == codes.PermissionDenied || c == codes.Unauthenticated {
+				err = status.Error(codes.Unavailable, "credential refused while waiting; reconnect with WaitExecution")
+			}
 			return codes.Unknown, err
 		}
 		// During a rolling upgrade an older server may ignore the cursor.
@@ -525,4 +536,17 @@ func (g *Gateway) Wait(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+// refusalMessage is the server's explanation of a refusal, which is what a
+// Bazel user sees: why the build stopped and what to do about it.
+func refusalMessage(response *http.Response) string {
+	var body struct {
+		Message string `json:"message"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+	if json.Unmarshal(b, &body) != nil || body.Message == "" {
+		return "execution request refused"
+	}
+	return "Tuist remote execution: " + body.Message
 }

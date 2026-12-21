@@ -64,6 +64,12 @@ defmodule TuistWeb.AmpOrbsController do
     |> send_resp(:too_many_requests, "Account sandbox CPU or memory limit reached")
   end
 
+  defp respond(conn, {:error, :sandbox_member_concurrency_limit}) do
+    conn
+    |> put_resp_header("x-tuist-orb-retry", "admission")
+    |> send_resp(:too_many_requests, "Running sandboxes per member limit reached")
+  end
+
   defp respond(conn, {:error, reason}) when reason in [:locked, :sandbox_account_busy] do
     conn
     |> put_resp_header("x-tuist-orb-retry", "admission")
@@ -77,6 +83,9 @@ defmodule TuistWeb.AmpOrbsController do
   # deploy. The command never reached it, so the Orb is unchanged and the
   # spawn is safe to retry. A disconnect or timeout mid-command stays final.
   defp respond(conn, {:error, :not_connected}), do: respond(conn, {:error, :no_capacity})
+
+  # The server restarted while the Orb's node made room; the Orb stays paused.
+  defp respond(conn, {:error, :server_draining}), do: respond(conn, {:error, :no_capacity})
 
   defp respond(conn, {:error, :no_capacity}) do
     conn

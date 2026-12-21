@@ -1,0 +1,36 @@
+#unverified-inbox-mail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-6);
+
+  & > [data-part="header"] > [data-part="text"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+
+    & > [data-part="title"] {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+    }
+
+    & > [data-part="description"] {
+      margin: 0;
+      max-width: 60rem;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-body-medium);
+    }
+  }
+
+  & [data-part="participants"] {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-body-small);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 14rem;
+    padding-block: var(--noora-spacing-2);
+  }
+}

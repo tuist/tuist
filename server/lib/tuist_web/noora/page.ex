@@ -26,10 +26,38 @@ defmodule TuistWeb.Noora.Page do
   foundations) define `content/1` instead of, or in addition to, examples.
   Pass `nav_title:` when the sidebar should name the page differently from
   its heading.
+
+  Examples are static unless the page defines `example_assigns/0` and
+  `handle_example_event/3`. `example_assigns/0` maps example ids (the
+  slugs of their titles) to the assigns each starts from. Each of those
+  examples receives its own assigns, and the events examples send update
+  them: `handle_example_event/3` runs on every example's assigns, so it
+  changes only those its event concerns. An example can then show a
+  component reacting as it would in an app, its code reading the assigns
+  like an app's template would, and its preview has a Reset button that
+  puts it back as it started:
+
+      def example_assigns, do: %{"counter" => %{count: 0}}
+
+      def handle_example_event("increment", _params, %{count: count} = assigns),
+        do: %{assigns | count: count + 1}
+
+      def handle_example_event(_event, _params, assigns), do: assigns
+
+      example "Counter" do
+        ~H\"\"\"
+        <.button label="Add one" phx-click="increment" />
+        <.badge label={to_string(@count)} />
+        \"\"\"
+      end
+
+  Each visitor's assigns start over when they open the page.
   """
 
   @callback content(assigns :: map()) :: Phoenix.LiveView.Rendered.t()
-  @optional_callbacks content: 1
+  @callback example_assigns() :: %{String.t() => map()}
+  @callback handle_example_event(event :: String.t(), params :: map(), assigns :: map()) :: map()
+  @optional_callbacks content: 1, example_assigns: 0, handle_example_event: 3
 
   defmacro __using__(opts) do
     quote do

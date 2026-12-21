@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 340">
+  <style>
+    svg { --purple: oklch(54.8% 0.266 287.4); --tint: oklch(97.5% 0.012 291.5); }
+    text { font: 500 18px system-ui, sans-serif; fill: #222226; }
+    .heading { font-size: 16px; fill: #67676e; }
+    .value { font-weight: 600; }
+    .action { font-weight: 600; fill: var(--purple); }
+    .card { fill: white; stroke: #dcdce0; }
+    .selected { fill: var(--tint); stroke: var(--purple); }
+  </style>
+  <defs>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="7" cy="7" r="1" fill="#dedee5"/>
+    </pattern>
+    <clipPath id="bar"><rect x="24" y="96" width="552" height="52" rx="12"/></clipPath>
+  </defs>
+  <rect width="600" height="340" fill="#fafafa"/>
+  <rect width="600" height="340" fill="url(#dots)"/>
+
+  <text x="24" y="44">Tests skipped on Tuist CLI CI runs</text>
+  <text class="heading" x="576" y="44" text-anchor="end">Last 7 days</text>
+
+  <text class="heading" x="24" y="84">Module hash</text>
+  <text class="heading" x="272" y="84">Coverage</text>
+  <text class="heading" x="382" y="84">Ran</text>
+  <g clip-path="url(#bar)">
+    <rect x="24" y="96" width="552" height="52" fill="white"/>
+    <rect x="24" y="96" width="248" height="52" fill="#ececef"/>
+    <rect x="272" y="96" width="110" height="52" fill="var(--tint)"/>
+  </g>
+  <rect x="272" y="96.5" width="110" height="51" fill="none" stroke="var(--purple)"/>
+  <rect x="24.5" y="96.5" width="551" height="51" rx="12" fill="none" stroke="#dcdce0"/>
+  <text class="value" x="40" y="128">45%</text>
+  <text class="action" x="288" y="128">20%</text>
+  <text class="heading" x="398" y="128">35%</text>
+
+  <text class="heading" x="24" y="196">Typical unit test run</text>
+  <rect class="card" x="24.5" y="208.5" width="551" height="51" rx="12"/>
+  <text x="40" y="240">Module hash only</text>
+  <text class="value" x="560" y="240" text-anchor="end">3–5 min</text>
+  <rect class="selected" x="24.5" y="271.5" width="551" height="51" rx="12"/>
+  <text x="40" y="303">With coverage</text>
+  <text class="action" x="560" y="303" text-anchor="end">under 40 s</text>
+</svg>

@@ -97,7 +97,7 @@ def run(enabled):
         for prefix in ["headers = {", "basic_auth {", "tls_config {"]:
             if prefix in writer:
                 writer = writer.replace(block(writer, prefix), "")
-        writer = re.sub(r'url = "[^"]+"',
+        writer = re.sub(r'url = .+',
                         f'url = "http://host.docker.internal:{port}/api/v1/write"', writer)
         assert "remote.kubernetes" not in writer and 'url = "https://' not in writer
         scrape = f'''

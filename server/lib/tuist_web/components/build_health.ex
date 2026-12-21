@@ -210,6 +210,7 @@ defmodule TuistWeb.Components.BuildHealth do
       id: "failure_category",
       field: :failure_category,
       display_name: dgettext("dashboard_builds", "Failure category"),
+      searchable: false,
       type: :option,
       options: ["verification", "infrastructure_tooling", "unknown"],
       options_display_names: Map.new(["verification", "infrastructure_tooling", "unknown"], &{&1, category_label(&1)}),

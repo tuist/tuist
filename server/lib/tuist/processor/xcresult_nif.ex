@@ -91,16 +91,20 @@ defmodule Tuist.Processor.XCResultNIF do
   Extracts an AppleArchive (.aar) payload into `destination_dir` using the
   native Apple Archive framework. PKZIP archives are not handled here — the
   caller should dispatch on magic bytes first.
+
+  Fails with a JSON `archive_too_large` code, without writing the entry, once
+  the extraction would pass `max_bytes` bytes of file data or `max_entries`
+  entries.
   """
-  def decompress_archive(source_path, destination_dir) do
-    decompress_archive_nif(source_path, destination_dir)
+  def decompress_archive(source_path, destination_dir, max_bytes, max_entries) do
+    decompress_archive_nif(source_path, destination_dir, max_bytes, max_entries)
   end
 
   defp parse_nif(_xcresult_path, _root_directory) do
     :erlang.nif_error(:nif_not_loaded)
   end
 
-  defp decompress_archive_nif(_source_path, _destination_dir) do
+  defp decompress_archive_nif(_source_path, _destination_dir, _max_bytes, _max_entries) do
     :erlang.nif_error(:nif_not_loaded)
   end
 end

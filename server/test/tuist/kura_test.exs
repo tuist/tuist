@@ -507,6 +507,40 @@ defmodule Tuist.KuraTest do
               _} = changeset.errors[:account_handle]
     end
 
+    test "refuses an instance name another account's server already holds, even a destroyed one", %{account: account} do
+      other = AccountsFixtures.organization_fixture().account
+      region = Regions.get("local-controller")
+      {:ok, ref} = region.provisioner.provision(account, region, %Server{})
+
+      Repo.insert!(%Server{
+        account_id: other.id,
+        region: "local-controller",
+        status: :destroyed,
+        url: "https://other.example.com",
+        provisioner_node_ref: ref
+      })
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      assert {"produces a Kura instance name another account already uses; contact Tuist support", _} =
+               changeset.errors[:account_handle]
+
+      assert Repo.aggregate(from(s in Server, where: s.provisioner_node_ref == ^ref), :count) == 1
+    end
+
+    test "reuses an instance name the same account held before", %{account: account} do
+      assert {:ok, first} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      first |> Ecto.Changeset.change(status: :destroyed) |> Repo.update!()
+
+      assert {:ok, second} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      assert second.provisioner_node_ref == first.provisioner_node_ref
+    end
+
     test "ignores unknown string keys instead of raising", %{account: account} do
       assert {:ok, server} =
                Kura.create_server(%{
@@ -1652,6 +1686,20 @@ defmodule Tuist.KuraTest do
 
       assert {:error, _changeset} = Kura.mark_running(stale)
       assert Repo.reload!(stale).status == :cancelled
+    end
+
+    test "a deployment read before its server row was deleted cannot reopen and closes as a no-op", %{server: server} do
+      stale = Repo.get_by!(Deployment, kura_server_id: server.id, status: :pending)
+
+      Repo.delete!(Repo.get!(Server, server.id))
+      refute Repo.reload(stale)
+
+      assert {:error, :not_found} = Kura.mark_running(stale)
+      assert {:ok, _} = Kura.mark_succeeded(stale)
+      assert {:ok, _} = Kura.mark_failed(stale, "rollout failed")
+      assert {:ok, _} = Kura.mark_cancelled(stale, "server destroyed")
+      assert {:ok, _} = Kura.mark_superseded(stale, "superseded")
+      refute Repo.reload(stale)
     end
 
     test "cancel_drain/1 refuses a server destroyed since it was read", %{account: account, server: server} do

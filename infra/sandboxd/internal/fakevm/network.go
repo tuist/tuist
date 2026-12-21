@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 // Network records netns operations instead of running ip/iptables.
@@ -38,6 +40,15 @@ func (n *Network) Adopt(ctx context.Context, ns string, pid int) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.Calls = append(n.Calls, fmt.Sprintf("adopt %s %d", ns, pid))
+	return nil
+}
+
+func (n *Network) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if policy != nil {
+		n.Calls = append(n.Calls, fmt.Sprintf("egress %s %d cidrs=%v domains=%v", ns, slot, policy.CIDRs, policy.Domains))
+	}
 	return nil
 }
 

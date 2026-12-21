@@ -127,12 +127,15 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
         do: [identity | state.skipped_but_ran],
         else: state.skipped_but_ran
 
-    {identities, test_files} =
+    identities =
       if state.evidence?,
-        do:
-          {Map.put(state.identities, {test.module, test.name}, identity),
-           put_test_file(state.test_files, test)},
-        else: {state.identities, state.test_files}
+        do: Map.put(state.identities, {test.module, test.name}, identity),
+        else: state.identities
+
+    # Every coverage run lists its test files, recording or not: evidence
+    # recorded earlier names them, and it matches a run used as a baseline
+    # only when that run reported their blobs.
+    test_files = put_test_file(state.test_files, test)
 
     {:noreply,
      %{

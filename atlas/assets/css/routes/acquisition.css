@@ -21,10 +21,17 @@
     }
 
     & [data-part="widgets"] {
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: var(--noora-spacing-4);
-      & > * { flex: 1; min-width: 0; }
-      @media (max-width: 768px) { flex-direction: column; }
+      & > [data-part="widget-link"] {
+        display: flex;
+        height: auto;
+        & > [data-part="widget"] { flex: 1; height: auto; }
+      }
+
+      @media (max-width: 1100px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      @media (max-width: 768px) { grid-template-columns: minmax(0, 1fr); }
     }
 
     & [data-chart-frame="compact"] {
@@ -42,6 +49,12 @@
       gap: var(--noora-spacing-7);
       padding: var(--noora-spacing-5);
       min-width: 0;
+    }
+
+    & [data-part="chart-note"] {
+      margin: 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-body-small);
     }
 
     & [data-part="funnel-chart"] {

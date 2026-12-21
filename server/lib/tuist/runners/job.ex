@@ -51,6 +51,10 @@ defmodule Tuist.Runners.Job do
     # runner. Queue time is measured to it.
     field :executor_claimed_at, Ch, type: "Nullable(DateTime64(6, 'UTC'))", default: nil
 
+    # When GitHub created the job, replicated from the Postgres lifecycle
+    # row. The job page's queue time starts here when it is set.
+    field :github_created_at, Ch, type: "Nullable(DateTime64(6, 'UTC'))", default: nil
+
     # The label the customer wrote in `runs-on:` (e.g.
     # `tuist-default`). Carried from webhook enqueue so JIT-mint
     # can stamp it on the runner — without this, the runner would

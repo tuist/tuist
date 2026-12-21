@@ -20,6 +20,7 @@
    dashboard) render with the same styles as in the app. */
 @import "../app/css/components/widget.css";
 @import "../app/css/components/error_card_section.css";
+@import "../app/css/components/terminal.css";
 @import "../app/css/pages/build_timeline.css";
 @import "css/routes/home.css";
 @import "css/routes/about.css";
@@ -43,6 +44,7 @@
 @import "css/routes/not-found.css";
 @import "css/routes/newsletter.css";
 @import "css/routes/noora.css";
+@import "css/routes/wrapped.css";
 /* The account menu in the Noora documentation's header. */
 @import "../shared/css/components/account_dropdown.css";
 @import "css/outline-mode.css";

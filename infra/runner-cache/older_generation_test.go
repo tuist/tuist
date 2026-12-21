@@ -116,16 +116,23 @@ func TestReplaceKeepsAStaleMasterUntilItsSuccessorIsLocal(t *testing.T) {
 		t.Fatal("stale master outlived its local successor")
 	}
 
+	// A full queue leaves the master as the lineage's older copy and asks again
+	// on the next pass.
 	other := installMaster(t, b, second, strings.Repeat("b", 64), 1, time.Now())
 	remote.heads[other.Scope] = head(2)
 	queued = false
-	if err := b.Maintain(); err != nil {
-		t.Fatal(err)
+	asked = nil
+	for range 2 {
+		if err := b.Maintain(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if exists(b.master(other)) {
-		t.Fatal("kept a stale master whose successor could not be queued")
+	if !exists(b.master(other)) || len(asked) != 2 {
+		t.Fatal("dropped a stale master whose successor could not be queued, or did not ask again", asked)
 	}
 
+	// A master no job used in the last day stays for a job to mount, without
+	// fetching its successor, until it expires.
 	idle := installMaster(t, b, third, strings.Repeat("c", 64), 1, time.Now().Add(-25*time.Hour))
 	remote.heads[idle.Scope] = head(2)
 	queued = true
@@ -133,8 +140,23 @@ func TestReplaceKeepsAStaleMasterUntilItsSuccessorIsLocal(t *testing.T) {
 	if err := b.Maintain(); err != nil {
 		t.Fatal(err)
 	}
-	if exists(b.master(idle)) || len(asked) != 0 {
-		t.Fatal("fetched a successor for a master no job used in the last day", asked)
+	if !exists(b.master(idle)) || len(asked) != 1 || asked[0].ID != second {
+		t.Fatal("removed an idle stale master, or fetched its successor", asked)
+	}
+	slot := idle
+	slot.ID, slot.PodUID = "job", "pod"
+	slot.BaseGeneration, slot.ImageDigest, slot.ContentDigest = head(2).BaseGeneration, head(2).ImageDigest, head(2).ContentDigest
+	if older, generation := b.olderMaster(slot); older != b.master(idle) || generation != 1 {
+		t.Fatal("a job of the lineage would not mount the kept copy", older, generation)
+	}
+
+	expired := installMaster(t, b, fourth, strings.Repeat("d", 64), 1, time.Now().Add(-8*24*time.Hour))
+	remote.heads[expired.Scope] = head(2)
+	if err := b.Maintain(); err != nil {
+		t.Fatal(err)
+	}
+	if exists(b.master(expired)) {
+		t.Fatal("kept a stale master past expiry")
 	}
 }
 

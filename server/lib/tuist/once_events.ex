@@ -17,11 +17,12 @@ defmodule Tuist.OnceEvents do
   """
   import Ecto.Query
 
-  alias Ecto.Multi
   alias Phoenix.PubSub
   alias Tuist.BuildEntities
+  alias Tuist.ClickHouseRepo
   alias Tuist.OnceEvents.Action
   alias Tuist.OnceEvents.CacheEvent
+  alias Tuist.OnceEvents.Details
   alias Tuist.OnceEvents.Run
   alias Tuist.OnceEvents.SystemSample
   alias Tuist.OnceEvents.TargetExecution
@@ -37,8 +38,8 @@ defmodule Tuist.OnceEvents do
   @doc """
   Record that a run is still alive.
   """
-  def touch_heartbeat(%Run{} = run, %DateTime{} = at) do
-    at = DateTime.truncate(at, :microsecond)
+  def touch_heartbeat(%Run{} = run) do
+    at = DateTime.utc_now()
 
     Run
     |> where([r], r.id == ^run.id and (is_nil(r.heartbeat_at) or r.heartbeat_at < ^at))
@@ -92,6 +93,16 @@ defmodule Tuist.OnceEvents do
     |> select([r], r.acked_seq)
     |> Repo.one()
     |> Kernel.||(0)
+  end
+
+  def admit_batch(project_id, run_id) do
+    query =
+      from r in Run, where: r.project_id == ^project_id and r.run_id == ^run_id, select: {r.acked_seq, r.inserted_at}
+
+    case Repo.one(query) do
+      nil -> {0, false}
+      {seq, inserted_at} -> {seq, not DateTime.after?(inserted_at, Details.cutoff())}
+    end
   end
 
   @doc """
@@ -189,7 +200,7 @@ defmodule Tuist.OnceEvents do
         ]
       ]
 
-    attrs = Map.put_new(attrs, :started_at, now)
+    attrs = attrs |> Map.put_new(:started_at, now) |> Map.put(:legacy_detail_totals, %{})
 
     result =
       %Run{}
@@ -207,77 +218,31 @@ defmodule Tuist.OnceEvents do
     end
   end
 
-  @doc """
-  Insert one action's terminal state under a run, keeping the parent run's
-  roll-ups in sync in a single transaction so a projector crash never
-  publishes a half-updated run.
-  """
-  def ingest_action(%Run{} = run, attrs) do
-    action_attrs =
-      attrs
-      |> Map.put(:once_run_id, run.id)
-      |> Map.put(:run_id, run.run_id)
-      |> Map.put(:project_id, run.project_id)
-      |> truncate_datetimes([:started_at, :finished_at])
+  def ingest_actions(%Run{} = run, actions) do
+    now = DateTime.utc_now()
 
-    # Synthetic phase spans (capability `_phase` — analysis,
-    # materialize_outputs, etc.) ride the same table so the timeline
-    # picks them up automatically, but they are not real actions:
-    # skip them in `total_actions` / `cached_actions` / roll-up so
-    # the Overview card's counters keep their user-facing meaning.
-    synthetic? = action_attrs[:capability] == "_phase"
-    delta = if synthetic?, do: %{}, else: action_rollup_delta(action_attrs)
+    rows =
+      Enum.map(actions, fn attrs ->
+        action = struct!(Action, attrs)
+        key = {run.id, action.target_execution_id, action.capability, action.action_index}
 
-    multi =
-      Multi.new()
-      |> Multi.run(:action, fn repo, _ ->
-        now = DateTime.truncate(DateTime.utc_now(), :microsecond)
-        attrs = Map.merge(action_attrs, %{id: UUIDv7.generate(), inserted_at: now, updated_at: now})
-
-        {count, actions} =
-          repo.insert_all(Action, [attrs],
-            on_conflict: :nothing,
-            conflict_target: [:once_run_id, :target_execution_id, :capability, :action_index],
-            returning: true
-          )
-
-        {:ok, {count, List.first(actions)}}
-      end)
-      |> Multi.run(:rollup, fn repo, %{action: {count, _}} ->
-        if count == 1 and not synthetic? do
-          repo.update_all(
-            from(r in Run, where: r.id == ^run.id),
-            inc: Map.to_list(delta),
-            set: [heartbeat_at: DateTime.truncate(DateTime.utc_now(), :microsecond)]
-          )
-        end
-
-        {:ok, count}
+        %{
+          action
+          | id: uuid_from_seed(:erlang.term_to_binary(key)),
+            once_run_id: run.id,
+            project_id: run.project_id,
+            run_id: run.run_id,
+            inserted_at: now,
+            updated_at: now
+        }
       end)
 
-    case Repo.transaction(multi) do
-      {:ok, %{action: {_count, action}}} ->
-        broadcast_run(run, {:action_ingested, run.run_id})
-        {:ok, action}
-
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
-    end
+    Details.write!(run, Action, rows)
+    broadcast_run(run, {:action_ingested, run.run_id})
+    {:ok, hd(rows)}
   end
 
-  defp action_rollup_delta(action_attrs) do
-    duration_ms = action_attrs[:duration_ms] || 0
-    {cached, executed} = if action_attrs[:was_cached], do: {1, 0}, else: {0, 1}
-
-    %{
-      total_actions: 1,
-      cached_actions: cached,
-      executed_actions: executed,
-      failed_actions: if(action_attrs[:result] == "failed", do: 1, else: 0),
-      cached_action_ms_total: cached * duration_ms,
-      executed_action_ms_total: executed * duration_ms
-    }
-  end
+  def ingest_action(%Run{} = run, attrs), do: ingest_actions(run, [attrs])
 
   @doc """
   Mark a run finalized. Idempotent; a late `RunCompleted` after
@@ -285,55 +250,34 @@ defmodule Tuist.OnceEvents do
   window.
   """
   def finalize_run(%Run{} = run, attrs) do
-    finalized_at = DateTime.truncate(Map.get(attrs, :finalized_at) || DateTime.utc_now(), :microsecond)
-
-    changeset =
-      Ecto.Changeset.change(run,
-        finalization: Map.get(attrs, :finalization, "finalized"),
-        exit_status: Map.get(attrs, :exit_status),
-        cancellation_reason: Map.get(attrs, :cancellation_reason),
-        wall_ms: Map.get(attrs, :wall_ms),
-        finalized_at: finalized_at
-      )
-
-    with {:ok, updated} <- Repo.update(changeset) do
-      updated = recompute_cache_rollups(updated)
+    with {:ok, updated} <- Repo.transaction(fn -> finalize_locked(run.id, attrs) end) do
       broadcast_project(updated.project_id, {:run_updated, updated.run_id})
       broadcast_run(updated, {:run_updated, updated.run_id})
       {:ok, updated}
     end
   end
 
-  defp recompute_cache_rollups(%Run{id: id} = run) do
-    {:ok, rollups} = recount_cache_rollups(id)
-    struct(run, rollups)
-  end
+  defp finalize_locked(id, attrs) do
+    run = Repo.one!(from r in Run, where: r.id == ^id, lock: "FOR UPDATE")
+    state = Map.get(attrs, :finalization, "finalized")
+    terminal? = run.finalization in ["finalized", "lost"]
 
-  @doc """
-  Recount the duration and cache event roll-ups of runs that reached a
-  terminal state in the last `within_seconds`.
+    if terminal? and state != "finalized" do
+      run
+    else
+      # A late completion can correct a lost run, but never restart retention.
+      finalized_at = (terminal? && run.finalized_at) || attrs[:finalized_at] || DateTime.utc_now()
 
-  The roll-ups are incremented as events land and recounted when a run
-  finalizes, but a pod still running code from before they existed projects
-  events without maintaining them, and when such a pod also finalizes the run
-  the recount never happens. That is the window of a deploy. Sweeping the runs
-  that finished in the last day from the hourly `ExpireStaleRunsWorker`, which
-  also covers runs it marks `lost`, settles them on the exact value even when
-  the first sweep after a rollout is hours late. Each recount locks and reads
-  one run through the `once_run_id` indexes, a few milliseconds at most.
-  """
-  def recount_recent_cache_rollups(within_seconds \\ 86_400) do
-    cutoff = DateTime.add(DateTime.utc_now(), -within_seconds, :second)
-
-    ids =
-      Run
-      |> where([r], r.finalization in ["finalized", "lost"] and r.finalized_at >= ^cutoff)
-      |> select([r], r.id)
-      |> Repo.all()
-
-    Enum.each(ids, &recount_cache_rollups/1)
-
-    {:ok, length(ids)}
+      run
+      |> Ecto.Changeset.change(
+        finalization: state,
+        exit_status: attrs[:exit_status],
+        cancellation_reason: attrs[:cancellation_reason],
+        wall_ms: attrs[:wall_ms],
+        finalized_at: DateTime.truncate(finalized_at, :microsecond)
+      )
+      |> Repo.update!()
+    end
   end
 
   @doc """
@@ -423,41 +367,6 @@ defmodule Tuist.OnceEvents do
     end
   end
 
-  # Replaces a run's duration and cache event roll-ups with the sums over its
-  # own rows.
-  #
-  # The run row is locked before anything is read. Every ingest inserts its
-  # action or cache event and increments the run in one transaction, so an
-  # ingest that committed first is in the sums, and one still in flight waits
-  # on the lock and adds its increment on top of the recount. Reading first
-  # and then writing could overwrite an increment committed in between.
-  defp recount_cache_rollups(id) do
-    Repo.transaction(fn ->
-      Repo.one(from(r in Run, where: r.id == ^id, select: r.id, lock: "FOR UPDATE"))
-
-      {cached_ms, executed_ms} =
-        Repo.one(
-          from(a in Action,
-            where: a.once_run_id == ^id and a.capability != "_phase",
-            select: {
-              coalesce(sum(fragment("case when ? then ? else 0 end", a.was_cached, a.duration_ms)), 0),
-              coalesce(sum(fragment("case when ? then 0 else ? end", a.was_cached, a.duration_ms)), 0)
-            }
-          )
-        )
-
-      rollups = [
-        cached_action_ms_total: to_integer(cached_ms),
-        executed_action_ms_total: to_integer(executed_ms),
-        cache_event_count: Repo.aggregate(from(e in CacheEvent, where: e.once_run_id == ^id), :count)
-      ]
-
-      Repo.update_all(from(r in Run, where: r.id == ^id), set: rollups)
-
-      rollups
-    end)
-  end
-
   @doc """
   Insert one cache event and roll it up into the parent run's cache
   counters. See `ingest_cache_events/2`.
@@ -465,22 +374,15 @@ defmodule Tuist.OnceEvents do
   def ingest_cache_event(%Run{} = run, attrs), do: ingest_cache_events(run, [attrs])
 
   @doc """
-  Insert cache events and roll the ones not already stored into the parent
-  run's cache counters, in one transaction. Idempotent on
-  `(once_run_id, kind, target_execution_id, content_hash, observed_at)`; a
-  resend after a stream break replays cleanly.
+  Replace the run's cache totals from confirmed ClickHouse rows.
   """
   def ingest_cache_events(%Run{}, []), do: :ok
 
   def ingest_cache_events(%Run{} = run, attrs_list) do
     now = DateTime.truncate(DateTime.utc_now(), :microsecond)
 
-    # The transport replays a batch whenever an ack is lost, so the row
-    # id is derived from the event's own identity rather than generated.
-    # A replayed event then collides on the primary key, `on_conflict:
-    # :nothing` drops it, and only the rows the insert returned count
-    # towards the run's byte and latency roll-ups. Rows repeated within
-    # the batch are stored once, so they are counted once.
+    # Use the same identity for a replay whether it arrives alone or
+    # alongside new transfers in a later batch.
     rows =
       attrs_list
       |> Enum.map(fn attrs ->
@@ -493,99 +395,29 @@ defmodule Tuist.OnceEvents do
         |> Map.put(:inserted_at, now)
         |> Map.put(:updated_at, now)
       end)
-      |> Enum.map(&Map.put(&1, :id, cache_event_id(&1)))
-      |> Enum.uniq_by(& &1.id)
+      |> Enum.map(fn row -> Map.put_new_lazy(row, :id, fn -> cache_event_id(row) end) end)
 
-    multi =
-      Multi.new()
-      |> Multi.run(:inserted, fn repo, _ ->
-        # Bounded well under PostgreSQL's 65,535 bind parameters.
-        inserted =
-          rows
-          |> Enum.chunk_every(500)
-          |> Enum.flat_map(fn chunk ->
-            {_count, returned} =
-              repo.insert_all(CacheEvent, chunk,
-                on_conflict: :nothing,
-                conflict_target: :id,
-                returning: [:id]
-              )
-
-            Enum.map(returned, & &1.id)
-          end)
-          |> MapSet.new()
-
-        {:ok, inserted}
-      end)
-      |> Multi.run(:rollup, fn repo, %{inserted: inserted} ->
-        stored = Enum.filter(rows, &MapSet.member?(inserted, &1.id))
-
-        if stored != [] do
-          repo.update_all(
-            from(r in Run, where: r.id == ^run.id),
-            inc: stored |> Enum.map(&cache_event_delta/1) |> sum_deltas() |> Map.to_list(),
-            set: [heartbeat_at: now]
-          )
-        end
-
-        {:ok, length(stored)}
-      end)
-
-    case Repo.transaction(multi) do
-      {:ok, _} ->
-        broadcast_run(run, {:cache_event_ingested, run.run_id})
-        :ok
-
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
-    end
+    Details.write!(run, CacheEvent, Enum.map(rows, &struct!(CacheEvent, &1)))
+    broadcast_run(run, {:cache_event_ingested, run.run_id})
+    :ok
   end
 
-  defp cache_event_delta(%{kind: "download"} = row),
-    do: %{
-      cache_event_count: 1,
-      cache_bytes_downloaded: Map.get(row, :bytes_transferred, 0),
-      cache_action_read_count: 1,
-      cache_action_read_ms_total: Map.get(row, :duration_ms, 0)
-    }
-
-  defp cache_event_delta(%{kind: "upload"} = row),
-    do: %{
-      cache_event_count: 1,
-      cache_bytes_uploaded: Map.get(row, :bytes_transferred, 0),
-      cache_action_write_count: 1,
-      cache_action_write_ms_total: Map.get(row, :duration_ms, 0)
-    }
-
-  defp cache_event_delta(%{kind: "reused"} = row),
-    do: %{cache_event_count: 1, cache_bytes_saved: Map.get(row, :content_size_bytes, 0)}
-
-  defp cache_event_delta(_row), do: %{cache_event_count: 1}
-
-  defp sum_deltas(deltas), do: Enum.reduce(deltas, %{}, &Map.merge(&2, &1, fn _key, a, b -> a + b end))
-
   @doc """
-  Insert one SystemSampled event. Idempotent on `(once_run_id,
-  at_ms)`; a resend replays cleanly.
+  Store consecutive SystemSampled events together, keyed by run and sample time.
   """
-  def ingest_system_sample(%Run{} = run, attrs) do
-    now = DateTime.truncate(DateTime.utc_now(), :microsecond)
-    observed_at = DateTime.truncate(Map.get(attrs, :observed_at) || now, :microsecond)
+  def ingest_system_samples(%Run{} = run, samples) do
+    rows =
+      Enum.map(samples, fn attrs ->
+        Map.merge(attrs, %{
+          id: attrs[:id] || uuid_from_seed("#{run.id}:#{attrs.at_ms}"),
+          once_run_id: run.id,
+          run_id: run.run_id,
+          project_id: run.project_id
+        })
+      end)
 
-    row = %{
-      id: UUIDv7.generate(),
-      once_run_id: run.id,
-      run_id: run.run_id,
-      project_id: run.project_id,
-      at_ms: Map.get(attrs, :at_ms),
-      cpu_percent: Map.get(attrs, :cpu_percent, 0.0),
-      memory_bytes: Map.get(attrs, :memory_bytes, 0),
-      network_in_bytes: Map.get(attrs, :network_in_bytes, 0),
-      network_out_bytes: Map.get(attrs, :network_out_bytes, 0),
-      observed_at: observed_at
-    }
+    Details.write!(run, SystemSample, rows)
 
-    {_count, _} = Repo.insert_all(SystemSample, [row], on_conflict: :nothing)
     broadcast_run(run, {:system_sampled, run.run_id})
     :ok
   end
@@ -638,33 +470,23 @@ defmodule Tuist.OnceEvents do
 
   @doc """
   A run's actions with the stable `target_id` of their target execution, or
-  `nil` when the client never reported the target mapping. One query per run.
+  `nil` when the client never reported the target mapping.
   """
   def list_action_slots(%Run{} = run) do
-    Repo.all(
-      from(a in Action,
-        left_join: e in TargetExecution,
-        on: e.once_run_id == a.once_run_id and e.target_execution_id == a.target_execution_id,
-        left_join: i in TargetInstance,
+    targets =
+      from(e in TargetExecution,
+        join: i in TargetInstance,
         on: i.once_run_id == e.once_run_id and i.target_instance_id == e.target_instance_id,
-        where: a.once_run_id == ^run.id,
-        select: %{
-          id: a.id,
-          target_execution_id: a.target_execution_id,
-          target_id: i.target_id,
-          capability: a.capability,
-          action_index: a.action_index,
-          identifier: a.identifier,
-          display_name: a.display_name,
-          result: a.result,
-          was_cached: a.was_cached,
-          cache_key: a.cache_key,
-          duration_ms: a.duration_ms,
-          started_at: a.started_at,
-          finished_at: a.finished_at
-        }
+        where: e.once_run_id == ^run.id,
+        select: {e.target_execution_id, i.target_id}
       )
-    )
+      |> Repo.all()
+      |> Map.new()
+
+    Action
+    |> Details.query(run)
+    |> ClickHouseRepo.all()
+    |> Enum.map(fn action -> Map.put(action, :target_id, targets[action.target_execution_id]) end)
   end
 
   @doc """
@@ -946,15 +768,9 @@ defmodule Tuist.OnceEvents do
 
   @doc """
   List every SystemSampled sample for a run in wall-clock order.
-  Bounded by the shortest of the run's finalized wall-time and the
-  raw row count; the Timeline LiveView pulls the whole series in one
-  shot because a full 30-minute build at 1 Hz is 1800 rows.
   """
   def list_system_samples(%Run{} = run) do
-    SystemSample
-    |> where([s], s.once_run_id == ^run.id)
-    |> order_by([s], asc: s.at_ms)
-    |> Repo.all()
+    SystemSample |> Details.query(run) |> order_by([s], asc: s.at_ms) |> ClickHouseRepo.all()
   end
 
   # ---- Reads ------------------------------------------------------------
@@ -1033,23 +849,16 @@ defmodule Tuist.OnceEvents do
     )
     |> limit(^Keyword.get(opts, :limit, 50))
     |> offset(^Keyword.get(opts, :offset, 0))
-    |> Repo.all()
+    |> ClickHouseRepo.all()
   end
 
   def count_actions(%Run{} = run, opts \\ []) do
-    run |> actions_query(opts) |> Repo.aggregate(:count)
+    run |> actions_query(opts) |> ClickHouseRepo.aggregate(:count)
   end
 
   defp actions_query(run, opts) do
-    query = where(Action, [a], a.once_run_id == ^run.id)
     search = opts |> Keyword.get(:search, "") |> String.trim()
-
-    query =
-      if search == "" do
-        query
-      else
-        maybe_filter_action_search(query, search)
-      end
+    query = Action |> Details.query(run) |> maybe_filter_action_search(search)
 
     Enum.reduce(Keyword.get(opts, :filters, []), query, &filter_actions/2)
   end
@@ -1116,13 +925,12 @@ defmodule Tuist.OnceEvents do
         where: r.project_id == ^project_id,
         order_by: [desc: r.started_at],
         limit: ^window,
-        select: r.id
+        select: %{total: r.total_actions, hits: r.cached_actions}
 
     result =
       Repo.one(
-        from(a in Action,
-          where: a.once_run_id in subquery(subquery),
-          select: %{total: count(a.id), hits: sum(fragment("(case when ? then 1 else 0 end)", a.was_cached))}
+        from(r in subquery(subquery),
+          select: %{total: sum(r.total), hits: sum(r.hits)}
         )
       )
 
@@ -1158,60 +966,20 @@ defmodule Tuist.OnceEvents do
   end
 
   @doc """
-  Per-event detail metrics for the Cache tab's Cacheable Actions and
-  Content Objects sub-tabs.
-
-  Once's cache activity is currently observable through the
-  `once_actions` rows (every action is one cache probe: hit if
-  `was_cached`, otherwise miss/write). Until the client emits per-blob
-  transfer events we compute the Cacheable Actions metrics directly
-  from those rows so the tab is populated for every run.
+  Cache probes and transfers from the run roll-ups. They remain available
+  after the individual actions and content objects expire.
   """
   def cache_detail_metrics(%Run{} = run) do
-    {read_count, read_ms} = action_probe_totals(run, true)
-    {write_count, write_ms} = action_probe_totals(run, false)
-
-    download_count =
-      Repo.aggregate(from(e in CacheEvent, where: e.once_run_id == ^run.id and e.kind == "download"), :count, :id)
-
-    upload_count =
-      Repo.aggregate(from(e in CacheEvent, where: e.once_run_id == ^run.id and e.kind == "upload"), :count, :id)
-
     %{
-      action_read_count: read_count,
-      action_read_latency_ms: safe_avg(read_ms, read_count),
-      action_write_count: write_count,
-      action_write_latency_ms: safe_avg(write_ms, write_count),
-      content_download_count: download_count,
-      content_upload_count: upload_count,
-      content_download_throughput_bytes_per_second: throughput(run.cache_bytes_downloaded || 0, read_ms),
-      content_upload_throughput_bytes_per_second: throughput(run.cache_bytes_uploaded || 0, write_ms)
+      action_read_count: run.cached_actions,
+      action_read_latency_ms: safe_avg(run.cached_action_ms_total, run.cached_actions),
+      action_write_count: run.executed_actions,
+      action_write_latency_ms: safe_avg(run.executed_action_ms_total, run.executed_actions),
+      content_download_count: run.cache_action_read_count,
+      content_upload_count: run.cache_action_write_count,
+      content_download_throughput_bytes_per_second: throughput(run.cache_bytes_downloaded, run.cached_action_ms_total),
+      content_upload_throughput_bytes_per_second: throughput(run.cache_bytes_uploaded, run.executed_action_ms_total)
     }
-  end
-
-  # Aggregate action probe counts and total wall time for the given
-  # `was_cached` bucket. Excludes synthetic `_phase` and materialize
-  # plumbing rows so the "reading cache keys" metric reflects real
-  # cache-probe traffic, not analysis or filesystem preparation.
-  defp action_probe_totals(%Run{} = run, was_cached) do
-    row =
-      Repo.one(
-        from a in Action,
-          where:
-            a.once_run_id == ^run.id and
-              a.was_cached == ^was_cached and
-              a.capability != "_phase",
-          select: {count(a.id), coalesce(sum(a.duration_ms), 0)}
-      )
-
-    case row do
-      # `sum/1` on a bigint column comes back as a `Decimal` in
-      # Postgrex; coerce to a plain integer so downstream arithmetic
-      # (safe_avg, throughput) doesn't blow up on `div/2`.
-      {count, %Decimal{} = ms} when is_integer(count) -> {count, Decimal.to_integer(ms)}
-      {count, ms} when is_integer(count) -> {count, ms || 0}
-      _ -> {0, 0}
-    end
   end
 
   @doc """
@@ -1247,14 +1015,15 @@ defmodule Tuist.OnceEvents do
     sort_by = Keyword.get(opts, :sort_by, "observed")
     sort_order = Keyword.get(opts, :sort_order, "desc")
 
-    from(a in Action, where: a.once_run_id == ^run.id)
+    Action
+    |> Details.query(run)
     |> exclude_synthetic_rows()
     |> maybe_filter_action_search(search)
     |> maybe_filter_action_outcome(outcome)
     |> apply_action_cache_sort(sort_by, sort_order)
     |> limit(^limit)
     |> offset(^offset)
-    |> Repo.all()
+    |> ClickHouseRepo.all()
     |> Enum.map(&action_to_cache_probe/1)
   end
 
@@ -1273,19 +1042,18 @@ defmodule Tuist.OnceEvents do
     # past the first page became unreachable. The identifier is display
     # only, so it comes from one deterministic action per event instead.
     identifier_query =
-      from a in Action,
-        where:
-          a.once_run_id == parent_as(:event).once_run_id and
-            a.target_execution_id == parent_as(:event).target_execution_id,
-        order_by: [asc: a.capability, asc: a.action_index],
-        limit: 1,
-        select: a.identifier
+      from a in Details.query(Action, run),
+        select: %{
+          target: a.target_execution_id,
+          identifier: a.identifier,
+          position: over(row_number(), partition_by: a.target_execution_id, order_by: [a.capability, a.action_index])
+        }
 
     query =
-      from e in CacheEvent,
-        as: :event,
-        where: e.once_run_id == ^run.id,
-        select: %{event: e, action_identifier: subquery(identifier_query)}
+      from e in Details.query(CacheEvent, run),
+        left_join: a in subquery(identifier_query),
+        on: e.target_execution_id == a.target and a.position == 1,
+        select: %{event: e, action_identifier: a.identifier}
 
     query
     |> where([e], e.kind in ["upload", "download"] and not is_nil(e.content_hash))
@@ -1294,7 +1062,7 @@ defmodule Tuist.OnceEvents do
     |> apply_cache_sort(sort_by, sort_order)
     |> limit(^limit)
     |> offset(^offset)
-    |> Repo.all()
+    |> ClickHouseRepo.all()
     |> Enum.map(fn %{event: event, action_identifier: identifier} ->
       Map.put(event, :action_identifier, identifier)
     end)
@@ -1315,11 +1083,17 @@ defmodule Tuist.OnceEvents do
   defp maybe_filter_action_search(query, search) do
     pattern = "%" <> String.replace(search, ~r/[\\%_]/, fn char -> "\\" <> char end) <> "%"
 
+    files =
+      dynamic([a], fragment("arrayExists(path -> path ILIKE ?, ?)", ^pattern, a.source_files))
+
     where(
       query,
       [a],
-      ilike(a.target_execution_id, ^pattern) or ilike(a.identifier, ^pattern) or ilike(a.display_name, ^pattern) or
-        fragment("EXISTS (SELECT 1 FROM unnest(?) AS source_file WHERE source_file ILIKE ?)", a.source_files, ^pattern)
+      ^dynamic(
+        [a],
+        ilike(a.target_execution_id, ^pattern) or ilike(a.identifier, ^pattern) or ilike(a.display_name, ^pattern) or
+          ^files
+      )
     )
   end
 
@@ -1404,17 +1178,19 @@ defmodule Tuist.OnceEvents do
     outcome = Keyword.get(opts, :outcome)
 
     if view == "content-objects" do
-      from(e in CacheEvent, where: e.once_run_id == ^run.id)
+      CacheEvent
+      |> Details.query(run)
       |> where([e], e.kind in ["upload", "download"] and not is_nil(e.content_hash))
       |> maybe_filter_search(search)
       |> maybe_filter_outcome(outcome)
-      |> Repo.aggregate(:count, :id)
+      |> ClickHouseRepo.aggregate(:count, :id)
     else
-      from(a in Action, where: a.once_run_id == ^run.id)
+      Action
+      |> Details.query(run)
       |> exclude_synthetic_rows()
       |> maybe_filter_action_search(search)
       |> maybe_filter_action_outcome(outcome)
-      |> Repo.aggregate(:count, :id)
+      |> ClickHouseRepo.aggregate(:count, :id)
     end
   end
 
@@ -1445,6 +1221,10 @@ defmodule Tuist.OnceEvents do
 
   def subscribe_run(project_id, run_id) do
     PubSub.subscribe(@pubsub, run_topic(project_id, run_id))
+  end
+
+  def notify_inventory_updated(project_id, run_id) do
+    PubSub.broadcast(@pubsub, run_topic(project_id, run_id), {:dependency_inventory_updated, run_id})
   end
 
   defp broadcast_project(project_id, message) do

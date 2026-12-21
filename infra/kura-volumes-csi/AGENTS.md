@@ -74,20 +74,25 @@ CreateVolume and DeleteVolume run on the node that owns the volume.
 ## Key fetch
 
 The fetch is authenticated end to end, independent of TLS terminators on the
-path. Per request the plugin generates an X25519 key, mints a ServiceAccount
-token for its own pod (TokenRequest from `POD_*`/`SERVICE_ACCOUNT_NAME`, 600 s)
-with the single audience `kura-volume-keys.tuist.dev/v2/<hex SHA-256 of the
-public key>`, and sends `POST <--key-service-url>/_internal/kura/volume-keys`
-with `{"volume_id", "public_key", "server_public_key", "key_version"}`.
-`server_public_key` is the pinned `KEY_SERVICE_PUBLIC_KEY`; `key_version` is
-omitted when the volume has no recorded version yet (the server then uses the
-account's active key). The server answers `{"key_version",
-"ephemeral_public_key", "nonce", "ciphertext"}`. The client derives
-`HKDF-SHA256(X25519(eph) || X25519(static), salt = server_eph_pub ||
-client_pub || server_static_pub, info = "kura-volume-key-transport/v2", 32)`
-and opens AES-256-GCM with AAD = volume id || 0x00 || decimal key version; the
-plaintext is the 32-byte LUKS passphrase. The controller docs in
-`TuistWeb.Internal.KuraVolumeKeysController` are the wire contract.
+path, and speaks only the hybrid v3 transport (X25519 + ML-KEM-768). Per
+request the plugin generates an X25519 key and an ML-KEM-768 key, mints a
+ServiceAccount token for its own pod (TokenRequest from
+`POD_*`/`SERVICE_ACCOUNT_NAME`, 600 s) with the single audience
+`kura-volume-keys.tuist.dev/v2/<hex SHA-256 of public_key ||
+mlkem_public_key>`, and sends `POST <--key-service-url>/_internal/kura/volume-keys`
+with `{"volume_id", "public_key", "server_public_key", "mlkem_public_key",
+"key_version"}`. `server_public_key` is the pinned `KEY_SERVICE_PUBLIC_KEY`;
+`key_version` is omitted when the volume has no recorded version yet (the
+server then uses the account's active key). The server answers
+`{"key_version", "ephemeral_public_key", "nonce", "ciphertext",
+"mlkem_ciphertext"}`. The client derives `HKDF-SHA256(mlkem_shared ||
+X25519(eph) || X25519(static), salt = server_eph_pub || client_pub ||
+server_static_pub || mlkem_public_key || mlkem_ciphertext, info =
+"kura-volume-key-transport/v3", 32)` and opens AES-256-GCM with AAD = volume
+id || 0x00 || decimal key version; the plaintext is the 32-byte LUKS
+passphrase. An answer without `mlkem_ciphertext` is refused. The controller
+docs in `TuistWeb.Internal.KuraVolumeKeysController` are the wire contract;
+`security/key-management.md` has the transport's history.
 
 Without a pinned key, or without its pod identity, the plugin still unstages
 and deletes but every fetch fails. 5xx, throttled TokenRequests and network

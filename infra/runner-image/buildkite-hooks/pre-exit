@@ -43,6 +43,11 @@ exec > >(tee -a "${STATE_DIR}/buildkite-hook.log") 2>&1
 # collapses on merge and the hook can resend freely.
 CHUNK_LINES=5000
 
+# A chunk lost in transit is sent again. Cloudflare drops a small share of
+# large POSTs on the way to the origin (520), and the server answers 5xx
+# while it is overloaded; each used to cost the dashboard 5000 lines.
+LOG_CHUNK_ATTEMPTS=5
+
 # The job's outcome, settled before anything can skip reporting it.
 #
 # BUILDKITE_COMMAND_EXIT_STATUS covers the command phase alone.
@@ -120,6 +125,32 @@ post() {
     "$1" 2>/dev/null
 }
 
+upload_chunk() {
+  # $1 body file, $2 first line number. Fails only when every attempt
+  # failed in transit.
+  local attempt=1 http
+  while :; do
+    http=$(post "${REPORT_URL}/jobs/logs" "$1")
+    case "${http}" in
+      204) return 0 ;;
+      # 000 is curl's code for no response at all: a dropped connection
+      # or its own timeout.
+      000 | 408 | 429 | 5??) ;;
+      *)
+        # The server's answer to this chunk; resending cannot change it.
+        echo "$(date -u +%FT%TZ) buildkite-hook: log chunk from line ${2} returned ${http}"
+        return 0
+        ;;
+    esac
+    echo "$(date -u +%FT%TZ) buildkite-hook: log chunk from line ${2} attempt ${attempt} returned ${http}"
+    if [ "${attempt}" -ge "${LOG_CHUNK_ATTEMPTS}" ]; then
+      return 1
+    fi
+    sleep $((attempt * 2))
+    attempt=$((attempt + 1))
+  done
+}
+
 upload_logs() {
   # Prefer the copy `post-command` took. The agent documents
   # BUILDKITE_JOB_LOG_TMPFILE as removed at the end of the job, so by the
@@ -155,11 +186,14 @@ if lines and lines[-1] == "":
 json.dump({"lines": lines, "first_line_number": int(sys.argv[1])}, sys.stdout)
 ' "${first}" >"${body}"
 
-    http=$(post "${REPORT_URL}/jobs/logs" "${body}")
-    rm -f "${body}"
-    if [ "${http}" != "204" ]; then
-      echo "$(date -u +%FT%TZ) buildkite-hook: log chunk from line ${first} returned ${http}"
+    if ! upload_chunk "${body}" "${first}"; then
+      rm -f "${body}"
+      # The server has been unreachable for every attempt; spending as long
+      # again on each remaining chunk would only hold the machine.
+      echo "$(date -u +%FT%TZ) buildkite-hook: log upload gave up at line ${first} of ${total}"
+      return 0
     fi
+    rm -f "${body}"
     first=$((first + CHUNK_LINES))
   done
   echo "$(date -u +%FT%TZ) buildkite-hook: uploaded ${total} log lines from ${log_file}"

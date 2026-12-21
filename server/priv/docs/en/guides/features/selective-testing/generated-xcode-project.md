@@ -81,11 +81,6 @@ Either input mode is mutually exclusive with `-workspace`/`-project`/`-scheme`, 
 
 ## Coverage-based test selection {#coverage-based-test-selection}
 
-> [!NOTE]
-> **Early access**
->
-> Coverage-based test selection is in early access. Contact us to enable it for your account. Until it's enabled, the strategy behaves like the default selective testing.
-
 By default, selective testing skips whole test targets whose hash already passed. The `.coverage()` strategy goes further: in the test targets left, it also skips the tests whose code coverage on an earlier run includes none of the files your change touched. It works with XCTest and XCUITest tests, and with [Swift Testing](#swift-testing) tests in suites set up for it. Enable it in `Tuist.swift`:
 
 ```swift
@@ -101,15 +96,45 @@ let tuist = Tuist(
 )
 ```
 
+Every `tuist test` on CI selects, whether or not it uploads coverage. A local `tuist test` runs every test in scope, as with the default strategy. To select locally too, pass `local: true`:
+
+```swift
+selectiveTesting: .selectiveTesting(strategy: .coverage(local: true))
+```
+
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) turns local selection on or off for one run, whatever the manifest says.
+
 The strategy requires:
 
-- **Coverage uploads.** Tuist selects tests by the coverage that earlier runs uploaded, so `tuist test` fails to load a manifest that sets `.coverage()` with `upload: false`.
+- **Coverage uploads on some of your runs**, such as your default branch's. Tuist selects tests by the per-test coverage those runs uploaded. Every run selects, including runs that don't upload coverage: see [Recording what each test executed](#recording-what-each-test-executed).
 - **[TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.5.1 or later** [linked by your test targets](#linking-testcoverageattribution). It records which files each test executes and skips the tests Tuist didn't select. A target without it is only ever skipped whole, as with the default.
-- **Full test runs, often enough.** A run with `tuist test --no-selective-testing` executes every test and becomes a baseline. A selective run compares against a recent one in its commit's history on the same platform, and applies no coverage without one. Where and how often to run them depends on how your team works, such as on every commit of your default branch, nightly, or on release branches. We recommend the default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
+- **Full test runs, often enough.** A run with `tuist test --no-selective-testing` executes every test and becomes a baseline; with coverage scoped to tests, the default, it also records what each test executed ([Recording what each test executed](#recording-what-each-test-executed)). A selective run compares against a recent one in its commit's history on the same platform, and applies no coverage without one. Where and how often to run them depends on how your team works, such as on every commit of your default branch, nightly, or on release branches. We recommend the default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
 
 With the strategy on, `tuist test` skips the targets whose hash already passed, then asks Tuist which tests of the remaining targets your change can affect. Targets with no affected test aren't built. New tests, tests that failed last time, tests in a changed test file, and tests without recorded coverage always run.
 
 Sometimes coverage isn't applied, and the output says why: every test of the targets whose hash didn't pass runs, as with the default selective testing. That happens without a recent baseline on the same platform, when the change touches more than 5,000 files, or when a file that can affect any test changed, such as `Package.resolved`, `Project.swift`, or an `.xcconfig`. To run every test, pass `--no-selective-testing`.
+
+### Recording what each test executed {#recording-what-each-test-executed}
+
+Tuist selects by which files each test executed, which only runs that upload coverage scoped to tests record. With the coverage strategy set, coverage is scoped to tests by default, even on runs that turn selection off. Scope it to the run to upload the run's coverage alone:
+
+```swift
+coverage: .coverage(upload: true, scope: .run)
+```
+
+Recording needs TestCoverageAttribution in your test processes and, for Swift Testing, tests that [don't overlap](#swift-testing). A run scoped to the run needs neither, so you can keep Swift Testing's parallelism on it. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage upload on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever `Tuist.swift` says, so your CI can record on the default branch only:
+
+| What the run does | Command |
+| --- | --- |
+| Runs every test and records what each executed (default branch) | `TUIST_TEST_COVERAGE_SCOPE=test tuist test --no-selective-testing` |
+| Runs every test and uploads coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test --no-selective-testing` |
+| Selects, uploads coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test tuist test` |
+| Selects and uploads coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test` |
+| Selects, without coverage | `TUIST_TEST_COVERAGE=0 tuist test` |
+
+The commands assume `upload: true` in `Tuist.swift`. `TUIST_COVERAGE_UPLOAD` still works and wins over `TUIST_TEST_COVERAGE`, and `TUIST_TEST_SELECTIVE_TESTING=0` turns selection off like `--no-selective-testing`.
+
+A run that selects without recording says so in its output. It doesn't refresh what Tuist selects by: a test it passes is decided again from the same records next time, and a test added since the last recording run always runs. A run without coverage also leaves no trace for later selections when a test fails. Keep recording runs on your default branch: they refresh the records and catch what a selection missed.
 
 ### Tracked files {#tracked-files}
 
@@ -136,6 +161,29 @@ The Config tab of a run's Selective Testing tab lists every pattern the run used
 > **Test coverage**
 >
 > Coverage tools that read a single run's report, Xcode's included, assume the whole test suite ran, so a selective run's report leaves out the tests it skipped. Tuist's <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project">code coverage</.localized_link> carries the coverage of skipped test targets forward from an earlier run instead, using the <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project#target-level-coverage">target-level coverage</.localized_link> it records on every run.
+
+### Monorepos {#monorepos}
+
+The default tracked files match at any depth, so in a repository that holds other projects, a change to another project's `Package.resolved` or `.xcconfig` runs every one of your tests. Name the files that belong to your project with <.localized_link href="/guides/features/test-code-coverage/xcode#coverage-paths">coverage paths</.localized_link>:
+
+```swift
+let tuist = Tuist(
+    testInsights: .testInsights(
+        coverage: .coverage(upload: true, paths: ["**", "../Shared/**"]),
+        selectiveTesting: .selectiveTesting(strategy: .coverage())
+    ),
+    project: .tuist()
+)
+```
+
+Tuist applies them in two steps:
+
+1. **Paths first.** The changed files outside your paths are dropped: they select no test and never run every test.
+2. **Tracked files on what's left.** Tracked-file patterns, Tuist's defaults included, are matched against the changed files that remain.
+
+`paths` doesn't turn any default off; it decides which files the defaults see. For a project in `ios/` with `paths: ["**"]`, a change to `backend/Package.resolved` is dropped in the first step, while a change to `ios/Package.resolved` still matches the default and runs every test. To stop tracking one of your own files, add a `!` pattern to [`trackedFiles`](#tracked-files).
+
+The local Swift packages your project builds from inside the repository are added to your paths for you. A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
 
 ### Linking TestCoverageAttribution {#linking-testcoverageattribution}
 

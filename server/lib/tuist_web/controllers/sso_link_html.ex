@@ -66,22 +66,17 @@ defmodule TuistWeb.SSOLinkHTML do
     <p :if={@show_explanation} data-part="reauthentication-explanation">
       {dgettext(
         "dashboard_auth",
-        "To protect your account, confirm your identity before changing security settings. You'll return here after signing in."
+        "To protect your account, confirm it's you before changing security settings. You'll return here afterwards."
       )}
     </p>
-    <.form
-      for={%{}}
-      action={~p"/users/log_out?#{%{return_to: @return_to}}"}
-      method="delete"
-      data-part="form"
-    >
+    <div data-part="form">
       <.button
-        type="submit"
+        href={TuistWeb.Authentication.reauthentication_path(@return_to)}
         variant="primary"
         size="large"
-        label={@label || dgettext("dashboard_auth", "Sign in again")}
+        label={@label || dgettext("dashboard_auth", "Confirm it's you")}
       />
-    </.form>
+    </div>
     """
   end
 end

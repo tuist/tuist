@@ -1121,38 +1121,41 @@ defmodule TuistWeb.API.BuildsController do
               storage_key: storage_key,
               account_id: params.ran_by_account.id,
               project_id: params.project.id,
-              xcode_cache_upload_enabled: Map.get(params, :xcode_cache_upload_enabled, false),
-              build_metadata: %{
-                actor_account_id: params.actor_account_id,
-                claimed_actor_id: params.claimed_actor_id,
-                submission_auth: params.submission_auth,
-                macos_version: Map.get(params, :macos_version),
-                xcode_version: Map.get(params, :xcode_version),
-                tuist_version: Map.get(params, :tuist_version),
-                is_ci: Map.get(params, :is_ci),
-                model_identifier: Map.get(params, :model_identifier),
-                scheme: Map.get(params, :scheme),
-                configuration: Map.get(params, :configuration),
-                git_branch: Map.get(params, :git_branch),
-                git_commit_sha: Map.get(params, :git_commit_sha),
-                git_ref: Map.get(params, :git_ref),
-                ci_run_id: Map.get(params, :ci_run_id),
-                ci_project_handle: Map.get(params, :ci_project_handle),
-                ci_host: Map.get(params, :ci_host),
-                ci_provider: Map.get(params, :ci_provider),
-                git_remote_url_origin: Map.get(params, :git_remote_url_origin),
-                generation_id: Map.get(params, :generation_id),
-                custom_tags: Map.get(custom_metadata, :tags, []),
-                custom_values: Map.get(custom_metadata, :values, %{})
-              },
-              vcs_comment_params: %{
-                git_commit_sha: Map.get(params, :git_commit_sha),
-                git_ref: Map.get(params, :git_ref),
-                git_remote_url_origin: Map.get(params, :git_remote_url_origin),
-                project_id: params.project.id
-              }
+              xcode_cache_upload_enabled: Map.get(params, :xcode_cache_upload_enabled, false)
             }
-            |> Tuist.Builds.Workers.ProcessBuildWorker.new()
+            |> Tuist.Builds.Workers.ProcessBuildWorker.new(
+              meta: %{
+                build_metadata: %{
+                  actor_account_id: params.actor_account_id,
+                  claimed_actor_id: params.claimed_actor_id,
+                  submission_auth: params.submission_auth,
+                  macos_version: Map.get(params, :macos_version),
+                  xcode_version: Map.get(params, :xcode_version),
+                  tuist_version: Map.get(params, :tuist_version),
+                  is_ci: Map.get(params, :is_ci),
+                  model_identifier: Map.get(params, :model_identifier),
+                  scheme: Map.get(params, :scheme),
+                  configuration: Map.get(params, :configuration),
+                  git_branch: Map.get(params, :git_branch),
+                  git_commit_sha: Map.get(params, :git_commit_sha),
+                  git_ref: Map.get(params, :git_ref),
+                  ci_run_id: Map.get(params, :ci_run_id),
+                  ci_project_handle: Map.get(params, :ci_project_handle),
+                  ci_host: Map.get(params, :ci_host),
+                  ci_provider: Map.get(params, :ci_provider),
+                  git_remote_url_origin: Map.get(params, :git_remote_url_origin),
+                  generation_id: Map.get(params, :generation_id),
+                  custom_tags: Map.get(custom_metadata, :tags, []),
+                  custom_values: Map.get(custom_metadata, :values, %{})
+                },
+                vcs_comment_params: %{
+                  git_commit_sha: Map.get(params, :git_commit_sha),
+                  git_ref: Map.get(params, :git_ref),
+                  git_remote_url_origin: Map.get(params, :git_remote_url_origin),
+                  project_id: params.project.id
+                }
+              }
+            )
             |> Oban.insert!()
           end
 

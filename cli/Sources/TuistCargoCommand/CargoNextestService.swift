@@ -24,8 +24,8 @@ struct CargoNextestService {
             )
             shardID = shard.id
             if let runID = shard.testImpactRunID {
-                selection = shard.skippedTests.isEmpty ? .fallback(runID: runID)
-                    : .selected(runID: runID, skippedTests: shard.skippedTests)
+                selection = shard.skippedTests.isEmpty ? .fallback(runID: runID, coverageScope: shard.coverageScope)
+                    : .selected(runID: runID, skippedTests: shard.skippedTests, coverageScope: shard.coverageScope)
             }
             arguments = CargoInvocation.restrictingToModules(shard.modules, arguments: arguments)
             var options = ["--archive-file", shard.archive.path, "--workspace-remap", context.directory.pathString]

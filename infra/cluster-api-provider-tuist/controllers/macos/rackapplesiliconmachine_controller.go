@@ -60,7 +60,9 @@ const RackMachineFinalizer = "rackapplesilicon.cluster.x-k8s.io/finalizer"
 type RackAppleSiliconMachineReconciler struct {
 	client.Client
 	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
-	credentialRepush   credentialRepush
+	credentialRepush credentialRepush
+	// stagingHold holds a host config push during a staging pull; see its doc.
+	stagingHold        stagingHold
 	Scheme             *runtime.Scheme
 	CredentialsManager *credentials.Manager
 	Recorder           record.EventRecorder
@@ -84,6 +86,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// FleetConfig.TartVersion.
 	TartReleases map[string][]byte
 
+	// TailscaleReleases are the Tailscale tarballs the operator image carries,
+	// by version. A Machine pinned to one with TailscaleVersionAnnotation runs
+	// it instead of FleetConfig.TailscaleBinaries.
+	TailscaleReleases map[string][]byte
+
 	// VMCacheGatewayCIDRs are the rack's runner-cache gateways, which a rack
 	// host's Tart VMs may reach on TCP 443. Overlaid by rackFleetConfig, so
 	// the rented fleets sharing FleetConfig never pass them.
@@ -99,6 +106,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// every one, so one host can carry the caches before the rest. Only the
 	// hosts it names drift when it changes.
 	ImageMirrorHosts []string
+
+	// SiteImageMirrors are, by site, the image caches only the rack hosts
+	// there reach, such as one at its storage node's machines address. A host
+	// ImageMirrorHosts names tries its site's before ImageMirrors.
+	SiteImageMirrors map[string][]string
 
 	// ActionsCacheStores is, by site, the store holding the GitHub Actions
 	// cache entries of the rack hosts there. A host at a site with one serves
@@ -169,12 +181,20 @@ type RackAppleSiliconMachineReconciler struct {
 	// person, with an event naming them.
 	Tailnet TailnetDevices
 
+	// APIReader reads the macos-bootstrap-overrides ConfigMap past the
+	// manager's cache, which does not watch ConfigMaps. Nil reads no
+	// overrides.
+	APIReader client.Reader
+
 	// osUpdateDial opens the SSH side of an in-place macOS update; nil dials the host.
 	osUpdateDial osUpdateDialFunc
 
 	// handOverRuntime moves a host's runtime owner and lease key; nil is
 	// bootstrap.HandOverRuntime.
 	handOverRuntime func(ctx context.Context, cfg bootstrap.Config, owner, leaseKey string) (string, error)
+	// sandboxState lists a host's macOS sandbox journals and VMs; nil is
+	// bootstrap.SandboxState.
+	sandboxState func(ctx context.Context, cfg bootstrap.Config) ([]string, string, error)
 }
 
 func (r *RackAppleSiliconMachineReconciler) powerCycleSettle() time.Duration {
@@ -342,7 +362,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 		return ctrl.Result{}, err
 	}
 	if gate.stop {
-		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) {
+		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) && !awaitingErase(host) {
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "OSUpdateWhileLent",
 				"Not updating %s's macOS while it is lent: the borrower asks for it with %s on its RackHostLease", host.Name, OSUpdateAnnotation)
 		}
@@ -411,6 +431,13 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
 		perHost.TakeOver = gate.takeOver
+		reset, err := r.resetUserPassword(ctx)
+		if err != nil {
+			conditions.MarkFalse(machine, BootstrappedCondition, "BootstrapOverridesUnreadable",
+				clusterv1.ConditionSeverityWarning, "%v", err)
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		perHost.ResetUserPassword = reset
 
 		fingerprint, runErr := bootstrap.Run(ctx, r.hostConfig(machine, host, perHost))
 		// Persist whatever fingerprint Run captured even on the error path, so
@@ -496,6 +523,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	logger := log.FromContext(ctx)
 
 	reportUnavailableTartPin(machine, r.FleetConfig, r.TartReleases, r.Recorder)
+	reportUnavailableTailscalePin(machine, r.TailscaleReleases, r.Recorder)
 	desiredHash := r.desiredHostConfigHash(machine, host)
 	drift := hostConfigDrift(desiredHash, machine.Status.HostConfigHash)
 	terminal := machine.Status.FailureReason != nil
@@ -531,6 +559,16 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	}
 	if !drift && !credentialStale {
 		return ctrl.Result{}, nil
+	}
+	if !credentialStale {
+		hold, err := r.stagingHold.holds(ctx, r.Client, machine.Name, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if hold {
+			logger.Info("holding the host config push while the host stages a runner image", "host", host.Name)
+			return ctrl.Result{}, nil
+		}
 	}
 
 	perHost, prepErr := r.perHostConfig(ctx, machine, host, sshKey, sudoPassword, knownFingerprint)
@@ -583,6 +621,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	machine.Status.HostConfigHash = desiredHash
 	machine.Status.TartKubeletUpdateAttempts = 0
 	r.credentialRepush.pushed(machine.Name, time.Now())
+	r.stagingHold.pushed(machine.Name)
 	if credentialStale {
 		r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
 			"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")
@@ -949,6 +988,42 @@ type prepError struct {
 	err    error
 }
 
+// MacOSBootstrapOverridesConfigMap is an operator-owned ConfigMap in the
+// provider's namespace. The chart never renders it, so deploys leave it
+// alone, and it is read on every bootstrap, so a change needs no restart.
+// Its ResetUserPasswordKey ("true" or "false", absent is false) lets the
+// bootstrap set the fleet sudo password on a host whose service account has
+// another one and no secure token: the Macs the fleet MDM enrolls with a
+// throwaway password (ENROLLER_ACCOUNT_PASSWORD in infra/mdm). Set it with
+// `mise -C infra run k8s:mdm-account-password`, which keeps it and the
+// enroller's switch in the safe order.
+const (
+	MacOSBootstrapOverridesConfigMap = "macos-bootstrap-overrides"
+	ResetUserPasswordKey             = "resetUserPassword"
+)
+
+func (r *RackAppleSiliconMachineReconciler) resetUserPassword(ctx context.Context) (bool, error) {
+	if r.APIReader == nil {
+		return false, nil
+	}
+	cm := &corev1.ConfigMap{}
+	key := types.NamespacedName{Namespace: r.CredentialsManager.Namespace, Name: MacOSBootstrapOverridesConfigMap}
+	if err := r.APIReader.Get(ctx, key, cm); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read %s: %w", key, err)
+	}
+	switch v := cm.Data[ResetUserPasswordKey]; v {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s %s is %q; want true or false", key, ResetUserPasswordKey, v)
+	}
+}
+
 // perHostConfig assembles everything about one host that bootstrap needs.
 // Shared by the bootstrap and drift paths so a field can never reach one
 // without the other: the failure mode that has bitten this provider four
@@ -1134,6 +1209,7 @@ func (r *RackAppleSiliconMachineReconciler) hostSizing(machine *infrav1.RackAppl
 		sizing.RunnerCacheVolumeGiB = *gib
 	}
 	sizing.TartVersion, sizing.TartTarball = hostTart(machine, r.FleetConfig, r.TartReleases)
+	sizing.TailscaleBinaries = hostTailscale(machine, r.FleetConfig, r.TailscaleReleases)
 	return sizing
 }
 
@@ -1159,7 +1235,7 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	cfg.SSHIngressAllowCIDRs = append(slices.Clone(r.FleetConfig.SSHIngressAllowCIDRs), host.Spec.SSHIngressAllowCIDRs...)
 	cfg.VMCacheGatewayCIDRs = slices.Clone(r.VMCacheGatewayCIDRs)
 	if slices.Contains(r.ImageMirrorHosts, "*") || slices.Contains(r.ImageMirrorHosts, host.Name) {
-		cfg.ImageMirrors = slices.Clone(r.ImageMirrors)
+		cfg.ImageMirrors = append(slices.Clone(r.SiteImageMirrors[host.Spec.Location.Site]), r.ImageMirrors...)
 	}
 	// A lent host's custom cache volumes are the other cluster's server's,
 	// which keeps no Actions cache in this env's stores.

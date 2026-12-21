@@ -25,6 +25,8 @@ Provider identity, login discovery, and organization enrollment are separate con
 - **Enrollment policy:** Determines whether a user from the trusted domain needs an invitation or may join automatically.
 - **Provisioning:** Creates and manages organization membership independently of the login flow.
 
+When an organization saves an issuer other than the one it currently has saved, including when it re-enables one it used before, Tuist removes the identities linked under that issuer unless their email is on the organization's trusted login email domain. The next time a member whose identity was removed signs in through the provider, Tuist asks them to sign in to their account and confirm the link, unless the organization's SCIM manages the account. Members who only ever signed in through single sign-on reset their password first.
+
 The provider issuer and login email domain are often different. For example, a company may use `example.com` for employee email while its provider issuer is `https://login.vendor.example.net`. New Okta and custom-provider configurations store these values separately.
 
 ### Verify a login email domain {#verify-a-login-email-domain}
@@ -50,6 +52,8 @@ Tuist supports two enrollment policies:
 - **Automatic:** A user whose authenticated email matches the trusted domain can create or link an account and join the organization without an invitation. Google configurations use the Workspace domain. Okta and custom providers require a verified login email domain.
 
 Google configurations default to automatic enrollment. New Okta and custom-provider configurations default to invitation-only enrollment.
+
+Removing a member unlinks the organization's provider identity from their Tuist account and keeps the account. With automatic enrollment, signing in through the provider again enrolls them again, so also remove them in your identity provider to end their access.
 
 The **Enforce single sign-on** setting is independent of enrollment. Access to the organization's protected browser pages requires a session authenticated through its current provider and issuer (or verified Google Workspace). A historical linked identity or authentication through a different organization's provider is insufficient. Ordinary sign-in to Tuist and access to other accounts remain available; enforcement does not grant organization membership. Anonymous public dashboards and time-limited operator support grants retain their separate access rules. App preview pages apply enforcement to organization members only, so preview links shared outside the organization keep working for previews visitors could already open.
 

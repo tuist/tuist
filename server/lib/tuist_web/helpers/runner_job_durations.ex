@@ -12,15 +12,25 @@ defmodule TuistWeb.Helpers.RunnerJobDurations do
   alias Tuist.Utilities.DateFormatter
 
   @doc """
-  Time the job waited for a runner: live while `queued`, `claimed_at -
-  enqueued_at` once claimed, and 0 for a job that was never claimed.
+  Time the job waited for a runner. It starts when GitHub created the job
+  (`github_created_at`), falling back to when its webhook reached us
+  (`enqueued_at`) for other providers and older rows, so a late `queued`
+  delivery still counts. It is live while `queued`, then ends at the
+  start of the runner that ran the job (`executor_claimed_at`), and is 0
+  for a job that was never claimed. `claimed_at` moves when GitHub's
+  `in_progress` webhook arrives, so it ends the wait only until the
+  runner is known.
   """
-  def queued_ms(%{status: "queued", enqueued_at: enqueued}), do: DateFormatter.ms_since(enqueued)
+  def queued_ms(job), do: queued_ms(job, Map.get(job, :github_created_at) || Map.get(job, :enqueued_at))
 
-  def queued_ms(%{enqueued_at: %DateTime{} = enqueued, claimed_at: %DateTime{} = claimed}),
-    do: elapsed_ms(enqueued, claimed)
+  defp queued_ms(%{status: "queued"}, %DateTime{} = queued_from), do: DateFormatter.ms_since(queued_from)
 
-  def queued_ms(_), do: 0
+  defp queued_ms(%{executor_claimed_at: %DateTime{} = runner_claimed}, %DateTime{} = queued_from),
+    do: elapsed_ms(queued_from, runner_claimed)
+
+  defp queued_ms(%{claimed_at: %DateTime{} = claimed}, %DateTime{} = queued_from), do: elapsed_ms(queued_from, claimed)
+
+  defp queued_ms(_job, _queued_from), do: 0
 
   @doc """
   Time the runner executed the job: live while `running`,

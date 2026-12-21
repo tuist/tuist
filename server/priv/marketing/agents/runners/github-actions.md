@@ -4,6 +4,8 @@ Tuist Runners are managed M5 Pro Mac mini and Linux runners for GitHub Actions. 
 
 Tuist Runners run GitHub Actions jobs on Tuist's fleet of Apple silicon Mac minis and x86-64 Linux machines, billed per minute, with no runner agent to install. Your workflows and triggers stay on GitHub. Runners only run jobs from repositories owned by a GitHub organization, not a personal account.
 
+Tuist has runner capacity in Europe: macOS in Berlin, Germany, and Linux in Gravelines, France. These locations describe where jobs run and do not guarantee data residency.
+
 ## Switch a job with one line
 
 Connect your GitHub organization to Tuist, then point `runs-on` at a Tuist [profile](/en/docs-markdown/guides/features/runners/profiles):
@@ -37,7 +39,7 @@ Rates checked on **2026-12-03** from GitHub's [runner pricing](https://docs.gith
 | GitHub `macos-latest`, `macos-15`, `macos-26` | 3 cores (M1), 7 GB | $0.062 |
 | GitHub `macos-latest-large` | 12 cores (Intel), 30 GB | $0.077 |
 | GitHub `macos-latest-xlarge` | 5 cores (M2 Pro), 14 GB | $0.102 |
-| Tuist macOS | 8 vCPU (M5 Pro), 24 GB | $0.05 |
+| Tuist macOS | 9 vCPU (M5 Pro), 24 GB | $0.05 |
 | Tuist macOS | 16 vCPU (M5 Pro), 48 GB | $0.10 |
 
 A per-minute rate is only part of the bill. A job that reuses cached outputs runs fewer minutes, so compare what whole jobs cost before and after you switch.

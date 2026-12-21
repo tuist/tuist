@@ -302,6 +302,30 @@ defmodule Atlas.TuistServerTest do
     end
   end
 
+  describe "get_runner_image_rollout/3" do
+    test "GETs the platform's active rollout without an id and a specific rollout with one" do
+      body = %{"rollout" => %{"status" => "running"}}
+      id = Ecto.UUID.generate()
+
+      for {arg, params} <- [{nil, [platform: "linux"]}, {id, [id: id, platform: "linux"]}] do
+        request = fn req ->
+          assert req.method == :get
+          assert req.url.path == "/api/internal/atlas/runners/image-rollout"
+          assert req.options[:params] == params
+          assert req.options[:auth] == {:bearer, "tok"}
+          {:ok, %Req.Response{status: 200, body: body}}
+        end
+
+        assert {:ok, ^body} =
+                 TuistServer.get_runner_image_rollout(arg, "linux",
+                   token: "tok",
+                   base_url: "https://tuist.test",
+                   request: request
+                 )
+      end
+    end
+  end
+
   describe "resume_kura_rollout/3" do
     test "POSTs the resume once, without automatic retries, and surfaces a conflict" do
       id = Ecto.UUID.generate()

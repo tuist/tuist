@@ -20,20 +20,26 @@ defmodule Tuist.Tests.Selections do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Repo
   alias Tuist.Shards.ShardPlan
   alias Tuist.Shards.ShardPlanModule
   alias Tuist.Shards.ShardPlanTestSuite
+  alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Run
+  alias Tuist.TestImpactAnalysis.RunRecord
+  alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.Coverage.Scope
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.RunSelections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRun
 
   @selected_reasons ~w(test_file_changed failed_last_run no_evidence impacted undecided)
   @skipped_reasons ~w(unaffected module_skipped)
-  @fallback_reasons ~w(no_baseline baseline_too_old no_baseline_evidence history_unavailable tracked_file_changed dirty_checkout diff_too_large diff_unavailable history_unknown)
+  @zero_uuid "00000000-0000-0000-0000-000000000000"
+  @fallback_reasons ~w(no_baseline baseline_too_old no_baseline_evidence history_unavailable tracked_file_changed dirty_checkout diff_too_large diff_unavailable commit_files_pending commit_files_unavailable history_unknown)
 
   @doc "Why an impact run selects a test (its decision's `reason`), in the rules' order."
   def selected_reasons, do: @selected_reasons
@@ -82,45 +88,43 @@ defmodule Tuist.Tests.Selections do
     skip_rate(ran, total - ran)
   end
 
-  # The period's runs' avoided tests over their tests in scope, pooled, as a
-  # fraction (`Tuist.Tests.RunSelections`): the same measure as the
-  # dashboards'. With `avoided`, only those avoided for that reason, so the
-  # reasons' rates add up to the run's.
-  defmacrop pooled_skip_rate(s, avoided \\ :avoided_tests) do
-    quote do
-      fragment(
-        "if(sum(?) > 0, sum(?) / sum(?), 0)",
-        unquote(s).scope_tests,
-        field(unquote(s), unquote(avoided)),
-        unquote(s).scope_tests
-      )
-    end
-  end
+  @max_points 40
+  @sum_keys ~w(runs fallbacks scope_tests avoided_tests module_hash_avoided coverage_avoided module_hash_duration coverage_duration)a
 
-  # What the period's runs add up to: their skip rate and the estimated time
-  # their skipped tests saved, in milliseconds, each split into what hashing
-  # and coverage skipped.
-  defmacrop selection_sums(r, s) do
-    quote do
-      %{
-        runs: count(),
-        skip_rate: pooled_skip_rate(unquote(s)),
-        module_hash_skip_rate: pooled_skip_rate(unquote(s), :module_hash_avoided),
-        coverage_skip_rate: pooled_skip_rate(unquote(s), :coverage_avoided),
-        module_hash_time_saved: sum(unquote(s).module_hash_duration),
-        coverage_time_saved: sum(unquote(s).coverage_duration),
-        fallbacks: fragment("countIf(? = 'fallback')", unquote(r).outcome)
-      }
+  # What a set of runs adds up to (`period_sums/5`'s rows, added together):
+  # their skip rate and the estimated time their skipped tests saved, in
+  # milliseconds, each split into what hashing and coverage skipped. The
+  # skip rate is the runs' avoided tests over their tests in scope, pooled
+  # (`Tuist.Tests.RunSelections`): the same measure as the dashboards'; a
+  # run without its selection recorded yet adds nothing to it.
+  defp selection_sums(rows) do
+    sums = Map.new(@sum_keys, fn key -> {key, rows |> Enum.map(&Map.fetch!(&1, key)) |> Enum.sum()} end)
+
+    rate = fn key ->
+      if sums.scope_tests == 0, do: 0.0, else: Float.round(Map.fetch!(sums, key) / sums.scope_tests * 100, 1)
     end
+
+    %{
+      runs: sums.runs,
+      fallbacks: sums.fallbacks,
+      skip_rate: rate.(:avoided_tests),
+      module_hash_skip_rate: rate.(:module_hash_avoided),
+      coverage_skip_rate: rate.(:coverage_avoided),
+      time_saved: sums.module_hash_duration + sums.coverage_duration,
+      module_hash_time_saved: sums.module_hash_duration,
+      coverage_time_saved: sums.coverage_duration
+    }
   end
 
   @doc """
   The project's impact runs over a period, counting only those a test run
-  reported: totals, their trend against the period before, and per-bucket
-  series (hours for a period of two days or less, days otherwise) of runs,
-  skip rate and estimated time saved. The skip rate is the dashboards' test
-  selection effectiveness over the same runs: their avoided tests over their
-  tests in scope, pooled, as the test runs' selections recorded them
+  reported: totals, their trend against the period before, and series of
+  runs, skip rate and estimated time saved, oldest first and at most
+  #{@max_points} points, one per hour, day, week or month (in UTC), the finest
+  that fits the period (`grouping`); past #{@max_points} months only the most
+  recent #{@max_points}. The skip rate is the dashboards' test selection
+  effectiveness over the same runs: their avoided tests over their tests in
+  scope, pooled, as the test runs' selections recorded them
   (`Tuist.Tests.RunSelections`), so a run without its selection recorded yet
   adds nothing to it. The time saved is the skipped tests' baseline
   durations, in milliseconds. Both are also split into what hashing
@@ -128,29 +132,31 @@ defmodule Tuist.Tests.Selections do
   whether hashing skipped anything in the period: an Xcode project's runs
   skip modules by hash before coverage decides, other build systems' don't.
   The end is carried to the close of its second, as the date picker's
-  periods are in whole seconds.
+  periods are in whole seconds. Options: `:is_ci` (`true` or `false`) counts
+  only the runs that test runs on CI, or off it, reported.
   """
-  def analytics(project_id, {start_datetime, end_datetime}) do
+  def analytics(project_id, {start_datetime, end_datetime}, opts \\ []) do
     until = DateTime.add(end_datetime, 1, :second)
-    bucket = bucket(start_datetime, end_datetime)
-    format = bucket_format(bucket)
+    grouping = grouping(start_datetime, end_datetime)
+    span = DateTime.diff(end_datetime, start_datetime, :second)
+    previous_start = DateTime.add(start_datetime, -span, :second)
+    is_ci = Keyword.get(opts, :is_ci)
 
-    rows =
-      project_id
-      |> selection_query(start_datetime, until)
-      |> group_by([r], fragment("formatDateTime(?, ?)", r.inserted_at, ^format))
-      |> select([r, selection: s], {fragment("formatDateTime(?, ?)", r.inserted_at, ^format), selection_sums(r, s)})
-      |> ClickHouseRepo.all()
-      |> Map.new(fn {date, row} -> {date, normalize_sums(row)} end)
+    rows = period_sums(project_id, start_datetime, until, is_ci, grouping)
+    previous_rows = period_sums(project_id, previous_start, start_datetime, is_ci, grouping)
+
+    by_bucket = Map.new(rows, &{&1.period, &1})
 
     points =
       start_datetime
-      |> buckets(end_datetime, bucket)
-      |> Enum.map(fn {date, key} -> Map.put(Map.get_lazy(rows, key, fn -> normalize_sums(%{}) end), :date, date) end)
+      |> buckets(end_datetime, grouping)
+      |> Enum.take(-@max_points)
+      |> Enum.map(fn {date, key} ->
+        by_bucket |> Map.get(key) |> List.wrap() |> selection_sums() |> Map.put(:date, date)
+      end)
 
-    span = DateTime.diff(end_datetime, start_datetime, :second)
-    current = totals(project_id, start_datetime, until)
-    previous = totals(project_id, DateTime.add(start_datetime, -span, :second), start_datetime)
+    current = selection_sums(rows)
+    previous = selection_sums(previous_rows)
 
     series =
       ~w(runs skip_rate module_hash_skip_rate coverage_skip_rate time_saved module_hash_time_saved coverage_time_saved)a
@@ -161,48 +167,108 @@ defmodule Tuist.Tests.Selections do
         totals: current,
         split?: current.module_hash_skip_rate > 0 or current.module_hash_time_saved > 0,
         trends: Map.new(~w(runs skip_rate time_saved)a, &{&1, trend(Map.get(previous, &1), Map.get(current, &1))}),
+        grouping: grouping,
         dates: Enum.map(points, & &1.date)
       }
     )
   end
 
-  defp totals(project_id, start_datetime, until) do
-    project_id
-    |> selection_query(start_datetime, until)
-    |> select([r, selection: s], selection_sums(r, s))
-    |> ClickHouseRepo.one()
-    |> Kernel.||(%{})
-    |> normalize_sums()
+  # The sums of the impact runs selected in [start, until) that a test run
+  # reported, per `grouping` bucket of when they were selected: `period`
+  # (the bucket's start), `runs`, `fallbacks` and what their test runs'
+  # selections recorded (`RunSelections.by_impact_run/2`), zero until it's
+  # recorded. The impact runs are in PostgreSQL and their test runs and
+  # selections in ClickHouse: one ClickHouse read returns every reported
+  # run's selection as columns, each a comma-separated string, which one
+  # PostgreSQL read joins to the runs of the period and adds up per bucket.
+  # No id list is sent to ClickHouse, the runs pass through as a few binaries
+  # rather than terms, and only the buckets come back.
+  defp period_sums(project_id, start_datetime, until, is_ci, grouping) do
+    selections = RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))
+
+    columns =
+      ClickHouseRepo.one(
+        from(
+          r in subquery(
+            select(reported_query(project_id, start_datetime, until, is_ci), [t], %{
+              id: fragment("assumeNotNull(?)", t.test_impact_run_id)
+            })
+          ),
+          left_join: s in subquery(selections),
+          on: s.test_impact_run_id == r.id,
+          select: %{
+            ids: fragment("arrayStringConcat(groupArray(toString(?)), ',')", r.id),
+            scope_tests: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.scope_tests),
+            avoided_tests: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.avoided_tests),
+            module_hash_avoided:
+              fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.module_hash_avoided),
+            coverage_avoided: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.coverage_avoided),
+            module_hash_duration:
+              fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.module_hash_duration),
+            coverage_duration: fragment("arrayStringConcat(groupArray(toString(toInt64(?))), ',')", s.coverage_duration)
+          }
+        )
+      )
+
+    case columns do
+      %{ids: ""} ->
+        []
+
+      columns ->
+        project_id
+        |> bucket_sums(start_datetime, until, grouping, columns)
+        |> Repo.all()
+        |> Enum.map(&%{&1 | period: DateTime.truncate(&1.period, :second)})
+    end
   end
 
-  defp selection_query(project_id, start_datetime, until) do
-    from(r in reported_runs(project_id, start_datetime, until),
-      left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
-      as: :selection,
-      on: s.test_impact_run_id == r.id
+  defp bucket_sums(project_id, start_datetime, until, grouping, columns) do
+    select_merge(
+      from(r in RunRecord,
+        join:
+          s in fragment(
+            """
+            SELECT * FROM unnest(
+              string_to_array(?, ',')::uuid[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[],
+              string_to_array(?, ',')::bigint[]
+            ) AS s(id, scope_tests, avoided_tests, module_hash_avoided, coverage_avoided, module_hash_duration, coverage_duration)
+            """,
+            ^columns.ids,
+            ^columns.scope_tests,
+            ^columns.avoided_tests,
+            ^columns.module_hash_avoided,
+            ^columns.coverage_avoided,
+            ^columns.module_hash_duration,
+            ^columns.coverage_duration
+          ),
+        on: s.id == r.id,
+        where: r.project_id == ^project_id,
+        where: r.inserted_at >= ^start_datetime and r.inserted_at < ^until,
+        group_by: ^bucket(grouping),
+        select: %{
+          runs: count(),
+          fallbacks: filter(count(), r.outcome == "fallback"),
+          scope_tests: type(sum(s.scope_tests), :integer),
+          avoided_tests: type(sum(s.avoided_tests), :integer),
+          module_hash_avoided: type(sum(s.module_hash_avoided), :integer),
+          coverage_avoided: type(sum(s.coverage_avoided), :integer),
+          module_hash_duration: type(sum(s.module_hash_duration), :integer),
+          coverage_duration: type(sum(s.coverage_duration), :integer)
+        }
+      ),
+      ^%{period: bucket(grouping)}
     )
   end
 
-  defp normalize_sums(row) do
-    runs = row[:runs]
-    module_hash_time_saved = to_integer(row[:module_hash_time_saved])
-    coverage_time_saved = to_integer(row[:coverage_time_saved])
-
-    %{
-      runs: to_integer(runs),
-      fallbacks: to_integer(row[:fallbacks]),
-      skip_rate: percentage(runs, row[:skip_rate]),
-      module_hash_skip_rate: percentage(runs, row[:module_hash_skip_rate]),
-      coverage_skip_rate: percentage(runs, row[:coverage_skip_rate]),
-      time_saved: module_hash_time_saved + coverage_time_saved,
-      module_hash_time_saved: module_hash_time_saved,
-      coverage_time_saved: coverage_time_saved
-    }
-  end
-
-  defp percentage(runs, fraction) do
-    if to_integer(runs) == 0 or not is_number(fraction), do: 0.0, else: Float.round(fraction * 100, 1)
-  end
+  defp bucket(:hour), do: dynamic([r], fragment("date_trunc('hour', ?, 'UTC')", r.inserted_at))
+  defp bucket(:day), do: dynamic([r], fragment("date_trunc('day', ?, 'UTC')", r.inserted_at))
+  defp bucket(:week), do: dynamic([r], fragment("date_trunc('week', ?, 'UTC')", r.inserted_at))
+  defp bucket(:month), do: dynamic([r], fragment("date_trunc('month', ?, 'UTC')", r.inserted_at))
 
   @doc "The share of tests that were skipped, as a percentage with one decimal."
   def skip_rate(selected, skipped) do
@@ -244,89 +310,137 @@ defmodule Tuist.Tests.Selections do
   defp trend(previous, current) when previous in [0, +0.0] or current in [0, +0.0], do: 0.0
   defp trend(previous, current), do: Float.round((current - previous) / previous * 100, 1)
 
-  defp bucket(start_datetime, end_datetime) do
-    if DateTime.diff(end_datetime, start_datetime, :hour) <= 48, do: :hour, else: :day
+  # The finest of hours, days, weeks and months whose buckets over the
+  # period number 40 (`@max_points`) or fewer; months otherwise.
+  defp grouping(start_datetime, end_datetime) do
+    Enum.find(~w(hour day week)a, :month, &(bucket_count(start_datetime, end_datetime, &1) <= @max_points))
   end
 
-  defp bucket_format(:hour), do: "%Y-%m-%d %H:00"
-  defp bucket_format(:day), do: "%Y-%m-%d"
+  defp bucket_count(start_datetime, end_datetime, :hour),
+    do: div(DateTime.diff(end_datetime, hour_start(start_datetime), :second), 3600) + 1
 
+  defp bucket_count(start_datetime, end_datetime, grouping),
+    do: start_datetime |> buckets(end_datetime, grouping) |> length()
+
+  # Every bucket of the period, oldest first, as `{date, key}`: the date the
+  # chart shows (the hour, or the day the day, week or month starts on) and
+  # the start of the bucket in UTC, as `period_sums/5` names it.
   defp buckets(start_datetime, end_datetime, :hour) do
-    first = %{DateTime.truncate(start_datetime, :second) | minute: 0, second: 0}
-    hours = div(DateTime.diff(end_datetime, first, :second), 3600)
+    first = hour_start(start_datetime)
 
-    for offset <- 0..hours//1 do
+    for offset <- 0..(bucket_count(start_datetime, end_datetime, :hour) - 1)//1 do
       datetime = DateTime.add(first, offset, :hour)
-      {datetime, Calendar.strftime(datetime, "%Y-%m-%d %H:00")}
+      {datetime, datetime}
     end
   end
 
-  defp buckets(start_datetime, end_datetime, :day) do
+  defp buckets(start_datetime, end_datetime, grouping) do
+    last = DateTime.to_date(end_datetime)
+
     start_datetime
     |> DateTime.to_date()
-    |> Date.range(DateTime.to_date(end_datetime))
-    |> Enum.map(&{&1, Date.to_iso8601(&1)})
+    |> bucket_start(grouping)
+    |> Stream.iterate(&next_bucket(&1, grouping))
+    |> Enum.take_while(&(Date.compare(&1, last) != :gt))
+    |> Enum.map(&{&1, DateTime.new!(&1, ~T[00:00:00])})
   end
+
+  defp hour_start(datetime), do: %{DateTime.truncate(datetime, :second) | minute: 0, second: 0}
+
+  defp bucket_start(date, :day), do: date
+  defp bucket_start(date, :week), do: Date.beginning_of_week(date)
+  defp bucket_start(date, :month), do: Date.beginning_of_month(date)
+
+  defp next_bucket(date, :day), do: Date.add(date, 1)
+  defp next_bucket(date, :week), do: Date.add(date, 7)
+  defp next_bucket(date, :month), do: Date.shift(date, month: 1)
 
   @doc """
   A page of the project's impact runs selected in `period` (`{start, end}`)
   that a test run reported, newest first, each with the id of the latest test
   run that reported it (`test_run_id`). Options: `:search` (a commit SHA
-  prefix, or part of a branch, scheme or test plan name), `:page` and
-  `:page_size`. Returns
+  prefix, or part of a branch, scheme or test plan name), `:is_ci` (`true`
+  or `false`: only the runs test runs on CI, or off it, reported), `:page`
+  and `:page_size`. Returns
   `{rows, %{current_page, total_pages, total_count}}`.
   """
   def list_runs(project_id, {start_datetime, end_datetime}, opts \\ []) do
-    {rows, meta} =
-      project_id
-      |> reported_runs(start_datetime, DateTime.add(end_datetime, 1, :second))
-      |> filter_run_search(Keyword.get(opts, :search))
-      |> order_by([r], desc: r.inserted_at, desc: r.id)
-      |> select([r, t], {r, t.test_run_id})
-      |> paginate(opts)
+    until = DateTime.add(end_datetime, 1, :second)
+    reported = reported_test_runs(project_id, start_datetime, until, Keyword.get(opts, :is_ci))
+    page = max(Keyword.get(opts, :page, 1), 1)
+    page_size = Keyword.get(opts, :page_size, 20)
 
-    {Enum.map(rows, fn {run, test_run_id} -> Map.put(run, :test_run_id, test_run_id) end), meta}
+    query =
+      filter_run_search(
+        from(r in RunRecord,
+          where: r.project_id == ^project_id and r.id in ^Map.keys(reported),
+          where: r.inserted_at >= ^start_datetime and r.inserted_at < ^until
+        ),
+        Keyword.get(opts, :search)
+      )
+
+    total_count = Repo.aggregate(query, :count)
+
+    rows =
+      query
+      |> order_by([r], desc: r.inserted_at, desc: r.id)
+      |> limit(^page_size)
+      |> offset(^((page - 1) * page_size))
+      |> Repo.all()
+      |> Enum.map(&(&1 |> Storage.to_run() |> Map.put(:test_run_id, Map.fetch!(reported, &1.id))))
+
+    {rows, %{current_page: page, total_pages: max(ceil_div(total_count, page_size), 1), total_count: total_count}}
   end
 
-  # The impact runs selected in [start, until) that a test run points to,
-  # joined to the latest such test run: an impact run whose client gave up
-  # waiting is still written, but no test run points to it. Test runs are
-  # read from the period on, as one is written after its impact run, with a
-  # day's margin past it for runs that finished after the period ended.
-  defp reported_runs(project_id, start_datetime, until) do
-    test_runs =
+  # The latest test run pointing to each impact run, by impact run id, among
+  # test runs written from `start` on, as one is written after its impact
+  # run, with a day's margin past `until` for runs that finished after the
+  # period ended: an impact run whose client gave up waiting is still
+  # written, but no test run points to it. With `is_ci` true or false, only
+  # the test runs on CI, or off it.
+  defp reported_test_runs(project_id, start_datetime, until, is_ci) do
+    project_id
+    |> reported_query(start_datetime, until, is_ci)
+    |> select([t], {
+      fragment("toString(assumeNotNull(?))", t.test_impact_run_id),
+      fragment("toString(argMax(?, ?))", t.id, t.ran_at)
+    })
+    |> ClickHouseRepo.all()
+    |> Map.new()
+  end
+
+  # Those test runs grouped by impact run.
+  defp reported_query(project_id, start_datetime, until, is_ci) do
+    filter_ci(
       from(t in Test,
         where: t.project_id == ^project_id and not is_nil(t.test_impact_run_id),
         where: t.inserted_at >= ^start_datetime and t.inserted_at < ^DateTime.add(until, 1, :day),
-        group_by: t.test_impact_run_id,
-        select: %{
-          id: fragment("assumeNotNull(?)", t.test_impact_run_id),
-          test_run_id: fragment("toString(argMax(?, ?))", t.id, t.ran_at)
-        }
-      )
-
-    from(r in Run,
-      join: t in subquery(test_runs),
-      on: t.id == r.id,
-      where: r.project_id == ^project_id and r.inserted_at >= ^start_datetime and r.inserted_at < ^until
+        group_by: t.test_impact_run_id
+      ),
+      is_ci
     )
   end
+
+  defp filter_ci(query, is_ci) when is_boolean(is_ci), do: where(query, [t], t.is_ci == ^is_ci)
+  defp filter_ci(query, nil), do: query
 
   defp filter_run_search(query, search) when search in [nil, ""], do: query
 
   defp filter_run_search(query, search) do
     term = String.trim(search)
+    prefix = escape_like(String.downcase(term)) <> "%"
+    contains = "%" <> escape_like(term) <> "%"
 
     where(
       query,
       [r],
-      fragment("startsWith(?, ?)", r.commit_sha, ^String.downcase(term)) or
-        fragment("startsWith(?, ?)", r.head_sha, ^String.downcase(term)) or
-        fragment("positionCaseInsensitive(?, ?) > 0", r.git_branch, ^term) or
-        fragment("positionCaseInsensitive(?['scheme'], ?) > 0", r.build_context, ^term) or
-        fragment("positionCaseInsensitive(?['test_plan'], ?) > 0", r.build_context, ^term)
+      like(r.commit_sha, ^prefix) or like(r.head_sha, ^prefix) or ilike(r.git_branch, ^contains) or
+        ilike(fragment("?->>'scheme'", r.build_context), ^contains) or
+        ilike(fragment("?->>'test_plan'", r.build_context), ^contains)
     )
   end
+
+  defp escape_like(term), do: String.replace(term, ["\\", "%", "_"], &("\\" <> &1))
 
   @doc "An impact run of the project, by its id."
   def get_run(project_id, id) do
@@ -350,30 +464,49 @@ defmodule Tuist.Tests.Selections do
   end
 
   @doc """
-  The diff an impact run used, or `nil` when it had no baseline, ran from a
-  dirty checkout (whose uncommitted changes are returned instead, when its
-  client marked them) or its diff expired.
+  The diff an impact run used, or `nil` when it had no baseline or its diff
+  expired. A dirty checkout's diff, or one from a dirty baseline, is its own
+  (`Runs.diff_sha/1`), and the
+  files it changed in the working tree, which the run keeps, are marked
+  `dirty: true`; a dirty run that fell back before dirty checkouts selected
+  stored no diff, so its uncommitted changes alone are returned.
   """
   def get_diff(%Run{baseline_sha: baseline}) when baseline in [nil, ""], do: nil
-  # A dirty checkout's diff isn't the commit's, so only its uncommitted
-  # changes are kept, with the run, when its client marked them.
-  def get_diff(%Run{dirty: true, project_id: project_id, id: id}) do
-    case Storage.dirty_files(project_id, id) do
-      [] ->
-        nil
 
-      files ->
+  def get_diff(%Run{dirty: true, project_id: project_id, id: id} = run) do
+    uncommitted = Storage.dirty_files(project_id, id)
+    paths = MapSet.new(uncommitted, & &1.path)
+
+    case stored_or_server_diff(run) do
+      {:ok, diff} ->
+        %{diff | changed_files: Enum.map(diff.changed_files, &Map.put(&1, :dirty, MapSet.member?(paths, &1.path)))}
+
+      {:error, :not_found} when uncommitted != [] ->
         %{
-          changed_files: Enum.map(files, &Map.merge(&1, %{affected_modules: nil, dirty: true})),
-          changed_files_count: length(files)
+          changed_files: Enum.map(uncommitted, &Map.merge(&1, %{affected_modules: nil, dirty: true})),
+          changed_files_count: length(uncommitted)
         }
+
+      {:error, :not_found} ->
+        nil
     end
   end
 
-  def get_diff(%Run{project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha}) do
-    case Storage.get_diff(project_id, commit_sha, baseline_sha) do
+  def get_diff(%Run{} = run) do
+    case stored_or_server_diff(run) do
       {:ok, diff} -> diff
       {:error, :not_found} -> nil
+    end
+  end
+
+  # A diff the server took from Git file state is stored like a client's,
+  # except by runs recorded while it wasn't; theirs is taken from there again.
+  defp stored_or_server_diff(%Run{project_id: project_id, baseline_sha: baseline_sha} = run) do
+    with {:error, :not_found} <- Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
+      case Runs.server_diff(run) do
+        nil -> {:error, :not_found}
+        diff -> {:ok, diff}
+      end
     end
   end
 
@@ -406,8 +539,10 @@ defmodule Tuist.Tests.Selections do
   A page of a diff's changed files, each with whether it's a tracked file,
   the pattern that tracks it (`matched_pattern`, nil when it isn't), and how
   many of the run's selected tests it selected. Options: `:search` (part of
-  the path), `:tracked` (`true` for tracked files only), `:page` and
-  `:page_size`. The files that selected the most tests come first.
+  the path), `:tracked` (`true` for tracked files only), `:in_paths`
+  (`true` for the files inside the run's coverage paths only, the ones
+  selection considered), `:page` and `:page_size`. The files that selected
+  the most tests come first.
   """
   def changed_files(project, %Run{} = run, diff, opts \\ []) do
     tracked = tracked_matcher(project, run)
@@ -415,6 +550,7 @@ defmodule Tuist.Tests.Selections do
     search = opts |> Keyword.get(:search, "") |> to_string() |> String.trim() |> String.downcase()
 
     diff.changed_files
+    |> in_paths(run, Keyword.get(opts, :in_paths) == true)
     |> Enum.map(fn file ->
       match = TrackedFiles.match(tracked, file.path)
 
@@ -431,6 +567,18 @@ defmodule Tuist.Tests.Selections do
     |> Enum.sort_by(&{-&1.selected_tests_count, &1.path})
     |> paginate_list(opts)
   end
+
+  @doc """
+  How many of the diff's changed files are inside the run's coverage paths:
+  the diff's whole count when the run configured none. Only the files the
+  diff stores are checked, so a diff capped by its client counts those.
+  """
+  def changed_files_count(%Run{paths: []}, diff), do: diff.changed_files_count
+  def changed_files_count(%Run{} = run, diff), do: diff.changed_files |> in_paths(run, true) |> length()
+
+  # A run without coverage paths covers the whole repository.
+  defp in_paths(files, _run, false), do: files
+  defp in_paths(files, %Run{paths: paths}, true), do: Scope.filter(Scope.new(paths), files)
 
   @doc "The diff's changed files among `paths`, keyed by path."
   def changed_files_by_path(nil, _paths), do: %{}
@@ -452,18 +600,24 @@ defmodule Tuist.Tests.Selections do
 
   # Read off the decision's selected tests, keyed by the path that selected them.
   defp selected_counts_by_path(%Run{} = run) do
-    if complete_decision?(run), do: selected_path_counts(run), else: %{}
+    case with_selected(run).selected_tests do
+      :error ->
+        %{}
+
+      groups ->
+        for {reason, path, positions} <- groups, path != "", reason != "unaffected", reduce: %{} do
+          counts -> Map.update(counts, path, length(positions), &(&1 + length(positions)))
+        end
+    end
   end
 
-  defp selected_path_counts(run) do
-    from(s in selected_rows(run),
-      where: s.matched_path != "" and s.reason != "unaffected",
-      group_by: s.matched_path,
-      select: {s.matched_path, count()}
-    )
-    |> ClickHouseRepo.all()
-    |> Map.new(fn {path, count} -> {path, to_integer(count)} end)
-  end
+  @doc """
+  The run with the groups its decision stored, read once
+  (`Tuist.TestImpactAnalysis.Decision.stored_groups/1`), for the functions
+  here that read them.
+  """
+  def with_selected(%Run{selected_tests: nil} = run), do: %{run | selected_tests: Decision.stored_groups(run)}
+  def with_selected(%Run{} = run), do: run
 
   @doc """
   What an impact run's tests add up to: requested, selected and skipped
@@ -526,40 +680,100 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  # The tests the run's stored decision selected (`Tuist.TestImpactAnalysis.Decision`).
-  defp selected_rows(%Run{id: id, project_id: project_id}) do
-    from(s in "test_impact_run_selected",
-      hints: ["FINAL"],
-      where: s.project_id == ^project_id and s.test_impact_run_id == type(^id, Ecto.UUID)
+  # The tests the run's stored decision kept (`Tuist.TestImpactAnalysis.Decision.groups/1`),
+  # as rows ClickHouse reads from parameters: each group's reason and path
+  # once, its positions in the universe as the gaps between them (the
+  # decision's own encoding), comma-separated, which ClickHouse adds back up.
+  # Groups too long for one parameter are split, each part starting from
+  # position -1, and the parts packed into parameters under the field size
+  # limit.
+  defp selected_rows(groups) do
+    groups
+    |> Enum.flat_map(fn {reason, path, positions} -> Enum.map(slices(positions), &{reason, path, &1}) end)
+    |> chunk_rows()
+    |> Enum.map(fn rows ->
+      from(
+        s in fragment(
+          """
+          SELECT g.1 AS reason, g.2 AS matched_path,
+            arrayJoin(arrayMap(x -> toUInt32(x - 1), arrayCumSum(arrayMap(v -> toUInt64(v) + 1, splitByChar(',', g.3))))) AS position
+          FROM (SELECT arrayJoin(arrayZip(splitByChar(char(0), ?), splitByChar(char(0), ?), splitByChar(char(1), ?))) AS g)
+          """,
+          ^Enum.map_join(rows, <<0>>, &elem(&1, 0)),
+          ^Enum.map_join(rows, <<0>>, &elem(&1, 1)),
+          ^Enum.map_join(rows, <<1>>, &elem(&1, 2))
+        ),
+        select: %{position: s.position, reason: s.reason, matched_path: s.matched_path}
+      )
+    end)
+    |> case do
+      [] -> no_selected_rows()
+      [first | rest] -> Enum.reduce(rest, first, &union_all(&2, ^&1))
+    end
+  end
+
+  defp no_selected_rows do
+    from(s in fragment("SELECT toUInt32(0) AS position, '' AS reason, '' AS matched_path WHERE 0"),
+      select: %{position: s.position, reason: s.reason, matched_path: s.matched_path}
     )
   end
 
-  # Whether the run's stored decision is complete: one whose storing failed
-  # midway holds fewer tests than it selected, and reads as none.
-  defp complete_decision?(%Run{} = run) do
-    count =
-      from(s in selected_rows(run), where: s.reason != "unaffected", select: count())
-      |> ClickHouseRepo.one()
-      |> to_integer()
+  @param_bytes 60_000
 
-    count == run.selected_count
+  # A group's positions as gap strings of at most `@param_bytes` each.
+  defp slices(positions) do
+    Enum.chunk_while(
+      positions,
+      {[], -1, 0},
+      fn position, {gaps, previous, bytes} ->
+        gap = Integer.to_string(position - previous - 1)
+
+        if gaps != [] and bytes + byte_size(gap) + 1 > @param_bytes,
+          do:
+            {:cont, gaps |> Enum.reverse() |> Enum.join(","), {[Integer.to_string(position)], position, byte_size(gap)}},
+          else: {:cont, {[gap | gaps], position, bytes + byte_size(gap) + 1}}
+      end,
+      fn
+        {[], _, _} -> {:cont, {[], -1, 0}}
+        {gaps, _, _} -> {:cont, gaps |> Enum.reverse() |> Enum.join(","), {[], -1, 0}}
+      end
+    )
   end
+
+  defp chunk_rows(rows) do
+    Enum.chunk_while(
+      rows,
+      {[], 0},
+      fn {reason, path, gaps} = row, {chunk, bytes} ->
+        size = byte_size(reason) + byte_size(path) + byte_size(gaps) + 3
+
+        if chunk != [] and bytes + size > @param_bytes,
+          do: {:cont, Enum.reverse(chunk), {[row], size}},
+          else: {:cont, {[row | chunk], bytes + size}}
+      end,
+      fn
+        {[], _} -> {:cont, {[], 0}}
+        {chunk, _} -> {:cont, Enum.reverse(chunk), {[], 0}}
+      end
+    )
+  end
+
+  # Whether the run's stored decision can be read: its universe is still the
+  # one it decided.
+  defp complete_decision?(%Run{} = run), do: is_list(with_selected(run).selected_tests)
 
   # The tests of the run's decision, one row each: the baseline runs' tests
   # in the requested modules, selected when the decision stored them and
   # skipped as `unaffected` otherwise, timed by the baseline. Only a run
-  # with a baseline and a complete decision has them.
+  # with a baseline and a readable decision has them.
   defp decided_tests_query(%Run{} = run) do
-    selected =
-      from(s in selected_rows(run),
-        select: %{test_case_id: s.test_case_id, reason: s.reason, matched_path: s.matched_path}
-      )
-
-    complete = complete_decision?(run)
+    run = with_selected(run)
+    complete = is_list(run.selected_tests)
+    selected = selected_rows(if(complete, do: run.selected_tests, else: []))
 
     from(b in decided_baseline_query(run),
       left_join: s in subquery(selected),
-      on: s.test_case_id == b.test_case_id,
+      on: s.position == b.position,
       where: fragment("?", ^complete),
       select: %{
         test_case_id: b.test_case_id,
@@ -598,28 +812,42 @@ defmodule Tuist.Tests.Selections do
 
     if run_ids,
       do: where(query, [c], c.test_run_id in ^run_ids),
-      else: where(query, [c], c.test_run_id in subquery(baseline_test_runs(run)))
+      else: where(query, [c], c.test_run_id in ^baseline_test_runs(run))
   end
 
   # The tests the decision read: those of its baseline runs
   # (`baseline_run_ids`), or, for a run that recorded none, the baseline's.
-  defp decided_baseline_query(%Run{baseline_run_ids: [_ | _] = run_ids} = run) do
-    from(c in subquery(baseline_tests_query(run, nil, run_ids)))
+  # Each test is numbered by its place among them sorted by id, as the
+  # decision numbers its universe (`Decision.groups/1`).
+  defp decided_baseline_query(%Run{baseline_run_ids: [_ | _] = run_ids} = run),
+    do: numbered(baseline_tests_query(run, nil, run_ids))
+
+  defp decided_baseline_query(run), do: numbered(baseline_tests_query(run))
+
+  defp numbered(query) do
+    numbered =
+      from(c in subquery(query),
+        select_merge: %{position: fragment("toUInt32(row_number() OVER (ORDER BY toString(?)) - 1)", c.test_case_id)}
+      )
+
+    from(c in subquery(numbered))
   end
 
-  defp decided_baseline_query(run), do: from(c in subquery(baseline_tests_query(run)))
-
+  # The baseline commit's runs with coverage, from the ledger.
   defp baseline_test_runs(%Run{project_id: project_id, baseline_sha: baseline_sha, build_context: context}) do
     query =
-      from(r in CoverageRun,
+      from(r in CoverageReport,
         where: r.project_id == ^project_id and r.git_commit_sha == ^baseline_sha,
         select: r.test_run_id
       )
 
-    case Map.get(context || %{}, "scheme", "") do
-      "" -> query
-      scheme -> where(query, [r], r.scheme == ^scheme)
-    end
+    case_result =
+      case Map.get(context || %{}, "scheme", "") do
+        "" -> query
+        scheme -> where(query, [r], r.scheme == ^scheme)
+      end
+
+    Repo.all(case_result)
   end
 
   @doc """
@@ -722,13 +950,12 @@ defmodule Tuist.Tests.Selections do
     })
   end
 
-  # No rows, in the branches' shape, read from nothing but the decision's
-  # key, so a run without a baseline needs none.
-  defp empty_query(run) do
-    from(s in selected_rows(run),
-      where: false,
+  # No rows, in the branches' shape, read from nothing, so a run without a
+  # baseline needs none.
+  defp empty_query do
+    from(s in exclude(no_selected_rows(), :select),
       select: %{
-        test_case_id: type(s.test_case_id, Ecto.UUID),
+        test_case_id: type(fragment("toUUID(?)", ^@zero_uuid), Ecto.UUID),
         module_name: s.matched_path,
         suite_name: s.matched_path,
         name: s.matched_path,
@@ -750,7 +977,7 @@ defmodule Tuist.Tests.Selections do
     branches = for {included?, branch} <- branches(run, opts, filters), included?, do: branch.()
 
     case branches do
-      [] -> empty_query(run)
+      [] -> empty_query()
       [first | rest] -> Enum.reduce(rest, first, &union_all(&2, ^&1))
     end
   end
@@ -985,13 +1212,7 @@ defmodule Tuist.Tests.Selections do
   def coverage?(_project_id, sha) when sha in [nil, ""], do: false
 
   def coverage?(project_id, sha) do
-    from(r in CoverageRun,
-      where: r.project_id == ^project_id and r.git_commit_sha == ^sha,
-      select: 1,
-      limit: 1
-    )
-    |> ClickHouseRepo.one()
-    |> is_integer()
+    Repo.exists?(from(r in CoverageReport, where: r.project_id == ^project_id and r.git_commit_sha == ^sha))
   end
 
   defp filter_test_search(query, search) when search in [nil, ""], do: query

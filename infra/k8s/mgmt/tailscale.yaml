@@ -166,7 +166,7 @@ spec:
         node-role.kubernetes.io/control-plane: ""
       containers:
         - name: tailscale
-          image: ghcr.io/tailscale/tailscale:v1.104.2@sha256:b11583ad2e93e4671128538c88cf11f460444a5d7e449311dd1933a400ab849d
+          image: ghcr.io/tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c
           imagePullPolicy: IfNotPresent
           env:
             - name: NODE_NAME

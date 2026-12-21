@@ -26,7 +26,9 @@ config :tuist, :pulse,
   account_id:
     if(System.get_env("TUIST_PULSE_ACCOUNT_ID"), do: String.to_integer(System.fetch_env!("TUIST_PULSE_ACCOUNT_ID"))),
   base_url: System.get_env("TUIST_PULSE_URL"),
-  token: System.get_env("TUIST_PULSE_TOKEN")
+  token: System.get_env("TUIST_PULSE_TOKEN"),
+  # The Pulse CA while TLS to Pulse is on (TuistCommon.PulseTLS), else nil.
+  cacerts: TuistCommon.PulseTLS.cacerts(System.get_env())
 
 # The symptoms evaluator, whose symptom log the server mirrors and which reads
 # human state back. Leave unset outside the Tuist deployment.
@@ -35,6 +37,15 @@ config :tuist, :symptoms,
   token_path: System.get_env("TUIST_SYMPTOMS_TOKEN_PATH"),
   evaluator_namespace: System.get_env("TUIST_SYMPTOMS_EVALUATOR_NAMESPACE"),
   evaluator_service_account: System.get_env("TUIST_SYMPTOMS_EVALUATOR_SERVICE_ACCOUNT")
+
+# Untrusted guest applications must use a separate registrable domain from
+# the Tuist app. The gateway also enforces this against the public suffix list.
+config :tuist,
+  sandbox_ports_domain: System.get_env("TUIST_SANDBOX_PORTS_DOMAIN"),
+  sandbox_ports_service_account_username: System.get_env("TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME"),
+  # The `ssh tuist.run` gateway (`infra/sandbox-ssh`); unset refuses it.
+  sandbox_ssh_service_account_username: System.get_env("TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME"),
+  sandbox_ssh_host: System.get_env("TUIST_SANDBOX_SSH_HOST")
 
 # Explicit account-to-issuer trust, separate from account CI workload identities.
 if raw = System.get_env("TUIST_ATLAS_ENVIRONMENT_TRUST") do
@@ -189,6 +200,29 @@ for {env_var, key} <- [
           raise "#{env_var} must be a non-negative integer. Got: #{inspect(raw)}"
       end
   end
+end
+
+# Comma-separated (`linux,macos`); empty turns fast growth off everywhere.
+case System.get_env("TUIST_RUNNER_LEARNED_WARM_FLOOR_FAST_GROWTH_PLATFORMS") do
+  nil ->
+    :ok
+
+  raw ->
+    platforms =
+      raw
+      |> String.split(",", trim: true)
+      |> Enum.map(fn
+        "linux" ->
+          :linux
+
+        "macos" ->
+          :macos
+
+        other ->
+          raise "TUIST_RUNNER_LEARNED_WARM_FLOOR_FAST_GROWTH_PLATFORMS names an unknown platform: #{inspect(other)}"
+      end)
+
+    config :tuist, :runner_learned_warm_floor_fast_growth_platforms, platforms
 end
 
 case System.get_env("TUIST_RUNNER_MACOS_SHAPES") do
@@ -382,6 +416,8 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       []
     end
 
+  clickhouse_connection = Tuist.Environment.clickhouse_connection_options(Tuist.Environment.clickhouse_url(secrets))
+
   config :libcluster, topologies: topologies
 
   # ## SSL Support
@@ -419,6 +455,7 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
 
   config :tuist, Tuist.ClickHouseRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
+    scheme: clickhouse_connection[:scheme],
     pool_size: Tuist.Environment.clickhouse_pool_size(secrets),
     queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
     queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -446,11 +483,12 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       # parallel_hash (good for medium tables), and hash (fallback for large tables)
       join_algorithm: "direct,parallel_hash,hash"
     ],
-    transport_opts: [
-      keepalive: true,
-      show_econnreset: true,
-      inet6: Tuist.Environment.use_ipv6?(secrets)
-    ]
+    transport_opts:
+      [
+        keepalive: true,
+        show_econnreset: true,
+        inet6: Tuist.Environment.use_ipv6?(secrets)
+      ] ++ clickhouse_connection[:tls_options]
 
   if ops_clickhouse_url = Tuist.Environment.ops_clickhouse_url(secrets) do
     ops_clickhouse_url =
@@ -459,8 +497,11 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         Tuist.Environment.clickhouse_url(secrets)
       )
 
+    ops_clickhouse_connection = Tuist.Environment.clickhouse_connection_options(ops_clickhouse_url)
+
     config :tuist, Tuist.OpsClickHouseRepo,
       url: ops_clickhouse_url,
+      scheme: ops_clickhouse_connection[:scheme],
       pool_size: Tuist.Environment.ops_clickhouse_pool_size(secrets),
       queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
       queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -468,15 +509,17 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         max_threads: 2,
         max_memory_usage: 1024 * 1024 * 1024
       ],
-      transport_opts: [
-        keepalive: true,
-        show_econnreset: true,
-        inet6: Tuist.Environment.use_ipv6?(secrets)
-      ]
+      transport_opts:
+        [
+          keepalive: true,
+          show_econnreset: true,
+          inet6: Tuist.Environment.use_ipv6?(secrets)
+        ] ++ ops_clickhouse_connection[:tls_options]
   end
 
   config :tuist, Tuist.IngestRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
+    scheme: clickhouse_connection[:scheme],
     pool_size: Tuist.Environment.clickhouse_buffer_pool_size(secrets),
     queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
     queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -486,11 +529,12 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       max_threads: Tuist.Environment.clickhouse_write_max_threads(secrets),
       max_memory_usage_for_user: Tuist.Environment.clickhouse_max_memory_usage_for_user_bytes(secrets)
     ],
-    transport_opts: [
-      keepalive: true,
-      show_econnreset: true,
-      inet6: Tuist.Environment.use_ipv6?(secrets)
-    ]
+    transport_opts:
+      [
+        keepalive: true,
+        show_econnreset: true,
+        inet6: Tuist.Environment.use_ipv6?(secrets)
+      ] ++ clickhouse_connection[:tls_options]
 
   config :tuist, Tuist.Repo, database_options
 
@@ -581,27 +625,52 @@ if Enum.member?([:prod, :stag, :can, :preview, :dev], env) do
 
   check_origin = if env == :dev, do: false, else: [app_url]
 
+  listener_options = [
+    ip: http_ip,
+    http_options: [
+      log_protocol_errors: :verbose
+    ],
+    # Bandit rejects requests with more than 50 headers by default (431).
+    # Cloudflare and ingress-nginx add about 26 forwarding headers, and
+    # Chromium sends the client hints tuist.dev requests via Accept-CH, so a
+    # plain form POST from Chrome went over the limit.
+    http_1_options: [
+      max_header_count: 60
+    ],
+    thousand_island_options: [
+      read_timeout: to_timeout(second: 15),
+      shutdown_timeout: to_timeout(second: 15)
+    ]
+  ]
+
   config :tuist, TuistWeb.Endpoint,
     url: [host: app_url_host, port: app_url_port, scheme: app_url_scheme],
     check_origin: check_origin,
-    http: [
-      ip: http_ip,
-      port: port,
-      http_options: [
-        log_protocol_errors: :verbose
-      ],
-      # Bandit rejects requests with more than 50 headers by default (431).
-      # Cloudflare and ingress-nginx add about 26 forwarding headers, and
-      # Chromium sends the client hints tuist.dev requests via Accept-CH, so a
-      # plain form POST from Chrome went over the limit.
-      http_1_options: [
-        max_header_count: 60
-      ],
-      thousand_island_options: [
-        read_timeout: to_timeout(second: 15),
-        shutdown_timeout: to_timeout(second: 15)
-      ]
-    ]
+    http: [port: port] ++ listener_options
+
+  # The same endpoint over TLS 1.3 on a second port, for the in-cluster callers
+  # of the internal API (the Helm chart's server.internalTLS). The plaintext
+  # listener stays: the ingress and every other caller still use it.
+  # TUIST_INTERNAL_TLS_CAP=off is the operator's runtime revert: it skips the
+  # listener at the next restart without a deploy.
+  case {System.get_env("TUIST_INTERNAL_TLS_PORT"), System.get_env("TUIST_INTERNAL_TLS_CAP")} do
+    {internal_tls_port, cap} when internal_tls_port in [nil, ""] or cap == "off" ->
+      :ok
+
+    {internal_tls_port, _cap} ->
+      internal_tls_dir = System.get_env("TUIST_INTERNAL_TLS_DIR", "/var/run/secrets/server-internal-tls")
+
+      config :tuist, TuistWeb.Endpoint,
+        https:
+          [
+            port: String.to_integer(internal_tls_port),
+            certfile: Path.join(internal_tls_dir, "tls.crt"),
+            keyfile: Path.join(internal_tls_dir, "tls.key")
+          ] ++
+            Keyword.update!(listener_options, :thousand_island_options, fn options ->
+              Keyword.put(options, :transport_options, versions: [:"tlsv1.3"])
+            end)
+  end
 
   # ## Configuring the mailer
   #
@@ -650,7 +719,10 @@ if Tuist.Environment.error_tracking_enabled?() do
   end
 
   if pulse_dsn = Tuist.Environment.sentry_pulse_dsn(secrets) do
-    config :tuist_common, sentry_pulse_dsn: pulse_dsn
+    {pulse_dsn, transport_opts} =
+      TuistCommon.PulseTLS.endpoint(pulse_dsn, TuistCommon.PulseTLS.cacerts(System.get_env()))
+
+    config :tuist_common, sentry_pulse_dsn: pulse_dsn, sentry_pulse_transport_opts: transport_opts
   end
 end
 
@@ -833,10 +905,15 @@ otel_endpoint = Tuist.Environment.get([:otel, :exporter, :otlp, :endpoint])
 # burst for one project would otherwise hold :default's slots while it waits.
 # Disk snapshot archive uploads each hold a slot for up to half an hour, so
 # they take turns on their own queue instead of filling :default.
+# Devin session starts wait for a machine and boot it, so a burst of them
+# stays off :default.
 base_queues = [
   remote_execution_maintenance: 1,
   runner_gitlab: 10,
+  devin: 10,
   default: 10,
+  dependency_scans: 1,
+  release_index: 3,
   alert_evaluations: 1,
   alert_evaluation_batches: 1,
   automation_notifications: 5,
@@ -852,13 +929,30 @@ base_queues = [
   coverage_deltas: 2,
   # Copies coverage rows into a new layout once per release that changes it.
   coverage_backfills: 1,
-  # Coverage totals waiting for every ClickHouse replica, and the pins of the
-  # totals published before them. New queues, so servers still on the release
-  # before them never claim a job they have no worker for.
+  # Coverage totals waiting for every ClickHouse replica, and the copy of the
+  # totals published before the `coverage_reports` ledger. New queues, so
+  # servers still on the release before them never claim a job they have no
+  # worker for.
   coverage_totals: 10,
-  coverage_pins_backfill: 1,
+  coverage_reports_backfill: 1,
+  # Fills the ledger's run fields and retires ClickHouse's `coverage_runs`
+  # once its totals are all in the ledger. New queue, as above.
+  coverage_ledger_runs: 1,
+  # Copies where each commit's coverage deltas were written from ClickHouse
+  # into `coverage_commits`, once. New queue, as above.
+  coverage_delta_markers: 1,
+  # Copies impact runs and diffs a server upgraded straight past their move
+  # to PostgreSQL still holds only in ClickHouse. New queue, as above.
+  test_impact_copies: 1,
+  # Writes the test runs whose reports were answered before being written
+  # (`Tuist.Tests.Workers.IngestTestReportWorker`). Its own queue, so a burst
+  # of large runs doesn't hold `default`'s slots, and servers still on the
+  # release before it never claim a job they have no worker for.
+  test_reports: 5,
   sandbox_archives: 2,
-  sandbox_snapshot_copies: 1
+  sandbox_snapshot_copies: 1,
+  # Zero to Bazel runs: each holds an executor for up to an hour and a half.
+  bazel_migrations: 2
 ]
 
 process_build_queue = {:process_build, Tuist.Environment.process_build_queue_concurrency()}
@@ -948,9 +1042,13 @@ config :tuist, Oban,
     # that cap while holding oban_jobs at tens of thousands of rows. `limit`
     # lets one pass clear the steady churn (the :default queue alone
     # produces millions/week).
-    {Oban.Plugins.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
-    {Oban.Plugins.Lifeline, rescue_after: to_timeout(minute: 30)},
-    {Oban.Plugins.Cron, crontab: crontab}
+    {Oban.Pruner, max_age: 60 * 60 * 2, limit: 50_000},
+    {Oban.Lifeline, rescue_after: to_timeout(minute: 30)},
+    # No Oban.Reindexer: on PostgreSQL 16 only the table owner may REINDEX,
+    # and managed deployments run as a role that doesn't own oban_jobs. The
+    # oban-jobs-args-index-large alert in infra/helm/k8s-monitoring/alerts.md
+    # says when to rebuild by hand.
+    {Oban.Cron, crontab: crontab}
   ]
 
 if !RuntimeConfig.peer_eligible?(mode) do

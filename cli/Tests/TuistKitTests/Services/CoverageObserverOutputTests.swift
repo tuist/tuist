@@ -1,7 +1,10 @@
 import Foundation
+import TestCoverageAttribution
 import Testing
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CoverageObserverOutputTests {
     private func u32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
     private func u64(_ value: UInt64) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
@@ -101,12 +104,12 @@ struct CoverageObserverOutputTests {
         let names = Data("$s3App3addyS2i_SitF".utf8) + Data([0x01]) + Data("main.c:helper".utf8)
         let section = Data([UInt8(names.count), 0]) + names
 
-        #expect(CoverageObserverOutput.parseNames(section) == ["$s3App3addyS2i_SitF", "main.c:helper"])
+        #expect(ProfileData.parseNames(section) == ["$s3App3addyS2i_SitF", "main.c:helper"])
     }
 
     @Test func refersToANameByTheLow64BitsOfItsMD5() {
         // md5("main") = fad58de7366495db4650cfefac2fcd61
-        #expect(CoverageObserverOutput.nameReference("main") == 0xDB95_6436_E78D_D5FA)
+        #expect(ProfileData.nameReference("main") == 0xDB95_6436_E78D_D5FA)
     }
 
     @Test func mapsCountersToFunctionsThroughRelativeRecords() {
@@ -115,25 +118,25 @@ struct CoverageObserverOutputTests {
         func profileRecord(index: Int, name: String, firstCounter: Int, count: UInt32) -> Data {
             let recordAddress = Int64(dataAddress) + Int64(index * 64)
             let pointer = Int64(countersAddress) + Int64(firstCounter * 8) - recordAddress
-            var data = u64(CoverageObserverOutput.nameReference(name)) + u64(0) + u64(UInt64(bitPattern: pointer))
+            var data = u64(ProfileData.nameReference(name)) + u64(0) + u64(UInt64(bitPattern: pointer))
             data += Data(count: 24) + u32(count)
             return data + Data(count: 64 - data.count)
         }
         let data = profileRecord(index: 0, name: "add", firstCounter: 0, count: 2)
             + profileRecord(index: 1, name: "sign", firstCounter: 2, count: 3)
 
-        let functions = CoverageObserverOutput.functionCounters(
+        let functions = ProfileData.functionCounters(
             data: data, dataAddress: dataAddress, countersAddress: countersAddress, countersSize: 40
         )
         #expect(functions.map(\.first) == [0, 2])
         #expect(functions.map(\.count) == [2, 3])
-        #expect(functions.map(\.reference) == ["add", "sign"].map(CoverageObserverOutput.nameReference))
+        #expect(functions.map(\.reference) == ["add", "sign"].map(ProfileData.nameReference))
         #expect(
-            CoverageObserverOutput.functionByCounter(functions: functions, names: ["add", "sign"], countersSize: 40)
+            ProfileData.functionByCounter(functions: functions, names: ["add", "sign"], countersSize: 40)
                 == ["add", "add", "sign", "sign", "sign"]
         )
         #expect(
-            CoverageObserverOutput.functionCounters(
+            ProfileData.functionCounters(
                 data: Data(count: 10), dataAddress: dataAddress, countersAddress: countersAddress, countersSize: 16
             ).isEmpty
         )

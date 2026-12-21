@@ -1,10 +1,16 @@
 <.link_frame
   title={dgettext("dashboard_auth", "Two-factor authentication")}
   subtitle={
-    dgettext(
-      "dashboard_auth",
-      "Enter a code from your authenticator app or an unused recovery code."
-    )
+    if @mfa_code?,
+      do:
+        dgettext(
+          "dashboard_auth",
+          "Enter a code from your authenticator app or an unused recovery code."
+        ),
+      else:
+        dgettext("dashboard_auth", "Use your passkey to finish signing in as %{email}.",
+          email: @email
+        )
   }
 >
   <.alert :if={@error} type="secondary" status="error" size="small" title={@error} />
@@ -12,7 +18,7 @@
     <.button
       id="mfa-passkey"
       type="button"
-      variant="secondary"
+      variant={if @mfa_code?, do: "secondary", else: "primary"}
       size="large"
       label={dgettext("dashboard_auth", "Use a passkey")}
       data-passkey-ceremony="authenticate"
@@ -33,7 +39,13 @@
       data-unsupported={dgettext("dashboard_auth", "This browser does not support passkeys.")}
     ></span>
   </div>
-  <form id="mfa-challenge" method="post" action={~p"/users/mfa"} data-part="form">
+  <form
+    :if={@mfa_code?}
+    id="mfa-challenge"
+    method="post"
+    action={~p"/users/mfa"}
+    data-part="form"
+  >
     <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
     <.text_input
       id="mfa-code"
@@ -50,6 +62,21 @@
       size="large"
       type="submit"
       label={dgettext("dashboard_auth", "Verify")}
+    />
+  </form>
+  <form
+    :if={not @mfa_code?}
+    id="mfa-skip"
+    method="post"
+    action={~p"/users/mfa/skip"}
+    data-part="form"
+  >
+    <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
+    <.button
+      variant="secondary"
+      size="large"
+      type="submit"
+      label={dgettext("dashboard_auth", "I can't use my passkey")}
     />
   </form>
   <.link_button

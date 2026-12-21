@@ -16,6 +16,7 @@ defmodule Tuist.Registry.Swift.SyncWorker do
   alias Tuist.Registry.Swift.ReleaseWorker
   alias Tuist.Registry.Swift.SwiftPackageIndex
   alias Tuist.Registry.Swift.SyncCursor
+  alias Tuist.ReleaseIndex.SyncWorker, as: ReleaseIndexWorker
   alias TuistCommon.Registry.Swift.KeyNormalizer
 
   require Logger
@@ -311,7 +312,7 @@ defmodule Tuist.Registry.Swift.SyncWorker do
         {:error, :not_found} -> empty_metadata(scope, name, full_handle)
       end
 
-    case list_tags(full_handle, token) do
+    case list_tags(full_handle, token, Keyword.put(@github_opts, :with_commit, true)) do
       {:ok, tags} ->
         sync_tags(scope, name, full_handle, tags, metadata)
 
@@ -382,8 +383,8 @@ defmodule Tuist.Registry.Swift.SyncWorker do
   # Organizations with an IP allow list refuse the App's installation token with
   # a 403 on every request, so their packages never got past the tag listing
   # while their public repositories still answer a personal access token.
-  defp list_tags(full_handle, token) do
-    case TuistCommon.GitHub.list_tags(full_handle, token, @github_opts) do
+  defp list_tags(full_handle, token, opts \\ @github_opts) do
+    case TuistCommon.GitHub.list_tags(full_handle, token, opts) do
       {:error, {:http_error, 403}} = error ->
         case Registry.swift_registry_github_fallback_token(token) do
           nil ->
@@ -392,7 +393,7 @@ defmodule Tuist.Registry.Swift.SyncWorker do
           fallback_token ->
             Logger.info("GitHub refused the mirror's token for #{full_handle}; listing tags with the fallback token")
 
-            TuistCommon.GitHub.list_tags(full_handle, fallback_token, @github_opts)
+            TuistCommon.GitHub.list_tags(full_handle, fallback_token, opts)
         end
 
       result ->
@@ -408,11 +409,35 @@ defmodule Tuist.Registry.Swift.SyncWorker do
     end)
   end
 
-  defp sync_tags(scope, name, full_handle, tags, metadata) do
+  defp sync_tags(scope, name, full_handle, observations, metadata) do
+    tags =
+      Enum.map(observations, fn
+        {tag, _} -> tag
+        tag -> tag
+      end)
+
     missing_versions = missing_versions(tags, metadata)
     updated_metadata = update_metadata(metadata, scope, name, full_handle)
     :ok = Metadata.put_package(scope, name, updated_metadata)
     enqueue_release_workers(scope, name, full_handle, missing_versions)
+
+    versions =
+      for tag <- tags,
+          KeyNormalizer.valid_source_tag?(tag),
+          version = KeyNormalizer.normalize_version(tag),
+          match?({:ok, %Version{pre: []}}, Version.parse(version)),
+          uniq: true,
+          do: version
+
+    pins =
+      for {tag, sha} <- observations,
+          KeyNormalizer.valid_source_tag?(tag),
+          do: [KeyNormalizer.normalize_version(tag), sha]
+
+    %{provider: "swiftpm", name: full_handle, versions: versions, pins: pins, at: System.system_time(:second)}
+    |> ReleaseIndexWorker.new()
+    |> Oban.insert!()
+
     :ok
   end
 

@@ -3,6 +3,7 @@ defmodule Tuist.AccountsTest do
   use TuistTestSupport.Cases.StubCase, billing: true
   use Mimic
 
+  import Ecto.Query
   import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -15,6 +16,8 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.OrganizationRole
+  alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.User
@@ -25,6 +28,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
   alias Tuist.Authentication
+  alias Tuist.Authorization.Permissions
   alias Tuist.Base64
   alias Tuist.Billing
   alias Tuist.CacheEndpoints
@@ -35,7 +39,9 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Kura.Server
   alias Tuist.Kura.UsageEvent
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
+  alias Tuist.Marketing.Attribution
   alias Tuist.Marketing.Attribution.SignupAttribution
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Runners.Profiles, as: RunnerProfiles
@@ -683,9 +689,8 @@ defmodule Tuist.AccountsTest do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
       provider_organization_id = unique_sso_domain("okta")
-
-      user =
-        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id))
+      user = user_fixture(email: unique_email("tuist.dev"))
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: provider_organization_id)
 
       organization =
         AccountsFixtures.organization_fixture(
@@ -1978,6 +1983,15 @@ defmodule Tuist.AccountsTest do
       # Then
       assert {:ok, organization} == Accounts.get_organization_by_id(organization.id)
       assert Accounts.organization_admin?(user, organization) == true
+
+      roles =
+        Repo.all(from(r in OrganizationRole, where: r.organization_id == ^organization.id, order_by: r.name))
+
+      assert Enum.map(roles, &{&1.preset, &1.name}) == [admin: "Admin", user: "User", viewer: "Viewer"]
+
+      for role <- roles do
+        assert MapSet.new(role.permissions) == Permissions.for_preset(role.preset)
+      end
     end
 
     test "creates an organization" do
@@ -2243,7 +2257,8 @@ defmodule Tuist.AccountsTest do
       # When
       user =
         Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta-sso"))
+          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta-sso")),
+          sso_organization_id: organization.id
         )
 
       # Then
@@ -2374,19 +2389,7 @@ defmodule Tuist.AccountsTest do
     test "returns okta oauth2 identity" do
       # Given
       user = AccountsFixtures.user_fixture()
-
-      Accounts.find_or_create_user_from_oauth2(%{
-        provider: :okta,
-        uid: "uid-#{System.unique_integer([:positive])}",
-        info: %{
-          email: user.email
-        },
-        extra: %{
-          raw_info: %{
-            provider_organization_id: unique_sso_domain("okta")
-          }
-        }
-      })
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: unique_sso_domain("okta"))
 
       # When
       got = Accounts.find_oauth2_identity(%{user: user, provider: :okta})
@@ -2475,7 +2478,7 @@ defmodule Tuist.AccountsTest do
         :ok
       end)
 
-      expect(Tuist.Storage, :delete_all_objects, 4, fn prefix, _actor ->
+      expect(Tuist.Storage, :delete_all_objects, 5, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
         {:ok, 0}
       end)
@@ -2606,13 +2609,30 @@ defmodule Tuist.AccountsTest do
     test "stores a campaign of many-code-point characters, cut to fit its column" do
       # Each "é" here is two code points: 200 graphemes overflow varchar(255).
       campaign = String.duplicate("e\u0301", 300)
-      attribution = Tuist.Marketing.Attribution.from_params(%{"utm_source" => "chatgpt.com", "utm_campaign" => campaign})
+      attribution = Attribution.from_params(%{"utm_source" => "chatgpt.com", "utm_campaign" => campaign})
 
       assert {:ok, user} = Accounts.create_user(unique_user_email(), attribution: attribution)
 
       stored = Repo.get!(SignupAttribution, user.id)
       assert stored.source == "chatgpt.com"
       assert length(String.codepoints(stored.campaign)) == 200
+    end
+
+    test "counts a sign-up by the page that led to it, without the time, the user or a visitor hash" do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      page = "/pricing-#{System.unique_integer([:positive])}"
+      attribution = Attribution.signup_from_params(%{"from_page" => page})
+
+      assert {:ok, user} = Accounts.create_user(unique_user_email(), attribution: attribution)
+
+      week = Date.beginning_of_week(Date.utc_today(), :monday)
+      site = Attribution.pageview_site(URI.parse(Environment.app_url()).host)
+
+      assert [%{kind: "signup", site: ^site, week: ^week}] =
+               Tuist.ClickHouseRepo.all(from(c in Tuist.Marketing.Attribution.Conversion, where: c.path == ^page))
+
+      # A page alone is not a first touch.
+      assert Repo.get(SignupAttribution, user.id) == nil
     end
 
     test "signs the user up without an attribution that does not fit its columns" do
@@ -3310,12 +3330,12 @@ defmodule Tuist.AccountsTest do
         confirmed_at: DateTime.truncate(DateTime.utc_now(), :second)
       })
 
-      {:ok, _} =
-        Accounts.link_oauth_identity_to_user(squatted, %{
-          provider: :oauth2,
-          id_in_provider: "evil-#{squatted.id}",
-          provider_organization_id: "https://idp.evil.example"
-        })
+      oauth2_identity_fixture(
+        user: squatted,
+        provider: :oauth2,
+        id_in_provider: "evil-#{squatted.id}",
+        provider_organization_id: "https://idp.evil.example"
+      )
 
       {:ok, _} = Accounts.link_oauth_identity_to_user(squatted, %{provider: :github, id_in_provider: "gh-#{squatted.id}"})
 
@@ -3578,10 +3598,8 @@ defmodule Tuist.AccountsTest do
         )
 
       # Create an existing user with Okta OAuth2 identity
-      existing_user =
-        Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "user"))
-        )
+      existing_user = user_fixture(email: unique_email("tuist.dev", "user"))
+      oauth2_identity_fixture(user: existing_user, provider: :okta, provider_organization_id: provider_organization_id)
 
       # Verify user is not yet assigned to organization
       refute Accounts.belongs_to_organization?(existing_user, organization)
@@ -3832,8 +3850,18 @@ defmodule Tuist.AccountsTest do
       provider_organization_id = unique_sso_domain("okta")
       user = user_fixture(email: email)
 
+      organization =
+        AccountsFixtures.organization_fixture(
+          sso_provider: :okta,
+          sso_organization_id: provider_organization_id,
+          oauth2_client_id: "client-id",
+          oauth2_client_secret: "client-secret"
+        )
+
       got =
-        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id, email: email))
+        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id, email: email),
+          sso_organization_id: organization.id
+        )
 
       assert user.email == got.email
       assert Accounts.find_oauth2_identity(%{user: user, provider: :okta})
@@ -3910,13 +3938,37 @@ defmodule Tuist.AccountsTest do
       Accounts.add_user_to_organization(user, organization, role: :user)
 
       # When
-      :ok = Accounts.remove_user_from_organization(user, organization)
+      :ok = Accounts.remove_user_from_organization(user, organization, source: :api)
 
       # Then
       assert Accounts.get_organization_members(organization, :user) == []
+
+      assert [%OrganizationRoleEvent{source: :api, previous_role: "user", role: nil, actor_user_id: nil}] =
+               Repo.all(
+                 from(e in OrganizationRoleEvent,
+                   where: e.member_user_id == ^user.id and e.event_type == :member_removed
+                 )
+               )
     end
 
-    test "deletes a user when a user belongs to the SSO organization" do
+    test "refuses to remove the organization's last admin, but removes one of two" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      other_admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+      Accounts.add_user_to_organization(other_admin, organization, role: :admin)
+
+      # When
+      :ok = Accounts.remove_user_from_organization(other_admin, organization)
+      result = Accounts.remove_user_from_organization(admin, organization)
+
+      # Then
+      assert result == {:error, :last_admin}
+      assert Accounts.organization_admin?(admin, organization) == true
+      assert Accounts.organization_admin?(other_admin, organization) == false
+    end
+
+    test "removes a member of the SSO organization without deleting their account" do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
       domain = unique_sso_domain()
@@ -3935,6 +3987,44 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert Accounts.get_organization_members(organization, :user) == []
+      assert Accounts.get_user_by_id(user.id)
+    end
+
+    test "unlinks the organization's own provider from a removed member's account" do
+      # Given
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      provider_organization_id = unique_sso_domain("okta")
+      user = user_fixture(email: unique_email("tuist.dev", "user"))
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: provider_organization_id)
+
+      {:ok, organization} =
+        Accounts.update_organization(
+          AccountsFixtures.organization_fixture(
+            sso_login_domain: "tuist.dev",
+            sso_login_domain_verification_token: "verification-token",
+            sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+            sso_automatic_enrollment: true
+          ),
+          %{
+            sso_provider: :okta,
+            sso_organization_id: provider_organization_id,
+            oauth2_client_id: "client-id",
+            oauth2_encrypted_client_secret: "client-secret",
+            oauth2_authorize_url: "https://#{provider_organization_id}/oauth2/v1/authorize",
+            oauth2_token_url: "https://#{provider_organization_id}/oauth2/v1/token",
+            oauth2_user_info_url: "https://#{provider_organization_id}/oauth2/v1/userinfo"
+          }
+        )
+
+      assert Accounts.belongs_to_organization?(user, organization)
+
+      # When
+      :ok = Accounts.remove_user_from_organization(user, organization)
+
+      # Then
+      assert Accounts.get_user_by_id(user.id)
+      refute Accounts.belongs_to_organization?(user, organization)
+      assert Accounts.find_oauth2_identity(%{user: user, provider: :okta}) == nil
     end
 
     test "returns :ok if a user does not belong to the organization" do
@@ -4027,10 +4117,52 @@ defmodule Tuist.AccountsTest do
       Accounts.add_user_to_organization(user, organization, role: :admin)
 
       # When
-      {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :user)
+      {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :user, actor: admin, source: :dashboard)
 
       # Then
       assert Accounts.organization_admin?(user, organization) == false
+
+      assert [
+               %OrganizationRoleEvent{
+                 event_type: :member_role_changed,
+                 source: :dashboard,
+                 previous_role: "admin",
+                 role: "user"
+               } = event
+             ] =
+               Repo.all(
+                 from(e in OrganizationRoleEvent,
+                   where: e.organization_id == ^organization.id and e.member_user_id == ^user.id,
+                   where: e.event_type == :member_role_changed
+                 )
+               )
+
+      assert event.actor_user_id == admin.id
+    end
+
+    test "refuses to demote the organization's last admin" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+
+      # When
+      result = Accounts.update_user_role_in_organization(admin, organization, :user)
+
+      # Then
+      assert result == {:error, :last_admin}
+      assert Accounts.organization_admin?(admin, organization) == true
+    end
+
+    test "demotes the last admin when the caller doesn't enforce the guard, as SCIM does" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+
+      # When
+      {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :user, enforce_last_admin: false)
+
+      # Then
+      assert Accounts.organization_admin?(admin, organization) == false
     end
   end
 
@@ -4134,10 +4266,14 @@ defmodule Tuist.AccountsTest do
       AccountsFixtures.user_fixture()
 
       user_three =
-        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id))
+        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id),
+          sso_organization_id: organization.id
+        )
 
-      Accounts.find_or_create_user_from_oauth2(
-        okta_oauth_identity(other_provider_organization_id, email: unique_email("tuist.dev", "tools"))
+      oauth2_identity_fixture(
+        user: user_fixture(email: unique_email("tuist.dev", "tools")),
+        provider: :okta,
+        provider_organization_id: other_provider_organization_id
       )
 
       # When
@@ -4202,7 +4338,8 @@ defmodule Tuist.AccountsTest do
       # Create an SSO user
       sso_user =
         Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta"))
+          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta")),
+          sso_organization_id: organization.id
         )
 
       # When
@@ -4353,6 +4490,40 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert got.id == account_token.id
+    end
+
+    test "checks a token's digest, and rejects a wrong secret, without its bcrypt hash" do
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+
+      {:ok, {account_token, value}} =
+        Accounts.create_account_token(%{account: account, scopes: ["project:cache:read"], name: "digest-token"})
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^account_token.id), set: [encrypted_token_hash: "unusable"])
+      [audience, id, secret] = String.split(value, "_")
+
+      assert {:ok, %{id: id_got}} = Accounts.account_token(value)
+      assert id_got == account_token.id
+      assert {:error, :invalid_token} = Accounts.account_token("#{audience}_#{id}_#{secret}x")
+    end
+
+    test "gives a token created before digests its digest on its first bcrypt match" do
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+
+      {:ok, {account_token, value}} =
+        Accounts.create_account_token(%{account: account, scopes: ["project:cache:read"], name: "legacy-token"})
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^account_token.id), set: [token_digest: nil])
+      [audience, id, secret] = String.split(value, "_")
+
+      assert {:error, :invalid_token} = Accounts.account_token("#{audience}_#{id}_#{secret}x")
+      assert is_nil(Repo.get!(AccountToken, account_token.id).token_digest)
+
+      assert {:ok, _} = Accounts.account_token(value)
+      assert is_binary(Repo.get!(AccountToken, account_token.id).token_digest)
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^account_token.id), set: [encrypted_token_hash: "unusable"])
+      assert {:ok, _} = Accounts.account_token(value)
+      assert {:error, :invalid_token} = Accounts.account_token("#{audience}_#{id}_#{secret}x")
     end
 
     test "returns invalid if the token is invalid" do
@@ -4820,6 +4991,7 @@ defmodule Tuist.AccountsTest do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
 
       # When
       Accounts.delete_account!(account)
@@ -4827,6 +4999,7 @@ defmodule Tuist.AccountsTest do
       # Then
       assert Accounts.get_user_by_id(user.id) == nil
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
+      assert_enqueued(worker: DeleteDetailsWorker, args: %{project_ids: [project.id]})
       assert_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
     end
 
@@ -4835,6 +5008,7 @@ defmodule Tuist.AccountsTest do
       user = AccountsFixtures.user_fixture()
       {:ok, organization} = Accounts.create_organization(%{name: "test-org", creator: user})
       account = Accounts.get_account_from_organization(organization)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
 
       # When
       Accounts.delete_account!(account)
@@ -4842,6 +5016,7 @@ defmodule Tuist.AccountsTest do
       # Then
       assert Accounts.get_organization_by_id(organization.id) == {:error, :not_found}
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
+      assert_enqueued(worker: DeleteDetailsWorker, args: %{project_ids: [project.id]})
       assert_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
     end
 
@@ -4850,11 +5025,15 @@ defmodule Tuist.AccountsTest do
       organization = AccountsFixtures.organization_fixture()
       accounts = [Accounts.get_account_from_user(user), Accounts.get_account_from_organization(organization)]
 
-      expect(Oban, :insert, 2, fn multi, :delete_account_artifacts, _changeset ->
-        Ecto.Multi.run(multi, :delete_account_artifacts, fn _repo, _changes -> {:error, :queue_unavailable} end)
-      end)
+      for account <- accounts, unavailable <- [:delete_account_artifacts, :delete_once_details] do
+        expect(Oban, :insert, 2, fn
+          multi, ^unavailable, _ ->
+            Ecto.Multi.run(multi, unavailable, fn _repo, _changes -> {:error, :queue_unavailable} end)
 
-      for account <- accounts do
+          multi, name, changeset ->
+            Mimic.call_original(Oban, :insert, [multi, name, changeset])
+        end)
+
         assert_raise MatchError, fn -> Accounts.delete_account!(account) end
         assert {:ok, _account} = Accounts.get_account_by_id(account.id)
         refute_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
@@ -4864,13 +5043,13 @@ defmodule Tuist.AccountsTest do
       assert {:ok, _organization} = Accounts.get_organization_by_id(organization.id)
     end
 
-    test "purges the account's runner cache-volume masters, Actions and GitLab caches and sandbox archives from object storage" do
+    test "purges the account's runner cache-volume masters, Actions and GitLab caches, sandbox archives and remote build patches from object storage" do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
       test_pid = self()
 
-      expect(Tuist.Storage, :delete_all_objects, 4, fn prefix, _actor ->
+      expect(Tuist.Storage, :delete_all_objects, 5, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
         {:ok, 0}
       end)
@@ -4887,6 +5066,8 @@ defmodule Tuist.AccountsTest do
       assert gitlab_cache_prefix == "runner-gitlab-cache/#{account.id}/"
       assert_receive {:purged, sandbox_archives_prefix}
       assert sandbox_archives_prefix == "sandbox-archives/#{account.id}/"
+      assert_receive {:purged, remote_build_sources_prefix}
+      assert remote_build_sources_prefix == "runner-remote-builds/#{account.id}/"
     end
 
     test "a failed cache-master purge does not skip the GitLab cache purge" do
@@ -5465,17 +5646,26 @@ defmodule Tuist.AccountsTest do
       user = user_fixture(email: "multi-issuer@example.com")
       uid = "shared-sub-#{System.unique_integer([:positive])}"
 
-      first_attrs = %{
-        provider: :oauth2,
-        id_in_provider: uid,
-        provider_organization_id: "https://first.example.com"
-      }
+      [first_attrs, second_attrs] =
+        for issuer <- [unique_sso_domain("first"), unique_sso_domain("second")] do
+          organization =
+            AccountsFixtures.organization_fixture(
+              sso_provider: :oauth2,
+              sso_organization_id: "https://#{issuer}",
+              oauth2_client_id: "client-id",
+              oauth2_client_secret: "client-secret",
+              oauth2_authorize_url: "https://#{issuer}/authorize",
+              oauth2_token_url: "https://#{issuer}/token",
+              oauth2_user_info_url: "https://#{issuer}/userinfo"
+            )
 
-      second_attrs = %{
-        provider: :oauth2,
-        id_in_provider: uid,
-        provider_organization_id: "https://second.example.com"
-      }
+          %{
+            provider: :oauth2,
+            id_in_provider: uid,
+            provider_organization_id: "https://#{issuer}",
+            organization_id: organization.id
+          }
+        end
 
       # When
       {:ok, first_identity} = Accounts.link_oauth_identity_to_user(user, first_attrs)
@@ -6744,8 +6934,71 @@ defmodule Tuist.AccountsTest do
 
       assert metadata == %{
                "claim_attempt_id" => result.registration.claim_attempt_id,
-               "otp_attempt_count" => 1
+               "otp_attempt_count" => 1,
+               "email" => email
              }
+    end
+
+    test "caps failed OTP guesses per email across resends and new registrations" do
+      email = AccountsFixtures.unique_user_email()
+      claim_view_url = &"https://tuist.dev/agent/auth/claim/view?token=#{&1}"
+
+      register = fn ->
+        {:ok, result} =
+          Accounts.create_agent_registration(%{
+            email: email,
+            requested_credential_type: :api_key,
+            claim_view_url: claim_view_url,
+            registration_ip: "127.0.0.1"
+          })
+
+        result
+      end
+
+      wrong_guess = fn otp -> otp |> String.to_integer() |> Kernel.+(1) |> rem(1_000_000) |> Integer.to_string() end
+
+      current_otp = fn delivery ->
+        {:ok, %{otp: otp}} =
+          delivery.html_body |> extract_claim_view_token() |> Accounts.get_agent_registration_claim_view()
+
+        otp
+      end
+
+      first = register.()
+      otp = current_otp.(first.email_delivery)
+
+      for _ <- 1..4 do
+        assert {:error, :otp_invalid} =
+                 Accounts.complete_agent_registration_claim(%{claim_token: first.claim_token, otp: wrong_guess.(otp)})
+      end
+
+      {:ok, resent} =
+        Accounts.resend_agent_registration_claim(%{
+          claim_token: first.claim_token,
+          email: "  #{email}  ",
+          claim_view_url: claim_view_url
+        })
+
+      otp = current_otp.(resent.email_delivery)
+
+      for _ <- 1..4 do
+        assert {:error, :otp_invalid} =
+                 Accounts.complete_agent_registration_claim(%{claim_token: first.claim_token, otp: wrong_guess.(otp)})
+      end
+
+      second = register.()
+      otp = current_otp.(second.email_delivery)
+
+      assert {:error, :otp_invalid} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: wrong_guess.(otp)})
+
+      assert {:error, :otp_invalid} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: wrong_guess.(otp)})
+
+      assert {:error, :rate_limited} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: otp})
+
+      assert %AgentRegistration{status: :pending} = Repo.get!(AgentRegistration, second.registration.id)
     end
 
     test "creates an anonymous API key and later claims it for a real user" do

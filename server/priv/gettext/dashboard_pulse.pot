@@ -11,27 +11,27 @@
 msgid ""
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:956
+#: lib/tuist_web/live/pulse_live.ex:977
 #, elixir-autogen, elixir-format
 msgid "All log entries with a service name in the selected period, independently of table search. The chart shows entries per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:990
+#: lib/tuist_web/live/pulse_live.ex:1011
 #, elixir-autogen, elixir-format
 msgid "All recorded spans in the selected period, not distinct traces. The chart shows spans per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1010
+#: lib/tuist_web/live/pulse_live.ex:1031
 #, elixir-autogen, elixir-format
 msgid "Approximate 95th percentile of span durations over the entire selected period, in milliseconds. The chart shows the percentile per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1055
+#: lib/tuist_web/live/pulse_live.ex:1076
 #, elixir-autogen, elixir-format
 msgid "Check your query and time range, then try again."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:798
+#: lib/tuist_web/live/pulse_live.ex:803
 #, elixir-autogen, elixir-format
 msgid "Duration (ms)"
 msgstr ""
@@ -41,96 +41,96 @@ msgstr ""
 msgid "Each point is the p95 span duration for one interval, not an individual span."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:963
+#: lib/tuist_web/live/pulse_live.ex:984
 #, elixir-autogen, elixir-format
 msgid "Error logs"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:997
+#: lib/tuist_web/live/pulse_live.ex:1018
 #, elixir-autogen, elixir-format
 msgid "Error spans"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:933
+#: lib/tuist_web/live/pulse_live.ex:954
 #, elixir-autogen, elixir-format
 msgid "Healthy targets"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:789
+#: lib/tuist_web/live/pulse_live.ex:794
 #, elixir-autogen, elixir-format
 msgid "Labels"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:914
+#: lib/tuist_web/live/pulse_live.ex:935
 #, elixir-autogen, elixir-format
 msgid "Last 15 minutes"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:916
-#: lib/tuist_web/live/pulse_symptoms_live.ex:575
+#: lib/tuist_web/live/pulse_live.ex:937
+#: lib/tuist_web/live/pulse_symptoms_live.ex:580
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:915
+#: lib/tuist_web/live/pulse_live.ex:936
 #, elixir-autogen, elixir-format
 msgid "Last 6 hours"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:917
+#: lib/tuist_web/live/pulse_live.ex:938
 #, elixir-autogen, elixir-format
 msgid "Last hour"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:790
+#: lib/tuist_web/live/pulse_live.ex:795
 #, elixir-autogen, elixir-format
 msgid "Latest value"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:173
 #: lib/tuist_web/live/pulse_error_live.ex:261
-#: lib/tuist_web/live/pulse_live.ex:815
-#: lib/tuist_web/live/pulse_live.ex:830
+#: lib/tuist_web/live/pulse_live.ex:820
+#: lib/tuist_web/live/pulse_live.ex:835
 #, elixir-autogen, elixir-format
 msgid "Level"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:953
+#: lib/tuist_web/live/pulse_live.ex:974
 #, elixir-autogen, elixir-format
 msgid "Log entries"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:966
+#: lib/tuist_web/live/pulse_live.ex:987
 #, elixir-autogen, elixir-format
 msgid "Log entries labelled error or fatal in the selected period. The chart shows entries per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:976
+#: lib/tuist_web/live/pulse_live.ex:997
 #, elixir-autogen, elixir-format
 msgid "Log entries labelled warn or warning in the selected period. The chart shows entries per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:904
+#: lib/tuist_web/live/pulse_live.ex:925
 #: lib/tuist_web/live/pulse_symptom_live.ex:460
-#: lib/tuist_web/live/pulse_symptoms_live.ex:449
+#: lib/tuist_web/live/pulse_symptoms_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:355
-#: lib/tuist_web/live/pulse_live.ex:816
+#: lib/tuist_web/live/pulse_live.ex:821
 #, elixir-autogen, elixir-format
 msgid "Message"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:788
+#: lib/tuist_web/live/pulse_live.ex:793
 #, elixir-autogen, elixir-format
 msgid "Metric"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:903
+#: lib/tuist_web/live/pulse_live.ex:924
 #: lib/tuist_web/live/pulse_symptom_live.ex:458
-#: lib/tuist_web/live/pulse_symptoms_live.ex:448
+#: lib/tuist_web/live/pulse_symptoms_live.ex:453
 #, elixir-autogen, elixir-format
 msgid "Metrics"
 msgstr ""
@@ -140,7 +140,7 @@ msgstr ""
 msgid "No measurements in this period"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:463
+#: lib/tuist_web/live/pulse_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "No telemetry matches this query and time range."
 msgstr ""
@@ -151,12 +151,12 @@ msgstr ""
 msgid "Period:"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1065
+#: lib/tuist_web/live/pulse_live.ex:1086
 #, elixir-autogen, elixir-format
 msgid "Pulse could not complete this query. Adjust the query or refresh to try again."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:923
+#: lib/tuist_web/live/pulse_live.ex:944
 #, elixir-autogen, elixir-format
 msgid "Reporting targets"
 msgstr ""
@@ -166,12 +166,12 @@ msgstr ""
 msgid "Resume live"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:797
+#: lib/tuist_web/live/pulse_live.ex:802
 #, elixir-autogen, elixir-format
 msgid "Root span"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:440
+#: lib/tuist_web/live/pulse_live.ex:445
 #, elixir-autogen, elixir-format
 msgid "Run query"
 msgstr ""
@@ -187,124 +187,124 @@ msgstr ""
 msgid "Search..."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:520
-#: lib/tuist_web/live/pulse_live.ex:796
-#: lib/tuist_web/live/pulse_live.ex:805
-#: lib/tuist_web/live/pulse_live.ex:814
-#: lib/tuist_web/live/pulse_live.ex:829
+#: lib/tuist_web/live/pulse_live.ex:525
+#: lib/tuist_web/live/pulse_live.ex:801
+#: lib/tuist_web/live/pulse_live.ex:810
+#: lib/tuist_web/live/pulse_live.ex:819
+#: lib/tuist_web/live/pulse_live.ex:834
 #: lib/tuist_web/live/pulse_symptom_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Service"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:987
+#: lib/tuist_web/live/pulse_live.ex:1008
 #, elixir-autogen, elixir-format
 msgid "Spans"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1000
+#: lib/tuist_web/live/pulse_live.ex:1021
 #, elixir-autogen, elixir-format
 msgid "Spans with error status in the selected period. The chart shows spans per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:795
+#: lib/tuist_web/live/pulse_live.ex:800
 #, elixir-autogen, elixir-format
 msgid "Started (UTC)"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:942
+#: lib/tuist_web/live/pulse_live.ex:963
 #, elixir-autogen, elixir-format
 msgid "Targets reporting up = 0 at the end of the period. Missing samples are not counted as unhealthy."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:935
+#: lib/tuist_web/live/pulse_live.ex:956
 #, elixir-autogen, elixir-format
 msgid "Targets reporting up = 1 at the end of the period."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:926
+#: lib/tuist_web/live/pulse_live.ex:947
 #, elixir-autogen, elixir-format
 msgid "Targets with an up sample at the end of the period. The chart shows the target count over time."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:586
+#: lib/tuist_web/live/pulse_live.ex:591
 #, elixir-autogen, elixir-format
 msgid "Telemetry pages"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:447
+#: lib/tuist_web/live/pulse_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "Telemetry unavailable"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1052
+#: lib/tuist_web/live/pulse_live.ex:1073
 #, elixir-autogen, elixir-format
 msgid "The Pulse connection is not configured. Contact your administrator."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1059
+#: lib/tuist_web/live/pulse_live.ex:1080
 #, elixir-autogen, elixir-format
 msgid "This query exceeds the result limit. Narrow the time range or native query and try again."
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:115
 #: lib/tuist_web/live/pulse_error_live.ex:258
-#: lib/tuist_web/live/pulse_live.ex:813
+#: lib/tuist_web/live/pulse_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Time (UTC)"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:132
-#: lib/tuist_web/live/pulse_live.ex:799
-#: lib/tuist_web/live/pulse_live.ex:817
+#: lib/tuist_web/live/pulse_live.ex:804
+#: lib/tuist_web/live/pulse_live.ex:822
 #, elixir-autogen, elixir-format
 msgid "Trace ID"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:905
+#: lib/tuist_web/live/pulse_live.ex:926
 #: lib/tuist_web/live/pulse_symptom_live.ex:459
-#: lib/tuist_web/live/pulse_symptoms_live.ex:450
+#: lib/tuist_web/live/pulse_symptoms_live.ex:455
 #, elixir-autogen, elixir-format
 msgid "Traces"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:939
+#: lib/tuist_web/live/pulse_live.ex:960
 #, elixir-autogen, elixir-format
 msgid "Unhealthy targets"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:973
+#: lib/tuist_web/live/pulse_live.ex:994
 #, elixir-autogen, elixir-format
 msgid "Warning logs"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1007
+#: lib/tuist_web/live/pulse_live.ex:1028
 #, elixir-autogen, elixir-format
 msgid "p95 span duration"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:649
+#: lib/tuist_web/live/pulse_live.ex:654
 #, elixir-autogen, elixir-format
 msgid "vs previous 15 minutes"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:651
-#: lib/tuist_web/live/pulse_symptoms_live.ex:582
+#: lib/tuist_web/live/pulse_live.ex:656
+#: lib/tuist_web/live/pulse_symptoms_live.ex:587
 #, elixir-autogen, elixir-format
 msgid "vs previous 24 hours"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:650
+#: lib/tuist_web/live/pulse_live.ex:655
 #, elixir-autogen, elixir-format
 msgid "vs previous 6 hours"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:652
+#: lib/tuist_web/live/pulse_live.ex:657
 #, elixir-autogen, elixir-format
 msgid "vs previous hour"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:908
+#: lib/tuist_web/live/pulse_live.ex:929
 #, elixir-autogen, elixir-format
 msgid "Text search (* for all)"
 msgstr ""
@@ -322,22 +322,22 @@ msgstr ""
 #: lib/tuist_web/live/pulse_error_live.ex:119
 #: lib/tuist_web/live/pulse_error_live.ex:267
 #: lib/tuist_web/live/pulse_error_live.ex:376
-#: lib/tuist_web/live/pulse_live.ex:526
-#: lib/tuist_web/live/pulse_live.ex:831
+#: lib/tuist_web/live/pulse_live.ex:531
+#: lib/tuist_web/live/pulse_live.ex:836
 #: lib/tuist_web/live/pulse_symptom_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1021
+#: lib/tuist_web/live/pulse_live.ex:1042
 #, elixir-autogen, elixir-format
 msgid "Error events"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:87
-#: lib/tuist_web/live/pulse_live.ex:906
+#: lib/tuist_web/live/pulse_live.ex:927
 #: lib/tuist_web/live/pulse_symptom_live.ex:461
-#: lib/tuist_web/live/pulse_symptoms_live.ex:451
+#: lib/tuist_web/live/pulse_symptoms_live.ex:456
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr ""
@@ -349,8 +349,8 @@ msgid "Event ID"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:220
-#: lib/tuist_web/live/pulse_live.ex:572
-#: lib/tuist_web/live/pulse_live.ex:806
+#: lib/tuist_web/live/pulse_live.ex:577
+#: lib/tuist_web/live/pulse_live.ex:811
 #: lib/tuist_web/live/pulse_symptom_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Events"
@@ -371,8 +371,8 @@ msgstr ""
 msgid "External"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:758
-#: lib/tuist_web/live/pulse_live.ex:807
+#: lib/tuist_web/live/pulse_live.ex:763
+#: lib/tuist_web/live/pulse_live.ex:812
 #, elixir-autogen, elixir-format
 msgid "First seen"
 msgstr ""
@@ -387,15 +387,15 @@ msgstr ""
 msgid "In app"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:493
-#: lib/tuist_web/live/pulse_live.ex:804
+#: lib/tuist_web/live/pulse_live.ex:498
+#: lib/tuist_web/live/pulse_live.ex:809
 #, elixir-autogen, elixir-format
 msgid "Issue"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:202
-#: lib/tuist_web/live/pulse_live.ex:757
-#: lib/tuist_web/live/pulse_live.ex:808
+#: lib/tuist_web/live/pulse_live.ex:762
+#: lib/tuist_web/live/pulse_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "Last seen"
 msgstr ""
@@ -440,7 +440,7 @@ msgstr ""
 msgid "Tags"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1041
+#: lib/tuist_web/live/pulse_live.ex:1062
 #, elixir-autogen, elixir-format
 msgid "Affected services"
 msgstr ""
@@ -450,7 +450,7 @@ msgstr ""
 msgid "Back to issue"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1044
+#: lib/tuist_web/live/pulse_live.ex:1065
 #, elixir-autogen, elixir-format
 msgid "Distinct named services with Sentry events in the selected period. The chart shows affected services per interval."
 msgstr ""
@@ -472,12 +472,12 @@ msgstr ""
 msgid "Event details"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:548
+#: lib/tuist_web/live/pulse_live.ex:553
 #, elixir-autogen, elixir-format
 msgid "Events over the selected period"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1031
+#: lib/tuist_web/live/pulse_live.ex:1052
 #, elixir-autogen, elixir-format
 msgid "Fatal events"
 msgstr ""
@@ -488,7 +488,7 @@ msgid "No occurrences in this period"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_error_live.ex:182
-#: lib/tuist_web/live/pulse_live.ex:729
+#: lib/tuist_web/live/pulse_live.ex:734
 #: lib/tuist_web/live/pulse_symptom_live.ex:407
 #, elixir-autogen, elixir-format
 msgid "Not recorded"
@@ -509,12 +509,12 @@ msgstr ""
 msgid "Pulse could not load these details. Return to Errors and try again."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1024
+#: lib/tuist_web/live/pulse_live.ex:1045
 #, elixir-autogen, elixir-format
 msgid "Sentry events in the selected period, not grouped issues. The chart shows events per interval."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:1034
+#: lib/tuist_web/live/pulse_live.ex:1055
 #, elixir-autogen, elixir-format
 msgid "Sentry events labelled fatal in the selected period. The chart shows events per interval."
 msgstr ""
@@ -529,7 +529,7 @@ msgstr ""
 msgid "This issue or event was not found in the selected period."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:545
+#: lib/tuist_web/live/pulse_live.ex:550
 #, elixir-autogen, elixir-format
 msgid "Trend"
 msgstr ""
@@ -574,14 +574,14 @@ msgstr ""
 msgid "Unavailable"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_live.ex:751
+#: lib/tuist_web/live/pulse_live.ex:756
 #, elixir-autogen, elixir-format
 msgid "Seen in %{count} environment"
 msgid_plural "Seen in %{count} environments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:361
+#: lib/tuist_web/live/pulse_symptoms_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Activity"
 msgstr ""
@@ -596,24 +596,24 @@ msgstr ""
 msgid "At"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:485
+#: lib/tuist_web/live/pulse_symptoms_live.ex:490
 #, elixir-autogen, elixir-format
 msgid "Audit"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:477
+#: lib/tuist_web/live/pulse_symptoms_live.ex:482
 #, elixir-autogen, elixir-format
 msgid "Availability"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:484
+#: lib/tuist_web/live/pulse_symptoms_live.ex:489
 #, elixir-autogen, elixir-format
 msgid "Board"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:221
-#: lib/tuist_web/live/pulse_symptoms_live.ex:331
-#: lib/tuist_web/live/pulse_symptoms_live.ex:513
+#: lib/tuist_web/live/pulse_symptoms_live.ex:336
+#: lib/tuist_web/live/pulse_symptoms_live.ex:518
 #, elixir-autogen, elixir-format
 msgid "Confidence"
 msgstr ""
@@ -624,7 +624,7 @@ msgid "De-escalated"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:464
-#: lib/tuist_web/live/pulse_symptoms_live.ex:454
+#: lib/tuist_web/live/pulse_symptoms_live.ex:459
 #, elixir-autogen, elixir-format
 msgid "Deployments"
 msgstr ""
@@ -644,7 +644,7 @@ msgstr ""
 msgid "Escalated"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:321
+#: lib/tuist_web/live/pulse_symptoms_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "Estimated probability that this service is degraded, not the percentage of requests affected."
 msgstr ""
@@ -654,7 +654,7 @@ msgstr ""
 msgid "Evidence"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:302
+#: lib/tuist_web/live/pulse_symptoms_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Evidence sources"
 msgstr ""
@@ -695,17 +695,17 @@ msgid "Kind"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:463
-#: lib/tuist_web/live/pulse_symptoms_live.ex:453
+#: lib/tuist_web/live/pulse_symptoms_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "Kubernetes events"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:576
+#: lib/tuist_web/live/pulse_symptoms_live.ex:581
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:577
+#: lib/tuist_web/live/pulse_symptoms_live.ex:582
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr ""
@@ -715,7 +715,7 @@ msgstr ""
 msgid "Last updated"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:475
+#: lib/tuist_web/live/pulse_symptoms_live.ex:480
 #, elixir-autogen, elixir-format
 msgid "Latency"
 msgstr ""
@@ -731,7 +731,7 @@ msgid "Measurements are unavailable for this window. Missing data is not zero ev
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:434
-#: lib/tuist_web/live/pulse_symptoms_live.ex:494
+#: lib/tuist_web/live/pulse_symptoms_live.ex:499
 #, elixir-autogen, elixir-format
 msgid "Merged"
 msgstr ""
@@ -746,12 +746,12 @@ msgstr ""
 msgid "Muted until %{time}"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:508
+#: lib/tuist_web/live/pulse_symptoms_live.ex:513
 #, elixir-autogen, elixir-format
 msgid "No symptoms match these filters."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:503
+#: lib/tuist_web/live/pulse_symptoms_live.ex:508
 #, elixir-autogen, elixir-format
 msgid "No symptoms on this page."
 msgstr ""
@@ -767,39 +767,39 @@ msgstr ""
 msgid "Not a problem"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:506
+#: lib/tuist_web/live/pulse_symptoms_live.ex:511
 #, elixir-autogen, elixir-format
 msgid "Nothing has needed investigation yet."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:479
+#: lib/tuist_web/live/pulse_symptoms_live.ex:484
 #, elixir-autogen, elixir-format
 msgid "Novelty"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:514
+#: lib/tuist_web/live/pulse_symptoms_live.ex:519
 #, elixir-autogen, elixir-format
 msgid "Observation"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:493
+#: lib/tuist_web/live/pulse_symptoms_live.ex:498
 #, elixir-autogen, elixir-format
 msgid "Open"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:612
+#: lib/tuist_web/live/pulse_symptoms_live.ex:617
 #, elixir-autogen, elixir-format
 msgid "Open symptoms"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:217
 #: lib/tuist_web/live/pulse_symptom_live.ex:431
-#: lib/tuist_web/live/pulse_symptoms_live.ex:512
+#: lib/tuist_web/live/pulse_symptoms_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "Opened"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:372
+#: lib/tuist_web/live/pulse_symptoms_live.ex:377
 #, elixir-autogen, elixir-format
 msgid "Opened %{time}"
 msgstr ""
@@ -809,12 +809,12 @@ msgstr ""
 msgid "Overview"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:483
+#: lib/tuist_web/live/pulse_symptoms_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Page"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:558
+#: lib/tuist_web/live/pulse_symptoms_live.ex:563
 #, elixir-autogen, elixir-format
 msgid "Phenomenon"
 msgstr ""
@@ -824,13 +824,13 @@ msgstr ""
 msgid "Phenomenon muted on this entity."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:478
+#: lib/tuist_web/live/pulse_symptoms_live.ex:483
 #, elixir-autogen, elixir-format
 msgid "Platform events"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:462
-#: lib/tuist_web/live/pulse_symptoms_live.ex:452
+#: lib/tuist_web/live/pulse_symptoms_live.ex:457
 #, elixir-autogen, elixir-format
 msgid "Probes"
 msgstr ""
@@ -846,7 +846,7 @@ msgstr ""
 msgid "Reference"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:259
+#: lib/tuist_web/live/pulse_symptoms_live.ex:264
 #, elixir-autogen, elixir-format
 msgid "Refresh the page to try again."
 msgstr ""
@@ -856,19 +856,19 @@ msgstr ""
 msgid "Reopened"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:474
+#: lib/tuist_web/live/pulse_symptoms_live.ex:479
 #, elixir-autogen, elixir-format
 msgid "Request errors"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:233
 #: lib/tuist_web/live/pulse_symptom_live.ex:435
-#: lib/tuist_web/live/pulse_symptoms_live.ex:495
+#: lib/tuist_web/live/pulse_symptoms_live.ex:500
 #, elixir-autogen, elixir-format
 msgid "Resolved"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:476
+#: lib/tuist_web/live/pulse_symptoms_live.ex:481
 #, elixir-autogen, elixir-format
 msgid "Saturation"
 msgstr ""
@@ -894,7 +894,7 @@ msgid "Severity: %{severity}"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:242
-#: lib/tuist_web/live/pulse_symptoms_live.ex:299
+#: lib/tuist_web/live/pulse_symptoms_live.ex:304
 #, elixir-autogen, elixir-format
 msgid "Sources"
 msgstr ""
@@ -904,8 +904,8 @@ msgstr ""
 msgid "State"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:292
-#: lib/tuist_web/live/pulse_symptoms_live.ex:551
+#: lib/tuist_web/live/pulse_symptoms_live.ex:297
+#: lib/tuist_web/live/pulse_symptoms_live.ex:556
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
@@ -916,12 +916,12 @@ msgid "Suspected change"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:77
-#: lib/tuist_web/live/pulse_symptoms_live.ex:277
+#: lib/tuist_web/live/pulse_symptoms_live.ex:282
 #, elixir-autogen, elixir-format
 msgid "Symptom"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:387
+#: lib/tuist_web/live/pulse_symptoms_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Symptom pages"
 msgstr ""
@@ -931,23 +931,23 @@ msgstr ""
 msgid "Symptoms"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:590
+#: lib/tuist_web/live/pulse_symptoms_live.ex:595
 #, elixir-autogen, elixir-format
 msgid "Symptoms opened"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:601
+#: lib/tuist_web/live/pulse_symptoms_live.ex:606
 #, elixir-autogen, elixir-format
 msgid "Symptoms resolved"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:258
+#: lib/tuist_web/live/pulse_symptoms_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "Symptoms unavailable"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:465
-#: lib/tuist_web/live/pulse_symptoms_live.ex:455
+#: lib/tuist_web/live/pulse_symptoms_live.ex:460
 #, elixir-autogen, elixir-format
 msgid "Telemetry health"
 msgstr ""
@@ -957,23 +957,23 @@ msgstr ""
 msgid "The symptom could not be updated."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:554
+#: lib/tuist_web/live/pulse_symptoms_live.ex:559
 #, elixir-autogen, elixir-format
 msgid "Tier"
 msgstr ""
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:149
-#: lib/tuist_web/live/pulse_symptoms_live.ex:281
+#: lib/tuist_web/live/pulse_symptoms_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Untitled symptom"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:515
+#: lib/tuist_web/live/pulse_symptoms_live.ex:520
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:367
+#: lib/tuist_web/live/pulse_symptoms_live.ex:372
 #, elixir-autogen, elixir-format
 msgid "Updated %{time}"
 msgstr ""
@@ -988,57 +988,72 @@ msgstr ""
 msgid "Yes, a real problem"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:469
+#: lib/tuist_web/live/pulse_symptoms_live.ex:474
 #, elixir-autogen, elixir-format
 msgid "affected users/min"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:467
+#: lib/tuist_web/live/pulse_symptoms_live.ex:472
 #, elixir-autogen, elixir-format
 msgid "failed requests/min"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:468
+#: lib/tuist_web/live/pulse_symptoms_live.ex:473
 #, elixir-autogen, elixir-format
 msgid "stuck jobs/min"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:579
+#: lib/tuist_web/live/pulse_symptoms_live.ex:584
 #, elixir-autogen, elixir-format
 msgid "vs 24 hours ago"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:580
+#: lib/tuist_web/live/pulse_symptoms_live.ex:585
 #, elixir-autogen, elixir-format
 msgid "vs 30 days ago"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:581
+#: lib/tuist_web/live/pulse_symptoms_live.ex:586
 #, elixir-autogen, elixir-format
 msgid "vs 7 days ago"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:583
+#: lib/tuist_web/live/pulse_symptoms_live.ex:588
 #, elixir-autogen, elixir-format
 msgid "vs previous 30 days"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:584
+#: lib/tuist_web/live/pulse_symptoms_live.ex:589
 #, elixir-autogen, elixir-format
 msgid "vs previous 7 days"
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:616
+#: lib/tuist_web/live/pulse_symptoms_live.ex:621
 #, elixir-autogen, elixir-format
 msgid "Board or page symptoms open now, compared with the start of the period. The chart shows how many were open at the end of each hour or day."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:605
+#: lib/tuist_web/live/pulse_symptoms_live.ex:610
 #, elixir-autogen, elixir-format
 msgid "Times board or page symptoms resolved in the selected period, after several quiet windows."
 msgstr ""
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:594
+#: lib/tuist_web/live/pulse_symptoms_live.ex:599
 #, elixir-autogen, elixir-format
 msgid "Times symptoms that reached the board or paged opened or reopened in the selected period. Symptoms that stayed at audit tier, which the evaluator only logs, are not counted."
+msgstr ""
+
+#: lib/tuist_web/live/pulse_live.ex:842
+#, elixir-autogen, elixir-format
+msgid "Enter environment"
+msgstr ""
+
+#: lib/tuist_web/live/pulse_live.ex:841
+#, elixir-autogen, elixir-format
+msgid "Enter level"
+msgstr ""
+
+#: lib/tuist_web/live/pulse_live.ex:840
+#, elixir-autogen, elixir-format
+msgid "Enter service"
 msgstr ""

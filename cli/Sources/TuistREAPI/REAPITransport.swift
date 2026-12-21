@@ -159,20 +159,17 @@ enum REAPITransport {
     }
 
     static func proxyURL(endpoint: GRPCEndpoint, variables: [String: String], enabled: Bool) throws -> URL? {
-        guard enabled else { return nil }
-        let bypass = variables["NO_PROXY"] ?? variables["no_proxy"] ?? ""
-        for entry in bypass.split(separator: ",") {
-            let host = entry.trimmingCharacters(in: .whitespaces).lowercased()
-            if host == "*" || endpoint.host.lowercased() == host || endpoint.authority.lowercased() == host
-                || (host.hasPrefix(".") && (endpoint.host.lowercased().hasSuffix(host)
-                        || endpoint.host.lowercased() == String(host.dropFirst()))) { return nil }
-        }
-        let keys = endpoint.isTLS ? ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] : ["HTTP_PROXY", "http_proxy"]
-        guard let value = keys.compactMap({ variables[$0] }).first(where: { !$0.isEmpty }) else { return nil }
-        guard let proxy = URL(string: value), ["http", "https"].contains(proxy.scheme ?? ""), proxy.host != nil else {
+        do {
+            return try EnvironmentProxy.url(
+                host: endpoint.host,
+                authority: endpoint.authority,
+                secure: endpoint.isTLS,
+                variables: variables,
+                enabled: enabled
+            )
+        } catch is EnvironmentProxy.Unsupported {
             throw REAPICacheError.unsupportedProxy
         }
-        return proxy
     }
 }
 

@@ -51,6 +51,15 @@ defmodule Tuist.OAuth2.SSRFGuard do
   The `:hostname` key tells Mint to use the original hostname for SNI and
   the `Host:` header. The `:transport_opts` configure peer verification
   against the original hostname's certificate chain.
+
+  `:max_handshake_size` caps each handshake message the server sends. The
+  host is tenant-controlled, and `ssl` works through the certificate chain
+  before any trust decision, in the connection process, where neither the
+  connect timeout nor killing the caller interrupts it. On OTP before 29.2,
+  28.5.0.10 and 27.3.4.21 (CVE-2026-123639) that work grows with the square
+  of the certificate count: one unordered chain at the default 256 KiB limit
+  kept a scheduler busy for over two minutes, and at 64 KiB for about eight
+  seconds. Real chains are a few KiB.
   """
   def connect_options(hostname) do
     [
@@ -60,6 +69,7 @@ defmodule Tuist.OAuth2.SSRFGuard do
         cacerts: :public_key.cacerts_get(),
         server_name_indication: String.to_charlist(hostname),
         depth: 3,
+        max_handshake_size: 65_536,
         customize_hostname_check: [
           match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
         ]

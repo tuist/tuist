@@ -9,6 +9,7 @@ defmodule Atlas.Ingestion.Buffer do
 
   use GenServer
 
+  alias Atlas.Engineering.Errors.DropAlerter
   alias Atlas.IngestRepo
 
   require Logger
@@ -36,7 +37,7 @@ defmodule Atlas.Ingestion.Buffer do
     flush_interval_ms = opts[:flush_interval_ms] || default_flush_interval_ms()
 
     Process.flag(:trap_exit, true)
-    timer = Process.send_after(self(), :tick, flush_interval_ms)
+    timer = :erlang.start_timer(flush_interval_ms, self(), :tick)
 
     {:ok,
      %{
@@ -62,9 +63,9 @@ defmodule Atlas.Ingestion.Buffer do
 
     if state.buffer_size >= state.max_buffer_size do
       Logger.notice("#{state.name} buffer full, flushing to ClickHouse")
-      Process.cancel_timer(state.timer)
+      Process.cancel_timer(state.timer, info: false)
       do_flush(state)
-      new_timer = Process.send_after(self(), :tick, state.flush_interval_ms)
+      new_timer = :erlang.start_timer(state.flush_interval_ms, self(), :tick)
       {:noreply, %{state | buffer: [], timer: new_timer, buffer_size: 0}}
     else
       {:noreply, state}
@@ -72,11 +73,13 @@ defmodule Atlas.Ingestion.Buffer do
   end
 
   @impl true
-  def handle_info(:tick, state) do
+  def handle_info({:timeout, ref, :tick}, %{timer: ref} = state) do
     do_flush(state)
-    timer = Process.send_after(self(), :tick, state.flush_interval_ms)
+    timer = :erlang.start_timer(state.flush_interval_ms, self(), :tick)
     {:noreply, %{state | buffer: [], buffer_size: 0, timer: timer}}
   end
+
+  def handle_info({:timeout, _, :tick}, state), do: {:noreply, state}
 
   @impl true
   def handle_call({:insert_and_flush, row_binary}, _from, state) do
@@ -93,9 +96,9 @@ defmodule Atlas.Ingestion.Buffer do
   @impl true
   def handle_call(:flush, _from, state) do
     %{timer: timer, flush_interval_ms: flush_interval_ms} = state
-    Process.cancel_timer(timer)
+    Process.cancel_timer(timer, info: false)
     do_flush(state)
-    new_timer = Process.send_after(self(), :tick, flush_interval_ms)
+    new_timer = :erlang.start_timer(flush_interval_ms, self(), :tick)
     {:reply, :ok, %{state | buffer: [], buffer_size: 0, timer: new_timer}}
   end
 
@@ -123,7 +126,11 @@ defmodule Atlas.Ingestion.Buffer do
       IngestRepo.query!(insert_sql, [header | buffer], insert_opts)
     rescue
       error ->
-        Logger.error("#{name} flush failed: #{Exception.message(error)}. Dropping #{buffer_size} byte(s).")
+        DropAlerter.report_flush_failure(name, buffer_size, error)
+
+        Logger.error("#{name} flush failed: #{inspect(error.__struct__)}. Dropping #{buffer_size} byte(s).",
+          domain: [:atlas_errors]
+        )
     end
   end
 

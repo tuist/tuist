@@ -13,6 +13,7 @@ defmodule TuistWeb.API.TestsController do
   alias Tuist.Tests.Selections.Query, as: SelectionQuery
   alias Tuist.Tests.Selections.Schemas, as: SelectionSchemas
   alias Tuist.Tests.TestRunQuery
+  alias Tuist.Tests.Workers.IngestTestReportWorker
   alias Tuist.Tests.XcresultProcessing
   alias Tuist.VCS.RemoteURL
   alias TuistWeb.API.Responses
@@ -441,7 +442,7 @@ defmodule TuistWeb.API.TestsController do
            git_dirty: %Schema{
              type: :boolean,
              description:
-               "Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's."
+               "Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs)."
            },
            execution_mode: %Schema{
              type: :string,
@@ -785,8 +786,12 @@ defmodule TuistWeb.API.TestsController do
     # A request carrying an id therefore claims it first; a retry gets the first
     # request's response back, and retries the processing job when scheduling it
     # failed the first time.
+    respond_async? = respond_async?(body_params)
+
     case IdempotentRequests.run("test_run", selected_project.id, request_id, fn ->
-           create_test_run(conn, body_params, run_params, selected_project)
+           if respond_async?,
+             do: accept_test_run(conn, body_params, run_params, selected_project),
+             else: create_test_run(conn, body_params, run_params, selected_project)
          end) do
       {:ok, creation} ->
         respond_to_test_creation(conn, creation)
@@ -805,17 +810,105 @@ defmodule TuistWeb.API.TestsController do
     end
   end
 
+  # A Mix report is answered once it is validated and stored, before the run
+  # is written: a large run with coverage evidence can take longer to write
+  # than tuist_ex waits. It gets the same 200 as a written run, with no test
+  # case runs, as Xcode remote mode's processing reports already do (their
+  # run is written by this job too, once `ProcessXcresultWorker` parsed the
+  # bundle). Only an Xcode report parsed on the Mac must stay synchronous,
+  # since the CLI uploads attachments against the test case runs it reads
+  # back; the other clients can move here once verified like tuist_ex.
+  defp respond_async?(body_params) do
+    Map.get(body_params, :build_system) == "mix" and Map.get(body_params, :status) != "processing"
+  end
+
+  # Everything that answers a 4xx or 503 synchronously is checked here, before
+  # the report is stored: the coverage keys, an id another project holds and
+  # the shard plan. A report whose run is already stored is answered without
+  # writing it again.
+  defp accept_test_run(conn, body_params, run_params, selected_project) do
+    test_id = Map.get(run_params, :id) || UUIDv7.generate()
+
+    attrs = test_attrs(run_params, test_id)
+
+    with :ok <- validate_coverage_storage_key(run_params, test_id),
+         :new <- stored_test(run_params, test_id),
+         :ok <- validate_shard_plan(run_params) do
+      vcs_comment_params =
+        if !ReportPublishingPlug.network_publisher?(conn), do: vcs_comment_params(body_params, selected_project)
+
+      case IngestTestReportWorker.accept(selected_project, attrs, vcs_comment_params: vcs_comment_params) do
+        :ok ->
+          notify_connected(conn, selected_project)
+          {:ok, accepted_creation(attrs, selected_project)}
+
+        {:error, _reason} ->
+          {:error, :not_scheduled}
+      end
+    else
+      :stored -> {:ok, accepted_creation(attrs, selected_project)}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp stored_test(params, test_id) do
+    case Tests.get_test(test_id) do
+      {:ok, %{project_id: project_id} = test_run} when project_id == params.project.id ->
+        if test_run.reporting_version == 1 and not is_nil(Map.get(params, :shard_plan_id)), do: :new, else: :stored
+
+      {:ok, _test_run} ->
+        {:error, :id_conflict}
+
+      {:error, :not_found} ->
+        :new
+    end
+  end
+
+  defp validate_shard_plan(params) do
+    case Map.get(params, :shard_plan_id) do
+      nil ->
+        :ok
+
+      shard_plan_id ->
+        case Tuist.Shards.get_shard_plan(shard_plan_id) do
+          {:ok, %{project_id: project_id}} when project_id == params.project.id -> :ok
+          {:ok, _plan} -> {:error, :not_found}
+          {:error, :not_found} -> {:error, :shard_plan_not_visible}
+        end
+    end
+  end
+
+  # The same body a written run is answered with, as Xcode remote mode's
+  # processing reports are: the report's own duration and actor, and no test
+  # case runs until the job writes them.
+  defp accepted_creation(attrs, selected_project) do
+    test_run =
+      struct(
+        Tuist.Tests.Test,
+        attrs
+        |> Map.take([:id, :duration, :account_id, :actor_account_id, :claimed_actor_id, :submission_auth])
+        |> Map.reject(fn {_key, value} -> is_nil(value) end)
+        |> Map.merge(%{project_id: selected_project.id, test_case_runs: []})
+      )
+
+    %{scheduled: true, body: test_creation_body(test_run, selected_project)}
+  end
+
+  defp vcs_comment_params(body_params, selected_project) do
+    %{
+      git_commit_sha: Map.get(body_params, :git_commit_sha),
+      git_ref: Map.get(body_params, :git_ref),
+      git_remote_url_origin: Map.get(body_params, :git_remote_url_origin),
+      project_id: selected_project.id
+    }
+  end
+
   defp create_test_run(conn, body_params, run_params, selected_project) do
     case get_or_create_test(run_params) do
       {:ok, test_run} ->
         notify_connected(conn, selected_project)
 
-        vcs_comment_params = %{
-          git_commit_sha: Map.get(body_params, :git_commit_sha),
-          git_ref: Map.get(body_params, :git_ref),
-          git_remote_url_origin: Map.get(body_params, :git_remote_url_origin),
-          project_id: selected_project.id
-        }
+        vcs_comment_params = vcs_comment_params(body_params, selected_project)
 
         # Trigger off the request status, not the merged Test row's status:
         # for sharded runs, create_or_update_sharded_test rewrites the row
@@ -896,6 +989,12 @@ defmodule TuistWeb.API.TestsController do
               shard_index: Map.get(body_params, :shard_index),
               shard_attempt: Map.get(body_params, :shard_attempt),
               shard_report_revision: Map.get(body_params, :shard_report_revision),
+              # The evidence the client uploaded (its storage key validated with the run),
+              # which the bundle no longer carries.
+              coverage_evidence: Map.get(body_params, :coverage_evidence),
+              # The coverage block is published with the placeholder, so the evidence written
+              # once the bundle is parsed needs its scope carried with the job.
+              coverage_paths: coverage_paths(body_params),
               ran_at: processing_ran_at(body_params, test_run),
               vcs_comment_params: vcs_comment_params
             }
@@ -947,6 +1046,13 @@ defmodule TuistWeb.API.TestsController do
     |> json(%{message: "The coverage storage key must be the key createCoverageUpload returned for this run's id"})
   end
 
+  defp respond_to_test_creation_error(conn, :not_scheduled) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_resp_header("retry-after", "5")
+    |> json(%{message: "The test run could not be scheduled to be written; retry this report"})
+  end
+
   defp respond_to_test_creation_error(conn, _reason) do
     conn |> put_status(:bad_request) |> json(%{message: "The request parameters are invalid"})
   end
@@ -993,6 +1099,9 @@ defmodule TuistWeb.API.TestsController do
     |> put_status(:service_unavailable)
     |> json(%{message: "The test run could not be scheduled for processing"})
   end
+
+  defp coverage_paths(%{coverage: %{paths: paths}}), do: paths
+  defp coverage_paths(_body_params), do: nil
 
   defp processing_ran_at(body_params, test_run) do
     XcresultProcessing.serialize_ran_at(Map.get(body_params, :ran_at) || test_run.ran_at)
@@ -1178,10 +1287,14 @@ defmodule TuistWeb.API.TestsController do
   end
 
   defp create_test_from_params(params, test_id) do
+    params |> test_attrs(test_id) |> Tests.create_test()
+  end
+
+  defp test_attrs(params, test_id) do
     build_system = Map.get(params, :build_system, "xcode")
     build_system = if build_system == "struo", do: "once", else: build_system
 
-    Tests.create_test(%{
+    %{
       id: test_id,
       duration: params.duration,
       macos_version: Map.get(params, :macos_version),
@@ -1227,11 +1340,13 @@ defmodule TuistWeb.API.TestsController do
       skip_test_identifiers: Map.get(params, :skip_test_identifiers, []),
       coverage_enabled: Map.get(params, :coverage_enabled),
       stress_new_tests: Map.get(params, :stress_new_tests),
-      coverage_evidence: Map.get(params, :coverage_evidence),
+      # A processing report's evidence is written with the run once its bundle is parsed
+      # (`ProcessXcresultWorker`), not into the placeholder answered here.
+      coverage_evidence: if(Map.get(params, :status) != "processing", do: Map.get(params, :coverage_evidence)),
       coverage: Map.get(params, :coverage),
       xcode_coverage: Map.get(params, :xcode_coverage),
       xcode_coverage_storage_key: Map.get(params, :xcode_coverage_storage_key),
       xcode_coverage_partial: Map.get(params, :xcode_coverage_partial)
-    })
+    }
   end
 end

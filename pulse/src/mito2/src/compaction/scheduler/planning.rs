@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -38,9 +40,7 @@ use crate::compaction::task::CompactionTaskImpl;
 use crate::compaction::{CompactionOutput, find_dynamic_options};
 use crate::config::MitoConfig;
 use crate::error::{CompactRegionSnafu, Error, RemoteCompactionSnafu, Result, UnexpectedSnafu};
-use crate::metrics::{
-    COMPACTION_MEMORY_REJECTED, COMPACTION_STAGE_ELAPSED, INFLIGHT_COMPACTION_COUNT,
-};
+use crate::metrics::{COMPACTION_STAGE_ELAPSED, INFLIGHT_COMPACTION_COUNT};
 use crate::region::ManifestContextRef;
 use crate::region::options::RegionOptions;
 use crate::request::{BackgroundNotify, OutputTx, WorkerRequest, WorkerRequestWithTime};
@@ -49,6 +49,7 @@ use crate::schedule::remote_job_scheduler::{
     CompactionJob, DefaultNotifier, RemoteJob, RemoteJobSchedulerRef,
 };
 use crate::sst::file::{FileHandle, UncommittedSsts};
+use crate::sst::parquet::{DEFAULT_READ_BATCH_SIZE, reader_decoded_rows, row_group_reader_bytes};
 use crate::sst::version::SstVersion;
 use crate::worker::WorkerListener;
 
@@ -510,20 +511,16 @@ impl CompactionScheduler {
             waiters
         };
 
-        // Check whether this local compaction can ever fit before submitting it.
-        let estimated_bytes = estimate_compaction_bytes(&picker_output);
+        // Tuist: a compaction estimated past the whole budget reserves all of
+        // it, so it runs alone. Skipping it left the window's files in place,
+        // and every later plan for the window grew larger still.
+        let mut estimated_bytes = estimate_compaction_bytes(&picker_output);
         if let Some(limit_bytes) = self.exceeds_compaction_memory_limit(estimated_bytes) {
-            COMPACTION_MEMORY_REJECTED
-                .with_label_values(&["oversized"])
-                .inc();
             warn!(
-                "Skip compaction for region {} because estimated memory {} bytes exceeds compaction memory limit {} bytes",
+                "Compaction for region {} needs an estimated {} bytes, more than the compaction memory limit of {} bytes, so it runs alone",
                 region_id, estimated_bytes, limit_bytes,
             );
-            for waiter in waiters {
-                waiter.send(Ok(0));
-            }
-            return Ok(None);
+            estimated_bytes = limit_bytes;
         }
 
         let state = CancellableTaskState::new();
@@ -608,18 +605,35 @@ impl CompactionScheduler {
     }
 }
 
-/// Estimates compaction memory as the sum of all input files' maximum row-group
-/// uncompressed sizes.
+/// Tuist: estimates compaction memory. Each output merges its inputs, reading
+/// one row group of each at a time (`row_group_reader_bytes` of an average
+/// compressed group and the largest decoded one), and buffers one output row
+/// group, counted as the largest decoded input group.
 fn estimate_compaction_bytes(picker_output: &PickerOutput) -> u64 {
+    let decoded_rows = reader_decoded_rows(DEFAULT_READ_BATCH_SIZE);
     picker_output
         .outputs
         .iter()
-        .flat_map(|output| output.inputs.iter())
-        .map(|file: &FileHandle| {
-            let meta = file.meta_ref();
-            meta.max_row_group_uncompressed_size
+        .map(|output| {
+            let mut largest_group = 0u64;
+            let readers = output
+                .inputs
+                .iter()
+                .map(|file: &FileHandle| {
+                    let meta = file.meta_ref();
+                    largest_group = largest_group.max(meta.max_row_group_uncompressed_size);
+                    let groups = meta.num_row_groups.max(1);
+                    row_group_reader_bytes(
+                        meta.file_size / groups,
+                        meta.max_row_group_uncompressed_size,
+                        meta.num_rows / groups,
+                        decoded_rows,
+                    )
+                })
+                .fold(0u64, u64::saturating_add);
+            readers.saturating_add(largest_group)
         })
-        .sum()
+        .fold(0u64, u64::saturating_add)
 }
 
 /// Rebuilds picker output with current SST handles while preserving the picker's grouping.

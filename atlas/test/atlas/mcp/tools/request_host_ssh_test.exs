@@ -55,6 +55,7 @@ defmodule Atlas.MCP.Tools.RequestHostSSHTest do
              "intent" => @request["intent"],
              "ttl_seconds" => 1800,
              "public_key" => @request["public_key"],
+             "tier" => "diag",
              "approval_id" => id
            }
 
@@ -63,6 +64,23 @@ defmodule Atlas.MCP.Tools.RequestHostSSHTest do
     assert {:error, _} = RequestHostSSH.execute(agent_conn(owner), %{@request | "public_key" => other_key})
     assert {:error, _} = RequestHostSSH.execute(agent_conn(owner), @request)
     refute_received {:issue, _}
+  end
+
+  test "an operator call is approved as such and logs in as tuist-ops-diag" do
+    owner = insert_user!()
+    tuist_ops()
+    request = Map.put(@request, "tier", "operator")
+
+    assert {:error, _} = RequestHostSSH.execute(agent_conn(owner), request)
+    assert [%{id: id}] = MCP.list_pending_tool_approvals(owner)
+    assert {:ok, _} = MCP.decide_tool_approval(owner, id, "approved")
+
+    # Approving an operator call does not approve the same call as diag, and the reverse.
+    assert {:error, _} = RequestHostSSH.execute(agent_conn(owner), @request)
+    refute_received {:issue, _}
+
+    assert {:ok, %{user: "tuist-ops-diag"}} = RequestHostSSH.execute(agent_conn(owner), request)
+    assert_received {:issue, %{"tier" => "operator", "approval_id" => ^id}}
   end
 
   test "staging needs approval too" do
@@ -104,7 +122,8 @@ defmodule Atlas.MCP.Tools.RequestHostSSHTest do
           %{@request | "public_key" => "-----BEGIN OPENSSH PRIVATE KEY-----"},
           %{@request | "public_key" => "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ orb"},
           %{@request | "machine" => "Tuist_Host"},
-          %{@request | "duration_minutes" => 61}
+          %{@request | "duration_minutes" => 61},
+          Map.put(@request, "tier", "admin")
         ] do
       assert {:error, _} = RequestHostSSH.execute(agent_conn(owner), bad)
     end

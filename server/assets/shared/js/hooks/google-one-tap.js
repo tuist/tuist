@@ -64,7 +64,7 @@ export const GoogleOneTap = {
             form.elements.nonce.value = nonce;
             // One Tap has no OAuth round trip to hold the campaign, so the
             // page's campaign goes along in the form's URL, as on links.
-            const action = carryCampaign(form.getAttribute("action"), window.location.href);
+            const action = carryCampaign(form.getAttribute("action"), window.location.href, document.referrer);
             if (action) form.setAttribute("action", action);
             form.requestSubmit();
           } catch {

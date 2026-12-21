@@ -196,6 +196,10 @@ fn unverified_claims(ctx: &RequestContext) -> Option<Value> {
     serde_json::from_slice::<Value>(&claims).ok()
 }
 
+// Leading and trailing spaces and tabs are not part of a field value
+// (RFC 9110 §5.5). An HTTP/1.1 server drops them, but an HTTP/2 server resets
+// a request that carries them (RFC 9113 §8.2.1), so the credential is trimmed
+// before it is fingerprinted or forwarded to the control plane.
 pub(super) fn authorization_header(ctx: &RequestContext) -> Option<&str> {
     ctx.authorization
         .as_deref()
@@ -205,7 +209,12 @@ pub(super) fn authorization_header(ctx: &RequestContext) -> Option<&str> {
                 .or_else(|| ctx.headers.get("Authorization"))
                 .map(String::as_str)
         })
+        .map(trim_field_value)
         .filter(|header| !header.is_empty())
+}
+
+pub(super) fn trim_field_value(value: &str) -> &str {
+    value.trim_matches([' ', '\t'])
 }
 
 fn bearer_token(authorization: &str) -> &str {
@@ -509,6 +518,24 @@ mod tests {
         assert_eq!(bearer_token("Bearer abc"), "abc");
         assert_eq!(bearer_token("Bearer   abc"), "abc");
         assert_eq!(bearer_token("abc"), "abc");
+    }
+
+    // The credential is forwarded to Tuist's server over HTTP/2, which resets a
+    // request whose field value starts or ends with a space or tab.
+    #[test]
+    fn forwards_the_credential_without_surrounding_whitespace() {
+        let mut context = ctx();
+        context.authorization = Some("Bearer abc \t".into());
+        assert_eq!(authorization_header(&context), Some("Bearer abc"));
+
+        context.authorization = None;
+        context
+            .headers
+            .insert("authorization".into(), "\tBearer abc ".into());
+        assert_eq!(authorization_header(&context), Some("Bearer abc"));
+
+        context.headers.insert("authorization".into(), " \t".into());
+        assert_eq!(authorization_header(&context), None);
     }
 
     #[test]

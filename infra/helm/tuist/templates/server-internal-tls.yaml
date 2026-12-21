@@ -1,0 +1,53 @@
+{{- /*
+TLS for the internal API's in-cluster callers (server.internalTLS): the
+server's certificate, generated once and read back on every later upgrade,
+and its CA published to each caller's namespace. Both stay when the mode
+returns to off, so stepping back up keeps the CA callers may still trust.
+*/}}
+{{- if ne (include "tuist.internalTLSMode" .) "off" }}
+{{- $data := include "tuist.internalTLSData" . | fromJson }}
+{{- if not .Values.server.internalTLS.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "tuist.internalTLSSecretName" . }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+type: Opaque
+stringData:
+  {{- range $key, $value := $data }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}
+{{- $namespaces := list .Release.Namespace }}
+{{- if .Values.sandboxes.enabled }}
+{{- $namespaces = append $namespaces (.Values.sandboxes.namespace | default "tuist-sandboxes") }}
+{{- end }}
+{{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
+{{- $namespaces = append $namespaces (include "tuist.runnerCacheVolumesNamespace" .) }}
+{{- end }}
+{{- if include "tuist.internalTLSRunnerDispatch" . }}
+{{- $namespaces = append $namespaces (.Values.runnersFleet.namespace | default "tuist-runners") }}
+{{- end }}
+{{- if include "tuist.internalTLSKura" . }}
+{{- $namespaces = append $namespaces .Values.kuraController.namespace }}
+{{- end }}
+{{- range $namespace := $namespaces | uniq }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tuist.internalCAName" $ }}
+  namespace: {{ $namespace | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: server
+data:
+  ca.crt: {{ get $data "ca.crt" | quote }}
+{{- end }}
+{{- end }}

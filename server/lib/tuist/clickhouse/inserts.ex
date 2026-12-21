@@ -10,6 +10,13 @@ defmodule Tuist.ClickHouse.Inserts do
   later write counts the rows on every replica (`on_every_replica/1`) before
   making it, then marks the inserts synced. A newer insert of the same unit
   replaces the record.
+
+  Nothing records here any more: writers record receipts instead
+  (`Tuist.Tests.Coverage.Receipts`). The records a previous release wrote
+  are read only by `Tuist.Tests.Coverage.Workers.TotalsWorker` for what a
+  report's receipt lacks, and pruned (`prune/0`) until a later release drops the
+  table. `on_every_replica/1`, `replicas/0` and `database/0` serve the
+  receipts' readers too.
   """
   import Ecto.Query
 
@@ -51,9 +58,14 @@ defmodule Tuist.ClickHouse.Inserts do
     :ok
   end
 
-  @doc "The recorded inserts of `key`, by table."
-  def by_table(key) do
-    from(i in Insert, where: i.key == ^key) |> Repo.all() |> Map.new(&{&1.clickhouse_table, &1})
+  @doc """
+  The recorded inserts of `key` into `tables`, by table. Naming the tables
+  reaches them through the primary key, which leads with the table.
+  """
+  def by_table(key, tables) do
+    from(i in Insert, where: i.clickhouse_table in ^tables and i.key == ^key)
+    |> Repo.all()
+    |> Map.new(&{&1.clickhouse_table, &1})
   end
 
   @doc "Marks the inserts synced: every replica holds their rows."

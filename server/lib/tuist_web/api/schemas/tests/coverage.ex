@@ -32,9 +32,10 @@ defmodule TuistWeb.API.Schemas.Tests.Coverage do
       },
       paths: %Schema{
         type: :array,
-        items: %Schema{type: :string},
+        maxItems: 1000,
+        items: %Schema{type: :string, maxLength: 256},
         description:
-          "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository."
+          "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository."
       },
       partial: %Schema{
         type: :boolean,

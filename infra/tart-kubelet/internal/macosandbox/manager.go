@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,7 +38,8 @@ type Runtime interface {
 	Claim(context.Context, *Record) error
 	Busy(context.Context, *Record) (bool, error)
 	Resume(context.Context, *Record) error
-	Pause(context.Context, *Record) error
+	// Pause with force skips the guest's busy check.
+	Pause(ctx context.Context, r *Record, force bool) error
 	Save(context.Context, *Record) error
 	// Shutdown resumes a resident paused VM, shuts its guest down cleanly
 	// and waits for its process to exit, leaving no checkpoint.
@@ -92,8 +94,12 @@ type Record struct {
 	// HoldID is detached guest work the host cannot observe, such as an Amp
 	// Orb's turn. It protects the running VM from idle eviction until a pause
 	// or a release with the same ID, or until HoldUntil when that is set.
-	HoldID         string    `json:"hold_id,omitempty"`
-	HoldUntil      time.Time `json:"hold_until"`
+	HoldID    string    `json:"hold_id,omitempty"`
+	HoldUntil time.Time `json:"hold_until"`
+	// HoldIssuedMs is the server's issue time of the newest hold that
+	// reached the sandbox; an older one arriving late is dropped, so a lease
+	// sent off the request path cannot replace the next command's hold.
+	HoldIssuedMs   int64     `json:"hold_issued_ms,omitempty"`
 	FinishedWorkID string    `json:"finished_work_id,omitempty"`
 	IdleAt         time.Time `json:"idle_at"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -141,6 +147,18 @@ func (r *Record) envName() string {
 	}
 	return r.SandboxID
 }
+
+// UseRuntime makes new records start with the runtime at path. Records that
+// exist keep theirs: a checkpoint resumes only with the runtime that saved it.
+func (m *Manager) UseRuntime(path string) { m.runtime.Store(&path) }
+
+func (m *Manager) runtimePath() string {
+	if p := m.runtime.Load(); p != nil {
+		return *p
+	}
+	return m.RuntimePath
+}
+
 func (r *Record) Info() protocol.SandboxInfo {
 	return protocol.SandboxInfo{ID: r.SandboxID, State: r.State, Resident: r.Resident || r.Operation != "", Template: r.Template,
 		TemplateTag: r.TemplateTag, VCPUs: r.VCPUs, MemoryMB: r.MemoryMB, WorkspaceGB: r.WorkspaceGB,
@@ -149,8 +167,11 @@ func (r *Record) Info() protocol.SandboxInfo {
 
 type Manager struct {
 	Root, NodeUID string
-	RuntimePath   string
-	ToolsPath     string
+	// RuntimePath is the runtime new records start with, until UseRuntime
+	// replaces it (StartRuntime's background build).
+	RuntimePath string
+	runtime     atomic.Pointer[string]
+	ToolsPath   string
 	// Templates are the host's prepared templates; a create's TemplateTag
 	// is its template's image.
 	Templates *Templates
@@ -171,6 +192,11 @@ type Manager struct {
 	// Ready and booting warm VMs by Pod UID, and whether one is booting.
 	warm        map[types.UID]*warmVM
 	warmBooting bool
+	// reserving marks creates waiting in Capacity.Reserve, which runs
+	// outside the gate; reserveMu keeps those waits one at a time, as the
+	// gate did, so two creates never count each other's hold in Fits.
+	reserving map[string]bool
+	reserveMu sync.Mutex
 	// The warm shapes reports last read per template, answered while the
 	// gate is held (warmShapes).
 	warmShapesMu   sync.Mutex
@@ -178,6 +204,11 @@ type Manager struct {
 
 	cpuMu sync.Mutex
 	cpu   map[string]cpuReading
+
+	// preparing holds restores whose archived image is being pulled, before
+	// the gated create records them (prepareRestore).
+	preparingMu sync.Mutex
+	preparing   map[string]*preparation
 
 	// PortRelay is the host:port the server dials with a port ticket
 	// (ports.go); empty disables port forwarding.
@@ -189,6 +220,12 @@ type Manager struct {
 	reverse map[string]reverseConnection
 	// sessions holds resumable connections by ID (sessions.go).
 	sessions map[string]*portSession
+	// ArchiveImagesFile keeps the images the server last named for its
+	// archives (KeepImages) across restarts; empty keeps them in memory.
+	// archiveImages holds them once read, under Gate.
+	ArchiveImagesFile string
+	archiveImages     []string
+	archiveImagesRead bool
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the
@@ -226,7 +263,12 @@ func (m *Manager) Load(ctx context.Context) error {
 		if err = json.Unmarshal(data, &r); err != nil {
 			return fmt.Errorf("invalid sandbox journal %s: %w", entry.Name(), err)
 		}
-		if !validID(r.SandboxID) || entry.Name() != r.SandboxID+".json" || r.NodeUID != m.NodeUID {
+		if validID(r.SandboxID) && entry.Name() == r.SandboxID+".json" && r.NodeUID != m.NodeUID {
+			// A host moved between envs, or re-registered, keeps journals bound
+			// to its previous Node; the server that owns them has to archive them.
+			return fmt.Errorf("sandbox journal ownership mismatch: sandbox %s belongs to Node %s, not this Node %s; operator reconciliation required", r.SandboxID, r.NodeUID, m.NodeUID)
+		}
+		if !validID(r.SandboxID) || entry.Name() != r.SandboxID+".json" {
 			return errors.New("sandbox journal ownership mismatch; operator reconciliation required")
 		}
 		m.records[r.SandboxID] = &r
@@ -316,6 +358,23 @@ func atomicFile(path string, data []byte) error {
 	defer dir.Close()
 	return dir.Sync()
 }
+
+// reserve runs Capacity.Reserve with the gate released, which the caller
+// holds and holds again on return.
+func (m *Manager) reserve(ctx context.Context, r *Record) error {
+	if m.reserving == nil {
+		m.reserving = map[string]bool{}
+	}
+	m.reserving[r.SandboxID] = true
+	m.Gate.Unlock()
+	m.reserveMu.Lock()
+	err := m.Capacity.Reserve(ctx, r)
+	m.reserveMu.Unlock()
+	m.Gate.Lock()
+	delete(m.reserving, r.SandboxID)
+	return err
+}
+
 func (m *Manager) begin(r *Record, op string) error {
 	r.Operation = op
 	r.Error = ""
@@ -372,18 +431,83 @@ type restorePreparer interface {
 	PrepareRestore(ctx context.Context, template, tag string) error
 }
 
+// A restore preparing its archived image. Reports list it as creating: the
+// server gives up on a creating sandbox its host has not listed for 150
+// seconds (`reconcile_missing`). On 2026-12-07 two restores on ber1 b11 and
+// larch a03 were abandoned 152 and 154 seconds into pulls of their images,
+// which now run in the background instead (TartRuntime.PrepareRestore); a
+// seed from the CI store still runs here. It is not journaled: it reserves
+// nothing, and a host that restarts mid-way has nothing to keep.
+type preparation struct {
+	info protocol.SandboxInfo
+	done chan struct{}
+	err  error
+}
+
+// prepareRestore pulls a restore's archived image once per sandbox. The
+// server sends the same create again when the host's connection drops,
+// and that create waits on the pull in flight instead of starting another.
+// owner reports whether this create started the pull, and so ends it with
+// donePreparing once the gated create has recorded the sandbox or failed.
+func (m *Manager) prepareRestore(ctx context.Context, p restorePreparer, a protocol.CreateArgs) (owner bool, err error) {
+	m.preparingMu.Lock()
+	if prep := m.preparing[a.SandboxID]; prep != nil {
+		m.preparingMu.Unlock()
+		select {
+		case <-prep.done:
+			return false, prep.err
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	// Resident as a journaled create in flight reports itself (Info), so the
+	// server's row keeps what it had while the pull runs.
+	prep := &preparation{done: make(chan struct{}), info: protocol.SandboxInfo{ID: a.SandboxID, State: "creating", Resident: true, Template: a.Template,
+		TemplateTag: a.TemplateTag, VCPUs: a.VCPUs, MemoryMB: a.MemoryMB, WorkspaceGB: a.WorkspaceGB, Hostname: a.Hostname, CreatedAt: time.Now().UTC()}}
+	if m.preparing == nil {
+		m.preparing = map[string]*preparation{}
+	}
+	m.preparing[a.SandboxID] = prep
+	m.preparingMu.Unlock()
+
+	started := time.Now()
+	prep.err = p.PrepareRestore(ctx, a.Template, a.TemplateTag)
+	slog.Info("macOS restore image prepared", "sandbox_id", a.SandboxID, "template", a.Template, "image", a.TemplateTag, "pull_ms", time.Since(started).Milliseconds(), "error", prep.err)
+	close(prep.done)
+	return true, prep.err
+}
+
+func (m *Manager) donePreparing(id string) {
+	m.preparingMu.Lock()
+	delete(m.preparing, id)
+	m.preparingMu.Unlock()
+}
+
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
-	// A restore of an archive made on an earlier image first pulls that image,
-	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
-	// gate (LaunchGuard), so under it the host refused every CI runner that
-	// long. The pull reserves nothing; under the gate it is only a cache check.
+	if a.Disposable && (a.FromDiskSnapshot != "" || a.FromArchive != nil) {
+		return errDisposable
+	}
+	// A restore of an archive made on an earlier image first needs that
+	// image, whose pull took 23 minutes on ber1 b03 on 2026-12-02. CI launches
+	// need the gate (LaunchGuard), so under it the host refused every CI
+	// runner that long. The image is prepared before the gate, and a pull
+	// runs in the background while the restore is refused; under the gate
+	// it is only a cache check.
+	// Its time is logged apart from the restore's own (`download_ms`), which
+	// starts after it, so a slow restore shows whether it waited on the pull.
 	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {
-		if err := p.PrepareRestore(ctx, a.Template, a.TemplateTag); err != nil {
+		owner, err := m.prepareRestore(ctx, p, a)
+		if owner {
+			defer m.donePreparing(a.SandboxID)
+		}
+		if err != nil {
 			return err
 		}
 	}
+	received := time.Now()
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
+	gated := time.Now()
 	if !validID(a.SandboxID) || a.VCPUs != 8 || (a.MemoryMB != 8192 && a.MemoryMB != 16384 && a.MemoryMB != 24576) || a.WorkspaceGB < 1 || a.WorkspaceGB > 100 {
 		return errors.New("invalid macOS sandbox shape")
 	}
@@ -409,12 +533,12 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 		}
 		return errors.New("sandbox already exists; reconcile its recorded operation")
 	}
-	if a.FromDiskSnapshot == "" && a.FromArchive == nil {
+	if a.FromArchive == nil {
 		if w := m.claimWarm(a); w != nil {
 			return m.createOnWarm(ctx, a, w)
 		}
 	}
-	r := &Record{RuntimePath: m.RuntimePath, ToolsPath: m.ToolsPath, CreateArgs: a, NodeUID: m.NodeUID, State: "creating", CreatedAt: time.Now().UTC(), IdleAt: time.Now().UTC()}
+	r := &Record{RuntimePath: m.runtimePath(), ToolsPath: m.ToolsPath, CreateArgs: a, NodeUID: m.NodeUID, State: "creating", CreatedAt: time.Now().UTC(), IdleAt: time.Now().UTC()}
 	// Recorded before the journal publishes it, so reports sent while the
 	// reservation waits for CI list the sandbox.
 	m.records[a.SandboxID] = r
@@ -423,7 +547,13 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 		m.publish()
 		return err
 	}
-	if err := m.Capacity.Reserve(ctx, r); err != nil {
+	// The reservation can wait up to ciWait for CI to retire a runner. Under
+	// the gate that wait held up every other operation on the host: on
+	// 2026-12-11 a cold create on ber1 b11 held it 45 s after a warm claim
+	// there had finished, and the claim's residency hold, and so its
+	// create_sandbox, waited the full 45 s. The record is published and
+	// marked reserving, so Reconcile and Delete leave it alone meanwhile.
+	if err := m.reserve(ctx, r); err != nil {
 		// No runtime side effect has happened yet. A failed reservation can be
 		// released without touching a VM, so queued CI is never blocked by it.
 		if releaseErr := m.Capacity.Release(ctx, r); releaseErr != nil {
@@ -447,6 +577,9 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	if err := m.persist(r); err != nil {
 		return err
 	}
+	// The time before the boot, which its phases leave out: the launch gate
+	// CI shares, then the reservation's API requests.
+	slog.Info("macOS sandbox reserved", "sandbox_id", a.SandboxID, "gate_ms", gated.Sub(received).Milliseconds(), "reserve_ms", time.Since(gated).Milliseconds())
 	err := m.Runtime.Create(ctx, r)
 	if err == nil {
 		r.State = "running"
@@ -532,6 +665,19 @@ func (m *Manager) resume(ctx context.Context, r *Record) error {
 	return m.finish(r, err)
 }
 func (m *Manager) Pause(ctx context.Context, id string) error {
+	return m.pause(ctx, id, false)
+}
+
+// ForcePause pauses a sandbox whose guest still reports work, as the server
+// does once a sandbox is past its lifetime or run-time cap and its commands
+// are cancelled. The guest's processes are frozen with the VM, not killed, so
+// a resume continues them. A stale guest exec marker refused every pause of a
+// production sandbox for five days (2026-12-01). Work the host itself still
+// tracks (a worker, an exec in flight) keeps refusing: it ends on its own.
+func (m *Manager) ForcePause(ctx context.Context, id string) error {
+	return m.pause(ctx, id, true)
+}
+func (m *Manager) pause(ctx context.Context, id string, force bool) error {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(id)
@@ -550,7 +696,7 @@ func (m *Manager) Pause(ctx context.Context, id string) error {
 	if err = m.begin(r, "pause"); err != nil {
 		return err
 	}
-	err = m.Runtime.Pause(ctx, r)
+	err = m.Runtime.Pause(ctx, r, force)
 	if err == nil {
 		r.State = "paused"
 		r.Resident = true
@@ -576,6 +722,9 @@ func (m *Manager) SaveDisks(ctx context.Context, sandboxID, snapshotID string, s
 	}
 	if !validID(snapshotID) {
 		return protocol.DiskSnapshotInfo{}, errors.New("invalid disk snapshot id")
+	}
+	if r.Disposable {
+		return protocol.DiskSnapshotInfo{}, errDisposable
 	}
 	if r.State != "paused" || r.Operation != "" || !r.DisksSynced {
 		return protocol.DiskSnapshotInfo{}, errors.New("sandbox is not paused with synced disks")
@@ -674,6 +823,11 @@ func (m *Manager) DiskSnapshots() []protocol.DiskSnapshotInfo {
 		slog.Warn("macOS disk snapshots unreadable", "error", err)
 		return nil
 	}
+	for i := range snapshots {
+		if shapes := m.warmSnapshotShapes(snapshots[i].ID); len(shapes) > 0 {
+			snapshots[i].Warm = shapes
+		}
+	}
 	return snapshots
 }
 
@@ -712,6 +866,9 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if r == nil {
 		return nil
 	}
+	if m.reserving[id] {
+		return errors.New("sandbox create is waiting for capacity; delete it again once it ends")
+	}
 	m.interruptArchive(id)
 	if err := m.begin(r, "delete"); err != nil {
 		return err
@@ -744,6 +901,14 @@ func (m *Manager) Snapshot() []protocol.SandboxInfo {
 	if snapshot := m.published.Load(); snapshot != nil {
 		out = append(out, snapshot.([]protocol.SandboxInfo)...)
 	}
+	// A restore still pulling its image, until its record is published.
+	m.preparingMu.Lock()
+	for id, prep := range m.preparing {
+		if !slices.ContainsFunc(out, func(s protocol.SandboxInfo) bool { return s.ID == id }) {
+			out = append(out, prep.info)
+		}
+	}
+	m.preparingMu.Unlock()
 	m.cpuMu.Lock()
 	defer m.cpuMu.Unlock()
 	for i := range out {
@@ -763,6 +928,13 @@ var holdIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,255}$`)
 // A hold on a running VM takes no capacity it does not already hold, so it
 // needs no grant; only resuming a paused one does.
 func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) error {
+	return m.HoldIssued(ctx, id, work, ttl, 0)
+}
+
+// HoldIssued is Hold ordered by issuedAtMs, the server's time when it
+// decided on the hold: a hold older than the newest one the sandbox took is
+// dropped. Zero is unordered and always applies.
+func (m *Manager) HoldIssued(ctx context.Context, id, work string, ttl time.Duration, issuedAtMs int64) error {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(id)
@@ -772,6 +944,9 @@ func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) 
 	if !holdIDPattern.MatchString(work) {
 		return errors.New("invalid hold identity")
 	}
+	if staleHold(r, issuedAtMs) {
+		return nil
+	}
 	if r.State == "paused" && r.Operation == "" {
 		if err = m.resume(ctx, r); err != nil {
 			return err
@@ -780,13 +955,24 @@ func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) 
 	if r.State != "running" || r.Operation != "" {
 		return errors.New("sandbox is not running")
 	}
+	setHold(r, work, ttl, issuedAtMs)
+	return m.persist(r)
+}
+
+func staleHold(r *Record, issuedAtMs int64) bool {
+	return issuedAtMs > 0 && issuedAtMs < r.HoldIssuedMs
+}
+
+func setHold(r *Record, work string, ttl time.Duration, issuedAtMs int64) {
 	until := time.Time{}
 	if ttl > 0 {
 		until = time.Now().UTC().Add(ttl)
 	}
 	r.HoldID = work
 	r.HoldUntil = until
-	return m.persist(r)
+	if issuedAtMs > r.HoldIssuedMs {
+		r.HoldIssuedMs = issuedAtMs
+	}
 }
 
 // Release ends a hold. Another ID, or none, is left alone, so a late release
@@ -872,6 +1058,10 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			continue
 		}
 		if r.State == "error" && !r.Resident && r.Operation == "" {
+			continue
+		}
+		// Its create is still running, waiting for capacity outside the gate.
+		if m.reserving[r.SandboxID] {
 			continue
 		}
 		// A create or claim still journaled here failed, and the server saw it
@@ -961,8 +1151,14 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	}
 	return errors.Join(errs...)
 }
+
+// Exec runs a command in the guest. With a WorkID it first holds the
+// sandbox for that work, with no expiry, as Hold does (Hello.ExecHolds).
 func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
-	r, done, err := m.startGuestWork(ctx, a.SandboxID)
+	if a.WorkID != "" && !holdIDPattern.MatchString(a.WorkID) {
+		return protocol.ExecResult{}, errors.New("invalid hold identity")
+	}
+	r, done, err := m.startGuestWorkHolding(ctx, a.SandboxID, a.WorkID, a.IssuedAtMs)
 	if err != nil {
 		return protocol.ExecResult{}, err
 	}
@@ -974,6 +1170,12 @@ func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protoc
 // eviction waits for the work and the idle clock starts when it ends. It
 // returns a copy of the record for the runtime.
 func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(), error) {
+	return m.startGuestWorkHolding(ctx, id, "", 0)
+}
+
+// startGuestWorkHolding is startGuestWork that also holds the sandbox for
+// work, when set, under the same gate.
+func (m *Manager) startGuestWorkHolding(ctx context.Context, id, work string, issuedAtMs int64) (*Record, func(), error) {
 	m.Gate.Lock()
 	r, err := m.get(id)
 	// Only a resume takes capacity, and resume asks for the grant. A running VM
@@ -984,6 +1186,10 @@ func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(
 	}
 	if err == nil && (r.State != "running" || r.Operation != "") {
 		err = errors.New("sandbox is not running")
+	}
+	if err == nil && work != "" && !staleHold(r, issuedAtMs) {
+		setHold(r, work, 0, issuedAtMs)
+		err = m.persist(r)
 	}
 	if err != nil {
 		m.Gate.Unlock()

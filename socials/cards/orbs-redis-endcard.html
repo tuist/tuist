@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<!-- End card for the Redis side-by-side video. Rendered at 1280x800 CSS, scale 1.5 (1920x1200).
+     Figures: Marek's two Amp recordings on 2026-12-11; prices from the orbs-bench README. -->
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      body { display: flex; flex-direction: column; justify-content: space-between; gap: 28px; padding: 56px 72px; }
+      header { display: flex; justify-content: space-between; align-items: center; }
+      h1 { font-weight: var(--noora-font-weight-medium); font-size: 56px; line-height: 1.05; letter-spacing: -0.035em;
+        & span { display: block; color: var(--noora-surface-label-tertiary); font-weight: var(--noora-font-weight-regular); } }
+      .intro { display: flex; flex-direction: column; gap: 22px; }
+      .legend { display: flex; gap: 28px; color: var(--noora-surface-label-secondary); font-size: 22px;
+        & span::before { display: inline-block; margin-inline-end: 10px; border-radius: 3px; background: var(--color); width: 14px; height: 14px; content: ""; } }
+      .panel { display: grid; grid-template-columns: 210px 1fr; align-content: center; gap: 20px 24px; }
+      .label { align-self: center; font-size: 24px; }
+      .bars { display: flex; flex-direction: column; gap: 8px; }
+      .bar { display: flex; align-items: center; gap: 16px; color: var(--noora-surface-label-primary); font: 22px/1 var(--noora-font-code);
+        &::before { border-radius: 6px; background: var(--color); width: calc(var(--value) * 74%); height: 24px; content: ""; } }
+      .before { --color: var(--noora-surface-label-tertiary); }
+      .after { --color: var(--noora-chart-primary); }
+      .note { color: var(--noora-surface-label-secondary); font-size: 20px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img class="brand" src="../../server/priv/static/marketing/images/brand/tuist-wordmark.svg" alt="Tuist" />
+      <div class="scaled">
+        <span class="noora-badge" data-style="light-fill" data-color="success" data-size="large"><span>2.1× faster build</span></span>
+      </div>
+    </header>
+    <div class="intro">
+      <h1>Redis from scratch, in Amp <span>Same prompt, same model</span></h1>
+      <div class="legend">
+        <span class="before">Amp built-in orb (a1.medium)</span>
+        <span class="after">Amp orb on Tuist (linux-medium)</span>
+      </div>
+    </div>
+    <section class="panel">
+      <div class="label">Build</div>
+      <div class="bars">
+        <div class="bar before" style="--value: 1">38.2 s</div>
+        <div class="bar after" style="--value: 0.466">17.8 s</div>
+      </div>
+      <div class="label">Whole thread</div>
+      <div class="bars">
+        <div class="bar before" style="--value: 1">82.1 s</div>
+        <div class="bar after" style="--value: 0.72">59.1 s</div>
+      </div>
+      <div class="label">Cost of the run</div>
+      <div class="bars">
+        <div class="bar before" style="--value: 1">$0.011</div>
+        <div class="bar after" style="--value: 0.36">$0.004</div>
+      </div>
+    </section>
+    <div class="note">Cost at list price: Tuist $0.24/h with 4 vCPUs busy, metered by the millisecond; Amp $0.33/h, billed per minute.</div>
+  </body>
+</html>

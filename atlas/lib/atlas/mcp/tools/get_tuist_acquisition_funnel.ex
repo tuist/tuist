@@ -67,9 +67,15 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
       "arrived on tuist.dev from a link tagged with utm_source or ref on another site or app), signups (users created in the " <>
       "range who arrived on their own, leaving out teammates who joined an existing organization, SCIM-provisioned " <>
       "users and agent accounts, by the first-touch campaign or referring site of their sign-up; an empty source means direct or " <>
-      "unknown) and customers (paying accounts those signups brought: their own account, or an organization they " <>
+      "unknown), runner activations (each owned or administered account whose first successful Tuist Runners job " <>
+      "started at or after signup and account eligibility and finished less than 14 days after signup; uses verified execution " <>
+      "bounds when available, observed workflow-job timestamps otherwise; recent cohorts are incomplete), " <>
+      "simulator activations (each owned or administered account whose first recorded successful cloud simulator app launch " <>
+      "happened at or after signup and account eligibility and less than 14 days after signup; null means unavailable, " <>
+      "not zero; no historical backfill). Each activation is credited to the same eligible signup regardless of the report dates. " <>
+      "Customers are paying accounts those signups brought: their own account, or an organization they " <>
       "administer, now on Pro or Enterprise through a subscription that started after the sign-up, each account " <>
-      "counted once). Customers are a cohort of the range's signups, not conversions that happened in it. Also " <>
+      "counted once. Customers are a cohort of the range's signups, not conversions that happened in it. Also " <>
       "returns totals, the totals of the equally long period before (previous_totals), every source seen in the " <>
       "range (to pick a source filter), campaigns (totals per utm_campaign), effectiveness (signup_rate, " <>
       "customer_rate, landings_per_customer, median and mean days from sign-up to subscription, plan mix, active " <>
@@ -153,14 +159,24 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
       "channels" =>
         Enum.map(channels, fn channel -> Map.new(channel, fn {key, value} -> {Atom.to_string(key), value} end) end),
       "series" =>
-        [series.landings, series.signups, series.attributed_signups, series.customers]
+        [
+          series.landings,
+          series.signups,
+          series.attributed_signups,
+          series.runner_activations,
+          series.simulator_activations,
+          series.customers
+        ]
         |> Enum.zip()
-        |> Enum.map(fn {{date, landings}, {_, signups}, {_, attributed_signups}, {_, customers}} ->
+        |> Enum.map(fn {{date, landings}, {_, signups}, {_, attributed_signups}, {_, runners}, {_, simulators},
+                        {_, customers}} ->
           %{
             "date" => Date.to_iso8601(date),
             "landings" => landings,
             "signups" => signups,
             "attributed_signups" => attributed_signups,
+            "runner_activations" => runners,
+            "simulator_activations" => simulators,
             "customers" => customers
           }
         end),

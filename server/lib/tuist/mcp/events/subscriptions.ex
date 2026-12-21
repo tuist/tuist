@@ -221,7 +221,13 @@ defmodule Tuist.MCP.Events.Subscriptions do
 
   defp subscription_id(user_id, credential, url, event_name, target, protocol) do
     credential_id = credential[:oauth_grant_id] || credential[:account_token_id] || credential[:agent_registration_id]
-    target_id = target[:project_id] || "account:#{target[:account_id]}"
+
+    target_id =
+      case target do
+        %{automation_id: id} -> "#{target.account_id}:#{target.project_id}:#{id}"
+        _ -> target[:project_id] || "account:#{target[:account_id]}"
+      end
+
     identity = "#{user_id}:#{credential_id}:#{url}:#{event_name}:#{target_id}"
     # Preserve existing subscription IDs and isolate extension opt-ins from them.
     identity = if protocol == :legacy, do: identity, else: "ext-events:#{identity}"

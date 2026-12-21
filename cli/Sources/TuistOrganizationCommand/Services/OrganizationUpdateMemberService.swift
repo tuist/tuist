@@ -9,7 +9,7 @@ protocol OrganizationUpdateMemberServicing {
     func run(
         organizationName: String,
         username: String,
-        role: String,
+        role: ServerOrganization.Member.Role,
         directory: String?
     ) async throws
 }
@@ -33,7 +33,7 @@ struct OrganizationUpdateMemberService: OrganizationUpdateMemberServicing {
     func run(
         organizationName: String,
         username: String,
-        role: String,
+        role: ServerOrganization.Member.Role,
         directory: String?
     ) async throws {
         let directoryPath = try await Environment.current.pathRelativeToWorkingDirectory(directory)
@@ -43,7 +43,7 @@ struct OrganizationUpdateMemberService: OrganizationUpdateMemberServicing {
         let member = try await updateOrganizationMemberService.updateOrganizationMember(
             organizationName: organizationName,
             username: username,
-            role: ServerOrganization.Member.Role(rawValue: role) ?? .user,
+            role: role,
             serverURL: serverURL
         )
 

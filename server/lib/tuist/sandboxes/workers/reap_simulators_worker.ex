@@ -1,7 +1,8 @@
 defmodule Tuist.Sandboxes.Workers.ReapSimulatorsWorker do
   @moduledoc """
   Deletes idle cloud simulators and the Macs they leave empty
-  (`Tuist.Sandboxes.Simulators.reap/0`).
+  (`Tuist.Sandboxes.Simulators.reap/0`), then refills the warm Android pool
+  (`Tuist.Sandboxes.Simulators.refill_warm/0`).
   """
   use Oban.Worker,
     queue: :default,
@@ -13,6 +14,6 @@ defmodule Tuist.Sandboxes.Workers.ReapSimulatorsWorker do
   @impl Oban.Worker
   def perform(_job) do
     Simulators.reap()
-    :ok
+    Simulators.refill_warm()
   end
 end

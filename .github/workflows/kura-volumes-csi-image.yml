@@ -435,7 +435,7 @@ jobs:
           tags: kura-borrowed-csi:fixture-${{ github.sha }}
           outputs: type=docker,dest=/tmp/kura-borrowed-csi.tar
           build-args: |
-            GO_VERSION=1.26.10
+            GO_VERSION=1.26.12
             VERSION=borrowed-fixture-${{ github.sha }}
             GO_TAGS=kuraborrowed
       - uses: actions/upload-artifact@v4

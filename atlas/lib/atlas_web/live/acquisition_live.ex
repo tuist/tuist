@@ -20,7 +20,12 @@ defmodule AtlasWeb.AcquisitionLive do
   alias Phoenix.LiveView.JS
   alias Phoenix.LiveView.Socket
 
-  @widgets ~w(landings signups attributed_signups customers)
+  @widget_groups [
+    ~w(landings),
+    ~w(signups attributed_signups),
+    ~w(runner_activations simulator_activations),
+    ~w(customers)
+  ]
   @max_days 366
   @default_widget "landings"
 
@@ -142,6 +147,8 @@ defmodule AtlasWeb.AcquisitionLive do
   end
 
   def render(assigns) do
+    assigns = assign(assigns, :widget_groups, @widget_groups)
+
     ~H"""
     <div id="acquisition" data-campaign={@campaign}>
       <.tab_menu_horizontal
@@ -196,21 +203,22 @@ defmodule AtlasWeb.AcquisitionLive do
         <div data-part="analytics-content">
           <div data-part="widgets">
             <.widget
-              :for={widget <- widgets()}
+              :for={[widget | _] <- @widget_groups}
               id={"acquisition-widget-#{String.replace(widget, "_", "-")}"}
               variant="analytics"
               title={widget_title(widget)}
               tooltip_description={widget_description(widget)}
               legend_color={legend_color(widget)}
-              value={
-                if ready?(@funnel),
-                  do:
-                    format_count(Map.fetch!(funnel(@funnel).totals, String.to_existing_atom(widget)))
-              }
+              value={if ready?(@funnel), do: widget_value(funnel(@funnel), widget)}
               loading={loading?(@funnel)}
               empty={!loading?(@funnel) && !ready?(@funnel)}
               empty_label={unavailable_label(@funnel)}
-              trend_value={if ready?(@funnel), do: trend(funnel(@funnel), widget)}
+              trend_value={
+                if ready?(@funnel) and
+                     (widget not in ~w(runner_activations simulator_activations) or
+                        Date.diff(Date.utc_today(), @end_date) > 14),
+                   do: trend(funnel(@funnel), widget)
+              }
               trend_label={@trend_label}
               phx_click="select_widget"
               phx_value_widget={widget}
@@ -323,6 +331,10 @@ defmodule AtlasWeb.AcquisitionLive do
   end
 
   defp render_chart(assigns) do
+    metrics = Enum.find(@widget_groups, &(hd(&1) == assigns.selected_widget))
+    series = if ready?(assigns.funnel), do: chart_series(funnel(assigns.funnel), metrics), else: []
+    assigns = assign(assigns, :simulator_unavailable?, simulator_unavailable?(assigns.funnel, assigns.selected_widget))
+
     cond do
       loading?(assigns.funnel) ->
         ~H"""
@@ -331,15 +343,14 @@ defmodule AtlasWeb.AcquisitionLive do
         </.card_section>
         """
 
-      ready?(assigns.funnel) and
-          Enum.any?(selected_points(assigns), fn {_date, value} -> value > 0 end) ->
-        points = selected_points(assigns)
+      Enum.any?(series, fn %{data: values} -> Enum.any?(values, &(is_integer(&1) and &1 > 0)) end) ->
+        points = Map.fetch!(funnel(assigns.funnel).series, String.to_existing_atom(assigns.selected_widget))
         dates = Enum.map(points, fn {date, _value} -> Date.to_iso8601(date) end)
 
         assigns =
           assigns
           |> assign(:dates, dates)
-          |> assign(:values, Enum.map(points, &elem(&1, 1)))
+          |> assign(:series, series)
           |> assign(
             :chart_dom_id,
             Enum.join([assigns.selected_widget, assigns.source || "all", List.first(dates), List.last(dates)], "-")
@@ -353,29 +364,37 @@ defmodule AtlasWeb.AcquisitionLive do
               data-part="funnel-chart"
               type="line"
               labels={@dates}
-              series={[
-                %{
-                  name: widget_title(@selected_widget),
-                  data: @values,
-                  color: "var:noora-chart-#{legend_color(@selected_widget)}",
-                  type: "line",
-                  smooth: 0.1,
-                  symbol: "none"
-                }
-              ]}
-              extra_options={chart_options(@dates, funnel(@funnel).granularity)}
+              series={@series}
+              extra_options={chart_options(@dates, funnel(@funnel).granularity, length(@series) > 1)}
               y_axis_min={0}
-              show_legend={false}
+              show_legend={length(@series) > 1}
+              legend_position="bottom"
             />
+            <p :if={@simulator_unavailable?} data-part="chart-note">
+              {gettext("Simulator activation data is unavailable.")}
+            </p>
           </div>
         </.card_section>
         """
 
       true ->
-        assigns = assign(assigns, :empty_title, empty_chart_title(assigns.funnel))
+        assigns =
+          assign(
+            assigns,
+            :empty_title,
+            if assigns.simulator_unavailable? do
+              gettext("Simulator activation data is unavailable.")
+            else
+              empty_chart_title(assigns.funnel)
+            end
+          )
 
         ~H"""
-        <.empty_card_section id="acquisition-chart-empty" title={@empty_title} data-chart-frame="compact">
+        <.empty_card_section
+          id="acquisition-chart-empty"
+          title={@empty_title}
+          data-chart-frame="compact"
+        >
           <:image>
             <img
               src="/images/empty_line_chart_light.png"
@@ -455,6 +474,12 @@ defmodule AtlasWeb.AcquisitionLive do
               label={format_count(channel.signups)}
               sublabel={rate(channel.signups, channel.landings)}
             />
+          </:col>
+          <:col :let={{channel, _index}} label={gettext("Runner activations")}>
+            <.text_cell label={format_count(channel.runner_activations)} />
+          </:col>
+          <:col :let={{channel, _index}} label={gettext("Simulator activations")}>
+            <.text_cell label={format_count(channel.simulator_activations)} />
           </:col>
           <:col
             :let={{channel, _index}}
@@ -564,6 +589,12 @@ defmodule AtlasWeb.AcquisitionLive do
               label={format_count(campaign.signups)}
               sublabel={rate(campaign.signups, campaign.landings)}
             />
+          </:col>
+          <:col :let={{campaign, _index}} label={gettext("Runner activations")}>
+            <.text_cell label={format_count(campaign.runner_activations)} />
+          </:col>
+          <:col :let={{campaign, _index}} label={gettext("Simulator activations")}>
+            <.text_cell label={format_count(campaign.simulator_activations)} />
           </:col>
           <:col
             :let={{campaign, _index}}
@@ -1045,15 +1076,44 @@ defmodule AtlasWeb.AcquisitionLive do
   defp format_date(%Date{} = date), do: Calendar.strftime(date, "%b %-d, %Y")
   defp format_date(_date), do: "–"
 
-  defp widgets, do: @widgets
+  defp widget_value(funnel, widget) do
+    case Map.fetch!(funnel.totals, String.to_existing_atom(widget)) do
+      nil -> gettext("Unavailable")
+      count -> format_count(count)
+    end
+  end
 
   defp loading?(%AsyncResult{loading: loading}), do: not is_nil(loading)
   defp ready?(%AsyncResult{ok?: true, result: {:ok, _funnel}} = result), do: not loading?(result)
   defp ready?(_funnel), do: false
   defp funnel(%AsyncResult{result: {:ok, funnel}}), do: funnel
 
-  defp selected_points(assigns),
-    do: Map.fetch!(funnel(assigns.funnel).series, String.to_existing_atom(assigns.selected_widget))
+  defp chart_series(funnel, metrics) do
+    for metric <- metrics,
+        key = String.to_existing_atom(metric),
+        count = Map.fetch!(funnel.totals, key),
+        not is_nil(count) do
+      %{
+        name:
+          if(length(metrics) > 1,
+            do: gettext("%{metric} (%{count})", metric: widget_title(metric), count: format_count(count)),
+            else: widget_title(metric)
+          ),
+        data: Enum.map(Map.fetch!(funnel.series, key), &elem(&1, 1)),
+        color: "var:noora-chart-#{legend_color(metric)}",
+        type: "line",
+        smooth: 0.1,
+        symbol: "none"
+      }
+    end
+  end
+
+  defp simulator_unavailable?(
+         %AsyncResult{result: {:ok, %{totals: %{simulator_activations: nil}}}},
+         "runner_activations"
+       ), do: true
+
+  defp simulator_unavailable?(_funnel, _widget), do: false
 
   # The filtered source stays listed even when the window has no rows for it.
   defp source_choices(funnel, selected) do
@@ -1064,9 +1124,9 @@ defmodule AtlasWeb.AcquisitionLive do
   defp trend(%{totals: totals, previous: previous}, widget) do
     key = String.to_existing_atom(widget)
 
-    case Map.fetch!(previous, key) do
-      0 -> nil
-      before -> (Map.fetch!(totals, key) - before) / before * 100
+    case {Map.fetch!(totals, key), Map.fetch!(previous, key)} do
+      {now, before} when is_integer(now) and is_integer(before) and before > 0 -> (now - before) / before * 100
+      _ -> nil
     end
   end
 
@@ -1088,6 +1148,8 @@ defmodule AtlasWeb.AcquisitionLive do
   defp widget_title("landings"), do: gettext("Campaign landings")
   defp widget_title("signups"), do: gettext("Signups")
   defp widget_title("attributed_signups"), do: gettext("Attributed signups")
+  defp widget_title("runner_activations"), do: gettext("Runner activations")
+  defp widget_title("simulator_activations"), do: gettext("Simulator activations")
   defp widget_title("customers"), do: gettext("Paid-plan accounts")
 
   defp widget_description("landings"),
@@ -1099,10 +1161,10 @@ defmodule AtlasWeb.AcquisitionLive do
         "People who signed up on their own in the selected range, attributed or not. Teammates joining an existing organization don't count."
       )
 
-  defp widget_description("attributed_signups"),
+  defp widget_description("runner_activations"),
     do:
       gettext(
-        "Signups whose visit to the sign-up page carried a campaign, or came from another site. The first touch counts."
+        "Accounts whose first successful Tuist Runners job finished within 14 days of signup. Recent signup cohorts are still incomplete."
       )
 
   defp widget_description("customers"),
@@ -1114,6 +1176,8 @@ defmodule AtlasWeb.AcquisitionLive do
   defp legend_color("landings"), do: "primary"
   defp legend_color("signups"), do: "secondary"
   defp legend_color("attributed_signups"), do: "quaternary"
+  defp legend_color("runner_activations"), do: "primary"
+  defp legend_color("simulator_activations"), do: "secondary"
   defp legend_color("customers"), do: "tertiary"
 
   defp source_label(""), do: gettext("Direct or unknown")
@@ -1125,12 +1189,11 @@ defmodule AtlasWeb.AcquisitionLive do
   defp rate(_count, 0), do: nil
   defp rate(count, total), do: "#{Float.round(count / total * 100, 1)}%"
 
-  defp chart_options(dates, granularity) do
+  defp chart_options(dates, granularity, paired?) do
     format = "{value}"
 
     %{
-      grid: %{width: "93%", left: "0.4%", right: "7%", height: "88%", top: "5%"},
-      legend: %{show: false},
+      grid: %{width: "93%", left: "0.4%", right: "7%", height: if(paired?, do: "70%", else: "88%"), top: "5%"},
       xAxis: %{
         boundaryGap: false,
         type: "category",
@@ -1192,8 +1255,9 @@ defmodule AtlasWeb.AcquisitionLive do
   defp parse_date(value) when is_binary(value), do: value |> String.slice(0, 10) |> Date.from_iso8601()
   defp parse_date(_value), do: :error
 
-  defp normalize_widget(value) when value in @widgets, do: value
-  defp normalize_widget(_value), do: @default_widget
+  defp normalize_widget(value) do
+    Enum.find_value(@widget_groups, @default_widget, fn group -> if value in group, do: hd(group) end)
+  end
 
   defp normalize_source(source) when is_binary(source) and source != "", do: source
   defp normalize_source(_source), do: nil
@@ -1254,4 +1318,6 @@ defmodule AtlasWeb.AcquisitionLive do
     |> String.replace(~r/.{3}(?=.)/, "\\0,")
     |> String.reverse()
   end
+
+  defp format_count(nil), do: "–"
 end

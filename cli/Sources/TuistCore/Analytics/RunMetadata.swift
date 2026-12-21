@@ -21,6 +21,8 @@ public struct RunMetadata: Codable {
     /// The tests coverage-based test selection skipped, for an unsharded test phase: bare module
     /// names and `module/suite/name` identifiers. Sharded runs read theirs from the shard.
     public let testImpactSkip: [String]?
+    /// The coverage scope the project's branch rules chose for the run, as the server answered it.
+    public let testImpactCoverageScope: String?
 
     public init(
         graph: Graph?,
@@ -29,7 +31,8 @@ public struct RunMetadata: Codable {
         targetContentHashSubhashes: [String: TargetContentHashSubhashes],
         buildRunId: String?,
         testImpactRunId: String? = nil,
-        testImpactSkip: [String]? = nil
+        testImpactSkip: [String]? = nil,
+        testImpactCoverageScope: String? = nil
     ) {
         self.graph = graph
         self.binaryCacheItems = binaryCacheItems
@@ -38,6 +41,7 @@ public struct RunMetadata: Codable {
         self.buildRunId = buildRunId
         self.testImpactRunId = testImpactRunId
         self.testImpactSkip = testImpactSkip
+        self.testImpactCoverageScope = testImpactCoverageScope
     }
 
     public static let fileName = "run-metadata.json"

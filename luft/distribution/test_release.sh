@@ -8,19 +8,24 @@ trap 'rm -rf "$temp"' EXIT
 mkdir -p "$temp/project/crates/updater/src" "$temp/config" "$temp/bin"
 printf '[workspace.package]\nversion="1.2.3"\n' > "$temp/project/Cargo.toml"
 printf '[[package]]\nname="tuist-desktop"\nversion="1.2.3"\n' > "$temp/project/Cargo.lock"
-touch "$temp/project/crates/updater/src/"{public-key,package-kind}.txt
+touch "$temp/project/crates/updater/src/"{public-key,mldsa65-public-key,package-kind}.txt
 key=$( { printf 'untrusted comment: test\n'; { printf Ed; dd if=/dev/zero bs=40 count=1 2>/dev/null; } | openssl base64 -A; printf '\n'; } | openssl base64 -A)
-test "$(stamp "$temp/project" "$key" nsis)" = 1.2.3
+mldsa65_key=$(dd if=/dev/zero bs=1952 count=1 2>/dev/null | openssl base64 -A)
+test "$(stamp "$temp/project" "$key" "$mldsa65_key" nsis)" = 1.2.3
 test "$(cat "$temp/project/crates/updater/src/public-key.txt")" = "$key"
+test "$(cat "$temp/project/crates/updater/src/mldsa65-public-key.txt")" = "$mldsa65_key"
 test "$(cat "$temp/project/crates/updater/src/package-kind.txt")" = nsis
+for invalid in '' invalid "$(dd if=/dev/zero bs=1951 count=1 2>/dev/null | openssl base64 -A)"; do
+    if (stamp "$temp/project" "$key" "$invalid" nsis) >/dev/null 2>&1; then fail 'Accepted invalid ML-DSA-65 key'; fi
+done
 sed 's/1.2.3/1.2.2/' "$temp/project/Cargo.lock" > "$temp/lock"
 mv "$temp/lock" "$temp/project/Cargo.lock"
-if (stamp "$temp/project" "$key" appimage) >/dev/null 2>&1; then fail 'Accepted mismatched lockfile'; fi
+if (stamp "$temp/project" "$key" "$mldsa65_key" appimage) >/dev/null 2>&1; then fail 'Accepted mismatched lockfile'; fi
 for invalid in '' invalid bm90IGEga2V5; do
     if (public_key "$invalid" "$temp/key") >/dev/null 2>&1; then fail 'Accepted invalid key'; fi
 done
 rm "$temp/project/crates/updater/src/public-key.txt"
-if (stamp "$temp/project" "$key" appimage) >/dev/null 2>&1; then fail 'Accepted missing source input'; fi
+if (stamp "$temp/project" "$key" "$mldsa65_key" appimage) >/dev/null 2>&1; then fail 'Accepted missing source input'; fi
 echo 'PASS updater stamping and version/key rejection'
 
 config "$temp/config" windows-x86_64 1.2.3 false
@@ -127,14 +132,17 @@ done
 (
     verify() { test -f "$1" && test "$2" = "$key"; }
     sign() { printf feed-signature > "$1.sig"; }
-    feed "$temp/assets" "$temp/feed/latest.json" "$key" Notes >/dev/null
+    mldsa65_sign() { test "$3" = "$mldsa65_key" && printf 'mldsa65-%s' "${1##*/}" > "$2"; }
+    feed "$temp/assets" "$temp/feed/latest.json" "$key" "$mldsa65_key" Notes >/dev/null
 )
+jq -e '.platforms["linux-x86_64"].mldsa65_signature == "mldsa65-Luft_1.2.3.AppImage" and .platforms["windows-x86_64"].mldsa65_signature == "mldsa65-Luft_1.2.3.exe"' "$temp/feed/latest.json" >/dev/null
+test "$(cat "$temp/feed/latest.json.mldsa65")" = mldsa65-latest.json
 jq -e '.version == "1.2.3" and .notes == "Notes" and (.platforms | length == 2) and .platforms["linux-x86_64"].format == "appimage" and .platforms["windows-x86_64"].url == "https://github.com/tuist/tuist/releases/download/desktop@1.2.3/Luft_1.2.3.exe"' "$temp/feed/latest.json" >/dev/null
 if grep -q SHA256SUMS "$temp/assets/SHA256SUMS"; then fail 'Checksums include themselves'; fi
 cp "$temp/assets/linux-x86_64.json" "$temp/record"
 for mutation in '.signed=false' '.target="windows-x86_64"' '.version="1.2.4"' '.payload="../other.AppImage"' '.format="deb"'; do
     jq "$mutation" "$temp/record" > "$temp/assets/linux-x86_64.json"
-    if (verify() { :; }; sign() { :; }; feed "$temp/assets" "$temp/feed/latest.json" "$key" '') >/dev/null 2>&1; then fail "Accepted invalid feed: $mutation"; fi
+    if (verify() { :; }; sign() { :; }; mldsa65_sign() { :; }; feed "$temp/assets" "$temp/feed/latest.json" "$key" "$mldsa65_key" '') >/dev/null 2>&1; then fail "Accepted invalid feed: $mutation"; fi
 done
 echo 'PASS feed artifacts and rejection of unsigned/mismatched/traversal records'
 
@@ -153,4 +161,22 @@ if command -v minisign >/dev/null && command -v cargo-packager >/dev/null; then
     echo 'PASS real offline signer rejects tampering and wrong key'
 else
     echo 'SKIP real signer checks: install minisign and cargo-packager 0.11.7'
+fi
+
+if grep -qi 'ML-DSA-65' <<< "$(openssl list -signature-algorithms 2>/dev/null)"; then
+    openssl genpkey -algorithm ML-DSA-65 -out "$temp/mldsa65.pem" 2>/dev/null
+    openssl genpkey -algorithm ML-DSA-65 -out "$temp/other-mldsa65.pem" 2>/dev/null
+    mldsa65_key=$(openssl pkey -in "$temp/mldsa65.pem" -pubout -outform DER | tail -c 1952 | openssl base64 -A)
+    printf original > "$temp/payload"
+    DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY=$(cat "$temp/mldsa65.pem") mldsa65_sign "$temp/payload" "$temp/payload.mldsa65" "$mldsa65_key"
+    test "$(openssl base64 -d -A < "$temp/payload.mldsa65" | wc -c | tr -d ' ')" = 3309
+    printf tampered > "$temp/payload"
+    if (mldsa65_verify "$temp/payload" "$temp/payload.mldsa65" "$mldsa65_key") >/dev/null 2>&1; then fail 'Accepted tampered ML-DSA-65 signature'; fi
+    printf original > "$temp/payload"
+    if (DESKTOP_UPDATE_MLDSA65_PRIVATE_KEY=$(cat "$temp/other-mldsa65.pem") mldsa65_sign "$temp/payload" "$temp/other.mldsa65" "$mldsa65_key") >/dev/null 2>&1; then
+        fail 'Signed with an ML-DSA-65 key the updater does not pin'
+    fi
+    echo 'PASS real ML-DSA-65 signing rejects tampering and an unpinned key'
+else
+    echo 'SKIP real ML-DSA-65 checks: they need OpenSSL 3.5 or later'
 fi

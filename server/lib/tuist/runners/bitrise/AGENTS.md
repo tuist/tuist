@@ -51,11 +51,22 @@ that pool's intro secret.
   success: the build sits on Bitrise with nothing else saying why.
 - Bitrise report tokens authorize only the start report. They are not accepted
   by the log or finish endpoints.
-- Jobs are trusted (`job_trusted?` true) and get the cache signing grant and
-  shared cache volumes. There is no fork detection: the agent takes any build of
-  the pool, so a claim-time check could not cover the build that runs. The setup
-  guide limits the integration to private repositories instead.
-- Logs are not ingested; the dashboard links to the Bitrise build.
+- Jobs are trusted (`job_trusted?` true) and get the cache signing grant. There
+  is no fork detection: the agent takes any build of the pool, so a claim-time
+  check could not cover the build that runs. The setup guide limits the
+  integration to private repositories instead.
+- Custom cache volumes (Linux) are scoped to the build's app.
+  `CacheVolumes.Identity` reads the bound build with the connection's token at
+  its first allocation, requires it running on a worker, and stores the result on `runner_bitrise_builds.cache_volume_identity`.
+  Only builds with a branch, no `tag` and no `pull_request_id` may save; never
+  take trust from `triggered_by` or the build's environment. Bitrise reports no
+  default branch, so no build is `trusted`. The routing reaches the
+  `ci/cache-volume/bitrise` step through the job env file. Policy and rollout:
+  `infra/runners-controller/cache-volume-integrations.md`.
+- Logs are not ingested; the dashboard links to the Bitrise build. Steps are:
+  settlement reads the build's step summary (`Client.get_build_steps/3`)
+  into `runner_job_steps`, best effort, so a failed read never holds back
+  completion or billing.
 - Pools should be dedicated to Tuist. Builds that a non-Tuist agent of the same
   pool takes leave a Tuist VM idle until the watchdog stops it.
 - Tests use synthetic tokens and stubbed `Client` calls. Never use a customer's

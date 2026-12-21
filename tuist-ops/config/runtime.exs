@@ -22,8 +22,18 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "tuist-ops.tuist.dev"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
+  # TLS to the CNPG cluster, verified against its CA, when the chart mounts it
+  # (`postgresql.clientTLS`). Postgrex then checks the certificate against the
+  # URL's host, `<cluster>-rw.<namespace>`, which CNPG's certificate lists.
+  database_ssl =
+    case System.get_env("DATABASE_SSL_CA_CERT_FILE") do
+      path when path in [nil, ""] -> false
+      path -> [cacertfile: path]
+    end
+
   config :tuist_ops, TuistOps.Repo,
     url: database_url,
+    ssl: database_ssl,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
     show_sensitive_data_on_connection_error: false
 

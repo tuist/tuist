@@ -2,6 +2,7 @@ defmodule Tuist.VCS.RepositoryBroker do
   @moduledoc "Fresh, account-scoped GitHub repository authorization for Threads."
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.UserGitHubConnection
   alias Tuist.GitHub.App
   alias Tuist.GitHub.Client
   alias Tuist.VCS
@@ -66,8 +67,8 @@ defmodule Tuist.VCS.RepositoryBroker do
   end
 
   defp permission(installation, user, repository) do
-    case Accounts.find_oauth2_identity(%{user: user, provider: :github}) do
-      %{id_in_provider: github_id} when is_binary(github_id) ->
+    case github_id(user) do
+      github_id when is_binary(github_id) ->
         with {:ok, %{username: login}} when is_binary(login) <-
                Client.get_user_by_id(%{id: github_id, installation: installation}),
              {:ok, permission} <-
@@ -86,6 +87,21 @@ defmodule Tuist.VCS.RepositoryBroker do
 
       _ ->
         {:error, :github_identity_missing}
+    end
+  end
+
+  # The GitHub account the user connected wins over the one they sign in
+  # with, so connecting another account replaces it.
+  defp github_id(user) do
+    case UserGitHubConnection.get(user) do
+      %UserGitHubConnection{github_id: github_id} ->
+        github_id
+
+      nil ->
+        case Accounts.find_oauth2_identity(%{user: user, provider: :github}) do
+          %{id_in_provider: github_id} -> github_id
+          _ -> nil
+        end
     end
   end
 

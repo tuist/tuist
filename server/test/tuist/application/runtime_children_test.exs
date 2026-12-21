@@ -4,6 +4,18 @@ defmodule Tuist.Application.RuntimeChildrenTest do
   alias Cluster.Strategy.Kubernetes.DNS
   alias Tuist.Application.RuntimeChildren
   alias Tuist.Environment
+  alias Tuist.Processor.XCResultTempDirs
+
+  test "only hosted case buffers coalesce writes and wait for a deduplicated flush" do
+    %{start: {_, _, [hosted]}} = RuntimeChildren.test_case_run_buffer(true)
+    %{start: {_, _, [self_hosted]}} = RuntimeChildren.test_case_run_buffer(false)
+    settings = hosted[:insert_opts][:settings]
+    assert settings[:async_insert] == 1
+    assert settings[:wait_for_async_insert] == 1
+    assert settings[:async_insert_deduplicate] == 1
+    assert settings[:deduplicate_blocks_in_dependent_materialized_views] == 1
+    assert Keyword.delete(hosted[:insert_opts], :settings) == self_hosted[:insert_opts]
+  end
 
   describe "cluster/1" do
     test "starts discovery whenever a topology is configured" do
@@ -94,6 +106,18 @@ defmodule Tuist.Application.RuntimeChildrenTest do
       for mode <- Environment.modes(), mode != :xcresult_processor do
         assert RuntimeChildren.readiness_server(mode) == [],
                "expected no readiness listener for #{inspect(mode)}; only the xcresult processor is probed through it"
+      end
+    end
+  end
+
+  describe "xcresult_temp_dirs/2" do
+    test "sweeps wherever the process_xcresult queue runs" do
+      assert RuntimeChildren.xcresult_temp_dirs(:xcresult_processor, true) == [XCResultTempDirs]
+      assert RuntimeChildren.xcresult_temp_dirs(:web, false) == [XCResultTempDirs]
+      assert RuntimeChildren.xcresult_temp_dirs(:web, true) == []
+
+      for mode <- Environment.modes(), mode not in [:xcresult_processor, :web] do
+        assert RuntimeChildren.xcresult_temp_dirs(mode, false) == []
       end
     end
   end

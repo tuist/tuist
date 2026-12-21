@@ -106,6 +106,7 @@ async fn membership_task_loop(state: SharedState) {
             let app = &state;
             async move {
                 let result = async {
+                    app.peer_client_factory.check_url(&url)?;
                     let response = client?
                         .get(url)
                         .send()
@@ -207,6 +208,10 @@ async fn probe_private_path(
     // may advertise the same private/node URL without ever reaching that URL.
     if reqwest::Url::parse(discovered_at).ok() == reqwest::Url::parse(private).ok() {
         return true;
+    }
+    if let Err(error) = state.peer_client_factory.check_url(private) {
+        warn!(peer = %peer.node_url, private, %error, "peer private route refused");
+        return false;
     }
     let result = async {
         let status = state
@@ -627,6 +632,45 @@ mod tests {
         server.abort();
         discovered.expect("legacy discovery must retain the client's read timeout");
         assert_eq!(ctx.state.peer_views.load()[0].region, "remote");
+    }
+
+    // TUIST-X8-06: a same-account peer advertises any `node_url` in its status
+    // response, and pulls go to it with an attacker-chosen path. A managed node
+    // (one with a dial policy, even in audit mode) must never send that request
+    // over plain HTTP, where nothing authenticates the server it reaches.
+    #[tokio::test]
+    async fn managed_node_never_sends_peer_requests_to_an_advertised_http_url() {
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let (advertised, target) = spawn_server(Router::new().fallback(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { "secret" }
+        }))
+        .await;
+        let ctx = test_context(|config| {
+            let own = config.node_url.clone();
+            config.peer_dial_policy = Some(crate::peer_dial::PeerDialPolicy::new(
+                crate::peer_dial::PeerDialMode::Audit,
+                [own.as_str()],
+            ));
+        })
+        .await;
+        ctx.state.client.store(std::sync::Arc::new(
+            ctx.state.peer_client_factory.build().unwrap(),
+        ));
+
+        let request = ctx.state.peer_request(
+            reqwest::Method::GET,
+            &advertised,
+            &format!("{advertised}/latest/meta-data/iam/security-credentials/"),
+        );
+        let sent = match request {
+            Ok(request) => request.send().await.ok().map(|response| response.status()),
+            Err(_) => None,
+        };
+        target.abort();
+        assert_eq!(sent, None, "managed node dialled {advertised}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

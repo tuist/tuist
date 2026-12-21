@@ -31,29 +31,28 @@ defmodule Tuist.GitHistory do
   coverage keeps copies of a commit's place so trends outlive the graph's
   window; past it those copies are a snapshot that nothing can rebuild.
 
-  A commit's file listing (`Tuist.GitHistory.CommitFile`) is uploaded once per
-  commit by the first clean checkout that measured it, and answers what files
-  exist at the commit, which of them the project tracks
+  A commit's file listing is uploaded once per commit by the first clean
+  checkout that measured it (`Tuist.GitHistory.CommitUpload`), and answers
+  what files exist at the commit, which of them the project tracks
   (`tracked_files/3`), what blob a path had at an ancestor, and what differs
-  between two commits (`changed_files/4`). Once a ref owns the commit, the
-  listing is stored as the paths it changed (`Tuist.GitHistory.FileChanges`)
-  and read from there; the listing's own rows answer until then. A listed
-  commit no branch or pull request owns is given a detached ref for that
-  (`detach/3`).
+  between two commits (`changed_files/4`). It is stored as the paths it
+  changed on the commit's ref (`Tuist.GitHistory.FileChanges`) and read
+  only from there: until that write, the commit's files are not known. A
+  listed commit no branch or pull request owns is given a detached ref for
+  that (`detach/3`).
   """
 
   import Ecto.Query
 
-  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.GitHistory.Commit
-  alias Tuist.GitHistory.CommitFile
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.CommitParent
+  alias Tuist.GitHistory.CommitUpload
   alias Tuist.GitHistory.FileChanges
   alias Tuist.GitHistory.Ref
   alias Tuist.GitHistory.Repository
-  alias Tuist.IngestRepo
+  alias Tuist.Leases
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Deltas
@@ -128,20 +127,10 @@ defmodule Tuist.GitHistory do
       "**/mise.toml",
       "**/.mise.toml"
     ],
-    # Struo's graph/rules and the Go collector's build inputs. Other adapters
-    # retain graph selection until they supply compatible evidence.
-    once: [
-      "**/struo.toml",
-      "**/once.toml",
-      "**/*.star",
-      "**/go.mod",
-      "**/go.sum",
-      "**/go.work",
-      "**/go.work.sum",
-      "**/.tool-versions",
-      "**/mise.toml",
-      "**/.mise.toml"
-    ],
+    # Struo sends its tracked files itself: those its graph loading read and
+    # those its target kinds declare. Empty rather than absent, which would
+    # track Xcode's.
+    once: [],
     # Build scripts and their logic, version catalogs, properties, dependency
     # locks, the wrapper's Gradle version and the JDK pins.
     gradle: [
@@ -178,7 +167,7 @@ defmodule Tuist.GitHistory do
   # A listing is only where the commit's file changes are written from.
   @listing_retention_days 2
 
-  @doc "How many days a commit's uploaded listing (`Tuist.GitHistory.CommitFile`) is kept."
+  @doc "How many days a commit's uploaded listing (`Tuist.GitHistory.CommitUpload`) is kept."
   def listing_retention_days, do: @listing_retention_days
 
   @doc """
@@ -698,6 +687,9 @@ defmodule Tuist.GitHistory do
 
   - The ref's own commit: an append. What the ref held above it was
     rewritten (a force-push) and is released; the new commits follow it.
+    When a merge on that chain brings the released commits in through
+    another parent (a branch that merged the ref into itself and was then
+    pushed onto it), the ref follows that parent instead and keeps them.
   - Its parent's commit: a fork, or a rebase. The ref's commits are released
     and it forks there.
   - Nothing: how the head connects to the ref is unknown (a shallow clone's
@@ -740,9 +732,9 @@ defmodule Tuist.GitHistory do
     observed_at = opts |> Keyword.get(:observed_at) |> utc_usec()
 
     {:ok, :ok} =
-      Repo.transaction(
+      refs_transaction(
+        repository_id,
         fn ->
-          lock_refs(repository_id)
           parent_id = parent && upsert_ref(repository_id, parent).id
           ref = upsert_ref(repository_id, name, parent_id)
 
@@ -789,12 +781,16 @@ defmodule Tuist.GitHistory do
 
   For repairing the index after a bug or a change to how refs are placed,
   in a release with `bin/tuist eval "Tuist.GitHistory.rebuild_refs(<repository id>)"`.
+  A ref that kept its commits through a merge's other parent (see
+  `advance_ref/5`) is first advanced to the commit it held below each such
+  merge, oldest first, so it follows the merges again.
   """
   def rebuild_refs(repository_id, opts \\ []) do
     {:ok, result} =
-      Repo.transaction(
+      refs_transaction(
+        repository_id,
         fn ->
-          lock_refs(repository_id)
+          via = merge_followed(repository_id)
 
           Repo.update_all(from(c in Commit, where: c.repository_id == ^repository_id and not is_nil(c.ref_id)),
             set: [ref_id: nil, position: nil]
@@ -818,7 +814,9 @@ defmodule Tuist.GitHistory do
               ref = get_ref(ref_id)
 
               if known?(repository_id, ref.head_sha) do
-                advance(repository_id, ref, ref.head_sha, is_nil(ref.parent_ref_id), opts)
+                # Through the commits it held below each merge it followed, so
+                # it follows them again rather than its head's first parents.
+                replay(repository_id, ref, Map.get(via, ref_id, []) ++ [ref.head_sha], opts)
                 true
               end
             end)
@@ -837,36 +835,114 @@ defmodule Tuist.GitHistory do
     result
   end
 
-  defp lock_refs(repository_id),
-    do: Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["git_refs:#{repository_id}"])
+  defp replay(repository_id, %Ref{id: ref_id, parent_ref_id: parent_id}, heads, opts),
+    do: Enum.each(heads, &advance(repository_id, get_ref(ref_id), &1, is_nil(parent_id), opts))
 
-  defp try_lock_refs(repository_id) do
-    %{rows: [[locked]]} =
-      Repo.query!("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", ["git_refs:#{repository_id}"])
+  # Per ref, oldest first, each commit it holds that the commit right above
+  # it on the ref reaches as a merge's other parent rather than its first:
+  # where the ref followed a merge (`follow_held/7`).
+  defp merge_followed(repository_id) do
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT ref_id, below_sha FROM (
+          SELECT c.ref_id, c.sha, c.position,
+                 LAG(c.sha) OVER w AS below_sha, LAG(c.position) OVER w AS below_position
+          FROM git_commits c
+          JOIN git_refs r ON r.id = c.ref_id AND NOT r.detached
+          WHERE c.repository_id = $1
+          WINDOW w AS (PARTITION BY c.ref_id ORDER BY c.position)
+        ) held
+        WHERE below_position = position - 1
+          AND EXISTS (
+            SELECT 1 FROM git_commit_parents p
+            WHERE p.repository_id = $1 AND p.child_sha = held.sha AND p.position > 0 AND p.parent_sha = held.below_sha
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM git_commit_parents p
+            WHERE p.repository_id = $1 AND p.child_sha = held.sha AND p.position = 0 AND p.parent_sha = held.below_sha
+          )
+        ORDER BY ref_id, position
+        """,
+        [repository_id]
+      )
 
-    locked
+    Enum.group_by(rows, fn [ref_id, _sha] -> ref_id end, fn [_ref_id, sha] -> sha end)
+  end
+
+  @refs_lease_ttl to_timeout(second: 15)
+
+  # Runs `fun` in a transaction holding the repository's ref lease
+  # (`Tuist.Leases`, key `git_refs:<id>`), returning what `Repo.transaction/2`
+  # returns. The lease is taken before the transaction opens and released
+  # after it ends, so a writer waiting for another (polling, up to
+  # `:timeout`) holds no transaction or connection, and a holder that dies
+  # leaves a lease that expires rather than a lock. The work keeps its own
+  # transaction: positions, rows and listing markers still commit together.
+  #
+  # The lease's last renewal is the transaction's last statement: a holder
+  # that lost its lease (it ran past the lease's time without renewing, and
+  # another took it) raises there and rolls back instead of committing over
+  # the new holder's moves. With `wait: false` it returns `{:error, :busy}`
+  # at once when another holds the lease; waiting past `:timeout` raises.
+  #
+  # A holder that takes the lock again (a ref move syncing coverage) joins
+  # its own transaction. The lock must be the outermost transaction: released
+  # before an outer one commits, it would let another writer interleave.
+  defp refs_transaction(repository_id, fun, opts) do
+    timeout = Keyword.fetch!(opts, :timeout)
+    held = {__MODULE__, :refs_lease, repository_id}
+
+    if Process.get(held) do
+      Repo.transaction(fun, timeout: timeout)
+    else
+      if Repo.in_transaction?(),
+        do: raise(ArgumentError, "the ref lock of repository #{repository_id} must not be taken inside a transaction")
+
+      key = "git_refs:#{repository_id}"
+      wait? = Keyword.get(opts, :wait, true)
+
+      key
+      |> Leases.with_lease(
+        fn holder ->
+          Process.put(held, holder)
+
+          try do
+            Repo.transaction(
+              fn ->
+                result = fun.()
+
+                if Leases.renew(key, holder, @refs_lease_ttl) == :lost,
+                  do: raise("The ref lease of repository #{repository_id} was lost before its work committed")
+
+                result
+              end,
+              timeout: timeout
+            )
+          after
+            Process.delete(held)
+          end
+        end,
+        ttl: @refs_lease_ttl,
+        wait: if(wait?, do: timeout, else: 0)
+      )
+      |> case do
+        :busy when wait? -> raise "Timed out waiting for the ref lease of repository #{repository_id}"
+        :busy -> {:error, :busy}
+        result -> result
+      end
+    end
   end
 
   @doc """
   Runs `fun` holding the repository's ref lock, so no commit changes place
-  meanwhile. With `wait: false` it returns `:busy` at once when another
-  holds the lock. A `Repo.rollback/1` in `fun` returns its value.
+  meanwhile, in a transaction of its own. With `wait: false` it returns
+  `:busy` at once when another holds the lock. A `Repo.rollback/1` in `fun`
+  returns its value. The lock is a lease (`refs_transaction/3`): waiting for
+  it holds no connection.
   """
   def with_refs_lock(repository_id, fun, opts \\ []) do
-    result =
-      Repo.transaction(
-        fn ->
-          if Keyword.get(opts, :wait, true) do
-            lock_refs(repository_id)
-            fun.()
-          else
-            if try_lock_refs(repository_id), do: fun.(), else: Repo.rollback(:busy)
-          end
-        end,
-        timeout: to_timeout(minute: 5)
-      )
-
-    case result do
+    case refs_transaction(repository_id, fun, Keyword.put(opts, :timeout, to_timeout(minute: 5))) do
       {:ok, result} -> result
       {:error, reason} -> reason
     end
@@ -875,26 +951,65 @@ defmodule Tuist.GitHistory do
   @doc """
   A place's chain as ranges of positions per ref, nearest first: its ref up
   to the position (`:at`) or just below it (`:below`), then each ref it
-  forks from up to the fork.
+  forks from up to the fork, each above its own fork (`lo`, 0 for a ref that
+  forks from none). Each segment also says when the ref's file
+  changes expire (`expires_at`, nil when none were written on it) and the
+  ref's compaction floor (`floor`, `Tuist.GitHistory.FileChanges.compact/1`):
+  below it a path keeps only its newest row, so nothing reads there.
   """
   def chain({ref_id, position}, which) do
     hi = if which == :at, do: position, else: position - 1
-    chain(ref_id, hi, MapSet.new([ref_id]))
-  end
 
-  defp chain(ref_id, hi, seen) do
-    segment = %{ref_id: ref_id, hi: hi}
+    # The ref and its ancestors in one query; a ref met twice (a cycle, which
+    # no write makes) ends the chain, as does the depth bound.
+    %{rows: rows} =
+      Repo.query!(
+        """
+        WITH RECURSIVE up (id, parent_ref_id, fork_position, expires_at, floor, depth) AS (
+          SELECT id, parent_ref_id, fork_position, file_changes_expires_at, file_changes_floor, 0
+          FROM git_refs WHERE id = $1
+          UNION ALL
+          SELECT r.id, r.parent_ref_id, r.fork_position, r.file_changes_expires_at, r.file_changes_floor, up.depth + 1
+          FROM up JOIN git_refs r ON r.id = up.parent_ref_id
+          WHERE up.depth < 1000
+        )
+        SELECT id, parent_ref_id IS NOT NULL, fork_position, expires_at, floor FROM up ORDER BY depth
+        """,
+        [ref_id]
+      )
 
-    case Repo.get(Ref, ref_id) do
-      %Ref{parent_ref_id: parent_id, fork_position: fork} when not is_nil(parent_id) ->
-        if MapSet.member?(seen, parent_id),
-          do: [segment],
-          else: [segment | chain(parent_id, fork, MapSet.put(seen, parent_id))]
+    case rows do
+      [] ->
+        [%{ref_id: ref_id, lo: 0, hi: hi, expires_at: nil, floor: 0}]
 
-      _ ->
-        [segment]
+      [[_id, forks?, fork, expires_at, floor] | parents] ->
+        own = %{ref_id: ref_id, lo: lo(forks?, fork), hi: hi, expires_at: expires_at, floor: floor}
+
+        {segments, _seen, _hi} =
+          Enum.reduce_while(parents, {[own], MapSet.new([ref_id]), fork}, fn
+            [id, parent_forks?, parent_fork, parent_expires, parent_floor], {acc, seen, child_fork} ->
+              segment = %{
+                ref_id: id,
+                lo: lo(parent_forks?, parent_fork),
+                hi: child_fork,
+                expires_at: parent_expires,
+                floor: parent_floor
+              }
+
+              if MapSet.member?(seen, id),
+                do: {:halt, {acc, seen, child_fork}},
+                else: {:cont, {[segment | acc], MapSet.put(seen, id), parent_fork}}
+          end)
+
+        Enum.reverse(segments)
     end
   end
+
+  # A forking ref's commits all sit above its fork, so its rows at or below
+  # it belong to none of them: a former root's, once it forks (`adopt/2`),
+  # or rows its compaction kept. They are never read over its parent's.
+  defp lo(true, fork), do: fork
+  defp lo(false, _fork), do: 0
 
   defp stale?(%Ref{head_observed_at: %DateTime{} = current}, %DateTime{} = observed_at),
     do: DateTime.before?(observed_at, current)
@@ -1020,8 +1135,10 @@ defmodule Tuist.GitHistory do
   # released, its re-forked losers' included.
   defp advance(repository_id, %Ref{} = ref, head_sha, takeover?, opts) do
     max_depth = Keyword.get(opts, :max_depth) || settings(nil).window_commits
-    walk = walk(repository_id, head_sha, takeover?, Enum.reject([ref.id, ref.parent_ref_id], &is_nil/1), max_depth)
+    anchor_ref_ids = Enum.reject([ref.id, ref.parent_ref_id], &is_nil/1)
+    walk = walk(repository_id, head_sha, takeover?, anchor_ref_ids, max_depth)
     anchor = Enum.find(walk, &anchored?(&1, ref, takeover?))
+    {walk, anchor} = follow_held(repository_id, ref, takeover?, anchor_ref_ids, max_depth, walk, anchor)
     anchor_depth = if anchor, do: anchor.depth, else: length(walk)
 
     {base, fork, held, released} = settle(ref, anchor)
@@ -1055,6 +1172,61 @@ defmodule Tuist.GitHistory do
       end
 
     Enum.concat([released, lost, Enum.map(new, & &1.sha) | reforked])
+  end
+
+  # A head whose first parents reach the ref below commits it holds would
+  # release them, as a force-push does. When a merge on the way brings those
+  # commits in through another parent instead (a branch that merged the ref
+  # into itself and was then pushed onto it), the ref follows that parent and
+  # keeps them, as if the merge had been made on the ref. The topmost such
+  # merge whose parent reaches the highest held commit wins; a head that no
+  # longer reaches the held commits through any merge releases them as before.
+  defp follow_held(repository_id, %Ref{id: ref_id} = ref, takeover?, anchor_ref_ids, max_depth, walk, anchor) do
+    with %{ref_id: ^ref_id, position: position, depth: anchor_depth} <- anchor,
+         top when is_integer(top) and top > position <-
+           Repo.one(from(c in Commit, where: c.ref_id == ^ref_id, select: max(c.position))),
+         {merge_depth, sub, sub_anchor} <-
+           repository_id
+           |> merge_parents(Enum.filter(walk, &(&1.depth < anchor_depth)))
+           |> Enum.reduce_while(nil, fn {merge_depth, parent_sha}, best ->
+             sub = walk(repository_id, parent_sha, takeover?, anchor_ref_ids, max_depth - merge_depth - 1)
+
+             case Enum.find(sub, &anchored?(&1, ref, takeover?)) do
+               %{ref_id: ^ref_id, position: ^top} = found ->
+                 {:halt, {merge_depth, sub, found}}
+
+               %{ref_id: ^ref_id, position: p} = found when p > position ->
+                 {:cont, higher(best, {merge_depth, sub, found})}
+
+               _ ->
+                 {:cont, best}
+             end
+           end) do
+      shift = &%{&1 | depth: &1.depth + merge_depth + 1}
+      {Enum.filter(walk, &(&1.depth <= merge_depth)) ++ Enum.map(sub, shift), shift.(sub_anchor)}
+    else
+      _ -> {walk, anchor}
+    end
+  end
+
+  # The candidate reaching the higher held commit; the topmost merge on a tie.
+  defp higher({_, _, %{position: kept}} = best, {_, _, %{position: found}}) when kept >= found, do: best
+  defp higher(_best, candidate), do: candidate
+
+  # The walked merges' parents other than the first, as `{merge depth, parent
+  # sha}`, the topmost merge first.
+  defp merge_parents(_repository_id, []), do: []
+
+  defp merge_parents(repository_id, walked) do
+    depths = Map.new(walked, &{&1.sha, &1.depth})
+
+    from(p in CommitParent,
+      where: p.repository_id == ^repository_id and p.child_sha in ^Map.keys(depths) and p.position > 0,
+      select: {p.child_sha, p.position, p.parent_sha}
+    )
+    |> Repo.all()
+    |> Enum.sort_by(fn {child, position, _parent} -> {depths[child], position} end)
+    |> Enum.map(fn {child, _position, parent} -> {depths[child], parent} end)
   end
 
   # The refs forking above what the ref still holds (a force-push released
@@ -1225,9 +1397,11 @@ defmodule Tuist.GitHistory do
   reaches a commit a ref owns, holding the commit and the unowned ones in
   between, as a branch advanced to it would. Returns whether it did: not
   when a ref owns the commit, or when the chain reaches no owned commit
-  within `:max_depth` (the default `window_commits`), since a ref that forks
-  from none keeps its rows for good. To be called holding the repository's
-  ref lock (`with_refs_lock/2`).
+  within `:max_depth` (the default `window_commits`), unless `root: true`,
+  when the detached ref forks from none and holds the chain from its first
+  commit within the window (Git file changes in PostgreSQL, whose detached
+  rows expire whatever they fork from). To be called holding the
+  repository's ref lock (`with_refs_lock/2`).
 
   The place is the file changes' alone: `position/2`,
   `first_parents_to_segment/3` and commit coverage see the commit as owned
@@ -1241,47 +1415,57 @@ defmodule Tuist.GitHistory do
     unowned? =
       Repo.exists?(from(c in Commit, where: c.repository_id == ^repository_id and c.sha == ^sha and is_nil(c.ref_id)))
 
-    if unowned? do
-      max_depth = Keyword.get(opts, :max_depth) || settings(nil).window_commits
-      name = @detached_prefix <> sha
+    unowned? && detach_unowned(repository_id, sha, opts)
+  end
 
-      # Left by a commit that was pruned and uploaded again.
-      stale = Repo.all(from(r in Ref, where: r.repository_id == ^repository_id and r.name == ^name, select: r.id))
-      released = drop_detached(stale)
-      {unowned, owned} = repository_id |> walk(sha, false, [], max_depth, false) |> Enum.split_while(&is_nil(&1.ref_id))
-      detached? = match?([_anchor | _], owned)
+  defp detach_unowned(repository_id, sha, opts) do
+    max_depth = Keyword.get(opts, :max_depth) || settings(nil).window_commits
+    name = @detached_prefix <> sha
 
-      if detached? do
-        [anchor | _] = owned
-        now = now()
+    # Left by a commit that was pruned and uploaded again.
+    stale = Repo.all(from(r in Ref, where: r.repository_id == ^repository_id and r.name == ^name, select: r.id))
+    released = drop_detached(stale)
+    {unowned, owned} = repository_id |> walk(sha, false, [], max_depth, false) |> Enum.split_while(&is_nil(&1.ref_id))
+    root? = owned == [] and unowned != [] and Keyword.get(opts, :root, false)
+    detached? = match?([_anchor | _], owned) or root?
 
-        {1, [ref]} =
-          Repo.insert_all(
-            Ref,
-            [
-              %{
-                repository_id: repository_id,
-                name: name,
-                parent_ref_id: anchor.ref_id,
-                fork_position: anchor.position,
-                head_sha: sha,
-                detached: true,
-                inserted_at: now,
-                updated_at: now
-              }
-            ],
-            returning: [:id]
-          )
+    if detached?, do: insert_detached(repository_id, name, sha, unowned, owned)
 
-        number(repository_id, ref.id, unowned, anchor.position + anchor.depth)
+    moved = if detached?, do: released ++ Enum.map(unowned, & &1.sha), else: released
+    FileChanges.enqueue_moved(repository_id, List.delete(moved, sha))
+    detached?
+  end
+
+  # The detached ref forks where the walk reached an owned commit, or from
+  # none (a root) below the unowned commits.
+  defp insert_detached(repository_id, name, sha, unowned, owned) do
+    anchor =
+      case owned do
+        [anchor | _] -> anchor
+        [] -> %{ref_id: nil, position: 0, depth: List.last(unowned).depth + 1}
       end
 
-      moved = if detached?, do: released ++ Enum.map(unowned, & &1.sha), else: released
-      FileChanges.enqueue_moved(repository_id, List.delete(moved, sha))
-      detached?
-    else
-      false
-    end
+    now = now()
+
+    {1, [ref]} =
+      Repo.insert_all(
+        Ref,
+        [
+          %{
+            repository_id: repository_id,
+            name: name,
+            parent_ref_id: anchor.ref_id,
+            fork_position: anchor.position,
+            head_sha: sha,
+            detached: true,
+            inserted_at: now,
+            updated_at: now
+          }
+        ],
+        returning: [:id]
+      )
+
+    number(repository_id, ref.id, unowned, anchor.position + anchor.depth)
   end
 
   # A commit's coverage keeps a copy of its place, so a branch's history
@@ -1312,10 +1496,7 @@ defmodule Tuist.GitHistory do
   """
   def sync_coverage_places(repository_id, shas) do
     {:ok, _result} =
-      Repo.transaction(fn ->
-        lock_refs(repository_id)
-        sync_coverage(repository_id, shas)
-      end)
+      refs_transaction(repository_id, fn -> sync_coverage(repository_id, shas) end, timeout: to_timeout(minute: 1))
 
     :ok
   end
@@ -1565,7 +1746,7 @@ defmodule Tuist.GitHistory do
   @doc """
   Those of `shas` whose files a client uploaded as a diff
   (`record_upload/4`) that can't be read yet: the write from it is queued
-  (another write held the repository's lock, a replica was behind), so
+  (another write held the repository's lock, a part is still missing), so
   `missing_listings/2` leaves them out, but no read of their files finds
   them until the job writes them.
   """
@@ -1574,17 +1755,18 @@ defmodule Tuist.GitHistory do
   def pending_files(repository_id, shas) do
     staged =
       Repo.all(
-        from(l in CommitListing,
-          where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and not is_nil(l.base_sha),
-          where: l.inserted_at >= ^listing_cutoff(),
-          select: l.sha
+        from(u in CommitUpload,
+          where: u.repository_id == ^repository_id and u.sha in ^shas,
+          distinct: true,
+          select: u.sha
         )
       )
 
     staged -- FileChanges.current_among(repository_id, staged)
   end
 
-  defp stored_listing do
+  @doc false
+  def stored_listing do
     now = DateTime.utc_now()
     truncated_cutoff = DateTime.add(now, -(Environment.coverage_retention_days().files - 1), :day)
 
@@ -1599,28 +1781,13 @@ defmodule Tuist.GitHistory do
   @doc """
   Whether the commit's whole file listing is known, so a path missing from
   it is not in the commit: its file changes are written where it sits
-  (`Tuist.GitHistory.FileChanges`), or its listing is stored. Not when the
-  client stopped at the file limit (`truncated`), nor, without its file
-  changes, once the listing's files expired (`listing_retention_days/0`),
-  after which the next upload stores it again.
+  (`Tuist.GitHistory.FileChanges`). Not when the client stopped at the file
+  limit (`truncated`), which writes none.
   """
   def listing_complete?(repository_id, sha), do: complete_listings(repository_id, [sha]) != []
 
   @doc "Those of `shas` whose whole file listing is known (`listing_complete?/2`)."
-  def complete_listings(repository_id, shas) do
-    cutoff = listing_cutoff()
-
-    listed =
-      Repo.all(
-        from(l in CommitListing,
-          where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and l.inserted_at >= ^cutoff,
-          where: not l.truncated and is_nil(l.base_sha),
-          select: l.sha
-        )
-      )
-
-    listed ++ FileChanges.current_among(repository_id, shas -- listed)
-  end
+  def complete_listings(repository_id, shas), do: FileChanges.current_among(repository_id, shas)
 
   # A day early: a listing's parts are inserted before the row that marks it
   # stored, and each part expires on its own.
@@ -1637,58 +1804,71 @@ defmodule Tuist.GitHistory do
   without staged files.
   """
   def record_listing(repository_id, sha, files, opts \\ []) do
-    now = NaiveDateTime.utc_now()
+    # A stored listing is not asked for again; an upload repeated anyway
+    # stages nothing more, once its parts add up to its file count.
+    if listing_staged?(repository_id, sha) do
+      :ok
+    else
+      files =
+        Enum.map(
+          files,
+          &%{path: Map.fetch!(&1, :path), git_blob_id: Map.get(&1, :git_blob_id) || "", mode: Map.get(&1, :mode) || 0}
+        )
 
-    files
-    |> Stream.map(fn file ->
-      %{
-        repository_id: repository_id,
-        sha: sha,
-        path: Map.fetch!(file, :path),
-        git_blob_id: Map.get(file, :git_blob_id) || "",
-        mode: Map.get(file, :mode) || 0,
-        inserted_at: now
-      }
-    end)
-    |> Stream.chunk_every(@insert_chunk_size)
-    |> Enum.each(&IngestRepo.insert_all(CommitFile, &1))
+      FileChanges.stage_listing_part(repository_id, sha, files)
 
-    if Keyword.get(opts, :complete, true) do
-      files_count = Keyword.get_lazy(opts, :files_count, fn -> listing_size(repository_id, sha) end)
-
-      Repo.insert_all(
-        CommitListing,
-        [
-          %{
-            repository_id: repository_id,
-            sha: sha,
-            files_count: files_count,
-            truncated: Keyword.get(opts, :truncated, false),
-            inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
-          }
-        ],
-        on_conflict:
-          from(l in CommitListing,
-            where: ^dynamic(not (^stored_listing())),
-            update: [
-              set: [
-                files_count: fragment("EXCLUDED.files_count"),
-                truncated: fragment("EXCLUDED.truncated"),
-                staged: true,
-                base_sha: nil,
-                diff_count: nil,
-                diff_staged_at: nil,
-                inserted_at: fragment("EXCLUDED.inserted_at")
-              ]
-            ]
-          ),
-        conflict_target: [:repository_id, :sha]
-      )
-
-      if not Keyword.get(opts, :truncated, false), do: FileChanges.enqueue(repository_id, sha)
+      if Keyword.get(opts, :complete, true) do
+        files_count = Keyword.get_lazy(opts, :files_count, fn -> FileChanges.staged_count(repository_id, sha) end)
+        mark_listed(repository_id, sha, files_count, opts)
+      end
     end
 
     :ok
+  end
+
+  defp listing_staged?(repository_id, sha) do
+    files_count =
+      Repo.one(
+        from(l in CommitListing,
+          where: l.repository_id == ^repository_id and l.sha == ^sha,
+          where: ^stored_listing(),
+          select: l.files_count
+        )
+      )
+
+    not is_nil(files_count) and FileChanges.staged_count(repository_id, sha) >= files_count
+  end
+
+  defp mark_listed(repository_id, sha, files_count, opts) do
+    Repo.insert_all(
+      CommitListing,
+      [
+        %{
+          repository_id: repository_id,
+          sha: sha,
+          files_count: files_count,
+          truncated: Keyword.get(opts, :truncated, false),
+          inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
+        }
+      ],
+      on_conflict:
+        from(l in CommitListing,
+          where: ^dynamic(not (^stored_listing())),
+          update: [
+            set: [
+              files_count: fragment("EXCLUDED.files_count"),
+              truncated: fragment("EXCLUDED.truncated"),
+              staged: true,
+              base_sha: nil,
+              diff_count: nil,
+              inserted_at: fragment("EXCLUDED.inserted_at")
+            ]
+          ]
+        ),
+      conflict_target: [:repository_id, :sha]
+    )
+
+    if not Keyword.get(opts, :truncated, false), do: FileChanges.enqueue(repository_id, sha)
   end
 
   @doc """
@@ -1699,7 +1879,7 @@ defmodule Tuist.GitHistory do
   (`Tuist.GitHistory.FileChanges.bases/4`; `entries` with `status` too).
   `entries` is read once, in bounded parts. Returns `:written` once the
   commit's files can be read; `:queued` when the write could not finish now
-  (another write of the repository, a replica still catching up, a commit
+  (another write of the repository, a part still missing, a commit
   no ref owns yet), which a job finishes; or `:rejected` when the diff no
   longer applies to the base's files (its file changes expired, or it adds
   a path the base has), and the client uploads the tree instead.
@@ -1708,68 +1888,19 @@ defmodule Tuist.GitHistory do
   out) is left as it is: `:written`, or, when an earlier diff's write is
   still queued (`pending_files/2`), that write is tried again.
   """
-  def record_upload(repository_id, sha, entries, base_sha \\ nil)
-
-  def record_upload(repository_id, sha, entries, nil) do
-    if missing_listings(repository_id, [sha]) == [] do
-      known(repository_id, sha)
-    else
-      now = NaiveDateTime.utc_now()
-
-      count =
-        entries
-        |> Stream.map(&Map.merge(&1, %{repository_id: repository_id, sha: sha, inserted_at: now}))
-        |> Stream.chunk_every(@insert_chunk_size)
-        |> Enum.reduce(0, fn rows, count ->
-          IngestRepo.insert_all(CommitFile, rows, settings: [insert_quorum: "auto", insert_quorum_timeout: 10_000])
-          count + length(rows)
-        end)
-
-      record_listing(repository_id, sha, [], files_count: count)
-      write_uploaded(repository_id, sha)
-    end
+  def record_upload(repository_id, sha, entries, base_sha \\ nil, storage_key \\ nil) do
+    if missing_listings(repository_id, [sha]) == [],
+      do: known(repository_id, sha),
+      else: FileChanges.record_upload(repository_id, sha, entries, base_sha, storage_key)
   end
 
-  def record_upload(repository_id, sha, entries, base_sha) do
-    if missing_listings(repository_id, [sha]) == [] do
-      known(repository_id, sha)
-    else
-      staging = FileChanges.stage_diff(repository_id, sha, base_sha, entries)
-
-      Repo.insert_all(
-        CommitListing,
-        [
-          %{
-            repository_id: repository_id,
-            sha: sha,
-            files_count: 0,
-            truncated: false,
-            base_sha: base_sha,
-            diff_count: staging.count,
-            diff_staged_at: DateTime.from_naive!(staging.staged_at, "Etc/UTC"),
-            inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
-          }
-        ],
-        on_conflict:
-          from(l in CommitListing,
-            where: ^dynamic(not (^stored_listing())),
-            update: [
-              set: [
-                files_count: 0,
-                truncated: false,
-                staged: true,
-                base_sha: fragment("EXCLUDED.base_sha"),
-                diff_count: fragment("EXCLUDED.diff_count"),
-                diff_staged_at: fragment("EXCLUDED.diff_staged_at"),
-                inserted_at: fragment("EXCLUDED.inserted_at")
-              ]
-            ]
-          ),
-        conflict_target: [:repository_id, :sha]
-      )
-
-      write_uploaded(repository_id, sha)
-    end
+  @doc """
+  Whether the upload at `storage_key` is staged for a commit
+  (`Tuist.GitHistory.CommitUpload`): its object is kept until the listing
+  retention, since a commit that moves is written again from it.
+  """
+  def upload_staged?(repository_id, storage_key) do
+    Repo.exists?(from(u in CommitUpload, where: u.repository_id == ^repository_id and u.storage_key == ^storage_key))
   end
 
   defp known(repository_id, sha) do
@@ -1792,50 +1923,18 @@ defmodule Tuist.GitHistory do
     end
   end
 
-  defp listing_size(repository_id, sha) do
-    ClickHouseRepo.one(
-      from(f in CommitFile,
-        where: f.repository_id == ^repository_id and f.sha == ^sha,
-        select: fragment("uniqExact(?)", f.path)
-      ),
-      settings: [select_sequential_consistency: 1]
-    ) || 0
-  end
-
-  # One HTTP form field per bound path or directory, and ClickHouse refuses a
-  # request over `http_max_fields` (1000 by default).
-  @blob_paths_chunk 900
-
   @doc """
   The files of a commit with their blobs, by path, optionally narrowed to
   the paths one glob pattern matches (`match:` a pattern from
-  `Tuist.Tests.Coverage.ExcludedPaths.pattern/1`). Like every read of a
-  commit's files, from its file changes once they are written where it sits
-  (`Tuist.GitHistory.FileChanges.current/2`), and from its listing otherwise.
+  `Tuist.Tests.Coverage.ExcludedPaths.pattern/1`), read from its file
+  changes once they are written where it sits
+  (`Tuist.GitHistory.FileChanges.current/2`); empty until then.
   """
   def commit_files(repository_id, sha, opts \\ []) do
     case FileChanges.current(repository_id, sha) do
-      nil -> listed_files(repository_id, sha, opts)
+      nil -> []
       place -> repository_id |> FileChanges.files(place, Keyword.take(opts, [:match])) |> Enum.sort_by(& &1.path)
     end
-  end
-
-  defp listed_files(repository_id, sha, opts) do
-    query =
-      from(f in CommitFile,
-        where: f.repository_id == ^repository_id and f.sha == ^sha,
-        group_by: f.path,
-        select: %{path: f.path, git_blob_id: fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)},
-        order_by: f.path
-      )
-
-    query =
-      case Keyword.get(opts, :match) do
-        nil -> query
-        pattern -> where(query, [f], fragment("match(?, ?)", f.path, ^pattern))
-      end
-
-    ClickHouseRepo.all(query)
   end
 
   @doc """
@@ -1846,32 +1945,15 @@ defmodule Tuist.GitHistory do
 
   def files_in(repository_id, sha, directories) do
     case FileChanges.current(repository_id, sha) do
-      nil -> listed_files_in(repository_id, sha, directories)
+      nil -> []
       place -> FileChanges.files(repository_id, place, directories: directories)
     end
-  end
-
-  defp listed_files_in(repository_id, sha, directories) do
-    directories
-    |> Enum.uniq()
-    |> Enum.chunk_every(@blob_paths_chunk)
-    |> Enum.flat_map(fn chunk ->
-      ClickHouseRepo.all(
-        from(f in CommitFile,
-          where:
-            f.repository_id == ^repository_id and f.sha == ^sha and
-              fragment("if(position(?, '/') > 0, replaceRegexpOne(?, '/[^/]*$', ''), '.')", f.path, f.path) in ^chunk,
-          group_by: f.path,
-          select: %{path: f.path, git_blob_id: fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)}
-        )
-      )
-    end)
   end
 
   @doc """
   The tracked files of a commit for a project: the paths in the commit's
   listing that the tracked globs (`settings/1`) match, with their blobs.
-  Empty when the project tracks nothing or the listing is not stored.
+  Empty when the project tracks nothing or the commit's files are not known.
   """
   def tracked_files(%Project{} = project, repository_id, sha) do
     case settings(project).tracked_file_globs do
@@ -1881,31 +1963,16 @@ defmodule Tuist.GitHistory do
   end
 
   @doc """
-  The blob of each of `paths` at a commit, keyed by path, from the commit's
-  listing; a path the listing lacks is absent.
+  The blob of each of `paths` at a commit, keyed by path; a path the commit
+  lacks is absent, and every path while the commit's files are not known.
   """
   def blobs_at(_repository_id, _sha, []), do: %{}
 
   def blobs_at(repository_id, sha, paths) do
     case FileChanges.current(repository_id, sha) do
-      nil -> listed_blobs(repository_id, sha, paths)
+      nil -> %{}
       place -> FileChanges.blobs(repository_id, place, paths)
     end
-  end
-
-  defp listed_blobs(repository_id, sha, paths) do
-    paths
-    |> Enum.chunk_every(@blob_paths_chunk)
-    |> Enum.flat_map(fn chunk ->
-      ClickHouseRepo.all(
-        from(f in CommitFile,
-          where: f.repository_id == ^repository_id and f.sha == ^sha and f.path in ^chunk,
-          group_by: f.path,
-          select: {f.path, fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)}
-        )
-      )
-    end)
-    |> Map.new()
   end
 
   @doc """
@@ -1914,40 +1981,13 @@ defmodule Tuist.GitHistory do
   the path, or `:unknown` unless both commits' whole listings are known
   (`listing_complete?/2`). Narrowed to the paths `:match` (a pattern from
   `Tuist.Tests.Coverage.ExcludedPaths.pattern/1`) matches, to the files
-  directly inside `:directories`, or to `:paths`.
-
-  Between two commits whose file changes are written, only the paths with a
-  row on one commit's chain and not the other's are read.
+  directly inside `:directories`, or to `:paths`. Only the paths with a row
+  on one commit's chain and not the other's are read.
   """
   def changed_files(repository_id, from_sha, to_sha, opts \\ []) do
     case {FileChanges.current(repository_id, from_sha), FileChanges.current(repository_id, to_sha)} do
-      {from, to} when not is_nil(from) and not is_nil(to) ->
-        FileChanges.changed(repository_id, from, to, opts)
-
-      _places ->
-        if listing_complete?(repository_id, from_sha) and listing_complete?(repository_id, to_sha) do
-          from = narrowed_blobs(repository_id, from_sha, opts)
-          to = narrowed_blobs(repository_id, to_sha, opts)
-
-          for path <- (Map.keys(from) ++ Map.keys(to)) |> Enum.uniq() |> Enum.sort(),
-              from[path] != to[path],
-              do: %{path: path, from: from[path], to: to[path]}
-        else
-          :unknown
-        end
-    end
-  end
-
-  defp narrowed_blobs(repository_id, sha, opts) do
-    cond do
-      directories = opts[:directories] ->
-        repository_id |> files_in(sha, directories) |> Map.new(&{&1.path, &1.git_blob_id})
-
-      paths = opts[:paths] ->
-        blobs_at(repository_id, sha, Enum.uniq(paths))
-
-      true ->
-        repository_id |> commit_files(sha, Keyword.take(opts, [:match])) |> Map.new(&{&1.path, &1.git_blob_id})
+      {from, to} when not is_nil(from) and not is_nil(to) -> FileChanges.changed(repository_id, from, to, opts)
+      _places -> :unknown
     end
   end
 end

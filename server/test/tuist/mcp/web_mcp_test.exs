@@ -66,13 +66,22 @@ defmodule Tuist.MCP.WebMCPTest do
 
     # Notification rules span every account the user belongs to, so no account page offers them.
     account_spanning = ~w(list_notification_events list_notification_condition_options list_notification_rules)
-    # Amp workspace connections, Claude environments and organization AI
-    # configuration need account `:update` even to read, so browser agents never get them.
-    admin_only = ~w(list_amp_workspace_connections list_claude_environments get_organization_ai_configuration)
-    # The device tools run commands in the guest and resume a paused sandbox,
+    # Amp workspace connections, Claude environments, the Devin integration,
+    # organization AI configuration and account images need account `:update`
+    # even to read, so browser agents never get them.
+    admin_only =
+      ~w(list_amp_workspace_connections list_claude_environments get_devin_integration get_organization_ai_configuration list_account_images get_account_image
+         list_account_image_versions get_account_image_usage)
+
+    # The device and command tools run commands in the guest or read what they
+    # printed, and resume a paused sandbox,
     # so browser agents, which get these tools without asking, never get them.
-    guest_commands = ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot)
-    not_offered = account_spanning ++ admin_only ++ guest_commands
+    guest_commands =
+      ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot list_sandbox_commands get_simulator_logs list_simulator_crashes get_simulator_crash
+         get_simulator_clipboard list_simulator_apps)
+
+    # Browser tools inherit page access; organization-wide analytics are exclusive to explicit MCP connections.
+    not_offered = account_spanning ++ admin_only ++ guest_commands ++ ["get_organization_context"]
 
     assert read_only -- (not_offered ++ List.flatten(page_tools)) == []
     assert not_offered -- List.flatten(page_tools) == not_offered

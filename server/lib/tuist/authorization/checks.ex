@@ -6,44 +6,32 @@ defmodule Tuist.Authorization.Checks do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
-  alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
+  alias Tuist.Authorization.Access
   alias Tuist.Projects
   alias Tuist.Projects.Project
 
-  def user_role(%User{} = authenticated_user, %Project{} = project, role) when role == :user do
-    Accounts.owns_account_or_belongs_to_account_organization?(authenticated_user, project_account(project))
+  @doc """
+  Whether the subject is a user whose access to the object's account holds the
+  permission `key` (`Tuist.Authorization.Permissions`). Credentials without a
+  user are checked by their scopes instead, so they never pass this check.
+  """
+  def permits(%User{} = user, object, key) when is_binary(key) do
+    user |> Access.for(object) |> Access.permits?(key)
   end
 
-  def user_role(%User{} = authenticated_user, %Project{} = project, role) when role == :admin do
-    Accounts.owns_account_or_is_admin_to_account_organization?(authenticated_user, project_account(project))
+  def permits(_subject, _object, _key), do: false
+
+  # The issuer of a credential holds `role` or more: `:user` is any member that
+  # can write (admins included), `:admin` only admins.
+  defp user_role(%User{} = user, object, :admin), do: user |> Access.for(object) |> Access.preset?(:admin)
+
+  defp user_role(%User{} = user, object, :user) do
+    access = Access.for(user, object)
+    Access.preset?(access, :admin) or Access.preset?(access, :user)
   end
 
-  def user_role(%User{} = authenticated_user, %Account{} = account, role) when role == :user do
-    Accounts.owns_account_or_belongs_to_account_organization?(authenticated_user, %{
-      id: account.id
-    })
-  end
-
-  def user_role(%User{} = authenticated_user, %Account{} = account, role) when role == :admin do
-    Accounts.owns_account_or_is_admin_to_account_organization?(authenticated_user, %{
-      id: account.id
-    })
-  end
-
-  def user_role(%User{} = authenticated_user, %Project{} = project, role) when role == :viewer do
-    Accounts.owns_account_or_is_viewer_of_account_organization?(authenticated_user, project_account(project))
-  end
-
-  def user_role(%User{} = authenticated_user, %Account{} = account, role) when role == :viewer do
-    Accounts.owns_account_or_is_viewer_of_account_organization?(authenticated_user, %{
-      id: account.id
-    })
-  end
-
-  def user_role(_, _, _) do
-    false
-  end
+  defp user_role(_, _, _), do: false
 
   @doc """
   Whether the user a credential was issued to (an OAuth grant or a claimed agent
@@ -56,13 +44,6 @@ defmodule Tuist.Authorization.Checks do
 
   def covers_all_projects(%AuthenticatedAccount{all_projects: true}, _object), do: true
   def covers_all_projects(_, _), do: false
-
-  # Hands over the account itself when the caller preloaded it (with its
-  # organization), so the membership check does not have to read it back. Falls
-  # back to the id when either association is missing.
-  defp project_account(%Project{account: %Account{organization: %Organization{}} = account}), do: account
-  defp project_account(%Project{account: %Account{organization: nil} = account}), do: account
-  defp project_account(%Project{account_id: account_id}), do: %{id: account_id}
 
   def authenticated_as_user(%User{}, _) do
     true
@@ -89,7 +70,7 @@ defmodule Tuist.Authorization.Checks do
   end
 
   def accounts_match(%AuthenticatedAccount{issued_by: %User{} = user}, %Account{} = account) do
-    Accounts.owns_account_or_belongs_to_account_organization?(user, %{id: account.id})
+    user_role(user, account, :user)
   end
 
   def accounts_match(%AuthenticatedAccount{account: %Account{} = authenticated_account}, %Account{} = account) do
@@ -153,7 +134,7 @@ defmodule Tuist.Authorization.Checks do
   When `all_projects` is false, access is restricted to projects in `project_ids`.
   """
   def project_access_permitted(%AuthenticatedAccount{issued_by: %User{} = user, all_projects: true}, %Project{} = project) do
-    Accounts.owns_account_or_belongs_to_account_organization?(user, %{id: project.account_id})
+    user_role(user, %{id: project.account_id}, :user)
   end
 
   def project_access_permitted(%AuthenticatedAccount{account: %Account{id: account_id}, all_projects: true}, %Project{
@@ -246,20 +227,17 @@ defmodule Tuist.Authorization.Checks do
     false
   end
 
-  def billing_access(%User{} = user, %Account{} = account) do
+  @doc """
+  Whether the account has billing to manage: Tuist-hosted and not on the
+  open-source plan. Who may manage it is the `account:billing:*` permission.
+  """
+  def billing_available(%User{}, %Account{} = account) do
     subscription = Tuist.Billing.get_current_active_subscription(account)
 
-    if not Tuist.Environment.tuist_hosted?() or
-         (not is_nil(subscription) and subscription.plan == :open_source) do
-      false
-    else
-      Accounts.owns_account_or_is_admin_to_account_organization?(user, account)
-    end
+    Tuist.Environment.tuist_hosted?() and (is_nil(subscription) or subscription.plan != :open_source)
   end
 
-  def billing_access(_, _) do
-    false
-  end
+  def billing_available(_, _), do: false
 
   @doc """
   Gates the INTERNAL ops admin panel (`/ops`, the `:ops` policy
@@ -419,9 +397,7 @@ defmodule Tuist.Authorization.Checks do
     false
   end
 
-  # Reading a project is where the viewer role lives, so the command-event
-  # gates accept it alongside members that can also write.
   defp project_reader?(user, project) do
-    user_role(user, project, :user) or user_role(user, project, :viewer)
+    permits(user, project, "project:dashboard:read")
   end
 end

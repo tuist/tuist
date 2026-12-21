@@ -12,8 +12,10 @@ import TuistGenerateCommand
 import TuistSupport
 import TuistTestCommand
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CommandArgumentsTests {
     enum Invocation: CaseIterable {
         case generate, generateRun, cache, cacheWarm, edit, install, build, buildRun, test, testRun

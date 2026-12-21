@@ -10,9 +10,9 @@ defmodule Tuist.OnceEvents.CacheEvent do
   """
   use Ecto.Schema
 
-  @primary_key {:id, UUIDv7, autogenerate: true}
+  @primary_key {:id, Ecto.UUID, autogenerate: {UUIDv7, :generate, []}}
   schema "once_cache_events" do
-    field :once_run_id, UUIDv7
+    field :once_run_id, Ecto.UUID
     field :run_id, :string
     field :project_id, :integer
 

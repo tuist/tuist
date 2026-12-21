@@ -11,8 +11,13 @@ TEST_VALUE=$(version "$here/..")
 mkdir -p "$temp/assets" "$temp/feed" "$temp/bin"
 printf payload > "$temp/assets/Luft.exe"
 printf signature | base64 | tr -d '\n' > "$temp/assets/Luft.exe.sig"
-jq -n --arg version "$TEST_VALUE" '{version:$version,notes:"Notes"}' > "$temp/feed/latest.json"
+mldsa65_signature=$(head -c 3309 /dev/zero | base64 | tr -d '\n')
+jq -n --arg version "$TEST_VALUE" --arg signature "$mldsa65_signature" \
+  '{version:$version,notes:"Notes",platforms:{"windows-x86_64":{url:("https://github.com/tuist/tuist/releases/download/desktop@" + $version + "/Luft.exe"),mldsa65_signature:$signature}}}' > "$temp/feed/latest.json"
 cp "$temp/assets/Luft.exe.sig" "$temp/feed/latest.json.sig"
+printf '%s' "$mldsa65_signature" > "$temp/feed/latest.json.mldsa65"
+export DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY
+DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY=$(head -c 1952 /dev/zero | base64 | tr -d '\n')
 raw=$({ printf Ed; printf '%040d' 0; } | base64 | tr -d '\n')
 export DESKTOP_UPDATE_PUBLIC_KEY
 DESKTOP_UPDATE_PUBLIC_KEY=$(printf 'untrusted comment: test key\n%s\n' "$raw" | base64 | tr -d '\n')
@@ -70,6 +75,20 @@ elif [[ $1 == release ]]; then
 else exit 99
 fi
 SH
+# Fake only ML-DSA: base64 decoding and the rest still use the real OpenSSL.
+cat > "$temp/bin/openssl" <<SH
+#!/usr/bin/env bash
+set -euo pipefail
+case \$1 in
+    list) echo ML-DSA-65;;
+    pkeyutl)
+        while [[ \$1 != -in ]]; do shift; done
+        printf 'mldsa-verify %s\n' "\$2" >> "\$TEST_ROOT/events"
+        [[ \$TEST_FAILURE != mldsa-signature ]] || exit 1
+        if [[ \$TEST_FAILURE == mldsa-payload-signature && \$2 == *.exe ]]; then exit 1; fi;;
+    *) exec $(command -v openssl) "\$@";;
+esac
+SH
 chmod +x "$temp/bin/"*
 export PATH="$temp/bin:$PATH"
 
@@ -80,10 +99,11 @@ readback=$(grep -n '^gh release download ' "$temp/events" | cut -d: -f1)
 feed=$(grep -n '^gh release upload desktop-updates ' "$temp/events" | cut -d: -f1)
 [[ $edit -lt $immutable && $immutable -lt $readback && $readback -lt $feed ]]
 [[ $(grep -c '^verify ' "$temp/events") == 2 ]]
-grep -Fq -- "$temp/feed/latest.json $temp/feed/latest.json.sig" "$temp/events"
+[[ $(grep -c '^mldsa-verify ' "$temp/events") == 2 ]]
+grep -Fq -- "$temp/feed/latest.json $temp/feed/latest.json.sig $temp/feed/latest.json.mldsa65" "$temp/events"
 printf 'PASS: authenticated immutable publication and readback precede feed\n'
 
-for TEST_FAILURE in existing-tag existing-draft api channel mutable missing-asset readback advanced signature payload-signature create upload edit download; do
+for TEST_FAILURE in existing-tag existing-draft api channel mutable missing-asset readback advanced signature payload-signature mldsa-signature mldsa-payload-signature create upload edit download; do
     export TEST_FAILURE
     : > "$temp/events"
     if bash "$here/publish.sh" --assets "$temp/assets" --feed "$temp/feed" --sha "$GITHUB_SHA" > "$temp/output" 2>&1; then
@@ -93,7 +113,7 @@ for TEST_FAILURE in existing-tag existing-draft api channel mutable missing-asse
         printf 'FAIL: feed touched for %s\n' "$TEST_FAILURE" >&2; exit 1
     fi
 done
-printf 'PASS: 14 boundary failures leave feed untouched\n'
+printf 'PASS: 16 boundary failures leave feed untouched\n'
 export TEST_FAILURE=
 for bad in branch sha repository; do
     : > "$temp/events"

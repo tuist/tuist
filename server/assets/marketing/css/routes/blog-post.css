@@ -430,3 +430,50 @@
     }
   }
 }
+
+/* The test selection post's setup tabs hold two blocks per toolchain: its
+   configuration and the commands that run it. Each sits flush with the card,
+   8px apart, with a lone code window's copy button; the header has no copy
+   button. The card draws the sides, so the blocks clip their border there,
+   but a block above the gap keeps its bottom border and shadow. */
+#test-selection-setup .code-group {
+  & > [data-part="header"] > [data-part="copy"] {
+    display: none;
+  }
+
+  & > [data-part="panels"] > [data-part="panel"] {
+    &:not([data-hidden="true"]) {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    & > .code-window {
+      position: relative;
+      margin: 0;
+
+      & > [data-part="bar"] {
+        display: contents;
+
+        & > [data-part="language"] {
+          display: none;
+        }
+
+        & > [data-part="copy"] {
+          position: absolute;
+          top: 8px;
+          right: 8px;
+          z-index: 1;
+        }
+      }
+
+      & > [data-part="code"] {
+        padding-right: 48px;
+      }
+
+      &:not(:last-child) > [data-part="code"] {
+        clip-path: inset(-8px 0 -8px 0);
+      }
+    }
+  }
+}

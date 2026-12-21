@@ -52,6 +52,8 @@ defmodule Atlas.MCP.OAuth do
            client_secret: state["client_secret"] || server.client_secret
          },
          {:ok, attrs} <- exchange_code(server, code, state["code_verifier"], redirect_uri, client),
+         # Without a stored refresh token the session ends with its access token.
+         attrs = if(server.discard_refresh_token, do: Map.put(attrs, :refresh_token, nil), else: attrs),
          {:ok, session} <- MCP.upsert_oauth_session(user, server, attrs) do
       {:ok, session, state["return_to"] || "/admin/mcps"}
     else
@@ -76,6 +78,28 @@ defmodule Atlas.MCP.OAuth do
   end
 
   def refresh_token(_server, _refresh_token, _client), do: {:error, :missing_refresh_token}
+
+  @doc "Revokes a token at the upstream's RFC 7009 revocation endpoint."
+  def revoke_token(server, token, client, hint \\ "access_token")
+
+  def revoke_token(%Server{revocation_url: url} = server, token, client, hint)
+      when is_binary(url) and url != "" and is_binary(token) and token != "" do
+    body =
+      %{"token" => token, "token_type_hint" => hint}
+      |> maybe_put_client_id(client.client_id)
+      |> maybe_put_client_secret(client.client_secret)
+
+    [url: url, headers: server.token_headers, form: body, receive_timeout: server.receive_timeout, retry: false]
+    |> Req.new()
+    |> Req.post()
+    |> case do
+      {:ok, %Req.Response{status: status}} when status in 200..299 -> :ok
+      {:ok, %Req.Response{status: status}} -> {:error, {:http, status}}
+      {:error, _reason} -> {:error, :transport}
+    end
+  end
+
+  def revoke_token(_server, _token, _client, _hint), do: {:error, :not_revocable}
 
   defp client_for_authorization(%Server{client_id: client_id, client_secret: client_secret}, _redirect_uri)
        when is_binary(client_id) and client_id != "" do

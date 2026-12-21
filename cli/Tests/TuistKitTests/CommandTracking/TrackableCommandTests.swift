@@ -143,7 +143,7 @@ final class TrackableCommandTests: TuistTestCase {
             .called(1)
         verify(gitController)
             .gitInfo(workingDirectory: .value(try AbsolutePath(validating: "/my-path")))
-            .called(1)
+            .called(0)
     }
 
     func test_whenPathIsInArguments_and_no_fullHandle_is_set() async throws {
@@ -175,7 +175,7 @@ final class TrackableCommandTests: TuistTestCase {
             .called(1)
         verify(gitController)
             .gitInfo(workingDirectory: .any)
-            .called(1)
+            .called(0)
     }
 
     func test_whenOptionalAuthenticationIsEnabled_forTrackedCommands_wraps_command_execution() async throws {

@@ -41,13 +41,50 @@ defmodule TuistWeb.TestCaseRunAttachmentsControllerTest do
       user = AccountsFixtures.user_fixture()
       conn = log_in_user(conn, user)
       project = ProjectsFixtures.project_fixture(account_id: user.account.id)
-      test_case_run_id = UUIDv7.generate()
+      test_case_run = RunsFixtures.test_case_run_fixture(project_id: project.id)
 
       # When
       conn =
         get(
           conn,
-          ~p"/#{user.account.name}/#{project.name}/tests/test-cases/runs/#{test_case_run_id}/attachments/nonexistent.ips"
+          ~p"/#{user.account.name}/#{project.name}/tests/test-cases/runs/#{test_case_run.id}/attachments/nonexistent.ips"
+        )
+
+      # Then
+      assert html_response(conn, 404)
+    end
+
+    test "returns 404 for a malformed test case run id", %{conn: conn} do
+      user = AccountsFixtures.user_fixture()
+      conn = log_in_user(conn, user)
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+      conn =
+        get(conn, ~p"/#{user.account.name}/#{project.name}/tests/test-cases/runs/not-a-uuid/attachments/crash-report.ips")
+
+      assert html_response(conn, 404)
+    end
+
+    test "returns 404 for another project's attachment under the user's own project", %{conn: conn} do
+      # Given
+      user = AccountsFixtures.user_fixture()
+      conn = log_in_user(conn, user)
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      other_project = ProjectsFixtures.project_fixture()
+      other_test_case_run = RunsFixtures.test_case_run_fixture(project_id: other_project.id)
+
+      RunsFixtures.test_case_run_attachment_fixture(
+        test_case_run_id: other_test_case_run.id,
+        file_name: "crash-report.ips"
+      )
+
+      reject(&Storage.generate_download_url/3)
+
+      # When
+      conn =
+        get(
+          conn,
+          ~p"/#{user.account.name}/#{project.name}/tests/test-cases/runs/#{other_test_case_run.id}/attachments/crash-report.ips"
         )
 
       # Then

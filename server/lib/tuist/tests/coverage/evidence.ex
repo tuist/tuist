@@ -37,10 +37,10 @@ defmodule Tuist.Tests.Coverage.Evidence do
   they expire `retention_days/0` after they were inserted, long before the
   run's own rows.
   """
-  alias Tuist.ClickHouse.Inserts
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.CoverageFile
   alias Tuist.Tests.Workers.PublishCoverageWorker
@@ -143,11 +143,27 @@ defmodule Tuist.Tests.Coverage.Evidence do
 
       # The run's coverage totals wait for these rows (`Workers.TotalsWorker`).
       if :counters.get(encoded, 1) > 0,
-        do: Inserts.record("coverage_files", Coverage.report_key(test_run_id, shard_index), project_id, base.inserted_at)
+        do: Receipts.put_report(project_id, test_run_id, shard_index, "coverage_files", base.inserted_at)
     end
 
     :ok
   end
+
+  @doc """
+  What the run's test case runs and status record of `evidence` once
+  `record/4` returned `result`: `{status, states}`, `status/1` and
+  `test_states/2` when the evidence was stored. An insert that failed
+  (`:error`) stored at best part of the report, so no test is recorded as
+  having evidence of its own (`own`), which the fold reads as the only tests
+  it builds versions for, and a run that collected evidence is `failed`.
+  Overlapped tests had none either way.
+  """
+  def stored(project_id, evidence, :error) do
+    status = if status(evidence) == "collected", do: "failed", else: status(evidence)
+    {status, project_id |> overlapped_tests(evidence) |> Map.new(&{&1, "overlapped"})}
+  end
+
+  def stored(project_id, evidence, _result), do: {status(evidence), test_states(project_id, evidence)}
 
   @doc """
   Calls `fun` with the run's attributes, `coverage_evidence` read from object

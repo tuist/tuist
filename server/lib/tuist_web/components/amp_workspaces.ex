@@ -77,7 +77,7 @@ defmodule TuistWeb.Components.AmpWorkspaces do
   defp load(socket) do
     account = Repo.get!(Account, socket.assigns.account.id)
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_agent_integrations_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError
     end
 

@@ -42,12 +42,12 @@ defmodule Atlas.Engineering.Errors do
   alias Atlas.Audit
   alias Atlas.Engineering.Domains.Domain
   alias Atlas.Engineering.Errors.Availability
+  alias Atlas.Engineering.Errors.DropAlerter
   alias Atlas.Engineering.Errors.Envelope
   alias Atlas.Engineering.Errors.Event
   alias Atlas.Engineering.Errors.Fingerprint
   alias Atlas.Engineering.Errors.Issue
   alias Atlas.Engineering.Errors.IssueAccount
-  alias Atlas.Engineering.Errors.IssueAccountCoalescer
   alias Atlas.Engineering.Errors.IssueCoalescer
   alias Atlas.Engineering.Errors.KeyTouches
   alias Atlas.Engineering.Errors.ProjectKey
@@ -109,8 +109,7 @@ defmodule Atlas.Engineering.Errors do
         :ok
 
       {:error, reason} ->
-        Logger.warning("errors: dropping event: #{inspect(reason)}")
-        Logger.warning("errors: ingest failure reason=#{inspect(reason)} project_id=#{project.id}")
+        DropAlerter.report_ingest_failure(reason)
         :ok
     end
   end
@@ -150,10 +149,9 @@ defmodule Atlas.Engineering.Errors do
       :ok =
         IssueCoalescer.observe(IssueCoalescer, project, fingerprint, event,
           domain_id: domain_id,
+          account_id: impacted_account_id(event),
           legacy_fingerprint: Fingerprint.compute_legacy(event)
         )
-
-      :ok = observe_impacted_account(issue_id, event)
 
       :ok
     else
@@ -167,19 +165,14 @@ defmodule Atlas.Engineering.Errors do
   # `selected_account_handle` (preferred — the account the user was
   # acting on when the error fired) or `auth_account_handle` from
   # Sentry's `extra` context; resolves through the in-process
-  # HandleRegistry (`:persistent_term`, no DB roundtrip); casts to
-  # `IssueAccountCoalescer` on hit. Unauthenticated / unknown-handle
-  # events silently no-op — that is the "unattributed" bucket, not
-  # a bug.
-  defp observe_impacted_account(issue_id, %SentryEvent{} = event) do
+  # HandleRegistry (`:persistent_term`, no DB roundtrip).
+  defp impacted_account_id(%SentryEvent{} = event) do
     with handle when is_binary(handle) <- account_handle_from_event(event),
          {:ok, %{account_id: account_id}} <- HandleRegistry.lookup(handle) do
-      IssueAccountCoalescer.observe(issue_id, account_id, event.timestamp)
+      account_id
     else
-      _ -> :ok
+      _ -> nil
     end
-
-    :ok
   end
 
   defp account_handle_from_event(%SentryEvent{payload: payload}) when is_map(payload) do

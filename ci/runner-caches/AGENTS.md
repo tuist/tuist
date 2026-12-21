@@ -20,6 +20,9 @@ and `gitlab/`. The GitHub actions live in `../../.github/actions/<cache>/`.
   An optional size (`BUILDKITE_PLUGIN_GRADLE_CACHE_SIZE` from the plugin's
   `size`, GitLab `TUIST_GRADLE_CACHE_SIZE`) is passed as `--size` only when
   `tuist-cache-volume -h` lists `-size`; otherwise they warn and attach without it.
+  An optional key (`BUILDKITE_PLUGIN_GRADLE_CACHE_KEY`, GitLab
+  `TUIST_GRADLE_CACHE_KEY`) attaches `tuist-gradle-<key>`; an invalid one warns
+  and keeps `tuist-gradle`. They write the same once-per-job cleanup marker.
 - Both providers keep exports only if the entry point runs in the build's shell:
   Buildkite sources the plugin hook, GitLab runs `before_script` and `script`
   in one shell. So never `exit`, never enable errexit, and never fail the job

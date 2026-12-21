@@ -101,7 +101,7 @@ func (a *agent) serveSandboxSeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant, warm := input.Grant, false
-	defer func() { a.endUse(grant.ID, warm) }()
+	defer func() { a.endUse(grant.ID, warm, "") }()
 	if a.sandboxSeeds != nil {
 		select {
 		case a.sandboxSeeds <- struct{}{}:

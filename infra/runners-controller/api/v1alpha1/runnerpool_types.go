@@ -66,6 +66,14 @@ type RunnerPoolSpec struct {
 	// +optional
 	AgentImage string `json:"agentImage,omitempty"`
 
+	// ImagePool makes the pool run account images: each runner Pod runs the
+	// image of one queued job (the server's per-image demand,
+	// `scaling.Signals.Images`) with the agent bundle from AgentImage, and
+	// takes only jobs of that image. Image is then unused by its Pods and
+	// never makes them stale. Linux only; requires AgentImage.
+	// +optional
+	ImagePool bool `json:"imagePool,omitempty"`
+
 	// FleetSelector is the value of `tuist.dev/fleet=<name>` Pods
 	// in this pool pin to via nodeSelector. Multiple RunnerPools
 	// can share a node fleet (bin-pack different images on the
@@ -156,6 +164,35 @@ type RunnerPoolSpec struct {
 	// the guest kernel.
 	// +optional
 	NestedVirtualization bool `json:"nestedVirtualization,omitempty"`
+
+	// LargeShapeHosts lets a Linux pool use the hosts labelled
+	// tuist.dev/large-shape-host=true, and prefer them. Pools without it
+	// never schedule there, and agent sandboxes are reclaimed from them, so
+	// those hosts stay free for shapes that need nearly a whole host (16
+	// vCPU on a RISE-L). Such a pool still runs on the rest of the fleet.
+	// +optional
+	LargeShapeHosts bool `json:"largeShapeHosts,omitempty"`
+
+	// BorrowLargeShapeHosts lets a Linux pool without largeShapeHosts
+	// reserve a large-shape host whose only runner is an idle warm one of a
+	// large shape, once its queued Pods have been refused for capacity for
+	// a minute. The reservation retires that runner and labels the host
+	// (podtemplate.LargeShapeLentLabel) so this pool's Pods may seat there
+	// until it releases. A host is lent only while another idle warm
+	// large-shape runner stays on the large-shape hosts beyond their own
+	// queued jobs.
+	// +optional
+	BorrowLargeShapeHosts bool `json:"borrowLargeShapeHosts,omitempty"`
+
+	// PairOnHost steers a Linux pool's Pods onto hosts that already run a
+	// Pod of the same shape, so a shape that takes half a host (8 vCPU on a
+	// RISE-L) fills hosts two at a time instead of leaving the other half to
+	// small runners. Other Linux pools prefer hosts without such a Pod. The
+	// match is by shape (CPU and memory), so a rollout's `-candidate` pool
+	// pairs with its line's pool. Preferences only: a Pod still lands
+	// wherever it fits.
+	// +optional
+	PairOnHost bool `json:"pairOnHost,omitempty"`
 
 	// ExclusiveCPUs gives each runner Pod whole physical cores to itself.
 	// The Pod carries one Guaranteed Pod-level budget (`spec.resources`,
@@ -298,6 +335,23 @@ type RunnerPoolAutoscaling struct {
 	// +optional
 	MinLearnedWarmPoolFloor int32 `json:"minLearnedWarmPoolFloor,omitempty"`
 
+	// LearnedSpareHoldMinutes counts the pool as in use, for its learned
+	// floor, for this many minutes after it last had work
+	// (status.lastDemandAt, stamped every ten minutes), instead of only the
+	// hour the server's p95 looks back. For a pool whose bursts come a few
+	// hours apart. 0, the default, keeps the one hour.
+	// +optional
+	LearnedSpareHoldMinutes int32 `json:"learnedSpareHoldMinutes,omitempty"`
+
+	// LearnedSpareFromHourUTC and LearnedSpareUntilHourUTC count the pool
+	// as in use, for its learned floor, every day from the first hour
+	// (inclusive) until the second (exclusive), UTC, so the day's first
+	// burst lands on warm runners. Off unless From is below Until.
+	// +optional
+	LearnedSpareFromHourUTC int32 `json:"learnedSpareFromHourUTC,omitempty"`
+	// +optional
+	LearnedSpareUntilHourUTC int32 `json:"learnedSpareUntilHourUTC,omitempty"`
+
 	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
 	// runners on Linux from being reclaimed by sandbox carve-outs: they are
 	// not reported as reclaimable CPU or memory and are never retired for a
@@ -308,6 +362,17 @@ type RunnerPoolAutoscaling struct {
 	// runner seats. Warm runners above the floor stay reclaimable.
 	// +optional
 	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
+
+	// DedicatedHosts keeps this many Linux hosts for the pool against other
+	// pools' queued jobs. Hosts marked for its protected floor
+	// (ProtectFloorFromSandboxes) normally lose their taint when queued jobs
+	// need their CPU; up to DedicatedHosts less the hosts its runners
+	// already hold, busy or idle, keep it. Past that the floor yields as
+	// before, so a busy pool does not take ever more hosts. It acts only
+	// through the floor's hosts, so a pool with MinWarmPoolFloor 0 keeps
+	// none. 0, the default, lets every floor host yield.
+	// +optional
+	DedicatedHosts int32 `json:"dedicatedHosts,omitempty"`
 
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale

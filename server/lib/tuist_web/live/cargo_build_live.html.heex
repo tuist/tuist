@@ -117,6 +117,11 @@
       {dgettext("dashboard_builds", "Rust version"), @build.rust_version}
     ]}
   />
+  <BuildDependencies.overview
+    :if={@selected_tab == "overview" && @dependency_snapshot}
+    snapshot={@dependency_snapshot}
+    query={@uri.query}
+  />
   <div :if={@selected_tab == "cache" && @cache_metrics} data-part="cache">
     <.card
       title={dgettext("dashboard_builds", "Cache Summary")}

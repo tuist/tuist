@@ -117,6 +117,39 @@ spec:
         - name: vrrp
           mountPath: /etc/rack-edge-vrrp
           readOnly: true
+    {{- if $root.Files.Get (printf "sites/%s/conntrackd.sh" $site) }}
+    # The connection tracking table, mirrored to the other edge over the VRRP
+    # link, and committed into this node's kernel when it becomes master, so
+    # a failover keeps the connections the old master translated (see
+    # fleet_edge_conntrackd in lib/edge.sh).
+    - name: conntrackd
+      image: {{ $image | quote }}
+      imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+      command: [sh, /etc/rack-edge/conntrackd.sh]
+      env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+          # The kernel's conntrack table over netlink, and socket buffers
+          # beyond the default maximum.
+          add: [NET_ADMIN]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          # Two caches of up to 131072 flows each.
+          memory: 256Mi
+      volumeMounts:
+        - name: config
+          mountPath: /etc/rack-edge
+          readOnly: true
+    {{- end }}
     - name: dhcp
       image: {{ $image | quote }}
       imagePullPolicy: {{ $root.Values.image.pullPolicy }}
@@ -209,16 +242,27 @@ spec:
     # edges run it, and only the one holding the WAN address has a session
     # (see fleet_edge_bgp in lib/edge.sh). It installs no routes into the
     # node: the default route through the WAN is keepalived's.
+    {{- /* Except at a site whose link to another one is live: the other
+    site's machines segment and WAN address, learned over the link, which
+    takes NET_ADMIN and BFD's port 3784. A template comment, so the static
+    pod of a site without a live link renders as it did and keeps its hash. */}}
+    {{- $linked := contains "protocol kernel" ($root.Files.Get (printf "sites/%s/bird.conf" $site)) }}
     - name: bgp
       image: {{ $image | quote }}
       imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+      {{- if $root.Files.Get (printf "sites/%s/bgp.sh" $site) }}
+      # BIRD, with BFD restarted when this edge takes the link address (see
+      # fleet_edge_bgp_run in lib/edge.sh).
+      command: [sh, /etc/rack-edge/bgp.sh]
+      {{- else }}
       command: [bird, -f, -c, /etc/rack-edge/bird.conf, -s, /run/bird/bird.ctl]
+      {{- end }}
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:
           drop: [ALL]
           # Port 179.
-          add: [NET_BIND_SERVICE]
+          add: [NET_BIND_SERVICE{{ if $linked }}, NET_ADMIN{{ end }}]
       resources:
         {{- toYaml $root.Values.resources | nindent 8 }}
       volumeMounts:

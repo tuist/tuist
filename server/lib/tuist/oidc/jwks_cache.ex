@@ -28,8 +28,13 @@ defmodule Tuist.OIDC.JWKSCache do
   def get_or_update(url, fetch, opts \\ []) do
     KeyValueStore.get_or_update(
       ["oidc", "workload-jwks", url],
-      [cache: Keyword.get(opts, :cache, @cache), ttl: @ttl],
+      [cache: Keyword.get(opts, :cache, @cache), ttl: Keyword.get(opts, :ttl, @ttl)],
       fetch
     )
+  end
+
+  @doc "Replaces the cached keys for `url`, such as after an unknown `kid` made them stale."
+  def put(url, value, opts \\ []) do
+    KeyValueStore.put(["oidc", "workload-jwks", url], value, cache: Keyword.get(opts, :cache, @cache), ttl: @ttl)
   end
 end

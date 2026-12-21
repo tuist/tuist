@@ -40,6 +40,9 @@ type Launcher struct {
 	// SizedMemory makes snapshots write a mem file as long as the guest's
 	// memory (sparse) rather than a short marker, as Uffd loads need.
 	SizedMemory bool
+	// ModelMemory models three guest pages and the dirty log for snapshot
+	// lifecycle tests, instead of writing marker strings into memory files.
+	ModelMemory bool
 	// HungRestores makes the guest of every snapshot load that resumes it
 	// never answer, as one snapshotted while it hung does. Cold boots
 	// answer as usual.
@@ -58,6 +61,9 @@ type Launcher struct {
 	// ConfigureError makes the agent of every instance launched after it is
 	// set answer configure with this error message.
 	ConfigureError string
+	// WriteFileError makes the agent of every instance launched after it is
+	// set answer write_file with this error message.
+	WriteFileError string
 
 	starts atomic.Uint64
 }
@@ -81,7 +87,7 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		spec:       spec,
 		root:       root,
 		done:       make(chan struct{}),
-		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError},
+		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError, WriteFileError: l.WriteFileError},
 		jailed:     spec.JailerEnabled,
 		bootedNow:  time.Now(),
 		sizedMem:   l.SizedMemory,
@@ -90,6 +96,10 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		hung:       l.HungRestores,
 		failKill:   l.FailKill,
 		refuseLoad: l.RefuseSnapshotLoads,
+	}
+	if l.ModelMemory {
+		inst.model = make([]byte, 3*4096)
+		inst.dirty = make(map[int]bool)
 	}
 	if err := inst.start(); err != nil {
 		return nil, err
@@ -175,7 +185,15 @@ type Instance struct {
 	once     sync.Once
 	// FailSnapshotCreate makes PUT /snapshot/create answer 400.
 	FailSnapshotCreate bool
-	balloonStats       firecracker.BalloonStatistics
+	// HangPauseVM makes PATCH /vm never answer, as a Firecracker whose
+	// main thread is stuck in the kernel does.
+	HangPauseVM bool
+	// AfterSnapshot runs after the files are written and the dirty log is
+	// cleared, before the HTTP response. Set before making snapshot calls.
+	AfterSnapshot func(context.Context)
+	balloonStats  firecracker.BalloonStatistics
+	model         []byte
+	dirty         map[int]bool
 
 	launcher  *Launcher
 	startedAt uint64
@@ -275,6 +293,10 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		i.Agent.boot()
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+		if i.HangPauseVM {
+			<-r.Context().Done()
+			return
+		}
 		if call.Body["state"] == "Paused" {
 			i.setState("Paused")
 		} else {
@@ -295,6 +317,13 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		i.mu.Unlock()
 		for _, key := range []string{"snapshot_path", "mem_file_path"} {
 			p, _ := call.Body[key].(string)
+			if key == "mem_file_path" && i.model != nil {
+				if err := i.snapshotMemory(i.HostPath(p), call.Body["snapshot_type"] == "Diff"); err != nil {
+					fault(500, err.Error())
+					return
+				}
+				continue
+			}
 			content := key + " " + i.spec.ID + " " + strconv.FormatInt(time.Now().UnixNano(), 10)
 			if key == "snapshot_path" {
 				content += " mem_bytes=" + strconv.FormatInt(memBytes, 10)
@@ -318,6 +347,9 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if i.AfterSnapshot != nil {
+			i.AfterSnapshot(r.Context())
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut && r.URL.Path == "/snapshot/load":
 		if i.refuseLoad {
@@ -337,6 +369,17 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		i.mu.Lock()
 		i.memBytes = memBytes
 		i.mu.Unlock()
+		if i.model != nil {
+			data, err := os.ReadFile(i.HostPath(mem))
+			if err != nil || len(data) != len(i.model) {
+				fault(400, "invalid modeled memory image")
+				return
+			}
+			i.mu.Lock()
+			copy(i.model, data)
+			clear(i.dirty)
+			i.mu.Unlock()
+		}
 		if backend["backend_type"] == "Uffd" {
 			memory, release, err := guestMemory(i.HostPath(mem), memBytes)
 			if err != nil {
@@ -511,6 +554,8 @@ type Agent struct {
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
 	// ConfigureError, when set, is the error configure answers.
 	ConfigureError string
+	// WriteFileError, when set, is the error write_file answers.
+	WriteFileError string
 }
 
 type fakeExec struct {
@@ -604,7 +649,13 @@ func (a *Agent) handle(conn net.Conn) {
 			return
 		}
 		write(map[string]any{"type": "ok"})
-	case "set_time", "write_file":
+	case "write_file":
+		if a.WriteFileError != "" {
+			write(map[string]any{"type": "error", "message": a.WriteFileError})
+			return
+		}
+		write(map[string]any{"type": "ok"})
+	case "set_time":
 		write(map[string]any{"type": "ok"})
 	case "kill":
 		target, _ := req["target"].(string)

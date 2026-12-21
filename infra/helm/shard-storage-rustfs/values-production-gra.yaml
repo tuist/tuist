@@ -6,6 +6,10 @@
 # already stored here; the server sends new plans to Tigris while it is down.
 enabled: true
 namespace: rustfs-production
+# Upstream 1.0.6 with our patches (infra/rustfs-image), for the TLS listener on
+# 19443 (patch 0002). The StatefulSet is OnDelete: the store pod takes it only
+# when recreated.
+image: ghcr.io/tuist/rustfs:1.0.6-tuist.2@sha256:1e42958c3803ae9a2429c93008e201194917e8ed4356f0671c959de1f6b874ee
 generateCredentials: true
 target:
   id: rustfs-gra-production-v1
@@ -18,6 +22,12 @@ target:
   aliases: [gra-production-v1]
 # Linux runners, sandboxd and the server reach the store in-cluster, never
 # through s3.tuist.dev.
+# In-cluster callers on TLS 19443 (values.yaml `tls`): the gateway, setup Job,
+# targets, Docker mirror and actions-cache probe; `only` closes plaintext 9000.
+tls:
+  mode: only
+  host: s3-gra-cluster.tuist.dev
+  clusterIssuer: letsencrypt-cloudflare
 privateNetwork:
   enabled: true
   clients:

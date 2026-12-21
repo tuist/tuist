@@ -27,7 +27,7 @@ public enum LoginCommandServiceEvent: CustomStringConvertible {
     public var description: String {
         switch self {
         case let .userCode(userCode):
-            "Your sign-in code is \(userCode). Enter it in the browser to approve this device."
+            "Your Tuist sign-in code:\n\n    \(userCode)\n\nCheck or enter this code in your browser to approve this device."
         case let .openingBrowser(url):
             "Opening \(url.absoluteString) to start the authentication flow"
         case .waitForAuthentication:
@@ -100,6 +100,7 @@ public struct LoginCommandService: LoginCommandServicing {
                 serverURL: resolvedServerURL
             )
         } else if Environment.current.isCI || Environment.current.isAmpOrb
+            || Environment.current.devinOutpostStateDirectory != nil
             || Environment.current.variables["TUIST_OIDC_TOKEN"] != nil
         {
             try await authenticateWithCIOIDC(serverURL: resolvedServerURL, onEvent: onEvent)
@@ -134,6 +135,11 @@ public struct LoginCommandService: LoginCommandServicing {
         password: String?,
         serverURL: URL
     ) async throws {
+        if email == nil || password == nil,
+           !Environment.current.isStandardInputInteractive || Environment.current.isCI
+        {
+            throw LoginCommandServiceError.missingCredentialsInNonInteractiveMode
+        }
         let email = email ?? userInputReader.readString(asking: "Email:")
         let password = password ?? userInputReader.readString(asking: "Password:")
 
@@ -156,6 +162,9 @@ public struct LoginCommandService: LoginCommandServicing {
         serverURL: URL,
         onEvent: @escaping (LoginCommandServiceEvent) async -> Void
     ) async throws {
+        guard Environment.current.isStandardInputInteractive else {
+            throw LoginCommandServiceError.browserLoginRequiresInteractiveTerminal
+        }
         try await serverSessionController.authenticate(
             serverURL: serverURL,
             deviceCodeType: .cli,
@@ -191,11 +200,17 @@ extension LoginCommandServicing {
 
 enum LoginCommandServiceError: LocalizedError, Equatable {
     case invalidServerURL(String)
+    case missingCredentialsInNonInteractiveMode
+    case browserLoginRequiresInteractiveTerminal
 
     var errorDescription: String? {
         switch self {
         case let .invalidServerURL(url):
             return "Invalid server URL: \(url)"
+        case .missingCredentialsInNonInteractiveMode:
+            return "Cannot prompt for missing email or password in a non-interactive environment. Pass both --email and --password, or authenticate with TUIST_TOKEN or OIDC."
+        case .browserLoginRequiresInteractiveTerminal:
+            return "Interactive browser login requires a terminal. Set TUIST_TOKEN, use OIDC (TUIST_OIDC_TOKEN), or pass --email and --password."
         }
     }
 }

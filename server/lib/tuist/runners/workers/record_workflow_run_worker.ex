@@ -2,11 +2,14 @@ defmodule Tuist.Runners.Workers.RecordWorkflowRunWorker do
   @moduledoc """
   Stores a `workflow_run` webhook's run (`Tuist.Runners.WorkflowRuns.record/3`)
   off the request path, like `DispatchWorker` does for `workflow_job`.
+
+  Like `DispatchWorker`, it has no Oban `unique` option, because the check
+  costs a query on `oban_jobs` before every webhook insert. A redelivered
+  webhook upserts the same run row again.
   """
   use Oban.Worker,
     queue: :webhooks,
-    max_attempts: 3,
-    unique: [period: 2 * 60 * 60, keys: [:delivery_guid]]
+    max_attempts: 3
 
   alias Tuist.Runners.WorkflowRuns
 

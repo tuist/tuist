@@ -60,8 +60,20 @@ const (
 // that. Kata's enable_iothreads does not do this: it was slower when measured,
 // because it does not move virtio-blk to an iothread. The -global reaches the
 // disks Kata hot-plugs with device_add, as the property above does.
+//
+// The wrapper also aligns guest RAM to 2 MiB. Kata backs it with a file in the
+// host's /dev/shm, which QEMU maps at an address 4 KiB short of a 2 MiB
+// boundary, so the host maps it, and KVM's nested page tables follow it, in
+// 4 KiB pages even where the tmpfs holds 2 MiB ones. Then every guest TLB miss
+// walks 4 KiB host pages and the guest faults its RAM in 4 KiB at a time.
+// align=2M on the memory backend lets the host map it in 2 MiB pages, with
+// /dev/shm's huge=advise (kata_shared_memory.go): on staging cdwg5 the Zod
+// test went from 34.5 to 33.2 s and the PostHog type check from 18.9 to
+// 18.0 s, and nested page faults fell about tenfold. Kata 4.4 sets no align
+// itself; a backend that has one is left as it is.
 const kataQemuWrapper = `#!/bin/sh
 # Written by cluster-api-provider-tuist; see 50-tuist-block-rootfs.toml.
+for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; set -- "$@" "$a"; done
 exec ` + kataQemuPath + ` -object iothread,id=tuist-blk -global virtio-blk-device.iothread=tuist-blk -global virtio-blk-device.write-cache=off "$@"
 `
 

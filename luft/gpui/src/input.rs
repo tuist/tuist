@@ -83,6 +83,7 @@ pub struct TextInput {
     placeholder: SharedString,
     label: SharedString,
     multiline: bool,
+    embedded: bool,
     selection: Range<usize>,
     reversed: bool,
     marked: Option<Range<usize>>,
@@ -108,6 +109,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             label: "Server URL".into(),
             multiline: false,
+            embedded: false,
             selection: 0..0,
             reversed: false,
             marked: None,
@@ -125,6 +127,12 @@ impl TextInput {
 
     pub fn value(&self) -> &str {
         &self.content
+    }
+
+    /// The containing composer owns the border and focus indication.
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
     }
 
     /// Single-line form field with a meaningful accessible name.
@@ -1021,11 +1029,14 @@ impl Render for TextInput {
             .px_3()
             .py_2()
             .rounded_md()
-            .border_1()
-            .border_color(if self.focus_handle.is_focused(window) {
-                theme.accent
-            } else {
-                theme.border
+            .when(!self.embedded, |input| {
+                input
+                    .border_1()
+                    .border_color(if self.focus_handle.is_focused(window) {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
             })
             .bg(theme.background)
             .text_color(theme.text)

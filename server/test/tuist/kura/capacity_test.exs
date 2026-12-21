@@ -9,6 +9,7 @@ defmodule Tuist.Kura.CapacityTest do
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura.Admission
   alias Tuist.Kura.Capacity
+  alias Tuist.Kura.PlacerClaims
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
   alias Tuist.Repo
@@ -524,6 +525,7 @@ defmodule Tuist.Kura.CapacityTest do
     test "engages while admission still admits, once a new enterprise instance no longer fits" do
       installed(1)
       stub_region_pods([reserved_pod(@pressure_line_gib - @air_instance_gib)])
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       assert :ok = Admission.admit?(region(), new_instance("6Gi"))
       assert {:error, :capacity_exhausted} = Admission.admit?(region(), new_instance("16Gi"))
@@ -533,6 +535,7 @@ defmodule Tuist.Kura.CapacityTest do
     test "stays off while admission can still take a new enterprise instance" do
       installed(1)
       stub_region_pods([reserved_pod(@pressure_line_gib - @enterprise_instance_gib)])
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       assert :ok = Admission.admit?(region(), new_instance("16Gi"))
       refute Capacity.under_pressure?(@region)
@@ -922,6 +925,18 @@ defmodule Tuist.Kura.CapacityTest do
 
       assert Capacity.room_for?(@region, :enterprise) == false
       assert Capacity.room_for?(@region, :air) == true
+    end
+
+    test "sizes an account's instance at the claim the account would be created with" do
+      # 300 GiB takes two replicas at the Enterprise starting claim, but not
+      # two of the 256Gi an account the placer has grown is created at.
+      stub_pool([pool_box("box-1", allocatable: %{"ephemeral-storage" => "300Gi"})])
+      grown = account(:enterprise)
+      :ok = PlacerClaims.put(grown, "256Gi")
+
+      assert Capacity.room_for?(@region, :enterprise) == true
+      assert Capacity.room_for?(@region, :enterprise, account(:enterprise)) == true
+      assert Capacity.room_for?(@region, :enterprise, grown) == false
     end
 
     test "places replicas split across nodes, since the affinity only prefers co-location" do

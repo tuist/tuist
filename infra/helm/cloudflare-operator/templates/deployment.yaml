@@ -25,6 +25,9 @@ spec:
           args:
             - --resync-interval={{ .Values.resyncInterval }}
             - --cloudflare-token-path=/etc/cloudflare/token
+            {{- if .Values.certificatesToken.enabled }}
+            - --cloudflare-certificates-token-path=/etc/cloudflare-certificates/token
+            {{- end }}
           ports:
             - name: metrics
               containerPort: 8080
@@ -48,6 +51,11 @@ spec:
             - name: cloudflare-token
               mountPath: /etc/cloudflare
               readOnly: true
+            {{- if .Values.certificatesToken.enabled }}
+            - name: cloudflare-certificates-token
+              mountPath: /etc/cloudflare-certificates
+              readOnly: true
+            {{- end }}
       volumes:
         - name: cloudflare-token
           secret:
@@ -58,6 +66,14 @@ spec:
             # externalSecret.enabled is false the caller must set
             # tokenSecretName to something they've provisioned.
             secretName: {{ .Values.tokenSecretName | default "cloudflare-operator-token" }}
+        {{- if .Values.certificatesToken.enabled }}
+        # Optional: the operator reads it on every custom certificate call,
+        # so the pod starts before the Secret exists and picks up rotations.
+        - name: cloudflare-certificates-token
+          secret:
+            secretName: cloudflare-operator-certificates-token
+            optional: true
+        {{- end }}
       nodeSelector:
 {{ toYaml .Values.nodeSelector | indent 8 }}
       tolerations:

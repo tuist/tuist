@@ -781,6 +781,37 @@ func TestRackHostPullsThroughTheRackImageCachesWhenRouted(t *testing.T) {
 	}
 }
 
+// A cache at a site's machines address serves that site's routed hosts only,
+// ahead of the caches every site reaches; adding it drifts no host elsewhere.
+func TestRackHostTriesItsSitesImageCachesFirst(t *testing.T) {
+	shared := []string{"ghcr.io=http://100.66.71.20:5000"}
+	r := &RackAppleSiliconMachineReconciler{
+		ImageMirrors:         shared,
+		ImageMirrorHosts:     []string{"*"},
+		SiteImageMirrors:     map[string][]string{"ber1": {"ghcr.io=http://10.10.0.12:5000"}},
+		DefaultGuestCapacity: 1,
+	}
+	machine := rackMachine("m")
+	alder := rackHost("mini-01", func(h *infrav1.RackHost) { h.Spec.Location.Site = "ber1" })
+	larch := rackHost("mini-02", func(h *infrav1.RackHost) { h.Spec.Location.Site = "larch" })
+
+	want := []string{"ghcr.io=http://10.10.0.12:5000", "ghcr.io=http://100.66.71.20:5000"}
+	if got := r.hostConfig(machine, alder, bootstrap.PerHost{}).ImageMirrors; !slices.Equal(got, want) {
+		t.Fatalf("ber1 host's image mirrors = %v, want %v", got, want)
+	}
+	if got := r.hostConfig(machine, larch, bootstrap.PerHost{}).ImageMirrors; !slices.Equal(got, shared) {
+		t.Fatalf("larch host's image mirrors = %v, want %v", got, shared)
+	}
+	if len(r.SiteImageMirrors["ber1"]) != 1 {
+		t.Fatalf("the overlay changed the site's caches to %v", r.SiteImageMirrors["ber1"])
+	}
+
+	sharedOnly := &RackAppleSiliconMachineReconciler{ImageMirrors: shared, ImageMirrorHosts: []string{"*"}, DefaultGuestCapacity: 1}
+	if r.desiredHostConfigHash(machine, larch) != sharedOnly.desiredHostConfigHash(machine, larch) {
+		t.Fatal("adding ber1's cache drifted a larch host")
+	}
+}
+
 // --- egress + node binding --------------------------------------------------
 
 // Both macOS kinds must produce an identically-shaped egress Service: alloy
@@ -1147,5 +1178,40 @@ func TestQuarantineRevokesTheNodeIdentityAndDropsTheStaleNode(t *testing.T) {
 	}
 	if err := r.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "tart-kubelet-ber1-0"}, &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
 		t.Error("the node identity survived quarantine; the quarantined host keeps working credentials")
+	}
+}
+
+// The password reset is off unless the operator's ConfigMap says "true", and
+// anything it cannot read as a switch stops the bootstrap instead of guessing.
+func TestResetUserPasswordReadsTheOperatorConfigMap(t *testing.T) {
+	overrides := func(ns, value string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: MacOSBootstrapOverridesConfigMap},
+			Data:       map[string]string{ResetUserPasswordKey: value},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		objs    []runtime.Object
+		want    bool
+		wantErr bool
+	}{
+		{name: "no ConfigMap"},
+		{name: "false", objs: []runtime.Object{overrides(testNamespace, "false")}},
+		{name: "true", objs: []runtime.Object{overrides(testNamespace, "true")}, want: true},
+		{name: "true in another namespace", objs: []runtime.Object{overrides("elsewhere", "true")}},
+		{name: "a typo", objs: []runtime.Object{overrides(testNamespace, "yes")}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRackReconciler(t, tc.objs...)
+			r.APIReader = r.Client
+			got, err := r.resetUserPassword(context.Background())
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("resetUserPassword = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+	if got, err := newRackReconciler(t, overrides(testNamespace, "true")).resetUserPassword(context.Background()); got || err != nil {
+		t.Fatalf("without an APIReader: %v, %v; want off", got, err)
 	}
 }

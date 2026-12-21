@@ -30,7 +30,7 @@ Cargo does not automatically retry failed tests. Re-running a CI job on the same
 
 ## Quarantining flaky tests {#quarantining}
 
-Mute or skip a test from its detail page, or configure quarantine in **Settings → Automations**. The next `tuist cargo test` fetches the project's current quarantine state:
+Mute or skip a test from its detail page, or configure quarantine in **Automations**. The next `tuist cargo test` fetches the project's current quarantine state:
 
 - **Muted** tests still run and report their actual results, but their failures do not fail the command. Other test failures, compilation errors, crashes, and incomplete results still fail normally.
 - **Skipped** tests are excluded from execution and reported as quarantined skips. Matching includes the package, target, Rust module path, and test name, so similarly named tests remain independent.

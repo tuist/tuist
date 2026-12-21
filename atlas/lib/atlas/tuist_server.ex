@@ -43,6 +43,21 @@ defmodule Atlas.TuistServer do
     opts |> client() |> fetch_token()
   end
 
+  @doc false
+  def runner_execution_join do
+    """
+    LEFT JOIN LATERAL (
+      SELECT s.job_started_at, s.job_ended_at
+      FROM runner_sessions s
+      WHERE s.runner_name = j.runner_name AND s.account_id = j.account_id
+        AND s.executed_workflow_job_id = j.workflow_job_id
+        AND s.job_ended_at >= s.job_started_at
+      ORDER BY s.job_ended_at, s.id
+      LIMIT 1
+    ) execution ON true
+    """
+  end
+
   @doc """
   Run a read-only SQL query. `:limit` caps returned rows (Tuist clamps it).
   Returns `{:ok, %{"columns" => ..., "rows" => ..., "num_rows" => ..., "truncated" => ...}}`
@@ -156,9 +171,32 @@ defmodule Atlas.TuistServer do
     request(:get, "/api/internal/atlas/kura/rollout", params, opts)
   end
 
+  @doc "Read a runner image rollout (the platform's active one, else its latest, when `id` is nil) with its lines, waves and recent events."
+  def get_runner_image_rollout(id, platform, opts \\ [])
+      when (is_nil(id) or is_binary(id)) and platform in ["macos", "linux"] do
+    params = if id, do: [id: id, platform: platform], else: [platform: platform]
+    request(:get, "/api/internal/atlas/runners/image-rollout", [params: params], opts)
+  end
+
   @doc "Resume a paused Kura fleet rollout, provided it is still the pause the caller read (`expected_paused_at`)."
   def resume_kura_rollout(id, attrs, opts \\ []) when is_binary(id) and is_map(attrs) do
     request(:post, "/api/internal/atlas/kura/rollout/#{encode_segment(id)}/resume", [json: attrs, retry: false], opts)
+  end
+
+  @doc "Roll a runner image line back to an image it ran before and hold it there; a held line is refused (409)."
+  def rollback_runner_image_line(line, attrs, opts \\ []) when is_binary(line) and is_map(attrs) do
+    path = "/api/internal/atlas/runners/image-lines/#{encode_segment(line)}/rollback"
+    request(:post, path, [json: attrs, retry: false], opts)
+  end
+
+  @doc "Lift a runner image line's hold, so the next release moves it; a line that is not held is refused (409)."
+  def lift_runner_image_line_hold(line, attrs, opts \\ []) when is_binary(line) and is_map(attrs) do
+    request(
+      :post,
+      "/api/internal/atlas/runners/image-lines/#{encode_segment(line)}/lift",
+      [json: attrs, retry: false],
+      opts
+    )
   end
 
   @doc "Activate a paid runner credit grant once; reconcile partial effects with the same change ID and payload."

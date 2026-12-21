@@ -17,8 +17,9 @@
 //! no region holds a blob it needs, and that verdict is remembered for
 //! [`BACKFILL_FAILURE_TTL`] so a pool that keeps missing does not refetch each time.
 //!
-//! A chunked blob (a recipe and its chunks) is not pulled: it counts as
-//! unavailable, and the entry is deleted as before.
+//! A chunked blob is a recipe and its chunks. A new recipe reuses chunks first
+//! uploaded long ago, so this region can hold the recipe without a chunk; the
+//! recipe (when missing too) and each missing chunk are pulled.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -36,6 +37,7 @@ use super::{
 };
 use crate::{
     artifact::{manifest::ArtifactManifest, producer::ArtifactProducer},
+    chunking::{fetch_recipe, recipe_key},
     state::SharedState,
     utils::artifact_storage_id,
 };
@@ -221,28 +223,85 @@ async fn backfill_entry(app: &SharedState, entry: &ArtifactManifest) -> Result<u
         let Some(digest) = presence.evicted_digest else {
             return Ok(pulled);
         };
-        let key = blob_key(&digest_key(&digest).map_err(|status| status.message().to_owned())?);
-        let blob_id = artifact_storage_id(
-            ArtifactProducer::Reapi,
-            &app.config.tenant_id,
-            &entry.namespace_id,
-            &key,
-        );
-        let mut found = false;
-        for peer in remote_peers(app, origin) {
-            match kura_node::backfill::pass::fetch_peer_artifact(app, &peer, &blob_id).await {
-                Ok(true) => {
-                    found = true;
-                    break;
-                }
-                Ok(false) => {}
-                Err(error) => tracing::debug!(peer, error, "on-demand backfill fetch failed"),
-            }
+        let blob_pulls = pull_blob(app, &entry.namespace_id, origin, &digest).await?;
+        if blob_pulls == 0 {
+            return Err(format!(
+                "blob {} is incomplete here, yet nothing it needs is missing",
+                digest.hash
+            ));
         }
-        if !found {
-            return Err(format!("no region holds blob {}", digest.hash));
+        pulled += blob_pulls;
+    }
+    Err("too many blobs to backfill".to_owned())
+}
+
+/// Pulls what this node lacks of one blob and returns how many records it
+/// pulled. A chunked blob is a recipe and its chunks: a new recipe reuses
+/// chunks first uploaded long ago, which the region link never resends, so the
+/// recipe (when absent here too) and every chunk this node lacks are pulled.
+async fn pull_blob(
+    app: &SharedState,
+    namespace_id: &str,
+    origin: &str,
+    digest: &reapi::Digest,
+) -> Result<usize, String> {
+    let blob_digest_key = digest_key(digest).map_err(|status| status.message().to_owned())?;
+    let mut pulled = 0;
+    let recipe = match fetch_recipe(app, namespace_id, digest).await? {
+        Some((_, recipe)) => recipe,
+        None => {
+            if pull_record(app, namespace_id, origin, &blob_key(&blob_digest_key)).await? {
+                return Ok(1);
+            }
+            if !pull_record(app, namespace_id, origin, &recipe_key(&blob_digest_key)).await? {
+                return Err(format!("no region holds blob {}", digest.hash));
+            }
+            pulled += 1;
+            fetch_recipe(app, namespace_id, digest)
+                .await?
+                .ok_or_else(|| format!("the pulled recipe of blob {} is gone", digest.hash))?
+                .1
+        }
+    };
+    for chunk in recipe.chunks() {
+        let key = blob_key(&digest_key(chunk).map_err(|status| status.message().to_owned())?);
+        if app
+            .store
+            .artifact_manifest_exists(ArtifactProducer::Reapi, namespace_id, &key)?
+        {
+            continue;
+        }
+        if !pull_record(app, namespace_id, origin, &key).await? {
+            return Err(format!(
+                "no region holds chunk {} of blob {}",
+                chunk.hash, digest.hash
+            ));
         }
         pulled += 1;
     }
-    Err("too many blobs to backfill".to_owned())
+    Ok(pulled)
+}
+
+/// Pulls one record from the serving peers of other regions, the writer's
+/// region first. `Ok(false)` when none of them holds it.
+async fn pull_record(
+    app: &SharedState,
+    namespace_id: &str,
+    origin: &str,
+    key: &str,
+) -> Result<bool, String> {
+    let id = artifact_storage_id(
+        ArtifactProducer::Reapi,
+        &app.config.tenant_id,
+        namespace_id,
+        key,
+    );
+    for peer in remote_peers(app, origin) {
+        match kura_node::backfill::pass::fetch_peer_artifact(app, &peer, &id).await {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => tracing::debug!(peer, error, "on-demand backfill fetch failed"),
+        }
+    }
+    Ok(false)
 }

@@ -13,17 +13,21 @@ It makes applications such as [Claude](https://claude.ai/), [Claude Code](https:
 Tuist hosts a server-side Model Context Protocol endpoint at `https://tuist.dev/mcp`. By connecting your client to it, agents can access your Tuist project data, including test insights, flaky test analysis, and more.
 Most tools read Tuist data that the authenticated user can already see in the dashboard. Every tool advertises annotations that state whether it is read-only, whether it can cause a difficult-to-reverse change (`destructiveHint`), and whether it can reach outside Tuist (`openWorldHint`). The tools that change state, each limited by the user's permissions on the account or project, are:
 
-- **Organizations and members**: `create_organization`, `add_organization_member` (adds an existing user or changes a member's role), `invite_organization_member` (emails an invitation to any address), and `cancel_organization_invitation`.
+- **Organizations and members**: `create_organization`, `add_organization_member` (changes a member's role, or adds a user who signed in through the organization's single sign-on), `invite_organization_member` (emails an invitation to any address), and `cancel_organization_invitation`.
 - **Projects**: `create_project`, `start_project_logo_upload` and `complete_project_logo_upload` (replaces the logo), `connect_project_repository` and `disconnect_project_repository` (GitHub repository links).
 - **Tests**: `update_test_case` (mutes, skips, re-enables, or flags a test case as flaky; the change can reach the account's webhook endpoints).
 - **Notification rules**: `create_notification_rule`, `update_notification_rule`, and `delete_notification_rule`.
-- **Continuous-integration runners**: `create_runner_profile`, `update_runner_profile` (narrowing which jobs save cache volumes discards pending saves), `delete_runner_profile`, `delete_runner_volume` (deletes the volume's saved contents), and `run_runner_job_command` (runs a command in a claimed or running job's VM, which reaches the job's secrets).
-- **Sandboxes**: `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (deletes its disks), and, on a sandbox's devices (today a macOS sandbox's iOS simulators), `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` and `delete_sandbox_device`; cloud simulators, which run on Macs Tuist shares between an account's simulators: `create_simulator` and `delete_simulator`.
+- **Build releases**: `record_build_release` (records which build shipped without publishing it).
+- **Remote builds**: `start_remote_build` (builds or tests a pushed commit on the account's runners, which uses its runner minutes).
+- **Continuous-integration runners**: `create_runner_profile`, `update_runner_profile` (narrowing which jobs save cache volumes discards pending saves), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` (deletes the volume's saved contents), and `run_runner_job_command` (runs a command in a claimed or running job's VM, which reaches the job's secrets).
+- **Sandboxes**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (deletes its disks), and, on a sandbox's devices (today a macOS sandbox's iOS simulators), `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` and `delete_sandbox_device`; cloud simulators, which run on Macs Tuist shares between an account's simulators: `create_simulator`, `delete_simulator`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` and `set_simulator_privacy`.
 - **Feedback**: `report_feedback` (sends a report about a tool or prompt to the Tuist team; only on tuist.dev).
 - **Organization AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`, and `remove_organization_ai_provider` (deletes the provider's key and models, and unlinks a linked Claude organization at Anthropic).
-- **Agent integrations**: `connect_amp_workspace` (gives the workspace's orbs CI access to the account), `disconnect_amp_workspace`, and `connect_claude_environment` (lets a Claude Managed Agents environment run sessions in Tuist sandboxes).
+- **Agent integrations**: `connect_amp_workspace` (gives the workspace's orbs CI access to the account), `disconnect_amp_workspace`, `connect_claude_environment` (lets a Claude Managed Agents environment run sessions in Tuist sandboxes), and `connect_devin` (lets a Devin organization run sessions in Tuist sandboxes).
 
-`add_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `delete_runner_volume`, `run_runner_job_command`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `disconnect_amp_workspace`, `remove_organization_ai_provider`, `remove_organization_ai_model`, and `remove_organization_ai_task_route` advertise `destructiveHint: true` because they replace or remove existing state or, for `run_runner_job_command`, can change a running job. `invite_organization_member`, `update_test_case`, `connect_claude_environment`, `remove_organization_ai_provider`, and `report_feedback` advertise `openWorldHint: true` because they send email, notify external webhook endpoints, call Anthropic, or send a report to the Tuist team.
+`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model`, and `remove_organization_ai_task_route` advertise `destructiveHint: true` because they replace or remove existing state, for `invite_organization_member` give an outside address access to the organization, up to administrator, or, for `run_runner_job_command`, can change a running job. `invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider`, and `report_feedback` advertise `openWorldHint: true` because they send email, notify external webhook endpoints, send events to a caller-chosen URL, call Anthropic or Devin, or send a report to the Tuist team.
+
+Results carry text Tuist did not write: test names and failure messages, build and job logs, reported versions and command output all come from whatever code runs in the project's CI. Every read tool, and the tools that return command or device output, says in its description that this text is untrusted data, and the server's instructions say so once for the session. A client that confirms destructive calls asks before `invite_organization_member` runs, so an instruction planted in a failure message cannot add an administrator unnoticed.
 
 Personal Claude and ChatGPT subscriptions are connected only in the dashboard's AI settings, so subscription tokens and sign-ins never pass through a Model Context Protocol client.
 The account setup tools require user authentication. They are not available to project tokens or ordinary account tokens. When a user authorizes a client in the browser or claims an `auth.md` registration, Tuist associates that credential with the user only on the Model Context Protocol endpoint, so the setup tools can complete the requested workflow. Because anyone can register a client, authorizing one in the browser shows a consent page that names the client and the host its access is sent to, and Tuist issues the credential only after you approve it there. A client that requests no scope gets the `mcp` scope group. Clients must use PKCE with `S256`, and their redirect URIs must use HTTPS, HTTP on a loopback address, or the application's own scheme.
@@ -261,9 +265,38 @@ Coding agents running in sandboxes connected to a Tuist account can authenticate
 
 Tuist's Linux sandboxes don't add the server for you: they ship the Tuist CLI, which signs in with the same identity, and a skill that tells the agent when to check its results against the project's history. To give agents the MCP tools too, add the server to your Amp or Claude Code settings, or to the project's `.mcp.json`, with the header above.
 
-These tokens give read-only access to every project of the connected account: they carry the read scopes of the `mcp` group and none that create, change, or delete data, such as muting or skipping tests. Disconnecting the workspace or environment stops access on the next request, and access never outlasts the token itself. An Amp workspace connected to several Tuist accounts is refused, because its token does not name one. When a connection is missing, the unauthorized response's `error_description` says so.
+These tokens give read access to every project of the connected account: they carry the read scopes of the `mcp` group. Their only write is `start_remote_build`, through the `account:remote_builds:write` scope, which the CLI in the same sandbox already has. They can't otherwise create, change, or delete data, such as muting or skipping tests. Disconnecting the workspace or environment stops access on the next request, and access never outlasts the token itself. An Amp workspace connected to several Tuist accounts is refused, because its token does not name one. When a connection is missing, the unauthorized response's `error_description` says so.
 
-This read-only access applies only to the Model Context Protocol endpoint. The command-line tool and build-system integrations in the same sandbox still exchange the token for the connection's CI access.
+This access applies only to the Model Context Protocol endpoint. The command-line tool and build-system integrations in the same sandbox still exchange the token for the connection's CI access, which also starts <.localized_link href="/guides/features/remote-builds#agents">remote builds</.localized_link>, including ones with uncommitted changes.
+
+## Agents on AI agent platforms {#workload-authorization-grants}
+
+Agents on a platform that issues [Workload Authorization Grants](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/) (WAG), such as [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants), sign in to the endpoint with their own identity, without a stored Tuist credential and without a person behind each request. The platform signs a short-lived grant for one agent, and the agent exchanges it at `/oauth2/token` for a Tuist access token. Tuist advertises support in its authorization server metadata (`authorization_grant_profiles_supported`), so agents discover it through the standard MCP authorization flow.
+
+To allow a platform's agents into an account:
+
+1. On the platform, create a credential for Tuist's MCP server. For Claude Managed Agents, [add a `wag` credential to a vault](https://platform.claude.com/docs/en/managed-agents/workload-authorization-grants#set-up-the-credential) with these fields:
+   - `mcp_server_url`: this instance's `/mcp` URL, such as `https://tuist.dev/mcp`, as declared on the agent.
+   - `aud_tenant`: the Tuist account handle, such as `my-team`. Tuist requires it on every grant and only considers that account's policies, so another account can't claim your issuer.
+   - `scope`: leave it out, or set it to `mcp`. A grant that asks for any other scope is refused with `invalid_scope`.
+
+   The response's `auth.issuer` is your organization's issuer URL, such as `https://identity.anthropic.com/issuers/iss_...`. Every `wag` credential of the organization shares it.
+2. In Tuist, open the account's **Settings → Authentication → Workload identities**, select **Add trust policy**, and choose the **AI agent platform (Workload Authorization Grant)** template. You must be an account administrator. Paste the issuer URL exactly as the platform returned it; it isn't a key set or discovery document URL.
+3. Optionally, add claims that narrow which agents the policy admits, such as `{"workspace": "wrkspc_..."}` or `{"agent_id": "agent_..."}`. Without claims, every agent of the issuer is admitted.
+
+Platform credentials can't be edited, so if you rename the Tuist account, replace the credential with one that names the new handle; until then, the platform's grants are refused.
+
+Tuist reads the issuer's signing keys from its OpenID Connect discovery document, which must name the same issuer, and fetches them again when a grant names a key it hasn't seen, at most once a minute whether or not the fetch succeeds. Each grant must be typed `oauth-wag+jwt`, be addressed to this Tuist instance's URL, expire within 10 minutes, and be presented once. The token request must set `resource` to this instance's `/mcp` URL and can ask only for the `mcp` scope.
+
+The access token reads every project of the account through the Model Context Protocol endpoint and nothing else: it has the read scopes of the `mcp` group, none that change data, and it isn't accepted by the REST API. It expires after 10 minutes and has no refresh token; the platform signs a new grant instead. Removing the policy stops new exchanges.
+
+When an exchange fails, `error_description` says whether a Tuist account administrator or the agent platform has to act, and errors an administrator has to fix link to this section in `error_uri`. Claude Managed Agents reports a refused exchange as an `mcp_authentication_failed_error` session event and continues the turn without Tuist's tools.
+
+## Tool usage analytics
+
+Tuist measures how often clients list and call tools on `/mcp`, which tools they see and use, how long calls take, and whether they fail or return empty results. These measurements include the client family and request argument and response sizes, but not argument values, results, error messages or account identifiers. Tuist keeps individual measurements for 30 days and daily totals and latency statistics for 12 months.
+
+Clients can optionally send `X-Tuist-MCP-Thread` with a fresh random UUIDv4 per conversation. This lets Tuist count repeated calls with the same arguments within that conversation and UTC day. Tuist stores keyed hashes, not the UUID. Never send a conversation title, user identifier or credential. Omit the header to disable this correlation. It has no effect on authentication or MCP sessions.
 
 ## WebMCP
 
@@ -303,17 +336,14 @@ Every tool publishes a human-readable description together with explicit input a
 
 Tools that take the identifier of a single record, such as `build_run_id`, `test_run_id`, `test_case_id`, `bundle_id`, `run_id`, `generation_id`, or `cache_run_id`, also accept the Tuist dashboard URL of that record. Paste the URL straight from the browser instead of extracting the identifier from it.
 
-`get_xcode_build`, `get_test_run`, `get_gradle_build`, and `get_project` can include `side_quests`: Tuist capabilities the project isn't using that the record shows would help. Each has an `id`, a `tip` stating the evidence it is based on, and a `docs` link. Agents are asked to finish the user's request first, mention the side quests that apply, and act on one only when the user agrees. They are only returned to members of the project's account, whether they connect with a user session, an MCP token, or an agent identity:
+#### Organization analytics
 
-| ID | Tool | Suggested when |
-|----|------|----------------|
-| `xcode_compilation_cache` | `get_xcode_build` | A processed clean build with Xcode 26 or later ran no cacheable compilation tasks. |
-| `gradle_build_cache` | `get_gradle_build` | A build executed cacheable tasks without Gradle's build cache computing a key for any of them, meaning the build cache was off. |
-| `flaky_test_quarantine` | `get_test_run` | A run had flaky tests and no enabled automation in the project mutes or skips them. Not suggested for Struo projects. |
-| `test_sharding` | `get_test_run` | An unsharded CI run took 10 minutes or more, in a build system Tuist can shard. The tip says how many tests selective testing already skipped, when it did. |
-| `tuist_runners` | `get_xcode_build`, `get_test_run` | A CI run used GitHub Actions, Bitrise, GitLab CI, or Buildkite machines and the account has never run a job on Tuist Runners. Only on tuist.dev. |
-| `pull_request_comments` | `get_xcode_build`, `get_test_run` | A GitHub Actions run belongs to a project that isn't connected to its GitHub repository. |
-| `other_build_systems` | `get_project` | The account doesn't use Tuist with every supported build system. The tip lists the files that identify the others, so the agent can check the repository. |
+Call `get_organization_context` with an `account_handle` to compare the last seven days of activity across build systems. The optional `domains` list limits the result to `testing` or `builds`. By default the tool returns both when permitted.
+
+- `testing` counts completed CI runs, runs with flaky tests, sharded runs, and successful unsharded runs lasting at least ten minutes. It also reports how many projects contributed runs.
+- `builds` counts clean Xcode builds, builds with cache hits, and clean builds on Xcode 26 or later that took at least two minutes and reported no cacheable tasks. Cache hits include incremental builds.
+
+The caller needs organization-wide project access and permission to read the corresponding tests or builds. Restricted project tokens, public visitors, WebMCP and Atlas operators receive no organization context. Self-hosted installations [opt in](/guides/server/self-host/server#organization-context). Tuist refreshes counts daily and omits groups with no recent data.
 
 #### Documentation and community search
 
@@ -353,11 +383,12 @@ Every operation has fixed limits for concurrency, duration, traversal, bytes rea
 | `get_organization` | Get an organization's member directory. Pending invitations require the same administrator permission as the dashboard; invitation acceptance tokens are never returned. | `account_handle` |
 | `create_organization` | Create a Tuist organization for the authenticated user. | `handle` |
 | `create_project` | Create a Tuist project under an account the authenticated user can access. Set `build_system` explicitly to `xcode`, `gradle`, `bazel`, `mix`, `cargo`, or `once` (Struo); it defaults to Xcode. | `account_handle`, `project_handle` |
-| `add_organization_member` | Add an existing Tuist user to an organization or update an existing member's role. Accepts `user` (the default), `admin`, or `viewer`, where a viewer can read dashboards and runs but cannot change anything. | `organization_handle`, `email` |
+| `add_organization_member` | Update an existing member's role, or add a user who signed in through the organization's single sign-on. Anyone else must be invited with `invite_organization_member` and joins only after accepting; the tool answers the same way whether or not the email belongs to a Tuist user. Accepts `user` (the default), `admin`, or `viewer`, where a viewer can read dashboards and runs but cannot change anything. | `organization_handle`, `email` |
 | `invite_organization_member` | Invite an email address to an organization, whether or not it belongs to an existing Tuist user. Tuist emails an acceptance link that expires after 14 days; when the server cannot send email, `email_sent` is `false` and the link must be copied from the dashboard. Accepts `user` (the default), `admin`, or `viewer`. Requires organization administrator permission. | `organization_handle`, `email` |
 | `cancel_organization_invitation` | Cancel a pending organization invitation so its link can no longer be accepted. Requires organization administrator permission. | `organization_handle`, `email` |
-| `list_projects` | List all projects accessible to the authenticated user. | None |
-| `get_project` | Get a project's configuration and connected repository URL. | `account_handle`, `project_handle` |
+| `list_projects` | List accessible projects with their full handles, build systems and default branches. | None |
+| `get_project` | Get a project's visibility, default branch, build system, connected repository URL and sandbox prebuild schedule. | `account_handle`, `project_handle` |
+| `update_project` | Update default branch, visibility, or `sandbox_prebuild_interval_hours` (6, 24, 168, or 0 to disable). Omitted fields stay unchanged. Requires project update permission; scheduled Linux and macOS prebuilds incur sandbox usage charges. | `account_handle`, `project_handle` |
 | `connect_project_repository` | Link a project to a GitHub repository that the account's GitHub App installation can access. The project adopts the repository's default branch. Requires project administrator permission. | `account_handle`, `project_handle`, `repository_full_handle` |
 | `disconnect_project_repository` | Remove a project's link to its GitHub repository. Requires project administrator permission. | `account_handle`, `project_handle` |
 
@@ -386,18 +417,27 @@ These tools manage the authenticated user's own notification rules: when an even
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
-| `list_runner_jobs` | List continuous-integration runner jobs for an account. | `account_handle` |
+| `list_runner_jobs` | Compare enqueue, claim, start and completion times to distinguish queue delays from slow jobs. | `account_handle` |
 | `get_runner_job` | Get a continuous-integration runner job, including whether its machine ran out of memory, what it stopped, and what to change. | `account_handle`, `workflow_job_id` |
-| `list_runner_job_steps` | List the steps recorded for a continuous-integration runner job. | `account_handle`, `workflow_job_id` |
-| `list_runner_job_metrics` | List machine metrics recorded for a continuous-integration runner job. | `account_handle`, `workflow_job_id` |
+| `list_runner_job_steps` | Inspect step names, timings and outcomes for one job. | `account_handle`, `workflow_job_id` |
+| `list_runner_job_metrics` | Inspect CPU, memory, disk, network and out-of-memory events for one job. | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | List up to 500 captured log lines for a continuous-integration runner job. | `account_handle`, `workflow_job_id` |
+| `start_remote_build` | Build or test a project at a commit pushed to its connected GitHub repository on the account's runners, as `tuist xcodebuild --remote` (`action` `build` or `test`, with `scheme`) and `tuist gradle --remote` (`action` `gradle`, with `arguments`) do, and return the job. A built app becomes a private Preview; a Gradle build shares its APK with the newest Tuist release. Requires account administration or the `account:remote_builds:write` scope. | `account_handle`, `project_handle`, `action`, `commit_sha` |
 | `run_runner_job_command` | Run a bash command in a claimed or running runner job's VM, as the job's user, through the job's interactive shell, and return its exit status and up to 64 KiB of output. Times out after `timeout_seconds` (default 30, at most 120). Refused while a person has a terminal open on the job; after one closes, it first waits up to 60 seconds for them to reconnect. Requires a signed-in account member with interactive runner access; every call is logged. | `account_handle`, `workflow_job_id`, `command` |
 | `list_runner_workflows` | List continuous-integration workflow rollups for an account. | `account_handle` |
 | `list_runner_profiles` | List continuous-integration runner profiles for an account, with the `runs-on` label of each. | `account_handle` |
 | `get_runner_catalog` | List the machine shapes and Xcode versions a runner profile can use. | `account_handle` |
-| `create_runner_profile` | Create a runner profile with a platform, a machine shape and, on macOS, an Xcode version. Optionally set which branches save its cache volumes. Requires account administration or the `account:runners:write` scope. | `account_handle`, `name`, `platform`, `vcpus`, `memory_gb` |
-| `update_runner_profile` | Change a runner profile's machine shape, Xcode version, or which branches save its custom cache volume changes. Omitted fields keep their value. Requires account administration or the `account:runners:write` scope. | `account_handle`, `profile_name` |
+| `create_runner_profile` | Create a runner profile with a platform, a machine shape and, on macOS, an Xcode version or, on Linux, an optional converted account image (`account_image_id`). Optionally set which branches save its cache volumes. Requires account administration or the `account:runners:write` scope. | `account_handle`, `name`, `platform`, `vcpus`, `memory_gb` |
+| `update_runner_profile` | Change a runner profile's machine shape, Xcode version, account image (`null` goes back to the Tuist runner image), or which branches save its custom cache volume changes. Omitted fields keep their value. Requires account administration or the `account:runners:write` scope. | `account_handle`, `profile_name` |
 | `delete_runner_profile` | Delete a runner profile after user confirmation. Default profiles can't be deleted. Requires account administration or the `account:runners:write` scope. | `account_handle`, `profile_name` |
+| `list_account_images` | List an account's images: digest-pinned OCI images that, once converted, run Linux runner profiles' jobs, Linux sandboxes and the sessions of Linux agent environments that select them. Requires account administration; early access. | `account_handle` |
+| `get_account_image` | Get an account image, its build state and, once converted, its sandbox template. Requires account administration; early access. | `account_handle`, `image_id` |
+| `register_account_image` | Register a docker.io or ghcr.io image by tag or SHA-256 digest, or a Dockerfile (`dockerfile`, up to 64 KiB, no build context) that Tuist builds in an isolated VM into its own registry. Registering doesn't pull or build it. Requires account administration; early access. | `account_handle`, `name` |
+| `build_account_image` | Pull and convert a registered image in an isolated build that runs none of its code. Poll `get_account_image` until it's converted or failed. Requires account administration; early access. | `account_handle`, `image_id` |
+| `list_account_image_versions` | List the sources an image converted, newest first, with `current` marking the one it runs now. Requires account administration; early access. | `account_handle`, `image_id` |
+| `get_account_image_usage` | Runner jobs and sandboxes started from any version of an image per day (UTC), their totals, and when it was last used. Requires account administration; early access. | `account_handle`, `image_id`, optional `days` (1 to 90, default 14) |
+| `update_account_image` | Build a new source or Dockerfile for an image under the same name and ID; with neither, resolve its tag again or rebuild its Dockerfile. The image keeps running its current source until the new one converts, then profiles and environments use it. Poll `get_account_image` until `pending_update` is gone or failed. Requires account administration; early access. | `account_handle`, `image_id` |
+| `delete_account_image` | Delete an account image after user confirmation. Refused while it builds or a runner profile uses it. Requires account administration; early access. | `account_handle`, `image_id` |
 
 Runner volume tools expose the same data as the Volumes dashboard. Read tools
 require runner access; clearing requires account administration or the `account:runners:write` scope, and user confirmation.
@@ -424,30 +464,54 @@ Sandbox tools expose the same data and actions as the Sandboxes dashboard, with 
 |------|-------------|---------------------|
 | `list_sandboxes` | Paginate sandboxes with their status, shape and timestamps. Optional `search` (text in the sandbox, Amp Orb or Anthropic session ID), `status`, `vcpus`, `sort_by` (`created`, `last_active`, `identifier`) and `sort_order`. | `account_handle` |
 | `get_sandbox` | A sandbox's status, shape, node, archive and timestamps. | `account_handle`, `sandbox_id` |
+| `expose_sandbox_port` | Get a members-only HTTPS URL for a macOS sandbox HTTP/WebSocket port, where the server has HTTPS ports configured. Viewers sign in with guest access; copying the URL grants no access. Does not start the application or resume the sandbox. | `account_handle`, `sandbox_id`, `port` |
+| `list_sandbox_ports` | List exposed HTTPS ports and their URLs. Requires guest access, like exposing a port. | `account_handle`, `sandbox_id` |
+| `unexpose_sandbox_port` | Revoke the URL and its browser grants without stopping the application. Existing streams close within 45 seconds. | `account_handle`, `sandbox_id`, `port` |
 | `list_prebuilds` | Paginate 30 days of <.localized_link href="/guides/features/sandboxes#ready-macs">prebuilds</.localized_link>, the snapshots repositories' sandboxes boot from, including failures. Requires account administration. | `account_handle` |
 | `get_prebuild` | Script, repository, state, timestamps, script hash, image, resulting snapshot ID and retained script output. Requires account administration. | `account_handle`, `prebuild_id` |
-| `create_prebuild` | Start a repository's prebuild now, whatever the age of the latest one and after a failed one. Optional `platform` (`darwin`, default, or `linux`) and `xcode_version`. See <.localized_link href="/guides/features/sandboxes#prebuilds-from-ci">Run prebuilds from CI</.localized_link>. Requires an account member. | `account_handle`, `repository` |
+| `create_prebuild` | Start a repository's prebuild now, whatever the age of the latest one and after a failed one. Optional `platform` (`darwin`, default, or `linux`), `xcode_version` and `os_version`; without the last two, a macOS prebuild is of the Xcode and macOS the repository <.localized_link href="/guides/features/sandboxes#repository-toolchain">pins</.localized_link>. See <.localized_link href="/guides/features/sandboxes#prebuilds-from-ci">Run prebuilds from CI</.localized_link>. Requires an account member. | `account_handle`, `repository` |
+| `list_sandbox_snapshots` | Paginate the account's <.localized_link href="/guides/features/sandboxes#snapshots">snapshots</.localized_link>, with each one's source sandbox, platform, status and expiry. Requires an account member. | `account_handle` |
+| `get_sandbox_snapshot` | A snapshot's source sandbox, platform, image, workspace size, status, size and expiry. Requires an account member. | `account_handle`, `snapshot_id` |
+| `create_sandbox_snapshot` | Save a sandbox's disks as a snapshot that `create_sandbox` boots from with `snapshot_id`. Optional `name` and `expires_in_seconds` (an hour to 30 days, a week by default). A running Mac restarts. Its status is `saving` until it is uploaded to storage, then `ready`. Requires guest access to the sandbox. | `account_handle`, `sandbox_id` |
+| `delete_sandbox_snapshot` | Delete a snapshot. Requires an account member. | `account_handle`, `snapshot_id` |
 | `get_sandbox_analytics` | vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs, memory and disk against the account's limits, with trends. Optional `start` and `end` (ISO 8601); defaults to 30 days, maximum 90. | `account_handle` |
-| `create_sandbox` | Boot a bare sandbox and return it once it runs. Optional `platform` (`linux` or `darwin`), `xcode_version` (a macOS sandbox's exact Xcode, from those the tool's description lists; implies `darwin`), `repository` (a macOS sandbox's github.com `owner/name`, connected to one of the account's projects: the Mac boots from its <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">ready snapshot</.localized_link> when a Linux Claude Code environment has a macOS setup script, and starts booting the image's newest Pro iPhone simulator in the background), `template`, `vcpus` with `memory_mb` (Linux: 2x4096, 4x8192 or 8x16384, default 2x4096; macOS: 8x8192, 8x16384 or 8x24576, default 8x8192) `workspace_gb` and `lifetime_seconds` (how long it may run before its running commands are cancelled and it is paused and archived, keeping its files: two hours by default, at most a day). Its description tells the agent to find the Xcode the repository builds with (`.xcode-version`, mise, CI configuration or docs) and pass it, since another Xcode misses the repository's caches and snapshot, to read the guide the Mac carries at `/opt/tuist/agent-guide.md`, and to show the app running in the iOS Simulator with the simulator tools below. The Mac's Tuist, the repository's pinned version when it pins one, <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">uses the account's cache</.localized_link> on its own. | `account_handle` |
+| `get_sandbox_usage` | What the sandboxes cost this billing period, as on the dashboard's Sandbox usage card: Mac minutes and Linux vCPU- and GiB-hours, their value, the early access, trial and free-minute credits, what is billed, the value per day and the projection. Amounts in cents. | `account_handle` |
+| `get_sandbox_settings` | Whether the per-member limit on running sandboxes is on (`member_limit_enabled`) and its number (`running_sandboxes_per_member`). | `account_handle` |
+| `update_sandbox_settings` | Turn the per-member limit on or off and set its number, and limit reaching inside a sandbox to its creator; only the fields given change. Requires account administration. | `account_handle` |
+| `create_sandbox` | Boot a bare sandbox and return it once it runs. Optional `platform` (`linux` or `darwin`), `xcode_version` (a macOS sandbox's exact Xcode, from those the tool's description lists; implies `darwin`), `os_version` (its <.localized_link href="/guides/features/sandboxes#macos-version">macOS release</.localized_link>, such as `macos-26`; implies `darwin`), `repository` (a macOS sandbox's github.com `owner/name`, connected to one of the account's projects: the Mac boots from its <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">ready snapshot</.localized_link> when a Linux Claude Code environment has a macOS setup script, and starts booting the image's newest Pro iPhone simulator in the background), `template`, `vcpus` with `memory_mb` (Linux: 2x4096, 4x8192 or 8x16384, default 2x4096; macOS: 8x8192, 8x16384 or 8x24576, default 8x8192) `workspace_gb`, `snapshot_id` (boots one of the account's <.localized_link href="/guides/features/sandboxes#snapshots">snapshots</.localized_link> instead, which fixes the platform, image and workspace) and `lifetime_seconds` (how long it may run before its running commands are cancelled and it is paused and archived, keeping its files: two hours by default, at most a day). Its description tells the agent to create one only when the user asks for a sandbox, a remote machine or a cloud simulator, or when the task needs what the agent's own machine lacks, and otherwise to build and test on that machine, to find the Xcode the repository builds with (`.xcode-version`, mise, CI configuration or docs) and pass it, since another Xcode misses the repository's caches and snapshot, to read the guide the Mac carries at `/opt/tuist/agent-guide.md`, and to show the app running in the iOS Simulator with the simulator tools below. The Mac's Tuist, the repository's pinned version when it pins one, <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">uses the account's cache</.localized_link> on its own. | `account_handle` |
 | `pause_sandbox` | Snapshot a running sandbox to its node's disk. | `account_handle`, `sandbox_id` |
 | `resume_sandbox` | Resume a paused or archived sandbox. | `account_handle`, `sandbox_id` |
 | `extend_sandbox` | Start a sandbox's lifetime again from now, with an optional `lifetime_seconds` (at most a day). Sandboxes an integration owns have none. | `account_handle`, `sandbox_id` |
 | `archive_sandbox` | Queue moving a paused sandbox's disks to object storage. | `account_handle`, `sandbox_id` |
 | `delete_sandbox` | Delete a sandbox and its disks, after user confirmation. | `account_handle`, `sandbox_id` |
+| `start_sandbox_command` | Start a command in a sandbox and return at once with its `id`; it runs detached, so builds and test runs longer than a tool call work. `command` runs with `/bin/bash -l`, or as a program with `args`. Optional `cwd`, `env`, `timeout_seconds` (default one hour, at most six) and `command_id`, a UUID you choose so a repeated start returns the same command. In a member sandbox the command gets the Tuist CLI signed in to the account's cache with no more access than the caller's. Requires guest access, like the API's commands: account administrators, and members whose own cache access covers what the sandbox's commands may hold (`forbidden` otherwise); only administrators reach a sandbox that serves an integration; every start is logged, never the command. | `account_handle`, `sandbox_id`, `command` |
+| `read_sandbox_command` | A command's status, exit code and the stdout and stderr past `stdout_offset` and `stderr_offset`, waiting up to `wait_seconds` (default 25, at most 40) for new output or the end. Pass back the offsets each read returns; `complete` is true once the command ended and all its output was read. Optional `max_bytes` per stream (default 32 KiB, at most 64 KiB). | `account_handle`, `sandbox_id`, `command_id` |
+| `run_sandbox_command` | Run a short command, such as `git status` or `xcodebuild -version`, and return its exit code and the last 64 KiB of stdout and stderr once it ends. A command still running after `timeout_seconds` (default 30, at most 40, less any time the sandbox took to resume) is cancelled and returned with `timed_out: true`; start builds with `start_sandbox_command`. Same inputs, credential and access as `start_sandbox_command`, without `command_id`. | `account_handle`, `sandbox_id`, `command` |
+| `list_sandbox_commands` | A sandbox's 100 most recent commands, newest first. Finished commands are kept for seven days. | `account_handle`, `sandbox_id` |
+| `cancel_sandbox_command` | Stop a command: SIGTERM to its process group, SIGKILL after five seconds. | `account_handle`, `sandbox_id`, `command_id` |
 | `list_sandbox_devices` | A sandbox's devices with their `id`, `name`, `platform`, `runtime` and `state` (`Booted`, `Shutdown`). Today these are a macOS sandbox's simulators, such as iOS; Android emulators aren't supported yet. | `account_handle`, `sandbox_id` |
 | `boot_sandbox_device` | Boot a device by name or ID and wait up to 40 seconds for it; a simulator shows in the Simulator app. Booting a booted device succeeds. | `account_handle`, `sandbox_id`, `device` |
 | `create_sandbox_device` | Create a device of a type, such as `iPhone 18 Pro`, and boot it, waiting up to 60 seconds. A copy of one the image prepared boots in about 5 seconds. With `session`, the device belongs to that agent session: every device tool given the same `session` sees and drives only that session's devices. | `account_handle`, `sandbox_id`, `device` |
 | `launch_sandbox_app` | Launch an app on the booted device, restarting it when it runs. Pass `app_path`, an .app built in the sandbox, to install it first, or `app_id` (on iOS, the bundle ID) for an installed app. Optional `device` when several are booted. | `account_handle`, `sandbox_id` |
 | `open_sandbox_url` | Open a web page in the browser (Safari on iOS) or an app's deep link on the booted device. Optional `device`. | `account_handle`, `sandbox_id`, `url` |
-| `send_sandbox_device_input` | Send one input to the booted device: `tap` at `x`/`y` or on the element with an accessibility `id` or `label`, `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text`, press a `key` (a HID usage code, such as 40 for Return) or a `button` (`home`, `lock`, `side-button`, `siri`, `apple-pay`). Coordinates are points, not screenshot pixels. Optional `device`. | `account_handle`, `sandbox_id`, `input` |
-| `get_sandbox_device_ui` | The booted device's accessibility tree: each element's label, identifier, value, frame in points, role and type, with its children. Optional `device`. | `account_handle`, `sandbox_id` |
-| `get_sandbox_screenshot` | Return the booted device, or with `target: screen` the sandbox's whole screen, as an image: a JPEG at most 1600 pixels on its longer side, so it fits the agent's context. Optional `device`. For the full-size PNG on disk, use `tuist sandbox screenshot`. | `account_handle`, `sandbox_id` |
+| `send_sandbox_device_input` | Send one input to the booted device: `tap` at `x`/`y` or on the element with an accessibility `id` or `label`, `fill` a text field named by `id` or `label`, or at `x`/`y`, with `text`, `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text`, press a `key` (a HID usage code, such as 40 for Return) or a `button` (`home`, `lock`, `side-button`, `siri`, `apple-pay`), `pinch` by `scale` (above 1 zooms in) around the screen's center or `x`/`y`, or `rotate` the device `left` or `right`. A tap or fill by `id` or `label` waits up to `wait_seconds` (default 5) for exactly one enabled element and refuses several matches, a disabled one or one under a sheet or the keyboard, listing them. With `then_describe: true` it returns `screen`, the screen once it stopped changing: whether it `changed`, its `affordances` with the exact input for each (leaving out what a sheet or the keyboard covers, and the keyboard's keys), `disabled` elements, `text` and whether the `keyboard` is up. Coordinates are points, not screenshot pixels. Optional `device`. | `account_handle`, `sandbox_id`, `input` |
+| `get_sandbox_device_ui` | The booted device's accessibility tree: each element's label, identifier, value, frame in points, role and type, with its children. `short: true` returns only `screen` (`affordances`, `disabled`, `text`), about a tenth of the size. Optional `device`. | `account_handle`, `sandbox_id` |
+| `get_sandbox_screenshot` | Return the booted device, or with `target: screen` the sandbox's whole screen, as an image: a JPEG at most 1600 pixels on its longer side, so it fits the agent's context. Optional `device`. For the full-size PNG on disk, use `tuist sandbox screenshot`. In clients that support MCP Apps, it shows the image in a device frame. | `account_handle`, `sandbox_id` |
 | `delete_sandbox_device` | Delete a device `create_sandbox_device` made, by its ID. The image's own devices are never deleted. | `account_handle`, `sandbox_id`, `device` |
 | `create_simulator` | Create a booted cloud iOS simulator of a type, such as `iPhone 18 Pro`, without creating a Mac: it runs on a macOS sandbox of the account shared by up to 6 of the account's simulators, and a new one boots when they are full. Returns the `sandbox_id`, `session` and `device_id` to drive it with the device tools above. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator. | `account_handle`, `device` |
 | `list_simulators` | The account's cloud simulators, newest first. | `account_handle` |
 | `delete_simulator` | Delete a cloud simulator by its ID. | `account_handle`, `simulator_id` |
+| `open_simulator_view` | Open a live view of a cloud simulator for a program that shows it to a person: a WebSocket URL that streams the screen as H.264 and takes touches, keys and text, with the tokens to connect, and `dashboard_url`, the simulator's dashboard page, which a person signed in to Tuist opens to watch and use it in the browser. Watching it keeps the simulator from being deleted as unused; the view stops 5 minutes after its last viewer leaves. | `account_handle`, `simulator_id` |
+| `set_simulator_location` | Set a cloud simulator's GPS location: a fixed `latitude`/`longitude`, a `route` of at least two points followed at `speed_mps` (default 20), a `scenario` (`city_run`, `city_bicycle_ride`, `freeway_drive`), or `clear`. | `account_handle`, `simulator_id` |
+| `push_simulator_notification` | Deliver a push notification to an installed app: `payload` is an APNs payload with an `aps` object, at most 4096 bytes as JSON. The app must have asked for notification permission. | `account_handle`, `simulator_id`, `app_id`, `payload` |
+| `update_simulator_settings` | Change a cloud simulator's `appearance` (`light`, `dark`), `increase_contrast` and Dynamic Type `content_size`, and return all three. | `account_handle`, `simulator_id` |
+| `set_simulator_status_bar` | Override the status bar's `time`, `operator_name`, battery, Wi-Fi, cellular and `data_network`, such as 9:41 and full bars for screenshots, or `clear` the overrides. | `account_handle`, `simulator_id` |
+| `get_simulator_clipboard` | A cloud simulator's clipboard text, cut past about 900 KB. | `account_handle`, `simulator_id` |
+| `set_simulator_clipboard` | Put `text` on a cloud simulator's clipboard, to paste into an app. | `account_handle`, `simulator_id`, `text` |
+| `set_simulator_privacy` | `grant`, `revoke` or `reset` an app's access to a privacy-protected `service`, such as `photos` or `location`, so it never shows its permission prompt. Granting and revoking need `app_id`. | `account_handle`, `simulator_id`, `action`, `service` |
+| `list_simulator_apps` | The apps installed on a cloud simulator, with each one's name, version and the URL schemes its deep links use. | `account_handle`, `simulator_id` |
 
-The device tools run fixed commands in the sandbox; they don't run commands you pass, which only the CLI's `tuist sandbox exec` does. They answer `devices_unsupported` on a Linux sandbox, `device_not_booted` until a device is booted, `device_not_found` for a name or ID the sandbox doesn't have, and `app_not_found` for a missing `app_path` or an app that isn't installed. Input and the accessibility tree answer `element_not_found` when no element with the `id` or `label` appears within 5 seconds, `invalid_input` when the input lacks what it needs, and `input_unavailable` on a sandbox created from an image that predates them. `delete_sandbox_device` answers `device_not_deletable` for a device the image brought.
+The device tools run fixed commands in the sandbox; the command tools run the commands you pass, as `tuist sandbox exec` does, but they cannot reach local files: a sandbox created for a `repository` holds its default branch, and local changes reach it through `tuist sandbox sync`. The device tools answer `devices_unsupported` on a Linux sandbox, `device_not_booted` until a device is booted, `device_not_found` for a name or ID the sandbox doesn't have, and `app_not_found` for a missing `app_path` or an app that isn't installed. Input and the accessibility tree answer `element_not_found` when no element with the `id` or `label` appears within 5 seconds, `invalid_input` when the input lacks what it needs, and `input_unavailable` on a sandbox created from an image that predates them. `delete_sandbox_device` answers `device_not_deletable` for a device the image brought.
 
 A sandbox tool's error starts with a stable code on its own line, such as `code: fleet_busy`, followed by what to do; codes that come with a wait add a `retry_after_seconds:` line. The API sends the same `code` in its error body. When every host is busy, `create_sandbox` waits up to 25 seconds for one before it answers `fleet_busy`.
 
@@ -472,7 +536,17 @@ These tools connect Claude Managed Agents self-hosted environments, so their ses
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_claude_environments` | List connected environments and the credential each uses, plus the issuer URL and subject prefix a federation rule should trust. | `account_handle` |
-| `connect_claude_environment` | Connect an environment with `api_key`, or with `organization_id`, `workspace_id`, `service_account_id` and `federation_rule_id`. Optional `platform`, `vcpus` and `memory_mb` set the sandbox shape. | `account_handle`, `environment_id`, `environment_key` |
+| `connect_claude_environment` | Connect an environment with `api_key`, or with `organization_id`, `workspace_id`, `service_account_id` and `federation_rule_id`. Optional `platform`, `vcpus` and `memory_mb` set the sandbox shape, and on Linux `account_image_id` boots sessions from one of the account's converted images. | `account_handle`, `environment_id`, `environment_key` |
+
+#### Devin
+
+These tools connect a Devin organization, so its sessions run in Tuist sandboxes, as Settings → Integrations → Devin does. They require account administration and the Devin integration enabled for the account. A Devin administrator creates the service user token, so the agent asks the user to create one with the Outposts permission in Devin's Settings → Service users. Tuist checks the token, creates the `tuist-linux` and `tuist-macos` outposts when they are missing, and stores the token encrypted. The token passes through the client and model, so only provide it explicitly.
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `get_devin_integration` | Show the connected outposts, session limit, Xcode version and last error, or null when Devin was never connected. | `account_handle` |
+| `connect_devin` | Connect Devin with a service user token (`cog_...`). Optional `xcode_version` and `max_sessions` (1–100, default 10). Connecting again replaces the token. | `account_handle`, `api_token` |
+| `disconnect_devin` | Forget the token and stop serving the outposts. Running sessions lose their sandboxes. | `account_handle` |
 
 #### Organization AI
 
@@ -498,6 +572,18 @@ Webhook tools use the same administrator-only permission as the dashboard. Deliv
 | `get_webhook_endpoint` | Get a webhook endpoint. | `account_handle`, `webhook_endpoint_id` |
 | `list_webhook_delivery_attempts` | List delivery attempts for an endpoint. | `account_handle`, `webhook_endpoint_id` |
 | `get_webhook_delivery_attempt` | Get a delivery attempt. | `account_handle`, `webhook_endpoint_id`, `delivery_attempt_id` |
+| `create_webhook_endpoint` | Create an endpoint. Pass `signing_secret` (at least 32 characters) to sign with a secret the caller already holds; otherwise Tuist generates one, which the tool never returns. | `account_handle`, `name`, `url`, `event_types` |
+| `update_webhook_endpoint` | Change an endpoint's name, URL, or events. | `account_handle`, `webhook_endpoint_id` |
+| `delete_webhook_endpoint` | Delete an endpoint and its delivery history. | `account_handle`, `webhook_endpoint_id` |
+
+#### Build releases
+
+| Tool | Description | Required parameters |
+| --- | --- | --- |
+| `record_build_release` | Record which existing build shipped as a version. Optional: `channel` (defaults to `production`) and `released_at` (ISO 8601 timestamp). Requires permission to create builds. | `account_handle`, `project_handle`, `build_id`, `version` |
+| `list_build_releases` | List releases for a project you can read builds for. Filter by `channel`, `build_id`, or `version`. Pages start at `page: 1` and contain up to 50 releases. | `account_handle`, `project_handle` |
+
+Each release includes `build_id`, `build_system`, `version`, `channel`, and `released_at`. When `has_more` is true, increment `page` and keep the same filters to fetch the next page of `releases`.
 
 #### Xcode builds
 
@@ -506,13 +592,13 @@ Build-detail tools for Xcode, Gradle, Bazel, Mix and Cargo expose the existing `
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_xcode_builds` | List Xcode build runs for a project. | `account_handle`, `project_handle` |
-| `get_xcode_build` | Get detailed information about a specific Xcode build run, including a temporary download URL for the archive holding the raw `.xcactivitylog`. | `build_run_id` |
+| `get_xcode_build` | Get detailed information about a specific Xcode build run, including a temporary download URL for the archive holding the raw `.xcactivitylog`. In clients that support MCP Apps, it renders a card with the build's duration, cache summary, and first errors and warnings. | `build_run_id` |
 | `list_xcode_build_targets` | List build targets for a specific Xcode build run. | `build_run_id` |
-| `list_xcode_build_files` | List compiled files for a specific Xcode build run. | `build_run_id` |
+| `list_xcode_build_files` | List files by compilation duration in milliseconds, slowest first by default. | `build_run_id` |
 | `list_xcode_build_steps` | List recorded build steps with timings and outcomes, without log text. | `build_run_id` |
 | `get_xcode_build_step` | Get one recorded build step, including its log and truncation flag. | `build_run_id`, `step_id` |
 | `list_xcode_build_issues` | List build issues (warnings and errors) for a specific build run. | `build_run_id` |
-| `list_xcode_build_cache_tasks` | List cacheable tasks (cache hits/misses) for a specific Xcode build run. | `build_run_id` |
+| `list_xcode_build_cache_tasks` | Inspect compilation cache hits, misses, read/write times in milliseconds and CAS node IDs for one build. | `build_run_id` |
 | `list_xcode_build_cas_outputs` | List [content-addressable storage](https://en.wikipedia.org/wiki/Content-addressable_storage) outputs for a specific Xcode build run. | `build_run_id` |
 
 `list_xcode_build_steps` returns pages of 20 steps by default (maximum 100 via `page_size`), with `page` and `pagination_metadata` for navigation. Use `search` to match titles, projects, or targets, or filter exact `project`, `target`, `category` (for example, `swiftCompilation`), and `status` (`success` or `failure`). Sort by `duration_ms` for slowest first (the default) or `start_ms` for chronological order. Step IDs break ties and are returned as decimal strings to preserve their full 64-bit precision. IDs are scoped to a build and should not be matched across builds.
@@ -590,7 +676,8 @@ Set `include_cache_inspection: true` on `get_cargo_build` to retrieve validated 
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
-| `get_build_trace` | Get a download link for an Xcode, Gradle, Bazel, or Mix build's timeline as a trace file you can open in [Perfetto](https://ui.perfetto.dev). | `account_handle`, `project_handle`, `build_id` |
+| `get_build_trace` | Get a download link for an Xcode, Gradle, Bazel, or Mix build's timeline as a trace file you can open in [Perfetto](https://ui.perfetto.dev). The result also holds the longest steps, which clients that support MCP Apps draw as a timeline. | `account_handle`, `project_handle`, `build_id` |
+| `get_build_analytics` | Get a project's build duration per day with p50, p90 and p99 percentiles and the average, for Xcode, Gradle and Mix projects, with each figure's change from the previous period, and the build count, failed builds and success rate with their trends. In clients that support MCP Apps, it renders a card with those figures and their charts, which you can switch between 7, 30 and 90 days. | `account_handle`, `project_handle`, optional `period`, `environment` |
 
 `build_id` is the build run ID (the invocation ID for Bazel) or the build's dashboard URL. The returned `trace_url` serves a [Chrome Trace Event](https://docs.google.com/document/d/1CvAClvFfyA5R-PhYUmn5OOQtYMH4h6I0nSsKchNAySU) JSON file. Anyone holding the link can download that build's trace without other credentials until `expires_at`, one hour after the call. Agents can download it with `curl`, hand it to you to open in Perfetto, or query it with Perfetto's `trace_processor`. The trace contains the recorded steps packed into lanes by parallelism, a track spanning the whole build, and CPU and memory counters when the build recorded machine metrics. It holds the same data as the step tools above, without logs. The dashboard offers the same file from each build's Timeline tab.
 
@@ -604,6 +691,43 @@ Set `include_cache_inspection: true` on `get_cargo_build` to retrieve validated 
 | `get_once_run` | Get a run with its action totals, cache summary, and, for test runs, test totals. | `account_handle`, `project_handle`, `run_id` |
 
 Cargo build, Mix build, and Struo run IDs are unique within a project. The same reads are available over the HTTP API at `GET /api/projects/{account_handle}/{project_handle}/cargo/builds`, `.../mix/builds`, and `.../once/runs`, each with a detail endpoint for one ID.
+
+#### Dependency snapshots {#build-dependencies}
+
+A dependency snapshot records the packages and versions a build reported. You can look up the snapshot by build ID without checking out the repository.
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `list_dependencies` | List the entries in a build's dependency snapshot. Each entry includes `scope`, `namespace`, `name`, `version`, and `revision`. | `account_handle`, `project_handle`, `build_id` |
+
+The tool uses the project's build system by default. Pass the native build ID, Bazel invocation ID, or Struo run ID unchanged as a string. The tool requires build-read access to the project.
+
+`status` describes the whole snapshot: `complete`, `partial`, or `not_reported`. An empty list with `not_reported` means Tuist received no snapshot. The build may still have dependencies. Each page holds up to 50 entries. The optional `page` starts at 1 and accepts values through 100000. If `has_more` is true, request the next page.
+
+You can read the same snapshot from the CLI or REST API. For example, to look up a Gradle build:
+
+```sh
+tuist dependencies list "$BUILD_ID" --project acme/mobile --json
+
+curl -G -H "Authorization: Bearer $TUIST_TOKEN" \
+  --data-urlencode "build_id=$BUILD_ID" \
+  "https://tuist.dev/api/projects/acme/mobile/dependencies"
+```
+
+The CLI, REST API, and MCP all use the project's configured build system. In a checkout with a configured project handle, you can also omit `--project`.
+
+| Build system | What the snapshot includes |
+| --- | --- |
+| Xcode | SwiftPM pins in `Package.resolved` for the workspace, project, or Tuist dependencies. |
+| Gradle | Maven components observed in configurations Gradle resolved. A cached build that skips resolution may have no snapshot. |
+| Mix | Hex and Git dependencies in the cached dependency graph for the current environment and target. |
+| Cargo | External packages in `Cargo.lock`, including packages the current build may not compile. |
+| Bazel | Bzlmod entries in `MODULE.bazel.lock` after `tuist bazel test` with quarantine and managed, authenticated build event reporting. The invocation must already be visible to Tuist. Plain `bazel` commands do not upload a snapshot. |
+| Struo | Dependency scopes reported by a Struo client that supports dependency snapshots. |
+
+Snapshots from Xcode, Gradle, Mix, Cargo, and Bazel are always `partial`. A lockfile shows what the package manager resolved, not what shipped in the binary. Each of these snapshots holds at most 5,000 entries and 1 MiB of JSON.
+
+These clients submit the build separately. They upload a snapshot only if the authenticated project endpoint `GET /api/projects/{account}/{project}/dependencies/capabilities` advertises version 1. Older servers still receive the build. On an upgraded server, builds from clients without a collector return `not_reported`.
 
 #### Tasks, actions, modules and files
 
@@ -643,21 +767,26 @@ New observations are indexed after deployment; this feature does not backfill ex
 
 #### Tests
 
+Test durations are in milliseconds. A `null` selective testing summary means Tuist has no summary for that run. It doesn't tell you whether the project disabled selective testing.
+
+A flaky test can pass and fail across separate runs. To check for a pass on retry, use `get_test_case_run`. Look for a failure followed by success in `repetition_number` order for the same `test_case_run_argument_id` with `source: run`. Tuist lists stress reruns separately as `source: stress`. Empty `repetitions` means the report has no attempt history.
+
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_test_runs` | List test runs for a project, each with its `selective_testing_strategy`. Filter by `selective_testing` (`coverage`, which includes coverage-based selection's fallbacks, or `module_hash`). The `query` fields are `git_branch`, `scheme`, `status`, and `selective_testing`: `field:"value"` matches exactly, `field~"value"` matches a case-insensitive substring (not on `selective_testing`), and a leading `-` negates either operator. For example, `-git_branch~"gh-readonly-queue"` excludes merge-queue branches. Whitespace-separated query filters and explicit arguments combine with AND semantics. | `account_handle`, `project_handle` |
-| `get_test_run` | Get detailed metrics for a test run, including its own code coverage (`coverage`: whether it measured any, its lines and figure, and whether it was partial or ran from a dirty checkout), its selective testing summary (`selective_testing`: strategy, baseline commit, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs for its result bundle (`.xcresult`) and for the session archive (CLI logs) of the command that ran it, or `null` when no command is linked to the run. A sharded run's `result_bundle_url` is the first reporting shard's bundle; `shard_result_bundles` lists a bundle for every shard report, CI retries included, with its shard index and status, so a shard that failed without a failing test can be inspected. | `test_run_id` |
+| `get_test_run` | Get detailed metrics for a test run, including its own code coverage (`coverage`: whether it measured any, its lines and figure, and whether it was partial or ran from a dirty checkout), its selective testing summary (`selective_testing`: strategy, baseline commit, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs for its result bundle (`.xcresult`) and for the session archive (CLI logs) of the command that ran it, or `null` when no command is linked to the run or you are not a member of the project. A sharded run's `result_bundle_url` is the first reporting shard's bundle; `shard_result_bundles` lists a bundle for every shard report, CI retries included, with its shard index and status, so a shard that failed without a failing test can be inspected. It lists up to 10 failing tests with their first failure, and clients that support MCP Apps render a card with the run's counts and those failures. | `test_run_id` |
 | `list_test_module_runs` | List test module runs for a specific test run. | `test_run_id` |
 | `list_test_suite_runs` | List test suite runs for a specific test run, optionally filtered by module. | `test_run_id` |
-| `list_test_cases` | List test cases for a project (supports filters like `flaky`). | `account_handle`, `project_handle` |
-| `get_test_case` | Get detailed metrics for a test case including reliability rate, flakiness rate, and run counts. | `test_case_id` or `identifier` + `account_handle` + `project_handle` |
-| `list_test_case_runs` | List test case runs, optionally filtered by test case or test run. | `account_handle`, `project_handle` |
+| `list_test_cases` | Filter tests by their current flaky flag and state (enabled, muted or skipped). | `account_handle`, `project_handle` |
+| `get_test_case` | Get detailed metrics for a test case including reliability rate, flakiness rate, and run counts. It includes the latest 30 runs and the last 30 days' analytics with their trends and daily series, and clients that support MCP Apps render a card with those analytics and a Quarantine button. | `test_case_id` or `identifier` + `account_handle` + `project_handle` |
+| `get_flaky_tests` | Get the flaky tests page's counts over a 7, 30 or 90 day `period`: flagged test cases, flaky test case runs and flaky test runs, with their trends, and the test cases with the most flaky runs and their state. In clients that support MCP Apps, it renders a card with a Quarantine button per test. | `account_handle`, `project_handle` |
+| `list_test_case_runs` | Find executions marked flaky in one run with `test_run_id` and `flaky: true`, or inspect one test's history with `test_case_id`. | `account_handle`, `project_handle` |
 | `get_test_case_run` | Get failure details and repetitions for a specific test case run and, when its run's coverage-based selection kept the test, why (`selective_testing`: decision, reason, the changed file that matched, and shard). | `test_case_run_id` |
 | `list_test_case_run_attachments` | List attachments for a test case run. Each attachment includes a temporary download URL. | `test_case_run_id` |
 | `list_test_case_events` | List state changes for a test case, such as muting or skipping it. | `test_case_id` |
 | `update_test_case` | Update a test case's state or flaky classification. A change can dispatch an event to configured webhook endpoints, including external services. | `test_case_id` or `identifier` + `account_handle` + `project_handle` |
 | `list_xcode_test_targets` | List selective-testing target results for a test run. | `test_run_id` |
-| `list_selective_testing_tests` | List the tests a test run's coverage-based selection decided, selected and skipped, with each decision's reason, the changed file that selected it, its shard, and its outcome in the run. Filter by `decision`, `reason`, or `search`. | `test_run_id` |
+| `list_selective_testing_tests` | List the tests a test run's coverage-based selection decided, selected and skipped, with each decision's reason, the changed file that selected it, its shard, and its outcome in the run. Filter by `decision`, `reason`, or `search`. It also returns the run's totals: selected and skipped tests, the skip rate and the estimated time saved. In clients that support MCP Apps, it renders a card with those totals and the tests. | `test_run_id` |
 | `list_selective_testing_changed_files` | List the files that changed since a test run's coverage-based selection baseline, with how many tests each selected and whether it's a tracked file whose change makes selection fall back. For a run from a checkout with uncommitted changes, it lists only those changes, when the CLI reported them. | `test_run_id` |
 | `get_coverage` | Get a project's code coverage with its targets, at a commit or at a branch's latest complete commit. Without `git_commit_sha` or `branch`, it reads the default branch. | `account_handle`, `project_handle` |
 | `list_coverage_files` | List the files a commit's code coverage measured, with their line coverage, at a commit or at a branch's latest complete commit. Supports `search`, sorting, and pagination. | `account_handle`, `project_handle` |
@@ -674,7 +803,7 @@ The code coverage tools are available to accounts with code coverage enabled.
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_bundles` | List bundles (app binaries) for a project. Optionally filter by `git_branch` and `tags` (all tags must match exactly). | `account_handle`, `project_handle` |
-| `get_bundle` | Get detailed information about a specific bundle, including custom tags. | `bundle_id` |
+| `get_bundle` | Get detailed information about a specific bundle, including custom tags and its install size change from the previous bundle on the default branch. In clients that support MCP Apps, it renders a card with the bundle's sizes and its size analysis. | `bundle_id` |
 | `get_bundle_artifact_tree` | Get the full artifact tree for a bundle as a flat list sorted by path. | `bundle_id` |
 
 `list_bundles` accepts `tags: ["paid", "production"]` to distinguish build flavors or environments. Tags are case-sensitive labels containing letters, numbers, hyphens, or underscores, with at most 10 tags and 50 characters per tag. List and detail results include `custom_metadata.tags`. Pagination counts and branch filters apply to the tagged results; omitting `tags` preserves the unfiltered behavior. Invalid tag filters return an error rather than broadening the query.
@@ -684,31 +813,44 @@ The code coverage tools are available to accounts with code coverage enabled.
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_generations` | List generation runs for a project. | `account_handle`, `project_handle` |
-| `get_generation` | Get detailed information about a specific generation run, including a temporary download URL for its session archive (CLI logs). | `generation_id` |
+| `get_generation` | Get detailed information about a specific generation run, including a temporary download URL for its session archive (CLI logs), or `null` when you are not a member of the project. | `generation_id` |
 
 #### Cache runs
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_cache_runs` | List cache runs for a project. | `account_handle`, `project_handle` |
-| `get_cache_run` | Get detailed information about a specific cache run, including a temporary download URL for its session archive (CLI logs). | `cache_run_id` |
+| `get_cache_run` | Get detailed information about a specific cache run, including a temporary download URL for its session archive (CLI logs), or `null` when you are not a member of the project. | `cache_run_id` |
+| `get_module_cache_analytics` | Get the module cache's hit rate, hits and misses over a 7, 30 or 90 day `period` with their trends, and the modules that missed most, split into their own changes and upstream changes. Optional `environment` and `git_branch`. In clients that support MCP Apps, it renders a card with the hit rate chart. | `account_handle`, `project_handle` |
 | `list_xcode_module_cache_targets` | List module cache targets for a generation or cache run, showing per-target cache hit/miss status and diagnostic component hashes, including additional hashing inputs. | `run_id` |
+
+#### Runs
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `get_run` | Get a CLI run of any Tuist command (for example `build`, `test`, `cache`, or `generate`), including a temporary download URL for its session archive (CLI logs), or `null` when you are not a member of the project. It reaches runs no other tool does, such as a `tuist test` run with no linked test run. | `run_id` |
 
 #### Previews
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_previews` | List shareable app previews for a project. | `account_handle`, `project_handle` |
-| `get_preview` | Get a preview and temporary download URLs for its builds. | `preview_id` |
-| `get_latest_preview` | Find the latest preview for a running app binary. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
+| `get_preview` | Get a preview and temporary download URLs for its builds. In clients that support MCP Apps, it renders an install card with a QR code. | `preview_id` |
+| `get_latest_preview` | Find the latest preview for a running app binary. In clients that support MCP Apps, it renders the same install card. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
 
 #### Automations
+
+For email notifications, add `{"type":"send_email","recipient":"@handle"}` to trigger or recovery actions. Use a current member's Tuist handle. Each match sends a separate email.
+
+These tools work with one project at a time. To manage a rule across projects, use <.localized_link href="/guides/features/automations#existing-rules">Automations</.localized_link> in the organization's sidebar.
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_automation_alerts` | List automation alerts for a project. | `account_handle`, `project_handle` |
 | `get_automation_alert` | Get an automation alert. | `alert_id` |
 | `list_automation_alert_revisions` | List the revision history for an automation alert. Action credentials are redacted. | `alert_id` |
+| `create_automation_alert` | Create an automation with the same validation as the dashboard, such as one whose `send_webhook` action targets an endpoint of the project's account. Requires project administrator permission. | `account_handle`, `project_handle`, `name`, `monitor_type`, `trigger_config`, `trigger_actions` |
+| `update_automation_alert` | Update a standalone project automation. Omitted fields keep their values; action lists are replaced whole. Requires project administrator permission. Edit shared automations in the account's **Automations**. | `alert_id` |
 | `list_project_notification_alerts` | List project notification alert rules. Requires the same administrator permission as the dashboard settings page. Webhook addresses are redacted. | `account_handle`, `project_handle` |
 
 ### Events
@@ -719,15 +861,22 @@ Clients using the stateless `2026-07-28` Model Context Protocol lifecycle can ca
 |-------|-----------------|---------------------|
 | `test_case.marked_flaky` | A test case changes from not flaky to flaky. | `account_handle`, `project_handle` |
 | `build.failed` | A local or continuous integration Xcode, Gradle, or Bazel build finishes with a failure. | `account_handle`, `project_handle` |
+| `dependency.vulnerability_reported` | A Struo run records a new advisory for a dependency. | `account_handle`, `project_handle` |
 | `test_run.failed` | A local or continuous integration test run finishes with a failure, including a merged sharded run or an abandoned run. | `account_handle`, `project_handle` |
+| `automation.triggered` | The selected automation triggers. | `account_handle`, `project_handle`, `automation_id` |
+| `automation.recovered` | The selected automation reports a recovery. | `account_handle`, `project_handle`, `automation_id` |
 | `ci_job.failed` | A Tuist runner job completes with a failure. | `account_handle` |
 | `pulse_symptom.opened` | Pulse opens or reopens a symptom at board or page tier. Symptoms only logged at audit tier, and later changes to an open symptom, are not sent. | `account_handle` |
+
+Dependency events require build-read access. Each event includes `build_system` (`once`), `build_id`, an opaque `finding_id`, and a link to the Struo run's **Dependencies** tab. Tuist suppresses repeat notifications for the same advisory, ecosystem, package and version in a project for 31 days, even across runs. A different version or advisory has its own identity. Other build systems support dependency snapshots but do not emit this event.
+
+For automation events, pass the `id` from `list_automation_alerts` as `automation_id` in `arguments`. Each subscription covers one existing automation in that project. You need account membership, automation read access, and an `mcp` credential that covers the project. Deleting the automation removes its subscriptions. The callback includes both handles, `automation_id`, and the automation's dashboard URL. When a single resource caused the event, the callback can also include one string identifier: `test_case_id`, `test_run_id`, `build_id`, or `preview_id`. Regression events have no resource identifier.
 
 Tuist advertises the [Beta Events extension](https://modelcontextprotocol.io/extensions/events/overview) under `capabilities.extensions["io.modelcontextprotocol/events"]`. Only webhook delivery is supported; polling, push streams, replay cursors and event-catalog change notifications are not available.
 
 Clients opt into the current extension contract by declaring `extensions: {"io.modelcontextprotocol/events": {}}` in `params._meta["io.modelcontextprotocol/clientCapabilities"]` on Events requests. Tuist persists that choice with each subscription. Without this capability, existing and new subscriptions keep Tuist's original Events behavior: unchanged subscription and event IDs, `webhook-id` equal to `eventId`, verification on every refresh, legacy errors over HTTP 200 SSE, and idempotent unsubscribe. `Mcp-Name` remains optional for those requests. A `410` removes a legacy subscription; at least three consecutive timeouts spanning five minutes also remove it. Access revocation stops legacy delivery without sending a new control-envelope type. The top-level `events` discovery capability remains available for these clients.
 
-The following behavior applies to clients that opt in. To subscribe, the client calls `events/subscribe` with the event name, matching `Mcp-Name`, the handles listed above in `arguments`, and a `webhook` delivery containing an `https://` callback URL and a `whsec_` signing secret. Project events require account membership and read access to the corresponding test or build data; runner job events require account membership and runner read access; Pulse symptom events require organization membership and Pulse access for the account, and an account token must belong to that account. Claimed [`auth.md`](https://workos.com/auth-md) access tokens, claimed account tokens, and browser authorization grants can create subscriptions; delivery stops when the associated credential is no longer active. Each user can keep up to 25 active subscriptions across both contracts. Tuist sends a verification challenge before saving a subscription to an unverified callback. The callback must echo the `challenge` in a successful JSON response. A live subscription records verification for that user and URL across refreshes and filters; each delivery still rechecks its public IP address. The subscription lasts seven days by default and can be refreshed by subscribing again. The optional `ttlMs` is capped between one hour and 30 days. Failed deliveries have bounded retries; timeouts do not delete the subscription. Loss of access ends the subscription and triggers a signed `terminated` control envelope on the next delivery attempt. Tuist does not expose optional delivery-status reporting or suspend retries.
+The following behavior applies to clients that opt in. To subscribe, the client calls `events/subscribe` with the event name, matching `Mcp-Name`, the filters listed above in `arguments`, and a `webhook` delivery containing an `https://` callback URL and a `whsec_` signing secret. Project events require account membership and read access to the corresponding test, build, or automation data; runner job events require account membership and runner read access; Pulse symptom events require organization membership and Pulse access for the account, and an account token must belong to that account. Claimed [`auth.md`](https://workos.com/auth-md) access tokens, claimed account tokens, and browser authorization grants can create subscriptions; delivery stops when the associated credential is no longer active. Each user can keep up to 25 active subscriptions across both contracts. Tuist sends a verification challenge before saving a subscription to an unverified callback. The callback must echo the `challenge` in a successful JSON response. A live subscription records verification for that user and URL across refreshes and filters; each delivery still rechecks its public IP address. The subscription lasts seven days by default and can be refreshed by subscribing again. The optional `ttlMs` is capped between one hour and 30 days. Failed deliveries have bounded retries; timeouts do not delete the subscription. Loss of access ends the subscription and triggers a signed `terminated` control envelope on the next delivery attempt. Tuist does not expose optional delivery-status reporting or suspend retries.
 
 An opt-in creates a separate subscription instead of changing an existing legacy subscription. Keep the matching capability on refresh and unsubscribe requests. Unsubscribe the legacy subscription without the extension capability when migrating, or both subscriptions will continue delivering. Operators must apply the additive subscription-protocol migration and upgrade all serving and worker replicas before clients opt in. Older replicas can continue handling legacy subscriptions during that rollout. Roll back the application before dropping the added column.
 
@@ -747,7 +896,7 @@ When an event occurs, Tuist sends its resource identifier and dashboard URL to t
 | `integrate_gradle_project` | Guides you through integrating Tuist into an existing Gradle project. It includes separate tool and Gradle authentication, account discovery, project creation, remote cache policy, build insights, and read-back verification. |
 | `integrate_bazel_project` | Guides you through creating or selecting a Bazel project, authenticating the command line, configuring the remote cache and build insights, and verifying the integration through Tuist build data. |
 | `integrate_xcode_project` | Guides you through integrating Tuist into an existing Xcode project. Supports Xcode cache, build insights, test insights, and test sharding. |
-| `ask_tuist` | Answers a Tuist question using public material for context and focused implementation and test evidence as the source of truth for current behavior. It requires a `question` and cites revision-pinned evidence. |
+| `ask_tuist` | Answers a Tuist question using public material for context and focused implementation and test evidence as the source of truth for current behavior. It requires a `question` and cites revision-pinned evidence. When a client passes only part of the question, such as its first word, the agent asks the user to restate it. |
 
 Project-data prompts accept `account_handle` and `project_handle` to scope the investigation to a specific project. The comparison prompts also accept `base` and `head` arguments to specify the two items to compare (by ID, dashboard URL, or branch name). `ask_tuist` accepts a `question` instead of project parameters. `integrate_gradle_project` also accepts `features`, a comma-separated list of Gradle integrations to apply: `remote_cache`, `build_insights`, `test_insights`, `flaky_tests`, and `test_sharding`. `integrate_bazel_project` accepts an optional `server_url` for self-hosted or local installations. `integrate_xcode_project` accepts `features` with `xcode_cache`, `build_insights`, `test_insights`, and `test_sharding`.
 

@@ -11,7 +11,7 @@ publish_api() { gh api "repos/tuist/tuist/$1"; }
 
 publish_main() (
     set -euo pipefail
-    local assets='' feed='' sha='' key value tag channel tags releases published temp path name remote notes
+    local assets='' feed='' sha='' key mldsa65_key value tag channel tags releases published temp path name remote notes checked
     local files=()
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -35,7 +35,10 @@ publish_main() (
     [[ ${remote%%[[:space:]]*} == "$sha" ]] || { publish_error 'Main advanced; rebuild the current main instead'; exit 1; }
     key=$(printf '%s' "${DESKTOP_UPDATE_PUBLIC_KEY:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     [[ -n $key ]] || { publish_error 'Provision DESKTOP_UPDATE_PUBLIC_KEY before releasing'; exit 1; }
+    mldsa65_key=$(printf '%s' "${DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    [[ -n $mldsa65_key ]] || { publish_error 'Provision DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY before releasing'; exit 1; }
     verify "$feed/latest.json" "$key"
+    mldsa65_verify "$feed/latest.json" "$feed/latest.json.mldsa65" "$mldsa65_key"
     value=$(version "$ROOT")
     jq -e --arg value "$value" '.version == $value' "$feed/latest.json" >/dev/null ||
         { publish_error 'Feed version differs from the trusted source workspace'; exit 1; }
@@ -49,13 +52,24 @@ publish_main() (
     jq -e --arg tag "$tag" 'type == "array" and all(.[]; type == "array") and all(.[][]; .tag_name != $tag)' <<< "$releases" >/dev/null ||
         { publish_error 'Version release already exists, including drafts'; exit 1; }
     [[ -d $assets ]] || { publish_error 'Missing assets directory'; exit 1; }
+    checked=$(mktemp -d)
     # Globs preserve spaces/newlines and include dotfiles, as Path.iterdir did.
     shopt -s nullglob dotglob
     for path in "$assets"/*; do
         [[ -f $path ]] || continue
         files+=("$path")
-        case $path in *.exe|*.AppImage|*.tar.gz) verify "$path" "$key";; esac
+        case $path in
+            *.exe|*.AppImage|*.tar.gz)
+                verify "$path" "$key"
+                # The payload's ML-DSA-65 signature lives in its signed feed entry.
+                name=${path##*/}
+                jq -er --arg name "$name" '[.platforms[]? | select(.url | endswith("/" + $name)) | .mldsa65_signature] | first | strings' \
+                    "$feed/latest.json" > "$checked/signature" ||
+                    { rm -rf -- "$checked"; publish_error "The feed has no ML-DSA-65 signature for $name"; exit 1; }
+                mldsa65_verify "$path" "$checked/signature" "$mldsa65_key" || { rm -rf -- "$checked"; exit 1; };;
+        esac
     done
+    rm -rf -- "$checked"
     notes=$(jq -er '.notes // "" | strings' "$feed/latest.json")
     gh release create "$tag" --repo tuist/tuist --target "$sha" --draft --title "Luft $value" --notes "$notes"
     gh release upload "$tag" --repo tuist/tuist "${files[@]}"
@@ -75,7 +89,7 @@ publish_main() (
         cmp -s -- "$temp/${path##*/}" "$path" || { publish_error 'Published bytes differ; feed was NOT changed'; exit 1; }
     done
     # Not atomic: clients reject mismatched manifest/signature pairs and retry.
-    gh release upload desktop-updates --repo tuist/tuist --clobber "$feed/latest.json" "$feed/latest.json.sig"
+    gh release upload desktop-updates --repo tuist/tuist --clobber "$feed/latest.json" "$feed/latest.json.sig" "$feed/latest.json.mldsa65"
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then publish_main "$@"; fi

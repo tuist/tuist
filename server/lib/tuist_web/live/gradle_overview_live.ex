@@ -90,7 +90,8 @@ defmodule TuistWeb.GradleOverviewLive do
         last: 40,
         filters: [
           %{field: :project_id, op: :==, value: project.id},
-          %{field: :build_system, op: :==, value: "gradle"}
+          %{field: :build_system, op: :==, value: "gradle"},
+          %{field: :status, op: :in, value: ["success", "failure", "skipped"]}
         ],
         order_by: [:ran_at],
         order_directions: [:asc]

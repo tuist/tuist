@@ -21,11 +21,17 @@ defmodule Tuist.MixProject do
         # The lumis and mdex_native NIFs exceed the 64 MiB snapshot limit. Their
         # builders still let the dependents (mdex) be cached.
         cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]],
-        # --cover runs on main and pull requests skip the tests their changes
-        # can't reach; server.yml's nightly run plans with
-        # --no-selective-testing and gives them their baseline (see
+        # CI runs skip the tests their changes can't reach. The project's run
+        # policy on the server decides when a run on main runs every test and
+        # records the per-test evidence selection reads (see
         # docs/coverage-test-selection.md).
-        selective_testing: [strategy: :coverage]
+        selective_testing: [strategy: :coverage],
+        # Coverage and selection only look at the server and its in-repository
+        # path dependencies (added for us), so changes to the repository's
+        # other projects neither appear in coverage nor make selection fall
+        # back. The root mise.toml pins the Erlang and Elixir the tests run on;
+        # laws/ is a separate Lean project the tests never load.
+        coverage: [paths: ["**", "../mise.toml", "!laws/**"]]
       ],
       deps: deps(),
       compilers: compilers(Mix.env()),
@@ -89,16 +95,18 @@ defmodule Tuist.MixProject do
       # The WebSocket upgrade crash that originally held this at 1.19.2
       # (ArgumentError ":upgrade not a binary") came from the header validation
       # 1.19.3 added to `Plug.Conn.inform/3`, which rejected atom header keys.
-      # 1.19.4 fixed it by normalising the key, so 1.19.5 upgrades cleanly. The
+      # 1.19.4 fixed it by normalising the key, so later releases upgrade cleanly. The
       # pin stays because plug is otherwise an unconstrained transitive dep and
       # every `mix deps.get` re-resolves it to the latest, churning the lock and
-      # forcing full recompiles.
-      {:plug, "1.19.5", override: true},
+      # forcing full recompiles. 1.20.5 caps JSON decoding at about 2MB of dense
+      # JSON by default, so the endpoint's parser sets `:max_parse_heap_size`
+      # for the 50MB bodies it accepts.
+      {:plug, "1.20.5", override: true},
       {:credo, "== 1.7.19", only: [:dev, :test], runtime: false},
       {:sentry, "~> 11.0.4"},
       {:tower, "0.8.0"},
       {:tower_opentelemetry, "~> 0.2.0"},
-      {:hackney, "~> 4.5", override: true},
+      {:hackney, "~> 4.12", override: true},
       {:httpoison, "~> 3.0", override: true},
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
@@ -111,18 +119,19 @@ defmodule Tuist.MixProject do
       {:mimic, "~> 2.0", only: :test},
       {:ymlr, "~> 5.0"},
       {:open_api_spex, "~> 3.22"},
-      {:oban, "~> 2.21.0"},
-      {:oban_web, "~> 2.12"},
+      {:oban, "~> 2.24"},
+      {:oban_web, "~> 2.13"},
       {:bcrypt_elixir, "~> 3.0"},
       {:stripity_stripe, "~> 3.1"},
       {:ueberauth, "~> 0.10.8"},
       {:ueberauth_github, "~> 0.8"},
       {:ueberauth_google, "~> 0.12"},
-      {:ueberauth_apple, "~> 0.6.2"},
+      {:ueberauth_apple, "~> 0.8.0"},
       {:req, "~> 0.6.2"},
+      {:hex_core, "~> 0.22.0"},
       {:condukt, path: "../condukt", override: true},
       # Earlier ReqLLM releases use newer Finch APIs without declaring the dependency.
-      {:req_llm, "~> 1.26.0", override: true},
+      {:req_llm, "~> 1.29.0", override: true},
       {:telemetry_test, "~> 0.1.2"},
       {:saxy, "~> 1.6"},
       {:sweet_xml, "~> 0.7.4"},
@@ -196,6 +205,7 @@ defmodule Tuist.MixProject do
       {:boruta, git: "https://github.com/malach-it/boruta_auth", ref: "f72db0b1a85b3ed1bc4e2b1f5ea77421fa92c7d4"},
       {:minio_server, github: "LostKobrakai/minio_server", only: :dev},
       {:tuist_common, path: "../tuist_common"},
+      {:mldsa, path: "../mldsa"},
       {:tuist_ex, path: "../tuist_ex", runtime: false},
       {:slipstream, "~> 1.2.0"},
       {:lazy_html, ">= 0.1.0", only: :test},
@@ -258,17 +268,17 @@ defmodule Tuist.MixProject do
       "ecto.setup": [
         "ecto.create",
         "ecto.migrate",
-        "run priv/repo/timezone.exs",
+        "run --no-start priv/repo/timezone.exs",
         "run priv/repo/seeds.exs"
       ],
       "ecto.reset": [
         "ecto.drop",
         "ecto.create",
-        "run priv/repo/timezone.exs",
+        "run --no-start priv/repo/timezone.exs",
         "ecto.migrate"
       ],
       compile: &compile/1,
-      test: ["ecto.create --quiet", "run priv/repo/timezone.exs", "ecto.migrate --quiet", "tuist.test"],
+      test: ["ecto.create --quiet", "run --no-start priv/repo/timezone.exs", "ecto.migrate --quiet", "tuist.test"],
       "assets.setup": [
         "cmd --cd ../noora aube install",
         "esbuild.install --if-missing"
@@ -278,13 +288,17 @@ defmodule Tuist.MixProject do
         "esbuild app",
         "esbuild marketing",
         "esbuild docs",
-        "esbuild apidocs"
+        "esbuild apidocs",
+        "esbuild zero_to_bazel",
+        "esbuild mcp_apps"
       ],
       "assets.deploy": [
         "esbuild marketing --minify",
         "esbuild docs --minify",
         "esbuild app --minify",
         "esbuild apidocs --minify",
+        "esbuild zero_to_bazel --minify",
+        "esbuild mcp_apps --minify",
         "phx.digest"
       ]
     ]

@@ -8,7 +8,7 @@
 # breaks the sysctl writes under a capabilities-only NET_ADMIN/BPF grant.
 ARG ALPINE_VERSION=3.22
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
 ENV GOTOOLCHAIN=local
 
 # clang + libbpf headers: the BPF bindings are generated here (bpf2go), not
@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go generate ./internal/agent && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/agent ./cmd/agent && \
-    go version -m /out/agent | grep -F ": go1.26.10"
+    go version -m /out/agent | grep -F ": go1.26.12"
 
 FROM alpine:${ALPINE_VERSION}
 

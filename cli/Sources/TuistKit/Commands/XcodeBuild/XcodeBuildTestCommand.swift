@@ -26,6 +26,12 @@ public struct XcodeBuildTestCommand: AsyncParsableCommand, TrackableParsableComm
     )
     public var skipQuarantine: Bool = false
 
+    @Flag(
+        help: "When --no-selective-testing is passed, coverage-based test selection is off and every test runs.",
+        envKey: .testSelectiveTesting
+    )
+    var selectiveTesting: Bool = true
+
     @Argument(
         parsing: .captureForPassthrough,
         help: "Arguments that will be passed through to the xcodebuild CLI. All arguments are forwarded to xcodebuild. Example: tuist xcodebuild test -scheme MyAppTests -destination 'platform=iOS Simulator,name=iPhone 15' -parallel-testing-enabled YES"
@@ -113,7 +119,8 @@ public struct XcodeBuildTestCommand: AsyncParsableCommand, TrackableParsableComm
                 mode: inspectMode,
                 stressNewTests: stressNewTests,
                 snapshots: snapshots ?? EnvKey.testSnapshots.envValue(),
-                snapshotSet: snapshotSet
+                snapshotSet: snapshotSet,
+                selectiveTesting: selectiveTesting
             )
     }
 }

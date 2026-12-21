@@ -6,15 +6,17 @@ defmodule Tuist.Runners.Workers.ArchiveLogsWorkerTest do
 
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Workers.ArchiveLogsWorker
   alias Tuist.Runners.Workers.FlushJobTransitionEventsWorker
   alias Tuist.Storage
 
   setup :verify_on_exit!
 
-  defp enqueue(account, workflow_job_id) do
+  defp enqueue(account, workflow_job_id, attrs \\ %{}) do
     :ok =
-      Jobs.enqueue(%{
+      attrs
+      |> Map.merge(%{
         workflow_job_id: workflow_job_id,
         account_id: account.id,
         fleet_name: "linux-amd64",
@@ -25,6 +27,7 @@ defmodule Tuist.Runners.Workers.ArchiveLogsWorkerTest do
         head_branch: "main",
         head_sha: "deadbeef"
       })
+      |> Jobs.enqueue()
 
     :ok = perform_job(FlushJobTransitionEventsWorker, %{})
   end
@@ -125,6 +128,47 @@ defmodule Tuist.Runners.Workers.ArchiveLogsWorkerTest do
                ArchiveLogsWorker.perform(%Oban.Job{
                  args: %{"workflow_job_id" => 9_900_010, "account_id" => account.id}
                })
+    end
+
+    test "records a GitLab job's steps from its log, and leaves a GitHub job's alone" do
+      account = account_fixture()
+      enqueue(account, 9_900_020, %{provider: "gitlab"})
+      enqueue(account, 9_900_021)
+      {:ok, _job} = Jobs.complete(9_900_020, "success")
+
+      for workflow_job_id <- [9_900_020, 9_900_021] do
+        :ok =
+          JobLogs.append([
+            %{
+              workflow_job_id: workflow_job_id,
+              account_id: account.id,
+              line_number: 1,
+              ts: ~U[2026-05-28 12:00:00.000000Z],
+              message: "$ make test",
+              step_markers: ["start:$ make test"]
+            },
+            %{
+              workflow_job_id: workflow_job_id,
+              account_id: account.id,
+              line_number: 2,
+              ts: ~U[2026-05-28 12:01:00.000000Z],
+              message: "ok",
+              step_markers: []
+            }
+          ])
+      end
+
+      stub(Storage, :upload, fn _source, _key, _account -> :ok end)
+
+      for workflow_job_id <- [9_900_020, 9_900_021] do
+        assert :ok =
+                 ArchiveLogsWorker.perform(%Oban.Job{
+                   args: %{"workflow_job_id" => workflow_job_id, "account_id" => account.id}
+                 })
+      end
+
+      assert [%{number: 1, name: "$ make test", conclusion: "success"}] = JobSteps.list_for_job(9_900_020)
+      assert JobSteps.list_for_job(9_900_021) == []
     end
 
     test "is a no-op when the job has no captured log lines" do

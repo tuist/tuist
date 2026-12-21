@@ -449,11 +449,11 @@ defmodule Tuist.Kubernetes.ClientTest do
     end
 
     @tag :tmp_dir
-    test "rereads the Pod and patches again when its status moved its version in between", %{tmp_dir: tmp_dir} do
+    test "rereads the Pod and patches again while its status keeps moving its version", %{tmp_dir: tmp_dir} do
       opts = in_cluster_opts(tmp_dir)
-      {:ok, versions} = Agent.start_link(fn -> ["41", "42"] end)
+      {:ok, versions} = Agent.start_link(fn -> ["40", "41", "42"] end)
 
-      expect(Req, :request, 4, fn request_opts ->
+      expect(Req, :request, 6, fn request_opts ->
         case request_opts[:method] do
           :get ->
             version = Agent.get_and_update(versions, fn [version | rest] -> {version, rest} end)
@@ -461,8 +461,11 @@ defmodule Tuist.Kubernetes.ClientTest do
 
           :patch ->
             case JSON.decode!(request_opts[:body]) do
-              %{"metadata" => %{"resourceVersion" => "41"}} -> {:ok, %Req.Response{status: 409, body: %{"code" => 409}}}
-              %{"metadata" => %{"resourceVersion" => "42"}} -> {:ok, %Req.Response{status: 200, body: %{}}}
+              %{"metadata" => %{"resourceVersion" => v}} when v in ["40", "41"] ->
+                {:ok, %Req.Response{status: 409, body: %{"code" => 409}}}
+
+              %{"metadata" => %{"resourceVersion" => "42"}} ->
+                {:ok, %Req.Response{status: 200, body: %{}}}
             end
         end
       end)
@@ -714,6 +717,32 @@ defmodule Tuist.Kubernetes.ClientTest do
                   uid: "uid-1",
                   extra: %{"authentication.kubernetes.io/node-name" => ["node-a"]}
                 }}
+    end
+
+    @tag :tmp_dir
+    test "reviews a token for the apiserver's own audiences when given none", %{tmp_dir: tmp_dir} do
+      expect(Req, :request, fn request_opts ->
+        assert JSON.decode!(request_opts[:body])["spec"] == %{"token" => "pod-token", "audiences" => []}
+
+        {:ok,
+         %Req.Response{
+           status: 201,
+           body: %{
+             "status" => %{
+               "authenticated" => true,
+               "audiences" => ["https://kubernetes.default.svc"],
+               "user" => %{
+                 "username" => "system:serviceaccount:a:b",
+                 "extra" => %{"authentication.kubernetes.io/node-name" => ["node-a"]}
+               }
+             }
+           }
+         }}
+      end)
+
+      assert {:ok,
+              %{username: "system:serviceaccount:a:b", extra: %{"authentication.kubernetes.io/node-name" => ["node-a"]}}} =
+               Client.create_bound_token_review("pod-token", nil, in_cluster_opts(tmp_dir))
     end
 
     @tag :tmp_dir

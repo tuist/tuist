@@ -2,11 +2,20 @@ package macosandbox
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/server"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -305,5 +314,264 @@ func TestServerConnectionOutlivesItsControlUntilReplaced(t *testing.T) {
 	s.expireConnection(start.Add(retireMax), true)
 	if !*stuck {
 		t.Fatal("kept a connection past retireMax")
+	}
+}
+
+// A control Pod roll replaces the server connection while the old one runs
+// a command, such as a guest exec or a log read: its result still reaches
+// the server on the old connection, which closes only after it.
+func TestControlHandoverAnswersTheOldConnectionsCommands(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	capacity, node, _ := capacityFixture()
+	k := capacity.Kube.(*fake.Clientset)
+	k.PrependReactor("create", "serviceaccounts", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: "new-token"}}, nil
+	})
+	sessions := map[string]chan *websocket.Conn{"Bearer old-token": make(chan *websocket.Conn, 2), "Bearer new-token": make(chan *websocket.Conn, 2)}
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accepted, ok := sessions[r.Header.Get("Authorization")]
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if conn, err := websocket.Accept(w, r, nil); err == nil {
+			accepted <- conn
+		}
+	}))
+	defer endpoint.Close()
+	previousClient := http.DefaultClient
+	http.DefaultClient = endpoint.Client()
+	defer func() { http.DefaultClient = previousClient }()
+	session := func(token string) *websocket.Conn {
+		t.Helper()
+		select {
+		case conn := <-sessions[token]:
+			t.Cleanup(func() { conn.CloseNow() })
+			if _, _, err := conn.Read(ctx); err != nil { // hello
+				t.Fatal(err)
+			}
+			return conn
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not connect", token)
+			return nil
+		}
+	}
+
+	// The old control Pod's connection, running a command until released.
+	release := make(chan struct{})
+	old := server.New(server.Config{URL: endpoint.URL, NodeName: node.Name, HTTPClient: endpoint.Client(),
+		Token:  func(context.Context) (string, error) { return "old-token", nil },
+		Hello:  func() protocol.Hello { return protocol.Hello{Platform: "darwin", ControlUID: "old"} },
+		Report: func() protocol.Report { return protocol.Report{Platform: "darwin", ControlUID: "old"} },
+		Handler: func(context.Context, protocol.Command, func(protocol.Stream)) protocol.Result {
+			<-release
+			return protocol.Result{OK: true}
+		}})
+	oldCtx, stopOld := context.WithCancel(ctx)
+	oldDone := make(chan struct{})
+	go func() { defer close(oldDone); old.Run(oldCtx) }()
+	oldServer := session("Bearer old-token")
+	command, _ := json.Marshal(protocol.Command{Type: protocol.FrameCommand, ID: "c1", Op: "exec", Args: json.RawMessage(`{}`)})
+	if err := oldServer.Write(ctx, websocket.MessageText, command); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _ := json.Marshal(Config{URL: endpoint.URL, Image: "ghcr.io/tuist/tuist-runner@sha256:current", Template: "macos"})
+	control := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "control", Namespace: Namespace, UID: "new",
+		Labels: map[string]string{RoleLabel: "control"}, Annotations: map[string]string{ConfigAnnotation: string(cfg)},
+	}, Spec: corev1.PodSpec{NodeName: node.Name, ServiceAccountName: ServiceAccount}}
+	if _, err := k.CoreV1().Pods(Namespace).Create(ctx, control, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, _ := harness(t)
+	m.Capacity = capacity
+	m.Templates = NewTemplates(nil)
+	s := &Service{Kube: k, Node: node.Name, Root: t.TempDir(), manager: m, capacity: capacity,
+		conn: serverConn{stop: func() { stopOld(); <-oldDone }, idle: old.WaitIdle, control: "old"}}
+	uid := "old"
+	var stop context.CancelFunc
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+		s.closeConnection("test finished")
+	}()
+	if err := s.tick(ctx, ctx, &uid, &stop); err != nil {
+		t.Fatal(err)
+	}
+	session("Bearer new-token")
+
+	close(release)
+	var result protocol.Result
+	_, data, err := oldServer.Read(ctx)
+	if err != nil {
+		t.Fatalf("the old connection closed before answering its command: %v", err)
+	}
+	if err := json.Unmarshal(data, &result); err != nil || result.ID != "c1" || !result.OK {
+		t.Fatalf("want the command's result on the old connection, got %s", data)
+	}
+	select {
+	case <-oldDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old connection stayed open after answering its commands")
+	}
+}
+
+func TestControlHandoverReconnectsDuringTemplatePreparation(t *testing.T) {
+	const image = "ghcr.io/tuist/tuist-runner@sha256:next"
+	const oldImage = "ghcr.io/tuist/tuist-runner@sha256:previous"
+	for _, scenario := range []struct {
+		name                     string
+		cached, promoted, shared bool
+	}{
+		{name: "cold default"},
+		{name: "cached previous default", cached: true},
+		{name: "prepared versioned template becomes default", cached: true, promoted: true},
+		// Only the default serves the previous default, never a template that
+		// shares the new default image, such as a macOS release's bundle.
+		{name: "template shares the new default image", cached: true, shared: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			capacity, node, _ := capacityFixture()
+			k := capacity.Kube.(*fake.Clientset)
+			k.PrependReactor("create", "serviceaccounts", func(action ktesting.Action) (bool, runtime.Object, error) {
+				request := action.(ktesting.CreateAction).GetObject().(*authenticationv1.TokenRequest)
+				if request.Spec.BoundObjectRef.UID != "replacement" {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("serviceaccounts"), ServiceAccount, fmt.Errorf("deleted control Pod"))
+				}
+				return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: "replacement-token"}}, nil
+			})
+			sessions := make(chan *websocket.Conn, 4)
+			endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer replacement-token" {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				conn, err := websocket.Accept(w, r, nil)
+				if err == nil {
+					sessions <- conn
+				}
+			}))
+			defer endpoint.Close()
+			previousClient := http.DefaultClient
+			http.DefaultClient = endpoint.Client()
+			defer func() { http.DefaultClient = previousClient }()
+			config := Config{URL: endpoint.URL, Image: image, Template: "macos"}
+			if scenario.promoted || scenario.shared {
+				config.Templates = []TemplateConfig{{Template: "macos", Image: image}, {Template: "macos-xcode-27-1", Image: image}}
+			}
+			cfg, _ := json.Marshal(config)
+			control := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+				Name: "control", Namespace: Namespace, UID: "replacement",
+				Labels: map[string]string{RoleLabel: "control"}, Annotations: map[string]string{ConfigAnnotation: string(cfg)},
+			}, Spec: corev1.PodSpec{NodeName: node.Name, ServiceAccountName: ServiceAccount}}
+			if _, err := k.CoreV1().Pods(Namespace).Create(ctx, control, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			binary := filepath.Join(root, "tart")
+			// Hold image preparation until released, without blocking the real
+			// Kubernetes identity minter, WebSocket transport or template reports.
+			script := fmt.Sprintf(`#!/bin/sh
+touch "$TART_HOME/preparing"
+while [ ! -f "$TART_HOME/release" ]; do sleep 0.01; done
+echo '[{"Name":%q,"Source":"OCI","Disk":80}]'
+`, image)
+			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			m, _, _, _ := harness(t)
+			m.Capacity = capacity
+			m.Templates = NewTemplates(nil)
+			if scenario.cached {
+				m.Templates.set("macos", oldImage)
+			}
+			if scenario.promoted {
+				m.Templates.set("macos-xcode-27-1", image)
+			}
+			m.Runtime = &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: root}, Templates: m.Templates}
+			oldCtx, oldStop := context.WithCancel(ctx)
+			s := &Service{Kube: k, Node: node.Name, Root: root, manager: m, capacity: capacity,
+				conn: serverConn{stop: oldStop, control: "deleted"}}
+			uid := "deleted"
+			var stop context.CancelFunc = func() {}
+			done := make(chan error, 1)
+			go func() { done <- s.tick(ctx, ctx, &uid, &stop) }()
+			defer func() {
+				cancel()
+				// Also release a failing baseline's synchronous preparation.
+				_ = os.WriteFile(filepath.Join(root, "release"), nil, 0600)
+				if err := <-done; err != nil && !t.Failed() {
+					t.Error(err)
+				}
+				if stop != nil {
+					stop()
+				}
+				s.closeConnection("test finished")
+			}()
+			connect := func() *websocket.Conn {
+				t.Helper()
+				select {
+				case conn := <-sessions:
+					t.Cleanup(func() { conn.CloseNow() })
+					_, data, err := conn.Read(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var hello protocol.Hello
+					if err := json.Unmarshal(data, &hello); err != nil || hello.ControlUID != "replacement" || len(hello.Templates) != len(config.templates()) {
+						t.Fatalf("bad replacement hello: %s (%v)", data, err)
+					}
+					wantTag := image
+					if scenario.cached && !scenario.promoted {
+						wantTag = oldImage
+					}
+					for i, got := range hello.Templates {
+						ready, tag := scenario.cached, wantTag
+						if scenario.shared && i > 0 {
+							ready, tag = false, image
+						}
+						if got.Ready != ready || got.Tag != tag {
+							t.Fatalf("wrong template advertised: %+v; want tag %s, ready %v", got, tag, ready)
+						}
+					}
+					return conn
+				case <-time.After(3 * time.Second):
+					t.Fatal("replacement identity could not connect during image preparation")
+					return nil
+				}
+			}
+			conn := connect()
+			select {
+			case <-oldCtx.Done():
+			case <-time.After(3 * time.Second):
+				t.Fatal("replacement did not close the old control connection")
+			}
+			conn.CloseNow()
+			conn = connect()
+			if _, err := os.Stat(filepath.Join(root, "preparing")); err != nil {
+				t.Fatalf("did not exercise pending image preparation: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "release"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				_, data, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report protocol.Report
+				if err := json.Unmarshal(data, &report); err != nil {
+					t.Fatal(err)
+				}
+				if len(report.Templates) == len(config.templates()) && report.Templates[0].Ready && report.Templates[0].Tag == image {
+					break
+				}
+			}
+		})
 	}
 }

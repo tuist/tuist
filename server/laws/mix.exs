@@ -8,12 +8,12 @@ defmodule Tuist.Laws.MixProject do
       elixir: "~> 1.19",
       elixirc_paths: [],
       aliases: [compile: [&compile_sources/1, "compile"]],
-      deps: [{:lynx, "== 0.2.0"}]
+      deps: [{:lynx, "== 0.4.0"}]
     ]
   end
 
   # Compile the production source, not a model or a copy. This project needs
-  # neither the Phoenix application nor its databases to verify pure rules.
+  # neither the Phoenix application nor its databases to verify these laws.
   defp compile_sources(_args) do
     server_build = Path.expand("../_build/#{Mix.env()}/lib", __DIR__)
 
@@ -31,12 +31,19 @@ defmodule Tuist.Laws.MixProject do
         Kernel.ParallelCompiler.compile_to_path(
           Enum.map(
             [
-              "shards/bin_packer.ex",
-              "billing/usage_pricing.ex",
-              "runners/prepaid.ex",
-              "runners/concurrency.ex"
+              "../atlas/lib/atlas/engineering/errors/drop_buckets.ex",
+              "../atlas/lib/atlas/engineering/errors/flush_timer.ex",
+              "../condukt/lib/condukt/sandbox/lease.ex",
+              "../condukt/lib/condukt/sandbox/lazy.ex",
+              "../tuist_common/lib/tuist_common/ingestion/buffer.ex",
+              "lib/tuist/shards/bin_packer.ex",
+              "lib/tuist/billing/usage_pricing.ex",
+              "lib/tuist/runners/prepaid.ex",
+              "lib/tuist/runners/concurrency.ex",
+              "lib/tuist/key_value_store/load_limiter.ex",
+              "lib/tuist_web/large_body_limiter.ex"
             ],
-            &Path.expand("../lib/tuist/#{&1}", __DIR__)
+            &Path.expand("../#{&1}", __DIR__)
           ),
           Mix.Project.compile_path(),
           return_diagnostics: true

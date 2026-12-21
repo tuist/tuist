@@ -1259,6 +1259,30 @@ mod tests {
         assert_eq!(events(&envelope), ["kept"]);
     }
 
+    /// RUSTSEC-2026-0650: serde_json before 1.0.157 restarted its depth limit
+    /// inside each `$serde_json::private::RawValue` key (compiled in through
+    /// axum and vrl), so a header under the envelope limit overflowed the
+    /// stack and aborted the frontend.
+    #[test]
+    fn rejects_headers_nesting_raw_values() {
+        let mut header = "1".to_string();
+        for _ in 0..300 {
+            let text = format!("{}{header}{}", "[".repeat(126), "]".repeat(126))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            header = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        assert!(header.len() < ENVELOPE_LIMIT);
+        // The stack size of Pulse's runtime workers.
+        let parsed = std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || parse_envelope(header.as_bytes()).is_err())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(parsed);
+    }
+
     #[test]
     fn rejects_malformed_envelopes() {
         for body in [

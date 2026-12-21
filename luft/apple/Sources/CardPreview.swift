@@ -208,6 +208,10 @@ struct ToolPreview: View {
                     Text(verbatim: "Can you give me the most flaky tests of tuist/tuist?")
                         .padding().frame(maxWidth: .infinity, alignment: .leading)
                         .background(Noora.backgroundSecondary, in: RoundedRectangle(cornerRadius: 12))
+                    ToolActivity(tools: [
+                        checkout("running"), checkout("succeeded", repository: "tuist/tuist", branch: "main"),
+                        checkout("missing_identity"), checkout("access_unavailable"),
+                    ])
                     ToolCallRow(tool: tool)
                     ToolCallRow(tool: AppMessage(id: "plain", role: "tool", content: "Build succeeded.\n" + String(repeating: "Checked target successfully.\n", count: 20), toolName: "Bash", toolStatus: "complete"))
                     ToolCallRow(tool: AppMessage(id: "running", role: "tool", content: "", toolName: "tuist_list_build_runs", toolStatus: "running"))
@@ -219,6 +223,19 @@ struct ToolPreview: View {
                 .navigationBarTitleDisplayMode(.inline)
             #endif
         }
+    }
+
+    private func checkout(_ state: String, repository: String? = nil, branch: String? = nil) -> AppMessage {
+        let text = switch state {
+        case "succeeded": "Checked out tuist/tuist (main) at /workspace/repository on threads/example."
+        case "missing_identity": "Tool failed: The thread's owner has no linked GitHub identity."
+        case "access_unavailable": "Tool failed: The thread owner's GitHub repository permission could not be verified."
+        default: ""
+        }
+        return AppMessage(id: state, role: "tool", content: text, toolName: "request_repository",
+                          toolStatus: state == "running" ? "running" : "complete",
+                          toolResult: AppToolResult(text: text, preview: text, raw: text, testCases: nil,
+                                                    checkout: .init(state: state, repository: repository, branch: branch)))
     }
 
     private var tool: AppMessage {

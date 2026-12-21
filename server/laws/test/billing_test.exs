@@ -8,7 +8,7 @@ defmodule Tuist.BillingLawsTest do
   laws "cache allowance" do
     law(either_allowance(egress, requests),
       requires: is_integer(egress) and is_integer(requests),
-      expects:
+      ensures:
         UsagePricing.cache_allowance_reached?(%{egress_megabytes: egress, requests: requests}) ==
           (egress >= 100_000 or requests >= 1_000_000),
       proof: ~LEAN"""
@@ -21,13 +21,19 @@ defmodule Tuist.BillingLawsTest do
       """
     )
 
-    law(missing_usage(),
-      expects:
-        UsagePricing.cache_allowance_reached?(%{egress_megabytes: nil, requests: nil}) == false,
+    law(missing_usage(count),
+      requires: is_integer(count) or is_nil(count),
+      ensures:
+        UsagePricing.cache_allowance_reached?(%{egress_megabytes: nil, requests: count}) ==
+          (count || 0) >= 1_000_000 and
+          UsagePricing.cache_allowance_reached?(%{egress_megabytes: count, requests: nil}) ==
+            (count || 0) >= 100_000,
       proof: ~LEAN"""
-      simp [«missing_usage:ensures/0», Elixir.Tuist.Billing.UsagePricing.«cache_allowance_reached?/1»,
+      cases count <;> simp_all [«missing_usage:requires/1», Erlang.erlang.«is_integer/1», Erlang.erlang.«==/2»]
+      all_goals simp_all [«missing_usage:ensures/1», Elixir.Tuist.Billing.UsagePricing.«cache_allowance_reached?/1»,
         Elixir.Tuist.Billing.UsagePricing.«included_egress_megabytes/0»,
-        Lynx.Term.getMapKeys, List.find?]
+        Lynx.Term.getMapKeys, List.find?, Lynx.Except.andAlso]
+      split <;> simp_all
       """
     )
   end
@@ -35,7 +41,7 @@ defmodule Tuist.BillingLawsTest do
   laws "prepaid rounding" do
     law(full_purchase(paid, granted),
       requires: is_integer(paid) and paid >= 0 and is_integer(granted) and granted > 0,
-      expects: Prepaid.purchased_value(granted, paid, granted) == paid,
+      ensures: Prepaid.purchased_value(granted, paid, granted) == paid,
       proof: ~LEAN"""
       cases paid <;> cases granted <;>
         simp_all [«full_purchase:requires/2», Erlang.erlang.«is_integer/1»]
@@ -57,7 +63,7 @@ defmodule Tuist.BillingLawsTest do
       requires:
         is_integer(cents) and cents >= 0 and is_integer(paid) and paid >= 0 and
           is_integer(granted) and granted > 0,
-      expects:
+      ensures:
         (
           rounded = Prepaid.purchased_value(cents, paid, granted)
 

@@ -178,11 +178,13 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
         var coverage: TestRunCoverage?
         var testRunId: String?
         var manifest: XcodeCoverageManifest?
+        let coveragePaths = await coveragePaths(config: config, repository: gitInfoDirectory)
         if !networkPublishing, let resultBundlePath {
             manifest = await coverageManifest(
                 resultBundlePath: resultBundlePath,
                 config: config,
                 rootDirectory: gitInfoDirectory,
+                coveragePaths: coveragePaths,
                 onlyTestIdentifiers: onlyTestIdentifiers,
                 skipTestIdentifiers: skipTestIdentifiers
             )
@@ -200,17 +202,43 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
                 manifest: manifest,
                 fullHandle: fullHandle,
                 serverURL: serverURL,
-                testRunId: nil
+                testRunId: nil,
+                paths: coveragePaths.patterns
             ) {
                 coverage = prepared.coverage
                 testRunId = prepared.testRunId
             }
+            // Evidence too large to send inline goes up first, under the run's id, and the run
+            // names it beside its coverage; otherwise it stays in the run's request.
+            if let evidence = testSummary.coverageEvidence, coverage != nil {
+                let runId = testRunId ?? UUID().uuidString.lowercased()
+                let coverageSize = (try? JSONEncoder().encode(coverage?.files ?? []).count) ?? 0
+                if let key = await coverageUploadService.uploadEvidence(
+                    evidence,
+                    fullHandle: fullHandle,
+                    serverURL: serverURL,
+                    testRunId: runId,
+                    budget: Self.reportBodyLimitBytes - coverageSize
+                ) {
+                    testRunId = runId
+                    coverage?.evidenceStorageKey = key
+                }
+            }
+        }
+
+        // A run with no bundle and no modules is one coverage-based test selection skipped entirely
+        // (`tuist xcodebuild test`), which measured nothing on purpose.
+        let testImpactRunId = await RunMetadataStorage.current.testImpactRunId
+        var coverageEnabled: Bool? = networkPublishing ? nil : resultBundlePath.map { _ in manifest != nil }
+        if !networkPublishing, resultBundlePath == nil, testSummary.testModules.isEmpty, testImpactRunId != nil {
+            coverageEnabled = Self.uploadsCoverage(config: config)
+            coverage = TestService.skippedRunCoverage(coverageEnabled: coverageEnabled, testImpactRunId: testImpactRunId)
         }
 
         let gitInfo = try await gitController.gitInfo(workingDirectory: gitInfoDirectory)
         let ciInfo = ciController.ciInfo()
         // Before the run is created: ingestion reads which commits the default branch reached.
-        let gitHistory = networkPublishing ? nil : await gitHistoryService.publish(
+        let gitHistory = networkPublishing ? nil : await gitHistoryService.sync(
             gitInfo: gitInfo,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,
@@ -243,12 +271,12 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
             gitHistory: gitHistory?.payload,
             coverage: coverage,
             // A run collected coverage when its bundle has some Tuist uploads. Without a bundle
-            // it can't be told.
-            coverageEnabled: networkPublishing ? nil : resultBundlePath.map { _ in manifest != nil },
-            testImpactRunId: await RunMetadataStorage.current.testImpactRunId
+            // it can't be told, unless selection skipped the run.
+            coverageEnabled: coverageEnabled,
+            testImpactRunId: testImpactRunId
         )
         if !networkPublishing {
-            await gitHistoryService.upload(
+            await gitHistoryService.uploadFiles(
                 gitHistory,
                 workingDirectory: gitInfoDirectory,
                 fullHandle: fullHandle,
@@ -403,43 +431,72 @@ extension UploadResultBundleService {
 
         let testRunId = UUID().uuidString.lowercased()
 
-        // Only this checkout can say which repository files the coverage's paths are and which
-        // Git blobs they had, so that travels inside the bundle as the manifest, the way the
-        // quarantined tests do. The coverage itself goes with the run when the client measured it
-        // (`llvm-cov` over the test products, which the bundle does not carry), and the manifest
-        // says so, so the server reads only the evidence against it. Otherwise the server reads
-        // the bundle's own report against the manifest, as it always did.
+        // The client reads the coverage, as local mode does: the `llvm-cov` export the run wrote,
+        // or the bundle's own report through xccov. The per-test evidence goes up through its own
+        // upload whatever its size, and the run names both, so the bundle carries neither. Only
+        // when the client could read no coverage or the evidence upload failed does the bundle
+        // keep the manifest (and the evidence it ties to the repository) for the server to read,
+        // as it does for older clients.
         var coverage: TestRunCoverage?
+        var coverageEvidence: TestCoverageEvidence?
         let coverageManifestPath = resolvedResultBundlePath.appending(component: XcodeCoverageManifest.fileName)
+        let coverageEvidencePath = resolvedResultBundlePath.appending(component: TestCoverageEvidence.fileName)
+        let coveragePaths = await coveragePaths(config: config, repository: gitInfoDirectory)
         let manifest = await coverageManifest(
             resultBundlePath: resolvedResultBundlePath,
             config: config,
             rootDirectory: gitInfoDirectory,
+            coveragePaths: coveragePaths,
             onlyTestIdentifiers: onlyTestIdentifiers,
             skipTestIdentifiers: skipTestIdentifiers
         )
         if let manifest {
+            coverage = await coverageUploadService.prepare(
+                resultBundlePath: resolvedResultBundlePath,
+                manifest: manifest,
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                testRunId: testRunId,
+                paths: coveragePaths.patterns
+            )?.coverage
+            // The export is the client's intermediate, not part of the bundle it uploads.
             let export = resolvedResultBundlePath.appending(component: CoverageExport.fileName)
-            if try await fileSystem.exists(export) {
-                coverage = await coverageUploadService.prepare(
-                    resultBundlePath: resolvedResultBundlePath,
-                    manifest: manifest,
-                    fullHandle: fullHandle,
-                    serverURL: serverURL,
-                    testRunId: testRunId
-                )?.coverage
-                // The export is the client's intermediate, not part of the bundle it uploads.
-                if try await fileSystem.exists(export) { try await fileSystem.remove(export) }
+            if try await fileSystem.exists(export) { try await fileSystem.remove(export) }
+
+            let evidence = TestCoverageEvidence
+                .read(fromResultBundle: URL(fileURLWithPath: resolvedResultBundlePath.pathString))?
+                .inRepository(manifest: manifest)
+            if coverage != nil, let evidence,
+               let key = await coverageUploadService.uploadEvidence(
+                   evidence,
+                   fullHandle: fullHandle,
+                   serverURL: serverURL,
+                   testRunId: testRunId,
+                   budget: 0
+               )
+            {
+                coverage?.evidenceStorageKey = key
+                coverageEvidence = evidence
             }
-            try await fileSystem.writeAsJSON(
-                XcodeCoverageManifest(
-                    rootDirectories: manifest.rootDirectories,
-                    partial: manifest.partial,
-                    files: manifest.files,
-                    clientReported: coverage != nil
-                ),
-                at: coverageManifestPath
-            )
+
+            // Evidence that didn't go up (none recorded, an upload that failed, a server without
+            // evidence uploads) stays in the bundle for the server to read.
+            if coverage != nil, evidence == nil || coverageEvidence != nil {
+                for path in [coverageManifestPath, coverageEvidencePath] where try await fileSystem.exists(path) {
+                    try await fileSystem.remove(path)
+                }
+            } else {
+                try await fileSystem.writeAsJSON(
+                    XcodeCoverageManifest(
+                        rootDirectories: manifest.rootDirectories,
+                        partial: manifest.partial,
+                        files: manifest.files,
+                        clientReported: coverage != nil,
+                        paths: manifest.paths
+                    ),
+                    at: coverageManifestPath
+                )
+            }
         } else if try await fileSystem.exists(coverageManifestPath) {
             // An earlier upload of this bundle wrote one; the server reads coverage from whatever
             // manifest the bundle carries.
@@ -448,7 +505,7 @@ extension UploadResultBundleService {
         let gitInfo = try await gitController.gitInfo(workingDirectory: gitInfoDirectory)
         let ciInfo = ciController.ciInfo()
         // Before the run is created: ingestion reads which commits the default branch reached.
-        let gitHistory = await gitHistoryService.publish(
+        let gitHistory = await gitHistoryService.sync(
             gitInfo: gitInfo,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,
@@ -495,7 +552,9 @@ extension UploadResultBundleService {
                 status: .processing,
                 duration: 0,
                 testModules: []
-            ),
+            )
+            // Only what stays beside the uploaded scopes is sent: the run names the upload.
+            .applying(coverageEvidence: coverageEvidence),
             buildRunId: buildRunId,
             gitBranch: gitInfo.branch,
             gitCommitSHA: gitInfo.sha,
@@ -519,7 +578,7 @@ extension UploadResultBundleService {
             coverageEnabled: manifest != nil,
             testImpactRunId: await RunMetadataStorage.current.testImpactRunId
         )
-        await gitHistoryService.upload(
+        await gitHistoryService.uploadFiles(
             gitHistory,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,
@@ -564,10 +623,21 @@ extension UploadResultBundleService {
     /// Nil when the bundle has no coverage, which is every run that did not enable it. Coverage
     /// only enriches a run, so a manifest that cannot be built costs the run its coverage and
     /// nothing else.
+    /// The project's coverage paths, repository-relative, with the local Swift packages of the
+    /// graph the run loaded (restored from the build's snapshot in a split build and test).
+    private func coveragePaths(config: Tuist, repository: AbsolutePath) async -> CoveragePaths {
+        CoveragePaths(
+            configured: config.testInsights.coverage.paths,
+            packageDirectories: CoveragePaths.localPackageDirectories(graph: await RunMetadataStorage.current.graph),
+            repository: repository
+        )
+    }
+
     private func coverageManifest(
         resultBundlePath: AbsolutePath,
         config: Tuist,
         rootDirectory: AbsolutePath,
+        coveragePaths: CoveragePaths,
         onlyTestIdentifiers: [String],
         skipTestIdentifiers: [String]
     ) async -> XcodeCoverageManifest? {
@@ -621,6 +691,10 @@ extension UploadResultBundleService {
             } else {
                 blobIds = [:]
             }
+            // The manifest lists the files coverage is tied to, so whoever reads the bundle's own
+            // report, the server included, leaves the files outside the coverage paths out too.
+            let matcher = CoveragePaths.Matcher(coveragePaths.patterns)
+            let scopedBlobIds = coveragePaths.isEmpty ? blobIds : blobIds.filter { matcher.contains($0.key) }
 
             // The run's coverage only describes the tests that ran. A selective-testing hit is a
             // test target skipped because nothing it depends on changed.
@@ -631,8 +705,11 @@ extension UploadResultBundleService {
             return XcodeCoverageManifest(
                 rootDirectories: rootSpellings,
                 partial: partial,
-                files: blobIds.map { XcodeCoverageSourceFile(path: $0.key, gitBlobId: $0.value) }
-                    .sorted { $0.path < $1.path }
+                files: scopedBlobIds.map { XcodeCoverageSourceFile(path: $0.key, gitBlobId: $0.value) }
+                    .sorted { $0.path < $1.path },
+                // The server's processor reads the bundle's evidence and has no other way to learn
+                // the paths, so they travel with the files they scope.
+                paths: coveragePaths.patterns
             )
         } catch {
             AlertController.current.warning(
@@ -642,16 +719,19 @@ extension UploadResultBundleService {
         }
     }
 
+    /// The server holds a run's request to this size after inflating it.
+    static let reportBodyLimitBytes = 50_000_000
+
     static let coverageUploadVariable = "TUIST_COVERAGE_UPLOAD"
 
     /// Whether the run does any coverage work: `Tuist.swift`'s `testInsights.coverage.upload`, off by
-    /// default. The environment variable, when set, wins over `Tuist.swift`, so a single run or CI job
-    /// can opt out of, or back into, a team-wide setting.
+    /// default. The environment variable (`TUIST_COVERAGE_UPLOAD`, else `TUIST_TEST_COVERAGE`, which the Gradle plugin
+    /// and Mix read too), when set, wins over `Tuist.swift`, so a single run or CI job can opt out of, or back into, a
+    /// team-wide setting.
     static func uploadsCoverage(config: Tuist) -> Bool {
-        guard Environment.current.variables[coverageUploadVariable] != nil else {
-            return config.testInsights.coverage.upload
-        }
-        return Environment.current.isVariableTruthy(coverageUploadVariable)
+        let variable = [coverageUploadVariable, "TUIST_TEST_COVERAGE"].first { Environment.current.variables[$0] != nil }
+        guard let variable else { return config.testInsights.coverage.upload }
+        return Environment.current.isVariableTruthy(variable)
     }
 
     /// Every spelling of the root the covered files use. The compiler records the path the build

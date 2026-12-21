@@ -1,6 +1,8 @@
 {{- if or (ne .Values.environment "staging") (ne .Release.Namespace "observability") }}
 {{- fail "Pulse Grafana is staging-only and must run in observability" }}
 {{- end }}
+{{- $tls := dict }}
+{{- with include "pulse-grafana.tlsCertificate" . }}{{ $tls = fromJson . }}{{ end }}
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -87,6 +89,10 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+        {{- with $tls }}
+        # Env does not follow the Secret: restart when Pulse's certificate renews.
+        pulse-grafana/pulse-tls-revision: {{ .status.revision | default 0 | quote }}
+        {{- end }}
       labels:
         app.kubernetes.io/name: pulse-grafana
         app.kubernetes.io/instance: {{ .Release.Name }}
@@ -121,6 +127,39 @@ spec:
           volumeMounts:
             - {name: plugins, mountPath: /plugins}
             - {name: tmp, mountPath: /tmp}
+        {{- if $tls }}
+        # TLS unless the operator-owned ConfigMap <release>-overrides says
+        # PULSE_TLS_OVERRIDE=off: then plaintext after a restart, no deploy.
+        - name: datasource-config
+          image: alpine:3.22.2
+          command: [sh, -ec]
+          args:
+            - |
+              file=datasources-tls.yaml
+              if [ "$(printf %s "${PULSE_TLS_OVERRIDE:-}" | tr -d ' \n')" = off ]; then
+                file=datasources.yaml
+              fi
+              cp "/config/$file" /datasources/datasources.yaml
+              echo "provisioned Pulse sources from $file"
+          env:
+            - name: PULSE_TLS_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Release.Name }}-overrides
+                  key: PULSE_TLS_OVERRIDE
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: datasources, mountPath: /datasources}
+        {{- end }}
       containers:
         - name: grafana
           image: {{ .Values.image | quote }}
@@ -132,6 +171,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}
                   key: dashboardPassword
+            {{- with $tls }}
+            - name: PULSE_CA_CERT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .spec.secretName }}
+                  key: ca.crt
+            {{- end }}
             - {name: GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS, value: {{ .Values.plugin.id | quote }}}
             - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
             - {name: GF_PLUGINS_PLUGIN_ADMIN_ENABLED, value: "false"}
@@ -174,7 +220,11 @@ spec:
             - {name: data, mountPath: /var/lib/grafana}
             - {name: plugins, mountPath: /var/lib/grafana/plugins}
             - {name: tmp, mountPath: /tmp}
+            {{- if $tls }}
+            - {name: datasources, mountPath: /etc/grafana/provisioning/datasources, readOnly: true}
+            {{- else }}
             - {name: config, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml, readOnly: true}
+            {{- end }}
             - {name: config, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml, readOnly: true}
             - {name: config, mountPath: /etc/grafana/staging-dashboards/staging.json, subPath: staging.json, readOnly: true}
       volumes:
@@ -184,6 +234,10 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if $tls }}
+        - name: datasources
+          emptyDir: {}
+        {{- end }}
         - name: config
           configMap:
             name: {{ .Release.Name }}

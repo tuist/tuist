@@ -15,6 +15,7 @@ defmodule TuistOps.ProjectAccess.SlackBlocks do
 
   alias TuistOps.ProjectAccess.Grant
   alias TuistOps.ProjectAccess.Request
+  alias TuistOps.SlackText
 
   @approve_action "pa_approve"
   @deny_action "pa_deny"
@@ -33,12 +34,13 @@ defmodule TuistOps.ProjectAccess.SlackBlocks do
         type: "section",
         text: %{
           type: "mrkdwn",
+          verbatim: true,
           text: """
           *Operator admin access request*
           *Operator:* `#{req.requester_email}`
           *Customer account:* `#{req.account_handle}`
           *Duration:* #{format_seconds(req.ttl_seconds)}
-          *Reason:* #{req.reason}
+          *Reason:* #{SlackText.inline(req.reason)}
           """
         }
       },
@@ -85,12 +87,13 @@ defmodule TuistOps.ProjectAccess.SlackBlocks do
         type: "section",
         text: %{
           type: "mrkdwn",
+          verbatim: true,
           text: """
           *Operator admin access: granted* :unlock:
           *Operator:* `#{req.requester_email}`
           *Approver:* <@#{req.approver_slack_id}>
           *Customer account:* `#{req.account_handle}`
-          *Reason:* #{req.reason}
+          *Reason:* #{SlackText.inline(req.reason)}
           """
         }
       },
@@ -117,13 +120,13 @@ defmodule TuistOps.ProjectAccess.SlackBlocks do
         "*Operator admin access: #{status_label}*",
         "*Operator:* `#{req.requester_email}`",
         "*Customer account:* `#{req.account_handle}`",
-        "*Reason:* #{req.reason}"
+        "*Reason:* #{SlackText.inline(req.reason)}"
       ] ++ if(detail, do: ["#{detail}"], else: [])
 
     [
       %{
         type: "section",
-        text: %{type: "mrkdwn", text: Enum.join(text, "\n")}
+        text: %{type: "mrkdwn", verbatim: true, text: Enum.join(text, "\n")}
       }
     ]
   end

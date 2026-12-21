@@ -13,8 +13,8 @@ name: Container Image Scan
 #
 # The scan does not gate the deploy: it runs after it, only reads images
 # from ghcr.io, and an upstream CVE never blocks a hotfix. It fails on fixable HIGH and CRITICAL findings that
-# `.trivyignore` does not explain, which alerts Slack through
-# notify-failure.yml. Every finding lands in the repository's Security tab
+# `.trivyignore` does not explain, which notify-failure.yml sends to the Amp
+# CI failure listener. Every finding lands in the repository's Security tab
 # (Code scanning, one category per image) and the full JSON report is kept
 # as an artifact. Triage follows the handbook's vulnerability scanning
 # policy: rebuild or upgrade, or add the CVE to `.trivyignore` with a reason.
@@ -119,7 +119,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Install Trivy
         run: |
-          curl -sfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o /tmp/trivy.tar.gz
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 10 --max-time 120 "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o /tmp/trivy.tar.gz
           echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c -
           sudo tar xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy
           rm /tmp/trivy.tar.gz

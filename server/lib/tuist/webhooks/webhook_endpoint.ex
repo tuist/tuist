@@ -20,9 +20,20 @@ defmodule Tuist.Webhooks.WebhookEndpoint do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Signals
   alias Tuist.Vault.Binary
 
   @event_groups [
+    %{
+      key: "builds",
+      label: "Builds",
+      events: [%{type: "build.failed", description: "An Xcode, Gradle or Bazel build failed."}]
+    },
+    %{
+      key: "test_runs",
+      label: "Test runs",
+      events: [%{type: "test_run.failed", description: "A test run failed."}]
+    },
     %{
       key: "test_cases",
       label: "Test cases",
@@ -32,8 +43,22 @@ defmodule Tuist.Webhooks.WebhookEndpoint do
           description: "A test case was observed for the first time in this account."
         },
         %{
-          type: "test_case.updated",
+          type: Signals.test_webhook(),
           description: "A test case's attributes changed."
+        }
+      ]
+    },
+    %{
+      key: "automations",
+      label: "Automations",
+      events: [
+        %{
+          type: Signals.automation_event(:triggered),
+          description: "An automation triggered with a Send webhook action for this endpoint."
+        },
+        %{
+          type: Signals.automation_event(:recovered),
+          description: "An automation recovered with a Send webhook action for this endpoint."
         }
       ]
     },
@@ -44,6 +69,10 @@ defmodule Tuist.Webhooks.WebhookEndpoint do
         %{
           type: "preview.created",
           description: "A new preview was created in this account."
+        },
+        %{
+          type: "preview.published",
+          description: "A preview finished uploading."
         },
         %{
           type: "preview.deleted",

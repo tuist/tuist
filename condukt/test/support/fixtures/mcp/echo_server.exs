@@ -56,11 +56,23 @@ defmodule EchoMCP do
   end
 
   defp handle(%{"id" => id, "method" => "server/discover", "params" => %{"_meta" => meta}}) do
-    if meta["io.modelcontextprotocol/protocolVersion"] == "2026-07-28" and
-         meta["io.modelcontextprotocol/clientCapabilities"] == %{} do
-      respond(id, %{"supportedVersions" => ["2026-07-28"], "capabilities" => %{"tools" => %{}}})
-    else
-      respond_error(id, -32_602, "Missing metadata")
+    case System.argv() do
+      ["exit"] ->
+        System.halt(0)
+
+      ["legacy"] ->
+        respond_error(id, -32_601, "Method not found")
+
+      ["pinned-legacy"] ->
+        System.halt(1)
+
+      _ ->
+        if meta["io.modelcontextprotocol/protocolVersion"] == "2026-07-28" and
+             meta["io.modelcontextprotocol/clientCapabilities"] == %{} do
+          respond(id, %{"supportedVersions" => ["2026-07-28"], "capabilities" => %{"tools" => %{}}})
+        else
+          respond_error(id, -32_602, "Missing metadata")
+        end
     end
   end
 

@@ -27,32 +27,44 @@ defmodule Atlas.GTM.SocialAccounts do
 
   def can_manage?(user), do: Users.has_scope?(user, "gtm:write")
 
+  @doc "The only scope a personal LinkedIn account grants: analytics of the member's own posts."
+  def linkedin_personal_scopes, do: ~w(r_member_postAnalytics)
+
   @doc """
   Exchanges an authorization code and stores the account it belongs to: the
-  signed-in X account, or the LinkedIn Page the signed-in member administers.
-  LinkedIn Pages are always brand accounts.
+  signed-in X account, the LinkedIn Page the signed-in member administers
+  (brand), or the signed-in member's own LinkedIn profile (personal).
   """
   def connect(%User{} = user, platform, kind, code, redirect_uri, verifier) do
     with :ok <- authorize(user),
          true <- platform in SocialAccount.platforms() || {:error, :invalid_platform},
          true <- kind in SocialAccount.kinds() || {:error, :invalid_kind},
-         true <- (platform == "x" or kind == "brand") || {:error, :invalid_kind},
          {:ok, attrs} <- Provider.exchange(platform, code, redirect_uri, verifier),
-         {:ok, attrs} <- identify(platform, attrs),
+         {:ok, attrs} <- identify(platform, kind, user, attrs),
          {:ok, account} <- save(user, platform, kind, attrs) do
       audit("social_account.connected", account, user)
       {:ok, account}
     end
   end
 
-  defp identify("x", attrs),
+  defp identify("x", _kind, _user, attrs),
     do: {:ok, Map.merge(attrs, %{external_id: attrs.provider_user_id, handle: attrs.account_name})}
 
-  defp identify("linkedin", attrs) do
+  defp identify("linkedin", "brand", _user, attrs) do
     with {:ok, %{id: id, name: name}} <- LinkedIn.administered_page(attrs.access_token) do
       {:ok, Map.merge(attrs, %{external_id: id, handle: name})}
     end
   end
+
+  # Member post analytics come without a profile ID, and Atlas asks for no
+  # profile scope, so a person's LinkedIn account is keyed to the Atlas user
+  # who connects it: reconnecting replaces their grant instead of adding a row.
+  defp identify("linkedin", "personal", user, attrs) do
+    {:ok, Map.merge(attrs, %{external_id: "atlas-user:#{user.id}", handle: personal_handle(user)})}
+  end
+
+  defp personal_handle(%User{name: name}) when is_binary(name) and name != "", do: name <> " (LinkedIn)"
+  defp personal_handle(%User{email: email}), do: email <> " (LinkedIn)"
 
   @doc "Removes the account's grant. Its posts and their history stay."
   def disconnect(%User{} = user, id) do

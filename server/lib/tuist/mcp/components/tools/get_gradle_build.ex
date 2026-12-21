@@ -55,8 +55,7 @@ defmodule Tuist.MCP.Components.Tools.GetGradleBuild do
         "cache_download_bytes" => %{"type" => "integer"},
         "cache_upload_bytes" => %{"type" => "integer"},
         "failures" => Tuist.MCP.GradleSchemas.failures(),
-        "inserted_at" => %{"type" => "string"},
-        "side_quests" => Tuist.MCP.SideQuests.schema()
+        "inserted_at" => %{"type" => "string"}
       },
       "required" => [
         "id",
@@ -91,18 +90,17 @@ defmodule Tuist.MCP.Components.Tools.GetGradleBuild do
 
   alias Tuist.Gradle
   alias Tuist.MCP.Formatter
-  alias Tuist.MCP.SideQuests
   alias Tuist.MCP.Tool, as: MCPTool
 
   @impl EMCP.Tool
   def description,
     do:
-      "Get detailed information about a specific Gradle build run, including the failure messages of failed tasks and configuration. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/gradle/builds/{id}."
+      "Inspect one Gradle build's task and configuration failures, task outcome counts, cache hits and transfer bytes. A count of zero cacheable tasks doesn't prove caching is disabled."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))
 
-    with {:ok, build, project} <-
+    with {:ok, build, _project} <-
            MCPTool.load_and_authorize(
              get_build(build_run_id),
              conn.assigns,
@@ -113,42 +111,36 @@ defmodule Tuist.MCP.Components.Tools.GetGradleBuild do
       cache_aggregates = Gradle.task_cache_aggregates(build.id, build.project_id)
 
       {:ok,
-       SideQuests.put_for_gradle_build(
-         %{
-           id: build.id,
-           actor: Tuist.ReportActor.actor(build),
-           tasks_cache_hit_count: build.tasks_cache_hit_count,
-           duration_ms: build.duration_ms,
-           status: to_string(build.status),
-           tuist_version: if(build.tuist_version != "", do: build.tuist_version),
-           gradle_version: build.gradle_version,
-           java_version: build.java_version,
-           is_ci: build.is_ci,
-           git_branch: build.git_branch,
-           git_commit_sha: build.git_commit_sha,
-           git_ref: build.git_ref,
-           root_project_name: build.root_project_name,
-           requested_tasks: build.requested_tasks,
-           custom_metadata: %{tags: build.custom_tags, values: build.custom_values},
-           tasks_local_hit_count: build.tasks_local_hit_count,
-           tasks_remote_hit_count: build.tasks_remote_hit_count,
-           tasks_up_to_date_count: build.tasks_up_to_date_count,
-           tasks_executed_count: build.tasks_executed_count,
-           tasks_failed_count: build.tasks_failed_count,
-           tasks_skipped_count: build.tasks_skipped_count,
-           tasks_no_source_count: build.tasks_no_source_count,
-           cacheable_tasks_count: build.cacheable_tasks_count,
-           cache_hit_rate: Gradle.cache_hit_rate(build),
-           cache_download_bytes: cache_aggregates.cache_download_bytes,
-           cache_upload_bytes: cache_aggregates.cache_upload_bytes,
-           failures: Gradle.list_failures(build),
-           inserted_at: Formatter.iso8601(build.inserted_at, naive: :utc)
-         },
-         conn.assigns,
-         project,
-         build,
-         cache_aggregates
-       )}
+       %{
+         id: build.id,
+         actor: Tuist.ReportActor.actor(build),
+         tasks_cache_hit_count: build.tasks_cache_hit_count,
+         duration_ms: build.duration_ms,
+         status: to_string(build.status),
+         tuist_version: if(build.tuist_version != "", do: build.tuist_version),
+         gradle_version: build.gradle_version,
+         java_version: build.java_version,
+         is_ci: build.is_ci,
+         git_branch: build.git_branch,
+         git_commit_sha: build.git_commit_sha,
+         git_ref: build.git_ref,
+         root_project_name: build.root_project_name,
+         requested_tasks: build.requested_tasks,
+         custom_metadata: %{tags: build.custom_tags, values: build.custom_values},
+         tasks_local_hit_count: build.tasks_local_hit_count,
+         tasks_remote_hit_count: build.tasks_remote_hit_count,
+         tasks_up_to_date_count: build.tasks_up_to_date_count,
+         tasks_executed_count: build.tasks_executed_count,
+         tasks_failed_count: build.tasks_failed_count,
+         tasks_skipped_count: build.tasks_skipped_count,
+         tasks_no_source_count: build.tasks_no_source_count,
+         cacheable_tasks_count: build.cacheable_tasks_count,
+         cache_hit_rate: Gradle.cache_hit_rate(build),
+         cache_download_bytes: cache_aggregates.cache_download_bytes,
+         cache_upload_bytes: cache_aggregates.cache_upload_bytes,
+         failures: Gradle.list_failures(build),
+         inserted_at: Formatter.iso8601(build.inserted_at, naive: :utc)
+       }}
     end
   end
 

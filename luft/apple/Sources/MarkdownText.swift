@@ -31,7 +31,7 @@ struct MarkdownText: View {
                         if let language {
                             Text(verbatim: language).font(.caption2.weight(.medium)).foregroundStyle(Noora.labelSecondary)
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        ScrollView(.horizontal) {
                             Text(block.text).font(.footnote.monospaced()).fixedSize()
                         }
                     }

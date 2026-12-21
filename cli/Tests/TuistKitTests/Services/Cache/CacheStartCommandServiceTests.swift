@@ -7,8 +7,10 @@ import TuistEnvironment
 import TuistLaunchctl
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CacheStartCommandServiceTests {
     private let fileSystem = FileSystem()
     private let launchctlController = MockLaunchctlControlling()

@@ -55,45 +55,52 @@ defmodule Atlas.GTM.Broadcasts do
 
   def queue_broadcast(%Audience{} = audience, attrs, sender \\ nil) when is_map(attrs) do
     recipients = Audiences.subscribed_recipients(audience)
+    {expected_emails, attrs} = Map.pop(attrs, "expected_recipient_emails")
     changeset = change_broadcast(audience, attrs, sender)
 
-    if recipients == [] do
-      {:error, Ecto.Changeset.add_error(changeset, :audience_id, "has no subscribed recipients")}
-    else
-      Multi.new()
-      |> Multi.insert(:broadcast, changeset)
-      |> Multi.run(:deliveries, fn repo, %{broadcast: broadcast} ->
-        insert_deliveries(repo, broadcast, audience, recipients)
-      end)
-      |> Multi.run(:job, fn repo, %{broadcast: broadcast} ->
-        %{"broadcast_id" => broadcast.id}
-        |> DeliverBroadcast.new()
-        |> Oban.insert(repo: repo)
-      end)
-      |> Repo.transaction()
-      |> case do
-        {:ok, %{broadcast: broadcast}} ->
-          broadcast = get_broadcast(broadcast.id)
+    cond do
+      recipients == [] ->
+        {:error, Ecto.Changeset.add_error(changeset, :audience_id, "has no subscribed recipients")}
 
-          Audit.record(
-            "gtm_broadcast.queued",
-            %{
-              target_type: "gtm_broadcast",
-              target_id: broadcast.id,
-              target_label: broadcast.subject,
-              metadata: %{audience_id: audience.id, recipients_count: broadcast.recipients_count}
-            },
-            actor: sender
-          )
+      # A caller that had the recipients approved sends to those or to nobody.
+      is_list(expected_emails) and Enum.map(recipients, & &1.email) != expected_emails ->
+        {:error, :recipients_changed}
 
-          {:ok, broadcast}
+      true ->
+        Multi.new()
+        |> Multi.insert(:broadcast, changeset)
+        |> Multi.run(:deliveries, fn repo, %{broadcast: broadcast} ->
+          insert_deliveries(repo, broadcast, audience, recipients)
+        end)
+        |> Multi.run(:job, fn repo, %{broadcast: broadcast} ->
+          %{"broadcast_id" => broadcast.id}
+          |> DeliverBroadcast.new()
+          |> Oban.insert(repo: repo)
+        end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{broadcast: broadcast}} ->
+            broadcast = get_broadcast(broadcast.id)
 
-        {:error, :broadcast, failed_changeset, _changes} ->
-          {:error, failed_changeset}
+            Audit.record(
+              "gtm_broadcast.queued",
+              %{
+                target_type: "gtm_broadcast",
+                target_id: broadcast.id,
+                target_label: broadcast.subject,
+                metadata: %{audience_id: audience.id, recipients_count: broadcast.recipients_count}
+              },
+              actor: sender
+            )
 
-        {:error, _operation, reason, _changes} ->
-          {:error, reason}
-      end
+            {:ok, broadcast}
+
+          {:error, :broadcast, failed_changeset, _changes} ->
+            {:error, failed_changeset}
+
+          {:error, _operation, reason, _changes} ->
+            {:error, reason}
+        end
     end
   end
 

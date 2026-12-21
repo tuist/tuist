@@ -1,0 +1,33 @@
+@import "./base.css";
+
+.tuist-app [data-part="stage"] {
+  display: flex;
+  justify-content: center;
+  border-radius: var(--noora-radius-4);
+  background: var(--noora-surface-background-secondary);
+  padding: var(--noora-spacing-6);
+
+  & > [data-part="frame"] {
+    box-shadow: var(--noora-border-small-default);
+    border-radius: 36px;
+    background: #111;
+    padding: 8px;
+    max-width: 280px;
+
+    &[data-target="screen"] {
+      border-radius: var(--noora-radius-4);
+      max-width: 100%;
+    }
+
+    & > [data-part="screen"] {
+      display: block;
+      border-radius: 28px;
+      width: 100%;
+      height: auto;
+    }
+
+    &[data-target="screen"] > [data-part="screen"] {
+      border-radius: var(--noora-radius-2);
+    }
+  }
+}

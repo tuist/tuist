@@ -9,10 +9,11 @@ defmodule Tuist.Authentication do
   alias Tuist.Cache
   alias Tuist.Projects
 
+  # Callers without a request path never accept a token bound to one resource.
   def authenticated_subject(token) do
     case authenticated_subject_snapshot(token) do
       nil -> nil
-      snapshot -> snapshot.subject
+      %{subject: subject} -> if resource_allowed?(subject, nil), do: subject
     end
   end
 
@@ -33,6 +34,24 @@ defmodule Tuist.Authentication do
         account_or_project_token(token)
     end
   end
+
+  @doc """
+  Whether `subject` may authenticate a request to `request_path`. A token bound
+  to one resource, such as the MCP endpoint for one exchanged from a Workload
+  Authorization Grant, authenticates only requests to that resource, and never
+  when the path is unknown.
+  """
+  def resource_allowed?(%AuthenticatedAccount{resource: resource}, request_path) when is_binary(resource) do
+    case URI.parse(resource).path do
+      path when is_binary(path) and is_binary(request_path) ->
+        request_path == path or String.starts_with?(request_path, path <> "/")
+
+      _ ->
+        false
+    end
+  end
+
+  def resource_allowed?(_subject, _request_path), do: true
 
   defp snapshot(nil, _expiry), do: nil
   defp snapshot(subject, %DateTime{} = expiry), do: snapshot(subject, DateTime.to_unix(expiry))

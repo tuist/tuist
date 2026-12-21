@@ -21,20 +21,22 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   Report call sites are one-liners:
 
       DropAlerter.report_flush_failure(name, byte_size, exception)
-      DropAlerter.report_ingest_failure(reason, sample_meta)
+      DropAlerter.report_ingest_failure(reason)
+      DropAlerter.report_counter_failure(:issue_failure, count)
 
-  Both are `GenServer.cast` — never block the ingest hot path.
+  All use `GenServer.cast` so they never block the ingest hot path.
   """
 
   use GenServer
 
+  alias Atlas.Engineering.Errors.DropBuckets
+  alias Atlas.Engineering.Errors.FlushTimer
   alias Atlas.Slack.API
 
   require Logger
 
   @app_key :company
   @flush_interval_ms :timer.seconds(60)
-  @sample_limit 500
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -49,7 +51,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   def report_flush_failure(name, byte_size, exception) do
     GenServer.cast(
       __MODULE__,
-      {:report, :flush_failure, %{name: inspect(name), byte_size: byte_size, sample: format_exception(exception)}}
+      {:report, :flush_failure, %{name: inspect(name), byte_size: byte_size, sample: failure_type(exception)}}
     )
   end
 
@@ -58,11 +60,12 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   `record_event/2` returned an error other than `:not_configured` (an
   expected outcome when ClickHouse is disabled).
   """
-  def report_ingest_failure(reason, sample_meta \\ %{}) do
-    GenServer.cast(
-      __MODULE__,
-      {:report, :ingest_failure, Map.merge(%{sample: format_reason(reason)}, sample_meta)}
-    )
+  def report_ingest_failure(reason) do
+    GenServer.cast(__MODULE__, {:report, :ingest_failure, %{sample: failure_type(reason)}})
+  end
+
+  def report_counter_failure(reason, count) when reason in [:issue_failure, :issue_account_failure] do
+    GenServer.cast(__MODULE__, {:report, reason, %{count: count}})
   end
 
   @doc """
@@ -76,69 +79,29 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
   def init(opts) do
     Process.flag(:trap_exit, true)
     interval = Keyword.get(opts, :flush_interval_ms, @flush_interval_ms)
-    timer = Process.send_after(self(), :tick, interval)
+    timer = FlushTimer.start(interval)
     {:ok, %{buckets: %{}, timer: timer, interval: interval}}
   end
 
   @impl true
   def handle_cast({:report, reason, meta}, state) do
-    now = DateTime.utc_now()
-
-    buckets =
-      Map.update(state.buckets, reason, new_bucket(now, meta), fn bucket ->
-        %{
-          bucket
-          | count: bucket.count + 1,
-            last_at: now,
-            # Keep the FIRST sample so operators see the initial failure
-            # rather than a rotating tail. Truncate to protect memory
-            # under a sustained storm.
-            sample: truncate_sample(bucket.sample)
-        }
-      end)
-
+    buckets = DropBuckets.add(state.buckets, reason, meta, DateTime.utc_now())
     {:noreply, %{state | buckets: buckets}}
   end
 
   @impl true
-  def handle_info(:tick, state) do
-    do_flush(state.buckets)
-    timer = Process.send_after(self(), :tick, state.interval)
-    {:noreply, %{state | buckets: %{}, timer: timer}}
-  end
+  def handle_info(message, state), do: FlushTimer.tick(message, state, &drain/1)
 
   @impl true
-  def handle_call(:flush, _from, state) do
-    Process.cancel_timer(state.timer)
-    do_flush(state.buckets)
-    timer = Process.send_after(self(), :tick, state.interval)
-    {:reply, :ok, %{state | buckets: %{}, timer: timer}}
-  end
+  def handle_call(:flush, _from, state), do: FlushTimer.flush(state, &drain/1)
 
   @impl true
-  def terminate(_reason, %{buckets: buckets}) do
-    do_flush(buckets)
+  def terminate(_reason, state), do: drain(state)
+
+  defp drain(state) do
+    do_flush(state.buckets)
+    %{state | buckets: %{}}
   end
-
-  defp new_bucket(now, meta) do
-    %{
-      count: 1,
-      first_at: now,
-      last_at: now,
-      sample: Map.get(meta, :sample, "") |> truncate_sample()
-    }
-    |> Map.merge(Map.delete(meta, :sample))
-  end
-
-  defp truncate_sample(nil), do: ""
-
-  defp truncate_sample(bin) when is_binary(bin) do
-    if byte_size(bin) > @sample_limit,
-      do: binary_part(bin, 0, @sample_limit) <> "...",
-      else: bin
-  end
-
-  defp truncate_sample(other), do: truncate_sample(inspect(other))
 
   defp do_flush(buckets) when map_size(buckets) == 0, do: :ok
 
@@ -228,6 +191,12 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
     ]
 
     {blocks, fallback}
+  end
+
+  defp slack_payload(reason, bucket) when reason in [:issue_failure, :issue_account_failure] do
+    counter = if reason == :issue_failure, do: "issue", else: "account attribution"
+    text = "Atlas dropped #{bucket.count} #{counter} counter updates in PostgreSQL. Check the error coalescer logs."
+    {[%{"type" => "section", "text" => %{"type" => "plain_text", "text" => text}} | dashboard_button_blocks()], text}
   end
 
   defp slack_payload(:ingest_failure, bucket) do
@@ -337,11 +306,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
     end
   end
 
-  defp format_exception(exception) do
-    if is_exception(exception),
-      do: Exception.message(exception),
-      else: inspect(exception)
-  end
-
-  defp format_reason(reason), do: inspect(reason, limit: 5, printable_limit: 200)
+  # Exception messages may contain the original event or database parameters.
+  defp failure_type(%module{}), do: inspect(module)
+  defp failure_type(_), do: "unknown"
 end

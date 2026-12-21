@@ -49,6 +49,13 @@ class TuistTestSelectionFunctionalTest {
     @Volatile
     private var quarantined = "[]"
 
+    /** Null for a server that predates commit files (404); otherwise what `files/missing` and `missing` say of the head's files. */
+    @Volatile
+    private var commitFiles: String? = null
+
+    /** The commit files uploads the server received, inflated. */
+    private val commitFilesUploads = CopyOnWriteArrayList<ByteArray>()
+
     @Volatile
     private var shard = """{"download_urls":[],"modules":[],"shard_plan_id":"00000000-0000-0000-0000-0000000000b1","suites":{},"skip":[]}"""
 
@@ -58,8 +65,16 @@ class TuistTestSelectionFunctionalTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
+                if (path == "/commit-files-upload") {
+                    commitFilesUploads += java.util.zip.InflaterInputStream(request.body.inputStream(), java.util.zip.Inflater(true)).readBytes()
+                    requests += path to ""
+                    return MockResponse().setResponseCode(200)
+                }
                 requests += path to request.body.readUtf8()
+                val files = commitFiles
                 return when {
+                    path == "$apiPath/git-history" || path == "$apiPath/git-history/missing" || path.startsWith("$apiPath/git-history/files") ->
+                        if (files == null) MockResponse().setResponseCode(404) else commitFilesResponse(path, files)
                     path == "/.well-known/tuist.json" ->
                         MockResponse().setResponseCode(200).setBody("""{"network_trusted_report_publishing":true}""")
                     path == apiPath && request.method == "POST" ->
@@ -67,7 +82,8 @@ class TuistTestSelectionFunctionalTest {
                     path == "$selectionPath/baseline" ->
                         MockResponse().setResponseCode(200).setBody(baseline.replace("BASELINE", head()))
                     path == "$selectionPath/runs" ->
-                        MockResponse().setResponseCode(200).setBody(outcome.replace("RUN_ID", runId))
+                        if (outcome == "NOT_FOUND") MockResponse().setResponseCode(404).setBody("""{"message":"not found"}""")
+                        else MockResponse().setResponseCode(200).setBody(outcome.replace("RUN_ID", runId))
                     path == "$apiPath/coverage/settings" ->
                         MockResponse().setResponseCode(200).setBody("""{"inline_threshold_bytes":5000000}""")
                     path == "$apiPath/git-history/settings" ->
@@ -113,13 +129,50 @@ class TuistTestSelectionFunctionalTest {
         assertEquals(false, run.getAsJsonObject("coverage").get("partial").asBoolean, result.output)
         assertFalse(run.has("test_impact_run_id"), run.toString())
         assertFalse(run.has("skip_test_identifiers"), run.toString())
+        // No coverage paths: the whole repository, as before.
+        assertFalse(run.getAsJsonObject("coverage").has("paths"), run.toString())
+    }
+
+    @Test
+    fun `a local build runs every test unless TUIST_TEST_SELECTIVE_TESTING_LOCAL turns selection on`() {
+        val local = runner("test", environment = mapOf("CI" to "")).build()
+
+        assertEquals(0, selectionRequests(), local.output)
+        assertEquals(listOf("adds()", "multiplies()"), ranTests("core"))
+        assertFalse(run(local).has("test_impact_run_id"), run(local).toString())
+
+        val optedIn = runner("test", environment = mapOf("CI" to "", "TUIST_TEST_SELECTIVE_TESTING_LOCAL" to "1")).build()
+
+        assertTrue(selectionRequests() > 0, optedIn.output)
+        assertEquals(listOf("adds()"), ranTests("core"))
+        assertEquals(runId, run(optedIn).get("test_impact_run_id").asString)
+    }
+
+    @Test
+    fun `coverage paths scope the reported coverage and go with the selection, those leaving the repository dropped`() {
+        writeProject(coveragePaths = listOf("core/**", "!core/src/main/java/dev/tuist/fixture/Calc.java", "../elsewhere/**"))
+        fixture.git(projectDir, "commit", "-q", "-am", "Coverage paths")
+
+        val result = runner("test").build()
+
+        val expected = listOf("core/**", "!core/src/main/java/dev/tuist/fixture/Calc.java")
+        val runRequest = body("$selectionPath/runs")
+        assertEquals(expected, runRequest.getAsJsonArray("paths").map { it.asString }, runRequest.toString())
+        val coverage = run(result).getAsJsonObject("coverage")
+        assertEquals(expected, coverage.getAsJsonArray("paths").map { it.asString }, coverage.toString())
+        // The app's Greeter and the excluded Calc are left out; the core's test code stays.
+        assertEquals(
+            listOf("core/src/test/java/dev/tuist/fixture/CalcTest.java"),
+            coverage.getAsJsonArray("files").map { it.asJsonObject.get("path").asString },
+            result.output
+        )
     }
 
     @Test
     fun `a selected run skips what the selection skipped and reports it`() {
         val result = runner("test").build()
 
-        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped."), result.output)
+        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped. TUIST_TEST_SELECTIVE_TESTING=0 runs every test."), result.output)
         assertEquals(TaskOutcome.SUCCESS, result.task(":core:test")?.outcome, result.output)
         assertEquals(TaskOutcome.SKIPPED, result.task(":app:test")?.outcome, result.output)
         assertEquals(listOf("adds()"), ranTests("core"))
@@ -137,6 +190,7 @@ class TuistTestSelectionFunctionalTest {
         assertEquals("selection-fixture", runRequest.getAsJsonObject("gradle").get("scheme").asString)
         // Repository-relative, as the server matches them.
         assertEquals(listOf("core/src/test/resources/**", "!**/*.md"), runRequest.getAsJsonArray("tracked_files").map { it.asString })
+        assertFalse(runRequest.has("paths"), runRequest.toString())
         // The server had the diff, so the run sends none.
         assertFalse(runRequest.has("changed_files"), runRequest.toString())
 
@@ -230,6 +284,86 @@ class TuistTestSelectionFunctionalTest {
     }
 
     @Test
+    fun `a server that stores commit files resolves the baseline from the files the history uploaded`() {
+        commitFiles = "missing"
+
+        val result = runner("test").build()
+
+        // The history upload carried the commit's files, once, so the selection didn't diff.
+        assertEquals(1, commitFilesUploads.size, requests.map { it.first }.toString())
+        val tree = String(commitFilesUploads.single(), Charsets.UTF_8)
+        assertTrue("\tcore/src/main/java/dev/tuist/fixture/Calc.java\u0000" in tree, tree)
+        val upload = body("$apiPath/git-history")
+        assertEquals(head(), upload.getAsJsonObject("files").get("sha").asString, upload.toString())
+        assertEquals(0, requests.count { it.first == "$selectionPath/baseline" }, requests.toString())
+        assertEquals(0, requests.count { it.first.startsWith("$apiPath/git-history/files") }, requests.toString())
+        val request = body("$selectionPath/runs")
+        assertEquals(true, request.get("resolve_baseline").asBoolean, request.toString())
+        assertFalse(request.has("baseline_sha") || request.has("changed_files") || request.has("fallback_reason"), request.toString())
+        assertFalse(request.has("uncommitted_files"), request.toString())
+        assertEquals(runId, run(result).get("test_impact_run_id").asString)
+        // The report sent neither the files nor the old listing again.
+        assertEquals(0, requests.count { it.first.contains("/git-history/listings") }, requests.toString())
+    }
+
+    @Test
+    fun `files still being written let the server decide, saying why`() {
+        commitFiles = "pending"
+
+        runner("test").build()
+
+        assertTrue(commitFilesUploads.isEmpty())
+        val request = body("$selectionPath/runs")
+        assertEquals(true, request.get("resolve_baseline").asBoolean, request.toString())
+        assertEquals("commit_files_pending", request.get("fallback_reason").asString, request.toString())
+    }
+
+    @Test
+    fun `a dirty checkout sends every uncommitted change with both blobs, and its fallback names them`() {
+        commitFiles = "stored"
+        outcome = """{"id":"RUN_ID","outcome":"fallback","reason":"dirty_checkout","matched_path":null}"""
+        val calc = File(projectDir, "core/src/main/java/dev/tuist/fixture/Calc.java")
+        val headBlob = fixture.git(projectDir, "rev-parse", "HEAD:core/src/main/java/dev/tuist/fixture/Calc.java")
+        calc.appendText("\n")
+        File(projectDir, "app/src/test/java/dev/tuist/fixture/app/GreeterTest.java").delete()
+        File(projectDir, "untracked.txt").writeText("Written by the job.\n")
+
+        val result = runner("test").build()
+
+        val request = body("$selectionPath/runs")
+        assertEquals(true, request.get("resolve_baseline").asBoolean, request.toString())
+        assertEquals(true, request.get("dirty").asBoolean, request.toString())
+        assertFalse(request.has("changed_files"), request.toString())
+        val files = request.getAsJsonArray("uncommitted_files").map { it.asJsonObject }.associateBy { it.get("path").asString }
+        assertEquals(setOf("app/src/test/java/dev/tuist/fixture/app/GreeterTest.java", "core/src/main/java/dev/tuist/fixture/Calc.java"), files.keys)
+        val modified = files.getValue("core/src/main/java/dev/tuist/fixture/Calc.java")
+        assertEquals("M", modified.get("status").asString)
+        assertEquals(headBlob, modified.get("head_blob").asString)
+        assertEquals(fixture.git(projectDir, "hash-object", calc.path), modified.get("blob").asString)
+        val deleted = files.getValue("app/src/test/java/dev/tuist/fixture/app/GreeterTest.java")
+        assertEquals("D", deleted.get("status").asString)
+        assertFalse(deleted.has("blob") && !deleted.get("blob").isJsonNull, deleted.toString())
+        assertTrue(
+            result.output.contains(
+                "Tuist: Coverage-based test selection not applied: dirty_checkout; every test runs. Uncommitted changes in the checkout: " +
+                    "app/src/test/java/dev/tuist/fixture/app/GreeterTest.java, core/src/main/java/dev/tuist/fixture/Calc.java."
+            ),
+            result.output
+        )
+    }
+
+    @Test
+    fun `selection off for the project answers 404 to the runs request`() {
+        commitFiles = "stored"
+        outcome = "NOT_FOUND"
+
+        val result = runner("test").build()
+
+        assertFalse(result.output.contains("unavailable"), result.output)
+        assertFalse(run(result).has("test_impact_run_id"))
+    }
+
+    @Test
     fun `untracked files alone keep the checkout clean, so the server's diff is reused`() {
         File(projectDir, "untracked.txt").writeText("Written by the job.\n")
 
@@ -283,15 +417,40 @@ class TuistTestSelectionFunctionalTest {
     }
 
     @Test
-    fun `a run with coverage off selects nothing`() {
+    fun `a run with coverage off selects from other runs' evidence and records none`() {
         writeProject(coverage = false)
 
         val result = runner("test").build()
 
-        assertTrue(result.output.contains("Coverage-based test selection needs coverage, which is off"), result.output)
-        assertEquals(0, selectionRequests())
-        assertEquals(listOf("adds()", "multiplies()"), ranTests("core"))
-        assertFalse(run(result).has("test_impact_run_id"))
+        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped. TUIST_TEST_SELECTIVE_TESTING=0 runs every test."), result.output)
+        assertEquals(TaskOutcome.SKIPPED, result.task(":app:test")?.outcome, result.output)
+        // The filter is in the listener's jar, which coverage would otherwise load.
+        assertEquals(listOf("adds()"), ranTests("core"))
+        val run = run(result)
+        assertEquals(runId, run.get("test_impact_run_id").asString)
+        assertEquals(false, run.get("coverage_enabled").asBoolean, run.toString())
+        assertFalse(run.has("coverage"), run.toString())
+        assertFalse(run.has("coverage_evidence"), run.toString())
+
+        // A selection that leaves no test to run still reports its impact run.
+        outcome = selected("""[{"module":":core"},{"module":":app"}]""")
+        runId = "00000000-0000-0000-0000-0000000000a2"
+        val skippedEverything = runner("test").build()
+        assertEquals(TaskOutcome.SKIPPED, skippedEverything.task(":core:test")?.outcome, skippedEverything.output)
+        assertEquals(runId, run(skippedEverything).get("test_impact_run_id").asString)
+    }
+
+    @Test
+    fun `a run with coverage scoped to the run selects and reports its coverage without evidence`() {
+        val result = runner("test", environment = mapOf("TUIST_TEST_COVERAGE_SCOPE" to "run")).build()
+
+        assertTrue(result.output.contains("this build records no evidence"), result.output)
+        assertEquals(listOf("adds()"), ranTests("core"))
+        val run = run(result)
+        assertEquals(runId, run.get("test_impact_run_id").asString)
+        assertEquals(true, run.get("coverage_enabled").asBoolean, run.toString())
+        assertTrue(run.has("coverage"), run.toString())
+        assertFalse(run.has("coverage_evidence"), run.toString())
     }
 
     @Test
@@ -403,6 +562,23 @@ class TuistTestSelectionFunctionalTest {
 
     private fun head(): String = fixture.git(projectDir, "rev-parse", "HEAD")
 
+    /**
+     * A server that stores commit files: [files] is `missing` (offers an upload, which is written),
+     * `pending` (an earlier upload is being written) or `stored`.
+     */
+    private fun commitFilesResponse(path: String, files: String): MockResponse {
+        val target = """[{"sha":"${head()}","bases":[],"storage_key":"key","upload_url":"${server.url("/commit-files-upload")}"}]"""
+        val missing = if (files == "missing") target else "[]"
+        val pending = if (files == "pending") """["${head()}"]""" else "[]"
+        val body = when (path) {
+            "$apiPath/git-history/missing" -> """{"missing_commits":[],"missing_files":$missing,"pending_files":$pending}"""
+            "$apiPath/git-history/files/missing" -> """{"missing":$missing,"pending":$pending}"""
+            "$apiPath/git-history/files" -> """{"status":"written"}"""
+            else -> if (files == "missing") """{"files_status":"written"}""" else "{}"
+        }
+        return MockResponse().setResponseCode(200).setBody(body)
+    }
+
     private fun selectionRequests(): Int = requests.count { it.first.startsWith(selectionPath) }
 
     /** The tests the module's last test task ran, from its JUnit XML report. */
@@ -437,8 +613,10 @@ class TuistTestSelectionFunctionalTest {
                     ).filterValues { it.isNotEmpty() }
             )
 
-    private fun writeProject(coverage: Boolean = true) {
-        val coverageBlock = if (coverage) "\n    coverage {\n        enabled = true\n    }" else ""
+    private fun writeProject(coverage: Boolean = true, coveragePaths: List<String> = emptyList()) {
+        val pathsLine = if (coveragePaths.isEmpty()) "" else
+            "\n        paths.addAll(listOf(${coveragePaths.joinToString { "\"$it\"" }}))"
+        val coverageBlock = if (coverage) "\n    coverage {\n        enabled = true$pathsLine\n    }" else ""
         File(projectDir, ".gitignore").writeText("build/\n.gradle/\n.kotlin/\n")
         File(projectDir, "settings.gradle.kts").writeText(
             """

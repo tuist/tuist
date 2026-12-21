@@ -8,8 +8,10 @@ import TuistEnvironmentTesting
 import TuistNooraTesting
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistBuildCommand
 
+@Suite(.coverageAttribution)
 struct BuildRunsCommandServiceTests {
     private let cargoBuildsService = MockCargoBuildsServicing()
     private let mixBuildsService = MockMixBuildsServicing()

@@ -64,6 +64,27 @@ The block applies only when coverage is on, because that is when the plugin appl
 
 Android unit tests run on JUnit 4 by default, which records coverage but not [which code each test ran](#per-test-evidence). To record it, run them on the JUnit Platform through JUnit Vintage.
 
+### Coverage paths {#coverage-paths}
+
+By default, Tuist measures every file of your repository that your tests run. When the repository holds other projects too, as a monorepo does, limit coverage and <.localized_link href="/guides/features/selective-testing/gradle#monorepos">coverage-based test selection</.localized_link> to the files that belong to your build with `paths`:
+
+```kotlin
+tuist {
+    coverage {
+        enabled = true
+        paths.addAll(listOf("**", "../shared/**", "!app/src/main/java/com/example/generated/**"))
+    }
+}
+```
+
+- **Patterns.** Globs relative to the directory of your `settings.gradle.kts`, the root project's, so `**` is the whole build and `../shared/**` reaches a sibling directory. `*` and `?` stay within a directory, and `**` matches any number of directories. These are the same rules, relative to the same directory, as selective testing's `trackedFiles`.
+- **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
+- **Included builds and outside projects.** When `paths` has at least one pattern that isn't an exclusion, the directories of your included builds (`includeBuild`) and of projects whose directory is outside the root project's (`project(":shared").projectDir = file("../shared")`) are added for you, when they're inside the repository. Your tests run their code, and `**` can't reach them.
+
+Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. Selection drops a changed file outside `paths` before it checks tracked files, so Tuist's default tracked files only match inside your paths (see <.localized_link href="/guides/features/selective-testing/gradle#monorepos">Monorepos</.localized_link>). When you leave `paths` out, nothing is filtered.
+
+Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
+
 ### Sharded runs {#sharded-runs}
 
 When you <.localized_link href="/guides/features/test-sharding/gradle">shard your tests</.localized_link>, every shard that runs with coverage on reports the coverage of the tests it ran, and Tuist merges the shards of a run into one figure. A shard runs part of the suite on purpose, so it doesn't make the commit's coverage incomplete.
@@ -91,7 +112,7 @@ The task reads the commit from the checkout's `HEAD`, the commit your tests ran 
 
 ### Which code each test ran {#per-test-evidence}
 
-For tests that run on the JUnit Platform (JUnit 5, or JUnit 4 through JUnit Vintage), the plugin also records which code each test ran, and what each test class ran outside its tests, such as in `@BeforeAll`. That is what lets Tuist carry forward the coverage of tests a run leaves out (see [Skipped tests](#skipped-tests)). Nothing needs to be added to your tests.
+For tests that run on the JUnit Platform (JUnit 5, or JUnit 4 through JUnit Vintage), a build with coverage scoped to tests (`coverage { scope = "test" }`, or `TUIST_TEST_COVERAGE_SCOPE=test`) also records which code each test ran, and what each test class ran outside its tests, such as in `@BeforeAll`. That is what lets Tuist carry forward the coverage of tests a run leaves out (see [Skipped tests](#skipped-tests)). Nothing needs to be added to your tests.
 
 This works when each test JVM runs one test at a time, which is how Gradle runs tests unless you turn on JUnit's parallel execution. Running test classes in several JVMs with `maxParallelForks` is fine. Tests that run at the same time in one JVM still count in the coverage, but not one by one.
 

@@ -120,8 +120,13 @@ func (c *CustomVolumes) token(ctx context.Context) (string, error) {
 		return c.tokenValue, nil
 	}
 	ttl := int64(600)
+	// Bound to this host's Node: the server grants a request only for the node
+	// its token names, so one host cannot speak for another's Pods.
 	token, err := c.Kube.CoreV1().ServiceAccounts(c.Namespace).CreateToken(ctx, c.ServiceAccount,
-		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &ttl}}, metav1.CreateOptions{})
+		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{
+			ExpirationSeconds: &ttl,
+			BoundObjectRef:    &authenticationv1.BoundObjectReference{APIVersion: "v1", Kind: "Node", Name: c.Node},
+		}}, metav1.CreateOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +158,15 @@ func (c *CustomVolumes) request(ctx context.Context, operation string, body any,
 		return 0, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		// A Node-bound token dies with its Node object, so a re-registered
+		// Node needs a new one rather than the cached one until it expires.
+		c.tokenMu.Lock()
+		if c.tokenValue == token {
+			c.tokenValue = ""
+		}
+		c.tokenMu.Unlock()
+	}
 	if response.StatusCode != 200 {
 		return response.StatusCode, fmt.Errorf("cache metadata status %d", response.StatusCode)
 	}
@@ -186,7 +200,9 @@ func (c *CustomVolumes) run(ctx context.Context) error {
 		Reclaim:          c.reclaim,
 		Displace:         c.displaceSpare,
 		Unlisted:         c.unlisted,
-		Log:              customCacheLog(),
+		// Jobs land on hosts the listing leaves out; keep what they used for a day.
+		UnlistedRetention: 24 * time.Hour,
+		Log:               customCacheLog(),
 	}, Reserve: c.reserve, Create: createCustomImage, Verify: verifyCustomImage, Detach: detachCustomInspection, Grow: growCustomImage}
 	if c.Disks != nil {
 		backend.Disks, backend.CreateDisk, backend.VerifyDisk, backend.GrowDisk = c.Disks, createCustomDisk, verifyCustomDisk, growCustomDisk
@@ -641,12 +657,15 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 		} else if input.Block != (identity.Format == cachevolumes.FormatASIF) {
 			// A server that ignored the format would hand an ASIF disk the
 			// lineage of share images, or the reverse: neither may publish into it.
-			c.endUse(ctx, identity.ID)
+			c.endUse(ctx, identity.ID, "")
 			log.FromContext(ctx).Info("custom cache volume allocated in another format; job continues cold", "pod", pod.Name, "use", identity.ID, "format", identity.Format)
 		} else {
 			warm, err := c.Store.Acquire(acquireCtx, identity, pod.Name, string(pod.UID))
 			if err == nil {
 				response = map[string]any{"id": identity.ID, "directory": identity.Scope, "warm": warm}
+				if identity.ReadOnlyReason != "" {
+					response["read_only_reason"] = identity.ReadOnlyReason
+				}
 				if identity.Format == cachevolumes.FormatASIF {
 					// The guest finds the hot-plugged disk by its volume's name.
 					response["volume"] = cachevolumes.DiskVolumeName(identity.Scope)

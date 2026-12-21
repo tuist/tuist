@@ -7,30 +7,36 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
   ## Request
 
       Authorization: Bearer <ServiceAccount token>
-      {"public_key": "<base64 X25519 public key>", "server_public_key": "<base64 X25519 public key>"}
+      {"public_key": "<base64 X25519 public key>", "server_public_key": "<base64 X25519 public key>",
+       "mlkem_public_key": "<base64 ML-KEM-768 encapsulation key>"}
 
   The token is one the sandboxd ServiceAccount minted for its own pod with the
   single audience `sandbox-node-keys.tuist.dev/v1/<lowercase hex SHA-256 of
-  public_key>`. The node is the one the token is bound to; the request cannot
-  name another.
+  public_key || mlkem_public_key>`. The node is the one the token is bound to;
+  the request cannot name another.
 
   ## Response
 
-      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>"}
+      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>",
+           "mlkem_ciphertext": "<base64>"}
 
-  Sealed exactly as `TuistWeb.Internal.KuraVolumeKeysController` documents,
-  with `"sandbox-node/" <> node_name` in place of the volume id in the AAD:
-  `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`.
+  Sealed with the hybrid v3 transport exactly as
+  `TuistWeb.Internal.KuraVolumeKeysController` documents, with
+  `"sandbox-node/" <> node_name` in place of the volume id in the AAD:
+  `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`. An
+  authenticated request without `mlkem_public_key` gets 400
+  `v2_transport_refused`.
 
   ## Errors
 
   `{"error": "<code>"}`: 400 `invalid_public_key`, `invalid_server_public_key`,
-  `unknown_server_public_key`; 401 `unauthenticated`; 429 `rate_limited`;
+  `unknown_server_public_key`, `invalid_mlkem_public_key`, `v2_transport_refused`; 401 `unauthenticated`; 429 `rate_limited`;
   503 `unavailable`.
   """
   use TuistWeb, :controller
 
   alias Tuist.Sandboxes.NodeKeys
+  alias TuistWeb.Internal.KuraVolumeKeysController
   alias TuistWeb.RateLimit
 
   require Logger
@@ -41,13 +47,9 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
     with {:allow, _count} <- rate_limit(conn),
          {:ok, public_key} <- public_key(params, "public_key", :invalid_public_key),
          {:ok, server_public_key} <- public_key(params, "server_public_key", :invalid_server_public_key),
-         {:ok, sealed} <- NodeKeys.issue(bearer_token(conn), public_key, server_public_key) do
-      json(conn, %{
-        key_version: sealed.key_version,
-        ephemeral_public_key: Base.encode64(sealed.ephemeral_public_key),
-        nonce: Base.encode64(sealed.nonce),
-        ciphertext: Base.encode64(sealed.ciphertext)
-      })
+         {:ok, mlkem_public_key} <- KuraVolumeKeysController.mlkem_public_key(params),
+         {:ok, sealed} <- NodeKeys.issue(bearer_token(conn), public_key, server_public_key, mlkem_public_key) do
+      json(conn, KuraVolumeKeysController.sealed_response(sealed))
     else
       {:deny, _retry_after} -> error(conn, :too_many_requests, "rate_limited")
       {:error, reason} -> error_response(conn, reason)
@@ -55,8 +57,13 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
   end
 
   defp error_response(conn, reason)
-       when reason in [:invalid_public_key, :invalid_server_public_key, :unknown_server_public_key],
-       do: error(conn, :bad_request, Atom.to_string(reason))
+       when reason in [
+              :invalid_public_key,
+              :invalid_server_public_key,
+              :unknown_server_public_key,
+              :invalid_mlkem_public_key,
+              :v2_transport_refused
+            ], do: error(conn, :bad_request, Atom.to_string(reason))
 
   defp error_response(conn, :unauthenticated), do: error(conn, :unauthorized, "unauthenticated")
 

@@ -41,16 +41,18 @@ extension XcodeGraph.BuildableFolder {
             throw BuildableFolderManifestMapperError.folderNotFound(targetName: targetName, path: path)
         }
 
+        // One walk of the folder serves both its files and its exception patterns, which are matched against it.
+        let folderPaths = try await fileSystem.manifestGlob(directory: path, include: ["**/*"]).collect()
         let exceptions = try await XcodeGraph.BuildableFolderExceptions.from(
             manifest: manifest.exceptions,
             buildableFolder: path,
+            folderPaths: folderPaths,
             fileSystem: fileSystem
         )
         let exclusions = Set(exceptions.flatMap(\.excluded))
         let compilerFlagsByPath = Dictionary(uniqueKeysWithValues: exceptions.flatMap(\.compilerFlags))
 
-        let allPaths = try await fileSystem
-            .manifestGlob(directory: path, include: ["**/*"]).collect()
+        let allPaths = folderPaths
             .filter { !exclusions.contains($0) }
             // The glob yields paths in no stable order. Sort them so generated projects (membership exceptions,
             // companion-bundle partitions) are byte-identical across runs and don't invalidate Xcode's build plan.
