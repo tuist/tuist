@@ -96,7 +96,7 @@ let tuist = Tuist(
 )
 ```
 
-Every `tuist test` on CI selects, whether or not it uploads coverage. A local `tuist test` runs every test in scope, as with the default strategy. To select locally too, pass `local: true`:
+A local `tuist test` runs every test in scope, as with the default strategy. To select locally too, pass `local: true`:
 
 ```swift
 selectiveTesting: .selectiveTesting(strategy: .coverage(local: true))
@@ -106,35 +106,19 @@ selectiveTesting: .selectiveTesting(strategy: .coverage(local: true))
 
 The strategy requires:
 
-- **Coverage uploads on some of your runs**, such as your default branch's. Tuist selects tests by the per-test coverage those runs uploaded. Every run selects, including runs that don't upload coverage: see [Recording what each test executed](#recording-what-each-test-executed).
-- **[TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.5.1 or later** [linked by your test targets](#linking-testcoverageattribution). It records which files each test executes and skips the tests Tuist didn't select. A target without it is only ever skipped whole, as with the default.
-- **Full test runs, often enough.** A run with `tuist test --no-selective-testing` executes every test and becomes a baseline; with coverage scoped to tests, the default, it also records what each test executed ([Recording what each test executed](#recording-what-each-test-executed)). A selective run compares against a recent one in its commit's history on the same platform, and applies no coverage without one. Where and how often to run them depends on how your team works, such as on every commit of your default branch, nightly, or on release branches. We recommend the default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
+- **Coverage uploads on your CI runs.** Tuist selects tests by the per-test coverage the runs of every test uploaded. Every run selects, including runs that don't upload coverage: see [Recording what each test executed](#recording-what-each-test-executed).
+- **[TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.6.0 or later** [linked by your test targets](#linking-testcoverageattribution). It records which files each test executes and skips the tests Tuist didn't select. A target without it is only ever skipped whole, as with the default.
+- **Full test runs, often enough.** A run of every test becomes a baseline and records what each test executed. A selective run compares against a recent one in its commit's history on the same platform, and applies no coverage without one. With the Tuist CLI 4.221.0-rc.1 or later, your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide which CI runs those are: by default, every run on your default branch. A full run the rules decide also runs the targets whose hash already passed, as `--no-selective-testing` does. With an earlier version, run them yourself as [Recording what each test executed](#recording-what-each-test-executed) describes.
 
 With the strategy on, `tuist test` skips the targets whose hash already passed, then asks Tuist which tests of the remaining targets your change can affect. Targets with no affected test aren't built. New tests, tests that failed last time, tests in a changed test file, and tests without recorded coverage always run.
 
 Sometimes coverage isn't applied, and the output says why: every test of the targets whose hash didn't pass runs, as with the default selective testing. That happens without a recent baseline on the same platform, when the change touches more than 5,000 files, or when a file that can affect any test changed, such as `Package.resolved`, `Project.swift`, or an `.xcconfig`. To run every test, pass `--no-selective-testing`.
 
-### Recording what each test executed {#recording-what-each-test-executed}
+### Branch rules on CI {#branch-rules-on-ci}
 
-Tuist selects by which files each test executed, which only runs that upload coverage scoped to tests record. With the coverage strategy set, coverage is scoped to tests by default, even on runs that turn selection off. Scope it to the run to upload the run's coverage alone:
+On CI, your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide whether each run selects or runs every test, and whether it records what each test executed, so the same `tuist test` works on every branch. By default, runs on your default branch run every test and record what each executed when that evidence needs refreshing, and every other branch selects. Change the rules in **Project settings → Test selection** on the dashboard. <.localized_link href="/guides/features/selective-testing#branch-rules">Branch rules</.localized_link> has examples for a team that pushes straight to the default branch, release branches and merge queues.
 
-```swift
-coverage: .coverage(upload: true, scope: .run)
-```
-
-Recording needs TestCoverageAttribution in your test processes and, for Swift Testing, tests that [don't overlap](#swift-testing). A run scoped to the run needs neither, so you can keep Swift Testing's parallelism on it. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage upload on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever `Tuist.swift` says, so your CI can record on the default branch only:
-
-| What the run does | Command |
-| --- | --- |
-| Runs every test and records what each executed (default branch) | `TUIST_TEST_COVERAGE_SCOPE=test tuist test --no-selective-testing` |
-| Runs every test and uploads coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test --no-selective-testing` |
-| Selects, uploads coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test tuist test` |
-| Selects and uploads coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test` |
-| Selects, without coverage | `TUIST_TEST_COVERAGE=0 tuist test` |
-
-The commands assume `upload: true` in `Tuist.swift`. `TUIST_COVERAGE_UPLOAD` still works and wins over `TUIST_TEST_COVERAGE`, and `TUIST_TEST_SELECTIVE_TESTING=0` turns selection off like `--no-selective-testing`.
-
-A run that selects without recording says so in its output. It doesn't refresh what Tuist selects by: a test it passes is decided again from the same records next time, and a test added since the last recording run always runs. A run without coverage also leaves no trace for later selections when a test fails. Keep recording runs on your default branch: they refresh the records and catch what a selection missed.
+The rules need the Tuist CLI 4.221.0-rc.1 or later. With an earlier version, every run on CI selects, so run every test yourself as [Running every test yourself](#recording-what-each-test-executed) describes.
 
 ### Tracked files {#tracked-files}
 
@@ -197,7 +181,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/tuist/TestCoverageAttribution",
-            .upToNextMinor(from: "0.5.1")
+            .upToNextMinor(from: "0.6.0")
         ),
     ]
 )
@@ -285,6 +269,32 @@ tuist test case run show <test-case-run-id>            # why a test ran
 
 When coverage isn't applied, the tests still count as a coverage-based selection: their reason says why coverage couldn't decide, such as `tracked_file_changed`.
 
+### Recording what each test executed {#recording-what-each-test-executed}
+
+> [!WARNING]
+> **These settings override the branch rules**
+>
+> `--no-selective-testing`, `TUIST_TEST_SELECTIVE_TESTING=0`, `TUIST_TEST_COVERAGE_SCOPE` and a `scope` in `Tuist.swift` win over what your project's branch rules decide. Use them with a Tuist CLI earlier than 4.221.0-rc.1, which ignores the rules, or to make one job behave differently on purpose.
+
+Tuist selects by which files each test executed, which only runs that upload coverage scoped to tests record. Without a scope of your own, the branch rules choose it. With an earlier CLI, coverage is scoped to tests by default when the coverage strategy is set, even on runs that turn selection off. Scope it to the run to upload the run's coverage alone:
+
+```swift
+coverage: .coverage(upload: true, scope: .run)
+```
+
+Recording needs TestCoverageAttribution in your test processes and, for Swift Testing, tests that [don't overlap](#swift-testing). A run scoped to the run needs neither, so you can keep Swift Testing's parallelism on it. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage upload on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever `Tuist.swift` says, so your CI can record on the default branch only:
+
+| What the run does | Command |
+| --- | --- |
+| Runs every test and records what each executed (default branch) | `TUIST_TEST_COVERAGE_SCOPE=test tuist test --no-selective-testing` |
+| Runs every test and uploads coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test --no-selective-testing` |
+| Selects, uploads coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test tuist test` |
+| Selects and uploads coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test` |
+| Selects, without coverage | `TUIST_TEST_COVERAGE=0 tuist test` |
+
+The commands assume `upload: true` in `Tuist.swift`. `TUIST_COVERAGE_UPLOAD` still works and wins over `TUIST_TEST_COVERAGE`, and `TUIST_TEST_SELECTIVE_TESTING=0` turns selection off like `--no-selective-testing`.
+
+A run that selects without recording says so in its output. It doesn't refresh what Tuist selects by: a test it passes is decided again from the same records next time, and a test added since the last recording run always runs. A run without coverage also leaves no trace for later selections when a test fails. Keep recording runs on your default branch: they refresh the records and catch what a selection missed.
 
 ## Pull/merge request comments {#pullmerge-request-comments}
 

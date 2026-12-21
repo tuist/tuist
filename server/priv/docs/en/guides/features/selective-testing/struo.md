@@ -14,11 +14,19 @@ Struo already selects tests from its build graph: a change runs the test targets
 - <.localized_link href="/guides/features/test-code-coverage/struo">Code coverage</.localized_link> turned on for the test targets you want to narrow (`coverage_per_test = true`)
 - Test targets whose runner accepts one exact test at a time, which every target kind that supports per-test coverage does
 - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root on a clean checkout. The workspace can be a subdirectory of the repository, such as one product of a monorepo
-- **Full test runs, often enough.** A `--coverage-report` run executes every test and becomes a baseline. A selective run compares against the nearest one in its commit's history, and runs every graph-selected test without one. We recommend running them on every commit of your default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
+- **Full test runs, often enough.** A run of every test becomes a baseline, and a selective run compares against the nearest one in its commit's history, running every graph-selected test without one. With Struo 4.1.0 or later, your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide which CI runs those are: by default, every run on your default branch. With an earlier version, run them yourself with `--coverage-report`, as below.
 
 ## Setup {#setup}
 
-Record a full run on your default branch, and select on every other commit:
+Run the same command on every branch:
+
+```sh
+struo test --all --coverage-selection
+```
+
+Your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide whether each run narrows its targets or runs each of them whole, and whether it records what each test executed, which makes the run a baseline.
+
+With a Struo earlier than 4.1.0, record a full run on your default branch yourself, and select on every other commit:
 
 ```sh
 # Default branch: run every test and record a baseline
@@ -27,6 +35,11 @@ struo test --all --coverage-report
 # Pull requests and other branches: run only the affected tests
 struo test --all --coverage-selection
 ```
+
+> [!WARNING]
+> **`--coverage-report` overrides the branch rules**
+>
+> A `--coverage-report` run always runs every test and records a baseline, whatever your project's branch rules say. Use it with an earlier Struo, which ignores the rules, or to make one job behave differently on purpose.
 
 With `--all`, the change is everything since the baseline: Struo selects targets from its graph, then asks Tuist about the tests of each one. With `--changed-path`, the paths you pass must be that whole change, since Struo checks them against its own diff:
 
