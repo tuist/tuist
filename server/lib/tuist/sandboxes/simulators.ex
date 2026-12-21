@@ -134,6 +134,16 @@ defmodule Tuist.Sandboxes.Simulators do
 
   def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
   def device_choices(platform), do: Map.fetch!(@device_choices, platform)
+
+  @doc """
+  The iOS runtimes the dashboard offers, newest first, as the simulator Macs'
+  image has them (`macos-bundle-27-macos-27-xcode-27-2`, production,
+  2026-12-21). Without one, a create takes the newest. iOS 27.1 is left out:
+  it runs one device type there. 27.0, 27.2 and 27.3 have warm devices to
+  clone, so a warm type boots in about 30 s and another in about 55 s
+  (iOS 27.0, production, 2026-12-21).
+  """
+  def runtime_choices, do: ["iOS 27.3", "iOS 27.2", "iOS 27.0"]
   def default_device(platform), do: Map.fetch!(@default_device, platform)
   def idle_seconds, do: @idle_seconds
 
@@ -141,7 +151,8 @@ defmodule Tuist.Sandboxes.Simulators do
   Creates a simulator of `device_type` on one of the account's hosts of its
   `platform:` (`:ios`, the default, or `:android`) with a free slot, or on a
   new one, and boots it. An iOS `device_type` is a simulator device type
-  (`iPhone 18 Pro`), an Android one a hardware profile (`pixel_7`).
+  (`iPhone 18 Pro`), an Android one a hardware profile (`pixel_7`). An iOS
+  simulator takes `runtime:` (`iOS 27.2`), else the Mac's newest runtime.
 
   The simulator's row is inserted first, and placing and booting it run in
   a task of their own, which `wait_ms:` (default: until it ends) waits for.
@@ -157,7 +168,8 @@ defmodule Tuist.Sandboxes.Simulators do
     platform = Keyword.get(opts, :platform, :ios)
     device_type = device_type || default_device(platform)
 
-    with :ok <- platform_enabled(account, platform),
+    with :ok <- runtime_supported(platform, opts[:runtime]),
+         :ok <- platform_enabled(account, platform),
          :ok <- allowance(account) do
       # An iOS simulator packs onto the account's running Mac first, which
       # clones a device there in seconds and holds no new slot; a warm Mac
@@ -221,6 +233,7 @@ defmodule Tuist.Sandboxes.Simulators do
     # concurrent creates race for the oldest.
     from([s, h] in warm(platform),
       where: s.state == :ready and s.device_type == ^device_type and h.state == :running,
+      where: ^runtime_matches(opts[:runtime]),
       order_by: [asc: s.inserted_at],
       limit: 3,
       select: {s, h}
@@ -237,6 +250,23 @@ defmodule Tuist.Sandboxes.Simulators do
       end
     end)
   end
+
+  # A create that names a runtime takes only a warm simulator on it.
+  defp runtime_matches(nil), do: dynamic(true)
+  defp runtime_matches(runtime), do: dynamic([s], s.runtime == ^runtime)
+
+  # An emulator boots the image's one system image, so only a simulator
+  # takes a runtime, named as simctl names it (`iOS 27.2`). The Mac answers
+  # one it lacks.
+  defp runtime_supported(_platform, nil), do: :ok
+
+  defp runtime_supported(:ios, runtime) when is_binary(runtime) do
+    if Regex.match?(~r/\AiOS \d+(\.\d+){0,2}\z/, runtime),
+      do: :ok,
+      else: {:error, {:invalid_input, "`runtime` names an iOS runtime, such as `iOS 27.2`."}}
+  end
+
+  defp runtime_supported(_platform, _runtime), do: {:error, {:invalid_input, "Only iOS simulators take a `runtime`."}}
 
   defp adopt(account, warm, host, creator) do
     Sandboxes.adopt(account, host, creator, fn ->
@@ -306,7 +336,8 @@ defmodule Tuist.Sandboxes.Simulators do
     with {:ok, simulator} <- reserve(account, simulator, opts),
          host = Repo.get!(Sandbox, simulator.sandbox_id),
          helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
-         {:ok, device} <- Devices.create(host, simulator.device_type, simulator.id, helper: helper) do
+         {:ok, device} <-
+           Devices.create(host, simulator.device_type, simulator.id, helper: helper, runtime: opts[:runtime]) do
       hold_host(host)
 
       with {:ok, ready} <-

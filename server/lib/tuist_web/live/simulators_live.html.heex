@@ -89,6 +89,28 @@
                 />
               </.select>
             </div>
+            <div :if={@create_platform == "ios"} data-part="create-simulator-field">
+              <.label
+                label={dgettext("dashboard_sandboxes", "Runtime")}
+                tooltip={
+                  dgettext(
+                    "dashboard_sandboxes",
+                    "The iOS version to run. Latest is the newest the Macs have."
+                  )
+                }
+                tooltip_id="create-simulator-runtime-tooltip"
+              />
+              <.select
+                id="create-simulator-runtime"
+                name="runtime"
+                label={dgettext("dashboard_sandboxes", "Runtime")}
+                value={@create_runtime}
+                on_value_change="select_runtime"
+              >
+                <:item value="latest" label={dgettext("dashboard_sandboxes", "Latest")} />
+                <:item :for={runtime <- runtime_choices()} value={runtime} label={runtime} />
+              </.select>
+            </div>
           </div>
         </.form>
         <.content_divider />

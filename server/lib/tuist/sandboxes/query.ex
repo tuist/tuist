@@ -506,6 +506,7 @@ defmodule Tuist.Sandboxes.Query do
          {:ok, created} <-
            Simulators.create(account, params["device"],
              platform: platform,
+             runtime: params["runtime"],
              capacity_wait_ms: capacity_wait_ms(),
              wait_ms: wait_ms,
              created_by_user_id: creator_user_id(created_by),

@@ -39,6 +39,7 @@ defmodule Tuist.Sandboxes.Devices do
   @not_recording 11
   @crash_not_found 12
   @view_unavailable 13
+  @runtime_not_found 14
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
@@ -267,11 +268,24 @@ defmodule Tuist.Sandboxes.Devices do
   # `src`: the shut-down device named `$TUIST_DEVICE` in the default set to
   # clone, warm first, then newest runtime, never one `create_device` made.
   # `pick_order` set to `newest` puts the newest runtime first instead.
+  # `$TUIST_RUNTIME` (such as `iOS 27.2`) limits it to that runtime, whose
+  # identifier, one that runs the device type, lands in `runtime_id`; a Mac
+  # without one exits `@runtime_not_found`, naming those it has.
   @pick_source """
   mkdir -p "$HOME/.tuist" && touch "$created" || exit 1
   devices="$HOME/Library/Developer/CoreSimulator/Devices"
-  src="$(xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" \\
-    '.devices | to_entries[] | .key as $rt | .value[] | select(.name == $n and .state == "Shutdown") | "\\($rt | split(".") | last) \\(.udid)"' |
+  runtime_id=""
+  if [ -n "${TUIST_RUNTIME:-}" ]; then
+    runtimes="$(xcrun simctl list runtimes -j)" || exit 1
+    runtime_id="$(printf '%s' "$runtimes" | /opt/homebrew/bin/jq -r --arg r "$TUIST_RUNTIME" --arg n "$TUIST_DEVICE" \\
+      '[.runtimes[] | select(.isAvailable and .name == $r and any(.supportedDeviceTypes[]; .name == $n)) | .identifier] | first // empty')"
+    [ -n "$runtime_id" ] || {
+      printf '%s' "$runtimes" | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" \\
+        '[.runtimes[] | select(.isAvailable and any(.supportedDeviceTypes[]; .name == $n)) | .name] | unique | join(", ")' >&2
+      exit #{@runtime_not_found}; }
+  fi
+  src="$(xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" --arg rid "$runtime_id" \\
+    '.devices | to_entries[] | .key as $rt | select($rid == "" or $rt == $rid) | .value[] | select(.name == $n and .state == "Shutdown") | "\\($rt | split(".") | last) \\(.udid)"' |
     while read -r runtime udid; do
       grep -qx "$udid" "$created" && continue
       kb="$(du -sk "$devices/$udid/data" 2>/dev/null | cut -f1)"
@@ -340,7 +354,7 @@ defmodule Tuist.Sandboxes.Devices do
                      rm -rf "${set_dir:-$devices}/$udid/data/var/db/lsd"
                    else
                      err="$(mktemp /tmp/tuist-create.XXXXXX)"; trap 'rm -f "$err"' EXIT
-                     udid="$(sim create "$name" "$TUIST_DEVICE" 2>"$err")" || {
+                     udid="$(sim create "$name" "$TUIST_DEVICE" ${runtime_id:+"$runtime_id"} 2>"$err")" || {
                        grep -q "Invalid device type" "$err" && exit #{@device_not_found}
                        cat "$err" >&2; exit 1; }
                    fi
@@ -1502,7 +1516,8 @@ defmodule Tuist.Sandboxes.Devices do
   Creates a device of the type named `device` (such as `iPhone 18 Pro`) and
   boots it, waiting up to #{@create_wait_seconds} seconds: a clone of one the
   image warmed boots in about 4 seconds, a new one in about 30. Returns the
-  device, whose `state` is still `Booting` when it took longer.
+  device, whose `state` is still `Booting` when it took longer. A simulator
+  takes `runtime:` (such as `iOS 27.2`), else the newest runtime has it.
   """
   def create(%Sandbox{} = sandbox, device, session \\ nil, opts \\ []) do
     if sandbox.platform == :linux or android?(sandbox),
@@ -1546,6 +1561,7 @@ defmodule Tuist.Sandboxes.Devices do
     env =
       %{"TUIST_DEVICE" => device}
       |> with_session(session)
+      |> Map.merge(if runtime = opts[:runtime], do: %{"TUIST_RUNTIME" => runtime}, else: %{})
       |> Map.merge(
         if helper, do: %{"TUIST_HELPER_PORT" => to_string(helper.port), "TUIST_HELPER_TOKEN" => helper.token}, else: %{}
       )
@@ -2451,6 +2467,15 @@ defmodule Tuist.Sandboxes.Devices do
   defp exit_error(@not_recording, _device, _stderr), do: :not_recording
   defp exit_error(@crash_not_found, _device, _stderr), do: :crash_not_found
   defp exit_error(@view_unavailable, _device, _stderr), do: :view_unavailable
+
+  defp exit_error(@runtime_not_found, device, stderr) do
+    available = String.trim(stderr)
+
+    {:invalid_input,
+     "The Mac has no such runtime for #{device}." <>
+       if(available == "", do: "", else: " It has: #{available}.")}
+  end
+
   defp exit_error(_exit_code, _device, stderr), do: {:simulator_failed, stderr}
 
   defp devices(stdout) do

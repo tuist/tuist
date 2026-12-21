@@ -414,6 +414,29 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(page, "[data-part='back-button'][href='/#{account.name}/simulators']")
   end
 
+  test "the simulators page creates an iOS simulator on the chosen runtime", %{conn: conn, account: account} do
+    account_id = account.id
+
+    expect(Simulators, :create, fn %{id: ^account_id}, "iPhone Air", opts ->
+      assert opts[:platform] == :ios
+      assert opts[:runtime] == "iOS 27.2"
+
+      {:ok,
+       Repo.insert!(%Simulator{
+         account_id: account_id,
+         device_type: "iPhone Air",
+         state: :creating,
+         last_active_at: DateTime.utc_now(:second)
+       })}
+    end)
+
+    {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
+    render_hook(list, "select_device", %{"value" => ["iPhone Air"]})
+    render_hook(list, "select_runtime", %{"value" => ["iOS 27.2"]})
+    render_submit(list, "create", %{})
+    assert {"/" <> _, _flash} = assert_redirect(list, 1_000)
+  end
+
   test "the simulators page creates a simulator of the chosen platform and device and opens its page while it boots", %{
     conn: conn,
     user: user,
@@ -424,6 +447,8 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     expect(Simulators, :create, fn %{id: ^account_id}, "pixel_7", opts ->
       assert opts[:platform] == :android
+      # The runtime picked for iOS does not follow the platform to Android.
+      assert opts[:runtime] == nil
       assert opts[:wait_ms] == 0
       assert opts[:created_by_user_id] == user_id
 
@@ -443,6 +468,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert render(list) =~ "iPad Pro 13-inch (M5)"
 
     render_hook(list, "select_device", %{"value" => ["iPhone Air"]})
+    render_hook(list, "select_runtime", %{"value" => ["iOS 27.2"]})
     # A device of the other platform, or one the page does not offer, is ignored.
     render_hook(list, "select_platform", %{"value" => ["android"]})
     render_hook(list, "select_device", %{"value" => ["iPhone Air"]})

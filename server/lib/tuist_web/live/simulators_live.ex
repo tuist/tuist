@@ -38,6 +38,7 @@ defmodule TuistWeb.SimulatorsLive do
        can_create: can_create?(user, account),
        create_platform: "ios",
        create_device: Simulators.default_device(:ios),
+       create_runtime: "latest",
        creating: false
      )
      |> load()}
@@ -52,6 +53,12 @@ defmodule TuistWeb.SimulatorsLive do
   @impl true
   def handle_event("select_platform", %{"value" => [platform]}, socket) when platform in ["ios", "android"] do
     {:noreply, assign(socket, create_platform: platform, create_device: default_device(platform))}
+  end
+
+  def handle_event("select_runtime", %{"value" => [runtime]}, socket) do
+    if runtime == "latest" or runtime in runtime_choices(),
+      do: {:noreply, assign(socket, create_runtime: runtime)},
+      else: {:noreply, socket}
   end
 
   def handle_event("select_device", %{"value" => [device]}, socket) do
@@ -72,6 +79,7 @@ defmodule TuistWeb.SimulatorsLive do
       body = %{
         "platform" => socket.assigns.create_platform,
         "device" => socket.assigns.create_device,
+        "runtime" => create_runtime(socket.assigns),
         "wait_seconds" => 0
       }
 
@@ -122,6 +130,12 @@ defmodule TuistWeb.SimulatorsLive do
 
   def default_device(platform), do: Simulators.default_device(platform_atom(platform))
   def device_choices(platform), do: Simulators.device_choices(platform_atom(platform))
+
+  def runtime_choices, do: Simulators.runtime_choices()
+
+  # An emulator has no runtime to pick, and Latest leaves it to the Mac.
+  defp create_runtime(%{create_platform: "ios", create_runtime: runtime}) when runtime != "latest", do: runtime
+  defp create_runtime(_assigns), do: nil
 
   defp platform_atom("android"), do: :android
   defp platform_atom(_platform), do: :ios

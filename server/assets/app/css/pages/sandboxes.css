@@ -46,16 +46,10 @@
   gap: var(--noora-spacing-6);
   padding: var(--noora-spacing-4) var(--noora-spacing-6);
 
-  /* The pickers fit their choices instead of the dialog's width. */
   & [data-part="create-simulator-field"] {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
     gap: var(--noora-spacing-2);
-
-    & > .noora-dropdown {
-      min-width: 240px;
-    }
   }
 }
 

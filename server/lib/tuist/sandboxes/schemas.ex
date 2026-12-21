@@ -1072,6 +1072,11 @@ defmodule Tuist.Sandboxes.Schemas do
         device_input(
           "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
         ),
+      runtime: %Schema{
+        type: :string,
+        description:
+          "iOS only: the runtime to run the simulator on, as Xcode names it, such as `iOS 27.2`. Omitted, it runs the newest runtime the Mac has. A runtime the Mac lacks, or that does not run the device, is refused with those it has."
+      },
       wait_seconds: %Schema{
         type: :integer,
         minimum: 0,

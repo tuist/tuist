@@ -758,6 +758,71 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute_received :mac_booted
   end
 
+  test "a create that names a runtime gets that runtime, claiming only a warm simulator on it" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+    stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
+
+    stub(Sandboxes, :create_unowned_sandbox, fn _attrs ->
+      host = sandbox_fixture(platform: :darwin, template: "macos", simulator_host: true)
+      Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [account_id: nil])
+      {:ok, %{host | account_id: nil}}
+    end)
+
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+      send(test_pid, :mac_booted)
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+    end)
+
+    # The Mac answers the device on the runtime the create named.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      case opts[:env] do
+        %{"TUIST_DEVICE" => "iPhone" <> _ = type} = env ->
+          send(test_pid, {:runtime, env["TUIST_RUNTIME"]})
+          udid = String.upcase(Ecto.UUID.generate())
+          runtime = String.replace(env["TUIST_RUNTIME"] || "iOS 27.3", ~r/[ .]/, "-")
+
+          devices = %{
+            "devices" => %{
+              "com.apple.CoreSimulator.SimRuntime.#{runtime}" => [%{"name" => type, "udid" => udid, "state" => "Booted"}]
+            }
+          }
+
+          {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
+
+        _delete ->
+          {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+      end
+    end)
+
+    # The warm Mac's iPhone runs the newest runtime.
+    assert :ok = Simulators.refill_warm()
+    warm = await_warm()
+    assert_received {:runtime, nil}
+    assert warm.runtime == "iOS 27.3"
+
+    # An older runtime leaves the warm one alone and boots its own Mac.
+    assert {:ok, older} = Simulators.create(account, "iPhone 18 Pro", runtime: "iOS 27.0")
+    assert_received {:runtime, "iOS 27.0"}
+    assert_received :mac_booted
+    assert older.runtime == "iOS 27.0"
+    refute older.id == warm.id
+    assert Repo.get!(Simulator, warm.id).account_id == nil
+
+    # Another account, without a Mac, naming the warm one's runtime claims it.
+    other = AccountsFixtures.account_fixture()
+    assert {:ok, claimed} = Simulators.create(other, "iPhone 18 Pro", runtime: "iOS 27.3")
+    assert claimed.id == warm.id
+  end
+
+  test "only an iOS simulator takes a runtime, named as Xcode names it" do
+    account = AccountsFixtures.account_fixture()
+
+    assert {:error, {:invalid_input, _}} = Simulators.create(account, "pixel_7", platform: :android, runtime: "iOS 27.2")
+    assert {:error, {:invalid_input, _}} = Simulators.create(account, "iPhone 18 Pro", runtime: "27.2; rm -rf /")
+    assert Repo.aggregate(Simulator, :count) == 0
+  end
+
   test "simulator Macs, warm ones included, stop at the Mac cap and answer fleet_busy past it" do
     account = AccountsFixtures.account_fixture()
     other = AccountsFixtures.account_fixture()
