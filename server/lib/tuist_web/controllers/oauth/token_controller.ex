@@ -4,10 +4,13 @@ defmodule TuistWeb.Oauth.TokenController do
 
   use TuistWeb, :controller
 
+  alias Boruta.AccessTokensAdapter
+  alias Boruta.Oauth.Authorization
   alias Boruta.Oauth.Error
   alias Boruta.Oauth.RefreshTokenRequest
   alias Boruta.Oauth.Request
   alias Boruta.Oauth.RevokeApplication
+  alias Boruta.Oauth.RevokeRequest
   alias Boruta.Oauth.TokenApplication
   alias Boruta.Oauth.TokenResponse
   alias Tuist.Accounts
@@ -221,19 +224,33 @@ defmodule TuistWeb.Oauth.TokenController do
   # server token backed by Boruta, which runs its own client checks.
   def revoke(%Plug.Conn{} = conn, %{"token" => token}) when is_binary(token) and token != "" do
     case Accounts.revoke_protocol_agent_access_token(token) do
-      :ok ->
-        conn
-        |> put_resp_header("pragma", "no-cache")
-        |> put_resp_header("cache-control", "no-store")
-        |> send_resp(:ok, "")
-
-      :not_found ->
-        oauth_module().revoke(conn, __MODULE__)
+      :ok -> revoke_success(conn)
+      :not_found -> revoke_issued_token(conn, token)
     end
   end
 
   def revoke(%Plug.Conn{} = conn, _params) do
     oauth_error(conn, "invalid_request", "token is required.")
+  end
+
+  # Boruta authenticates the client but revokes a token issued to any client
+  # (EEF-CVE-2026-49758, unfixed upstream). RFC 7009 2.1 limits revocation to
+  # the issuing client, so an authenticated client presenting another client's
+  # token gets the answer for an unknown token (2.2) and the token stays valid.
+  defp revoke_issued_token(conn, token) do
+    with {:ok, %RevokeRequest{client_id: client_id} = request} <- Request.revoke_request(conn),
+         %Boruta.Oauth.Token{client: %{id: owner_id}} when owner_id != client_id <- issued_token(token) do
+      case Authorization.Client.authorize(id: client_id, source: request.client_authentication, grant_type: "revoke") do
+        {:ok, _client} -> revoke_success(conn)
+        {:error, %Error{} = error} -> revoke_error(conn, error)
+      end
+    else
+      _ -> oauth_module().revoke(conn, __MODULE__)
+    end
+  end
+
+  defp issued_token(token) do
+    AccessTokensAdapter.get_by(value: token) || AccessTokensAdapter.get_by(refresh_token: token)
   end
 
   @impl TokenApplication

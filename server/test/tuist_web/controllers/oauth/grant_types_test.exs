@@ -2,6 +2,7 @@ defmodule TuistWeb.Oauth.GrantTypesTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  alias Boruta.Ecto.Token
   alias Tuist.Accounts
   alias Tuist.Accounts.UserToken
   alias Tuist.Environment
@@ -144,6 +145,47 @@ defmodule TuistWeb.Oauth.GrantTypesTest do
 
       response = password_grant(registration["client_id"], registration["client_secret"], user)
       assert response["error"] == "unsupported_grant_type"
+    end
+
+    test "cannot revoke a token issued to another client", %{conn: conn} do
+      registration = register(%{})
+
+      %{"refresh_token" => refresh_token} =
+        build_conn()
+        |> post(~p"/oauth2/token", %{
+          "grant_type" => "authorization_code",
+          "client_id" => @client_id,
+          "redirect_uri" => @redirect_uri,
+          "code" => authorize(conn),
+          "code_verifier" => @code_verifier
+        })
+        |> json_response(200)
+
+      revoke = fn client_id, client_secret ->
+        build_conn()
+        |> post(~p"/oauth2/revoke", %{
+          "client_id" => client_id,
+          "client_secret" => client_secret,
+          "token" => refresh_token,
+          "token_type_hint" => "refresh_token"
+        })
+        |> response(200)
+      end
+
+      revoke.(registration["client_id"], registration["client_secret"])
+      assert Repo.get_by!(Token, refresh_token: refresh_token).revoked_at == nil
+
+      assert %{"error" => "invalid_client"} =
+               build_conn()
+               |> post(~p"/oauth2/revoke", %{
+                 "client_id" => registration["client_id"],
+                 "client_secret" => "wrong",
+                 "token" => refresh_token
+               })
+               |> json_response(401)
+
+      revoke.(@client_id, @client_secret)
+      assert Repo.get_by!(Token, refresh_token: refresh_token).revoked_at
     end
   end
 
