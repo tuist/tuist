@@ -70,6 +70,10 @@ struct RunnerProfileCommandTests {
         #expect(imaged.imageID == "img")
         let reimaged = try RunnerProfileUpdateCommand.parse(["ci", "--image", "img"])
         #expect(reimaged.changes == RunnerProfileChanges(accountImageID: "img"))
+        // The server reads an empty ID as no image: the generated client can't send null.
+        let unimaged = try RunnerProfileUpdateCommand.parse(["ci", "--clear-image"])
+        #expect(unimaged.changes == RunnerProfileChanges(accountImageID: ""))
+        #expect(throws: (any Error).self) { try RunnerProfileUpdateCommand.parse(["ci", "--clear-image", "--image", "img"]) }
 
         #expect(throws: (any Error).self) { try RunnerProfileDeleteCommand.parse(["ci"]) }
         #expect(try RunnerProfileDeleteCommand.parse(["ci", "--yes"]).yes)

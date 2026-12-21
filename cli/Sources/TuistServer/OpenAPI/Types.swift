@@ -93,7 +93,7 @@ public protocol APIProtocol: Sendable {
     func getAccountImage(_ input: Operations.getAccountImage.Input) async throws -> Operations.getAccountImage.Output
     /// Update an account image to a new source.
     ///
-    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed. An image that has not converted yet (`registered`, or `failed` on its first build) runs nothing, so it takes the new source or `dockerfile` in place and builds it; poll its own `state` instead.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
@@ -395,6 +395,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/bundles`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bundles/post(createBundle)`.
     func createBundle(_ input: Operations.createBundle.Input) async throws -> Operations.createBundle.Output
+    /// List an account image's builds.
+    ///
+    /// Account administrators only. The image's latest 20 builds, its first and its updates', newest first, without their output. Read one with its `build_id` for its output; follow a running build by reading it until its state is converted or failed.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)`.
+    func listAccountImageBuilds(_ input: Operations.listAccountImageBuilds.Input) async throws -> Operations.listAccountImageBuilds.Output
     /// List prebuilds.
     ///
     /// Lists the account's prebuilds from the last 30 days. Requires account administration.
@@ -715,6 +722,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/files`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/files/put(writeSandboxFile)`.
     func writeSandboxFile(_ input: Operations.writeSandboxFile.Input) async throws -> Operations.writeSandboxFile.Output
+    /// Show one of an account image's builds, with its output.
+    ///
+    /// Account administrators only. A build from `listAccountImageBuilds`, with the last 256 KiB of its Dockerfile build's output in `log`: read live while the Dockerfile builds, and kept once it ends. `log` is null for images from a public source, which Tuist only converts.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/builds/{build_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)`.
+    func getAccountImageBuild(_ input: Operations.getAccountImageBuild.Input) async throws -> Operations.getAccountImageBuild.Output
     /// Get the code coverage of a file at a commit.
     ///
     /// The file's figures and functions at the commit, merged over every run that measured it, and its per-line execution counts with `include_lines`. Per-file coverage is kept for a shorter time than a commit's figures, so a commit can be found while its files are not.
@@ -2483,7 +2497,7 @@ extension APIProtocol {
     }
     /// Update an account image to a new source.
     ///
-    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed. An image that has not converted yet (`registered`, or `failed` on its first build) runs nothing, so it takes the new source or `dockerfile` in place and builds it; poll its own `state` instead.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
@@ -3215,6 +3229,21 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List an account image's builds.
+    ///
+    /// Account administrators only. The image's latest 20 builds, its first and its updates', newest first, without their output. Read one with its `build_id` for its output; follow a running build by reading it until its state is converted or failed.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)`.
+    public func listAccountImageBuilds(
+        path: Operations.listAccountImageBuilds.Input.Path,
+        headers: Operations.listAccountImageBuilds.Input.Headers = .init()
+    ) async throws -> Operations.listAccountImageBuilds.Output {
+        try await listAccountImageBuilds(Operations.listAccountImageBuilds.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List prebuilds.
@@ -3991,6 +4020,21 @@ extension APIProtocol {
             query: query,
             headers: headers,
             body: body
+        ))
+    }
+    /// Show one of an account image's builds, with its output.
+    ///
+    /// Account administrators only. A build from `listAccountImageBuilds`, with the last 256 KiB of its Dockerfile build's output in `log`: read live while the Dockerfile builds, and kept once it ends. `log` is null for images from a public source, which Tuist only converts.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/builds/{build_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)`.
+    public func getAccountImageBuild(
+        path: Operations.getAccountImageBuild.Input.Path,
+        headers: Operations.getAccountImageBuild.Input.Headers = .init()
+    ) async throws -> Operations.getAccountImageBuild.Output {
+        try await getAccountImageBuild(Operations.getAccountImageBuild.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Get the code coverage of a file at a commit.
@@ -17708,6 +17752,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/build_message`.
             public var build_message: Swift.String?
+            /// While the image builds: queued, building (its Dockerfile) or converting (to a sandbox template); null otherwise. Its builds and their output are at `GET .../images/{image_id}/builds`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/build_phase`.
+            public var build_phase: Swift.String?
             /// The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry.
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/dockerfile`.
@@ -17728,6 +17776,8 @@ public enum Components {
                 public var build_id: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/build_message`.
                 public var build_message: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/build_phase`.
+                public var build_phase: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/dockerfile`.
                 public var dockerfile: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/source`.
@@ -17744,6 +17794,7 @@ public enum Components {
                 ///   - build_error:
                 ///   - build_id:
                 ///   - build_message:
+                ///   - build_phase:
                 ///   - dockerfile:
                 ///   - source:
                 ///   - source_ref:
@@ -17752,6 +17803,7 @@ public enum Components {
                     build_error: Swift.String? = nil,
                     build_id: Swift.String? = nil,
                     build_message: Swift.String? = nil,
+                    build_phase: Swift.String? = nil,
                     dockerfile: Swift.String? = nil,
                     source: Swift.String? = nil,
                     source_ref: Swift.String? = nil,
@@ -17760,6 +17812,7 @@ public enum Components {
                     self.build_error = build_error
                     self.build_id = build_id
                     self.build_message = build_message
+                    self.build_phase = build_phase
                     self.dockerfile = dockerfile
                     self.source = source
                     self.source_ref = source_ref
@@ -17769,6 +17822,7 @@ public enum Components {
                     case build_error
                     case build_id
                     case build_message
+                    case build_phase
                     case dockerfile
                     case source
                     case source_ref
@@ -17801,12 +17855,52 @@ public enum Components {
             public var target_platform: Swift.String
             /// - Remark: Generated from `#/components/schemas/AccountImage/updated_at`.
             public var updated_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AccountImage/used_byPayload`.
+            public struct used_byPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/AccountImage/used_byPayload/id`.
+                public var id: Swift.Int
+                /// runner_profile or agent_environment.
+                ///
+                /// - Remark: Generated from `#/components/schemas/AccountImage/used_byPayload/kind`.
+                public var kind: Swift.String
+                /// - Remark: Generated from `#/components/schemas/AccountImage/used_byPayload/name`.
+                public var name: Swift.String
+                /// Creates a new `used_byPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - id:
+                ///   - kind: runner_profile or agent_environment.
+                ///   - name:
+                public init(
+                    id: Swift.Int,
+                    kind: Swift.String,
+                    name: Swift.String
+                ) {
+                    self.id = id
+                    self.kind = kind
+                    self.name = name
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case id
+                    case kind
+                    case name
+                }
+            }
+            /// The runner profiles and agent environments that run this image. An image can't be deleted while any use it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/used_by`.
+            public typealias used_byPayload = [Components.Schemas.AccountImage.used_byPayloadPayload]
+            /// The runner profiles and agent environments that run this image. An image can't be deleted while any use it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/used_by`.
+            public var used_by: Components.Schemas.AccountImage.used_byPayload
             /// Creates a new `AccountImage`.
             ///
             /// - Parameters:
             ///   - build_error: Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded.
             ///   - build_id:
             ///   - build_message: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
+            ///   - build_phase: While the image builds: queued, building (its Dockerfile) or converting (to a sandbox template); null otherwise. Its builds and their output are at `GET .../images/{image_id}/builds`.
             ///   - dockerfile: The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry.
             ///   - id:
             ///   - inserted_at:
@@ -17818,10 +17912,12 @@ public enum Components {
             ///   - state: registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
             ///   - target_platform: Requested build platform, currently linux/amd64.
             ///   - updated_at:
+            ///   - used_by: The runner profiles and agent environments that run this image. An image can't be deleted while any use it.
             public init(
                 build_error: Swift.String? = nil,
                 build_id: Swift.String? = nil,
                 build_message: Swift.String? = nil,
+                build_phase: Swift.String? = nil,
                 dockerfile: Swift.String? = nil,
                 id: Swift.String,
                 inserted_at: Foundation.Date,
@@ -17832,11 +17928,13 @@ public enum Components {
                 source_ref: Swift.String? = nil,
                 state: Swift.String,
                 target_platform: Swift.String,
-                updated_at: Foundation.Date
+                updated_at: Foundation.Date,
+                used_by: Components.Schemas.AccountImage.used_byPayload
             ) {
                 self.build_error = build_error
                 self.build_id = build_id
                 self.build_message = build_message
+                self.build_phase = build_phase
                 self.dockerfile = dockerfile
                 self.id = id
                 self.inserted_at = inserted_at
@@ -17848,11 +17946,13 @@ public enum Components {
                 self.state = state
                 self.target_platform = target_platform
                 self.updated_at = updated_at
+                self.used_by = used_by
             }
             public enum CodingKeys: String, CodingKey {
                 case build_error
                 case build_id
                 case build_message
+                case build_phase
                 case dockerfile
                 case id
                 case inserted_at
@@ -17864,6 +17964,7 @@ public enum Components {
                 case state
                 case target_platform
                 case updated_at
+                case used_by
             }
         }
         /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy`.
@@ -28200,7 +28301,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment`.
         public struct CreateSandboxAgentEnvironment: Codable, Hashable, Sendable {
-            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/account_image_id`.
             public var account_image_id: Swift.String?
@@ -28319,7 +28420,7 @@ public enum Components {
             /// Creates a new `CreateSandboxAgentEnvironment`.
             ///
             /// - Parameters:
-            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///   - agent_model: The model agent sessions run.
             ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
             ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -46810,6 +46911,108 @@ public enum Components {
                 case workspace
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AccountImageBuild`.
+        public struct AccountImageBuild: Codable, Hashable, Sendable {
+            /// Why it failed, as a stable code.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/build_error`.
+            public var build_error: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/build_id`.
+            public var build_id: Swift.String
+            /// The builder's explanation of a failure.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/build_message`.
+            public var build_message: Swift.String?
+            /// The Dockerfile it built, if any.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/dockerfile`.
+            public var dockerfile: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/finished_at`.
+            public var finished_at: Foundation.Date?
+            /// The image's own build, or an update's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case build = "build"
+                case update = "update"
+            }
+            /// The image's own build, or an update's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/kind`.
+            public var kind: Components.Schemas.AccountImageBuild.kindPayload
+            /// Only when reading one build: the last 256 KiB of its Dockerfile build's output, live while the Dockerfile builds. Null for images from a public source.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/log`.
+            public var log: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/requested_at`.
+            public var requested_at: Foundation.Date
+            /// The digest-pinned source it converted; for a Dockerfile, set once the Dockerfile built.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/source`.
+            public var source: Swift.String?
+            /// building: Tuist builds the Dockerfile. converting: it converts the image to a sandbox template.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/state`.
+            @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case queued = "queued"
+                case building = "building"
+                case converting = "converting"
+                case converted = "converted"
+                case failed = "failed"
+            }
+            /// building: Tuist builds the Dockerfile. converting: it converts the image to a sandbox template.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageBuild/state`.
+            public var state: Components.Schemas.AccountImageBuild.statePayload
+            /// Creates a new `AccountImageBuild`.
+            ///
+            /// - Parameters:
+            ///   - build_error: Why it failed, as a stable code.
+            ///   - build_id:
+            ///   - build_message: The builder's explanation of a failure.
+            ///   - dockerfile: The Dockerfile it built, if any.
+            ///   - finished_at:
+            ///   - kind: The image's own build, or an update's.
+            ///   - log: Only when reading one build: the last 256 KiB of its Dockerfile build's output, live while the Dockerfile builds. Null for images from a public source.
+            ///   - requested_at:
+            ///   - source: The digest-pinned source it converted; for a Dockerfile, set once the Dockerfile built.
+            ///   - state: building: Tuist builds the Dockerfile. converting: it converts the image to a sandbox template.
+            public init(
+                build_error: Swift.String? = nil,
+                build_id: Swift.String,
+                build_message: Swift.String? = nil,
+                dockerfile: Swift.String? = nil,
+                finished_at: Foundation.Date? = nil,
+                kind: Components.Schemas.AccountImageBuild.kindPayload,
+                log: Swift.String? = nil,
+                requested_at: Foundation.Date,
+                source: Swift.String? = nil,
+                state: Components.Schemas.AccountImageBuild.statePayload
+            ) {
+                self.build_error = build_error
+                self.build_id = build_id
+                self.build_message = build_message
+                self.dockerfile = dockerfile
+                self.finished_at = finished_at
+                self.kind = kind
+                self.log = log
+                self.requested_at = requested_at
+                self.source = source
+                self.state = state
+            }
+            public enum CodingKeys: String, CodingKey {
+                case build_error
+                case build_id
+                case build_message
+                case dockerfile
+                case finished_at
+                case kind
+                case log
+                case requested_at
+                case source
+                case state
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SimulatorCrashes`.
         public struct SimulatorCrashes: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SimulatorCrashes/crashesPayload`.
@@ -47063,7 +47266,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment`.
         public struct UpdateSandboxAgentEnvironment: Codable, Hashable, Sendable {
-            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment/account_image_id`.
             public var account_image_id: Swift.String?
@@ -47110,7 +47313,7 @@ public enum Components {
             /// Creates a new `UpdateSandboxAgentEnvironment`.
             ///
             /// - Parameters:
-            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///   - agent_model: The model agent sessions run.
             ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
             ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -60729,7 +60932,7 @@ public enum Operations {
     }
     /// Update an account image to a new source.
     ///
-    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    /// Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed. An image that has not converted yet (`registered`, or `failed` on its first build) runs nothing, so it takes the new source or `dockerfile` in place and builds it; poll its own `state` instead.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
@@ -69619,7 +69822,7 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                    /// The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json/account_image_id`.
                     public var account_image_id: Swift.String?
@@ -69665,7 +69868,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - account_image_id: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                    ///   - account_image_id: The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                     ///   - cache_writer_all_branches: Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                     ///   - cache_writer_branches: Additional branch names or * patterns that save. An empty list removes them.
                     ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save. Defaults to true.
@@ -84901,6 +85104,345 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.createBundle.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List an account image's builds.
+    ///
+    /// Account administrators only. The image's latest 20 builds, its first and its updates', newest first, without their output. Read one with its `build_id` for its output; follow a running build by reading it until its state is converted or failed.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)`.
+    public enum listAccountImageBuilds {
+        public static let id: Swift.String = "listAccountImageBuilds"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.listAccountImageBuilds.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAccountImageBuilds.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAccountImageBuilds.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listAccountImageBuilds.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listAccountImageBuilds.Input.Path,
+                headers: Operations.listAccountImageBuilds.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/200/content/json/builds`.
+                        public var builds: [Components.Schemas.AccountImageBuild]
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - builds:
+                        public init(builds: [Components.Schemas.AccountImageBuild]) {
+                            self.builds = builds
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case builds
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/200/content/application\/json`.
+                    case json(Operations.listAccountImageBuilds.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listAccountImageBuilds.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageBuilds.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImageBuilds.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Image builds
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listAccountImageBuilds.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listAccountImageBuilds.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageBuilds.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImageBuilds.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listAccountImageBuilds.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listAccountImageBuilds.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageBuilds.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImageBuilds.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listAccountImageBuilds.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listAccountImageBuilds.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listAccountImageBuilds.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageBuilds.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listAccountImageBuilds.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listAccountImageBuilds.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/get(listAccountImageBuilds)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listAccountImageBuilds.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listAccountImageBuilds.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -113458,6 +114000,337 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Show one of an account image's builds, with its output.
+    ///
+    /// Account administrators only. A build from `listAccountImageBuilds`, with the last 256 KiB of its Dockerfile build's output in `log`: read live while the Dockerfile builds, and kept once it ends. `log` is null for images from a public source, which Tuist only converts.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/builds/{build_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)`.
+    public enum getAccountImageBuild {
+        public static let id: Swift.String = "getAccountImageBuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/path/image_id`.
+                public var image_id: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/path/build_id`.
+                public var build_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                ///   - build_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String,
+                    build_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                    self.build_id = build_id
+                }
+            }
+            public var path: Operations.getAccountImageBuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccountImageBuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccountImageBuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getAccountImageBuild.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getAccountImageBuild.Input.Path,
+                headers: Operations.getAccountImageBuild.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AccountImageBuild)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AccountImageBuild {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageBuild.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageBuild.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Image build
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getAccountImageBuild.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getAccountImageBuild.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageBuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageBuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getAccountImageBuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getAccountImageBuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageBuild.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageBuild.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image or build not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getAccountImageBuild.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getAccountImageBuild.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getAccountImageBuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageBuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getAccountImageBuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getAccountImageBuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/builds/{build_id}/get(getAccountImageBuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getAccountImageBuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getAccountImageBuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }
@@ -146111,7 +146984,7 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                    /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/account_image_id`.
                     public var account_image_id: Swift.String?
@@ -146230,7 +147103,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                    ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                     ///   - agent_model: The model agent sessions run.
                     ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
                     ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -170074,7 +170947,7 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                    /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json/account_image_id`.
                     public var account_image_id: Swift.String?
@@ -170121,7 +170994,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                    ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                     ///   - agent_model: The model agent sessions run.
                     ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
                     ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -179832,7 +180705,7 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                    /// The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json/account_image_id`.
                     public var account_image_id: Swift.String?
@@ -179867,7 +180740,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - account_image_id: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                    ///   - account_image_id: The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                     ///   - cache_writer_all_branches: Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                     ///   - cache_writer_branches: Additional branch names or * patterns that save. An empty list removes them.
                     ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save. Defaults to true.

@@ -10,7 +10,7 @@ public struct RunnerProfileChanges: Equatable, Sendable {
     public var vcpus: Int?
     public var memoryGB: Int?
     public var xcodeVersion: String?
-    /// A converted account image for a Linux profile's jobs. The CLI can set one but not clear it; `nil` keeps it.
+    /// A converted account image for a Linux profile's jobs; `""` goes back to the Tuist runner image and `nil` keeps it.
     public var accountImageID: String?
     public var saveCacheFromAllBranches: Bool?
     public var saveCacheFromDefaultBranch: Bool?

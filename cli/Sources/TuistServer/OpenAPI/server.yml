@@ -6600,6 +6600,12 @@ components:
           type: string
           x-struct:
           x-validate:
+        build_phase:
+          description: 'While the image builds: queued, building (its Dockerfile) or converting (to a sandbox template); null otherwise. Its builds and their output are at `GET .../images/{image_id}/builds`.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         dockerfile:
           description: The Dockerfile Tuist builds this image from, or null for an image registered by source. Each build runs it in an isolated VM with public internet access and pushes the result to Tuist's image registry.
           nullable: true
@@ -6636,6 +6642,11 @@ components:
               x-struct:
               x-validate:
             build_message:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            build_phase:
               nullable: true
               type: string
               x-struct:
@@ -6698,11 +6709,39 @@ components:
           type: string
           x-struct:
           x-validate:
+        used_by:
+          description: The runner profiles and agent environments that run this image. An image can't be deleted while any use it.
+          items:
+            properties:
+              id:
+                type: integer
+                x-struct:
+                x-validate:
+              kind:
+                description: runner_profile or agent_environment.
+                type: string
+                x-struct:
+                x-validate:
+              name:
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - kind
+              - id
+              - name
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
       required:
         - id
         - name
         - target_platform
         - state
+        - used_by
         - inserted_at
         - updated_at
       title: AccountImage
@@ -13249,8 +13288,7 @@ components:
     CreateSandboxAgentEnvironment:
       properties:
         account_image_id:
-          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
-          format: uuid
+          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
           nullable: true
           type: string
           x-struct:
@@ -25245,6 +25283,85 @@ components:
       type: object
       x-struct:
       x-validate:
+    AccountImageBuild:
+      properties:
+        build_error:
+          description: Why it failed, as a stable code.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        build_id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        build_message:
+          description: The builder's explanation of a failure.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        dockerfile:
+          description: The Dockerfile it built, if any.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        finished_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        kind:
+          description: "The image's own build, or an update's."
+          enum:
+            - build
+            - update
+          type: string
+          x-struct:
+          x-validate:
+        log:
+          description: "Only when reading one build: the last 256 KiB of its Dockerfile build's output, live while the Dockerfile builds. Null for images from a public source."
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        requested_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        source:
+          description: The digest-pinned source it converted; for a Dockerfile, set once the Dockerfile built.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        state:
+          description: 'building: Tuist builds the Dockerfile. converting: it converts the image to a sandbox template.'
+          enum:
+            - queued
+            - building
+            - converting
+            - converted
+            - failed
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - build_id
+        - kind
+        - source
+        - dockerfile
+        - state
+        - requested_at
+        - finished_at
+      title: AccountImageBuild
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.AccountImageBuild
+      x-validate:
     SimulatorCrashes:
       additionalProperties: false
       properties:
@@ -25413,8 +25530,7 @@ components:
     UpdateSandboxAgentEnvironment:
       properties:
         account_image_id:
-          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
-          format: uuid
+          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
           nullable: true
           type: string
           x-struct:
@@ -31836,7 +31952,7 @@ paths:
         - Images
     patch:
       callbacks: {}
-      description: Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+      description: Account administrators only. Builds a new source for the image under the same name and ID, with the same rules as registration. Omit `source` to resolve the image's tag (`source_ref`) again and build the digest it now points to; an image registered by digest needs a source. An image built from a Dockerfile builds it again when given neither, picking up newer base images, or takes a new `dockerfile`. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed. An image that has not converted yet (`registered`, or `failed` on its first build) runs nothing, so it takes the new source or `dockerfile` in place and builds it; poll its own `state` instead.
       operationId: updateAccountImage
       parameters:
         - description: ''
@@ -34197,8 +34313,7 @@ paths:
             schema:
               properties:
                 account_image_id:
-                  description: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
-                  format: uuid
+                  description: The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                   nullable: true
                   type: string
                   x-struct:
@@ -39263,6 +39378,82 @@ paths:
       summary: Create a new bundle with artifacts
       tags:
         - Bundles
+  /api/accounts/{account_handle}/images/{image_id}/builds:
+    get:
+      callbacks: {}
+      description: "Account administrators only. The image's latest 20 builds, its first and its updates', newest first, without their output. Read one with its `build_id` for its output; follow a running build by reading it until its state is converted or failed."
+      operationId: listAccountImageBuilds
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: image_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  builds:
+                    items:
+                      $ref: '#/components/schemas/AccountImageBuild'
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - builds
+                type: object
+                x-struct:
+                x-validate:
+          description: Image builds
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Image not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List an account image's builds.
+      tags:
+        - Images
   /api/accounts/{account_handle}/sandboxes/prebuilds:
     get:
       callbacks: {}
@@ -48878,6 +49069,79 @@ paths:
           description: The sandbox node did not answer in time
       summary: Write a file in a sandbox.
       tags: []
+  /api/accounts/{account_handle}/images/{image_id}/builds/{build_id}:
+    get:
+      callbacks: {}
+      description: "Account administrators only. A build from `listAccountImageBuilds`, with the last 256 KiB of its Dockerfile build's output in `log`: read live while the Dockerfile builds, and kept once it ends. `log` is null for images from a public source, which Tuist only converts."
+      operationId: getAccountImageBuild
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: image_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: build_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountImageBuild'
+          description: Image build
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Image or build not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Show one of an account image's builds, with its output.
+      tags:
+        - Images
   /api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/file:
     get:
       callbacks: {}
@@ -60336,8 +60600,7 @@ paths:
             schema:
               properties:
                 account_image_id:
-                  description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
-                  format: uuid
+                  description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
                   nullable: true
                   type: string
                   x-struct:
@@ -68280,8 +68543,7 @@ paths:
             schema:
               properties:
                 account_image_id:
-                  description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
-                  format: uuid
+                  description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template; requests can also send an empty string for it. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
                   nullable: true
                   type: string
                   x-struct:
@@ -71905,8 +72167,7 @@ paths:
             schema:
               properties:
                 account_image_id:
-                  description: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
-                  format: uuid
+                  description: The ID of a converted account image to run this Linux profile's jobs on instead of its OS release, or null or an empty string to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                   nullable: true
                   type: string
                   x-struct:

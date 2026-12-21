@@ -6,13 +6,13 @@ public struct RunnerImageBuildCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public static let configuration = CommandConfiguration(
         commandName: "build",
-        abstract: "Convert a registered image in an isolated build that runs none of its code. Builds usually take a few minutes."
+        abstract: "Build a registered image: Tuist builds its Dockerfile, if it has one, in an isolated VM, then converts the image to a sandbox template. Builds usually take a few minutes."
     )
 
     @Argument(help: "Image ID, from 'tuist runner image list'.")
     var id: String
 
-    @Flag(name: .long, help: "Wait until the build converts or fails.")
+    @Flag(name: .long, help: "Wait until the build converts or fails, printing each phase it reaches.")
     var wait = false
 
     @OptionGroup var options: RunnerProfileOptions

@@ -39,8 +39,22 @@ enum RunnerImageOutput {
             lines.append("Pending update: \(updateTarget(pending.source)) (\(pending.state))")
             if let reason = pending.build_message ?? pending.build_error { lines.append("Update error: \(reason)") }
         }
+        lines.append("Used by: \(usedBy(image.used_by))")
         lines.append("Updated: \(Formatters.formatDate(image.updated_at))")
         return lines.joined(separator: "\n")
+    }
+
+    /// The runner profiles and agent environments that run the image, which keep it from being deleted.
+    static func usedBy(_ references: [ServerAccountImage.used_byPayloadPayload]) -> String {
+        guard !references.isEmpty else { return "nothing" }
+        return references.map { reference in
+            switch reference.kind {
+            case "runner_profile": "runner profile \(reference.name)"
+            case "agent_environment": "agent environment \(reference.name) (\(reference.id))"
+            default: "\(reference.kind) \(reference.name)"
+            }
+        }
+        .joined(separator: ", ")
     }
 }
 
@@ -246,14 +260,7 @@ struct RunnerImageBuildCommandService: RunnerImageBuildCommandServicing {
             imageID: imageID
         )
         if wait {
-            while image.state == "queued" || image.state == "building" {
-                try await sleep(pollInterval)
-                image = try await getAccountImageService.getAccountImage(
-                    accountHandle: accountHandle,
-                    serverURL: serverURL,
-                    imageID: imageID
-                )
-            }
+            image = try await waitForBuild(image, accountHandle: accountHandle, serverURL: serverURL, printsPhases: !json)
         }
         if json {
             try Noora.current.json(image)
@@ -274,13 +281,184 @@ struct RunnerImageBuildCommandService: RunnerImageBuildCommandServicing {
                 )
             )
         case "failed":
+            if image.dockerfile != nil {
+                Noora.current.passthrough("Its build output: tuist runner image logs \(image.id)\n")
+            }
             throw RunnerImageError.buildFailed(name: image.name, reason: image.build_message ?? image.build_error)
         default:
             Noora.current.success(
                 .alert(
                     "Image \(image.name) is \(image.state).",
-                    takeaways: ["Follow it with \(.command("tuist runner image show \(image.id)"))"]
+                    takeaways: [
+                        "Wait for it with \(.command("tuist runner image build \(image.id) --wait"))",
+                        "Read its output with \(.command("tuist runner image logs \(image.id)"))",
+                    ]
                 )
+            )
+        }
+    }
+
+    /// Polls the image until its build ends, printing each phase it reaches.
+    private func waitForBuild(
+        _ image: ServerAccountImage,
+        accountHandle: String,
+        serverURL: URL,
+        printsPhases: Bool
+    ) async throws -> ServerAccountImage {
+        var image = image
+        var reported: String?
+        while image.state == "queued" || image.state == "building" {
+            if printsPhases, let phase = image.build_phase, phase != reported {
+                Noora.current.passthrough("\(RunnerImagePhase.label(phase))…\n")
+                reported = phase
+            }
+            try await sleep(pollInterval)
+            image = try await getAccountImageService.getAccountImage(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                imageID: image.id
+            )
+        }
+        return image
+    }
+}
+
+enum RunnerImagePhase {
+    static func label(_ phase: String) -> String {
+        switch phase {
+        case "queued": return "Queued"
+        case "building": return "Building the Dockerfile"
+        case "converting": return "Converting to a sandbox template"
+        case "converted": return "Ready"
+        case "failed": return "Failed"
+        default: return phase
+        }
+    }
+}
+
+protocol RunnerImageBuildsCommandServicing {
+    func run(imageID: String, account: String?, path: String?, json: Bool) async throws
+}
+
+struct RunnerImageBuildsCommandService: RunnerImageBuildsCommandServicing {
+    private let configLoader: ConfigLoading
+    private let serverEnvironmentService: ServerEnvironmentServicing
+    private let fullHandleService: FullHandleServicing
+    private let listAccountImageBuildsService: ListAccountImageBuildsServicing
+
+    init(
+        configLoader: ConfigLoading = ConfigLoader(),
+        serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
+        fullHandleService: FullHandleServicing = FullHandleService(),
+        listAccountImageBuildsService: ListAccountImageBuildsServicing = ListAccountImageBuildsService()
+    ) {
+        self.configLoader = configLoader
+        self.serverEnvironmentService = serverEnvironmentService
+        self.fullHandleService = fullHandleService
+        self.listAccountImageBuildsService = listAccountImageBuildsService
+    }
+
+    func run(imageID: String, account: String?, path: String?, json: Bool) async throws {
+        let (accountHandle, serverURL) = try await RunnerAccount.resolve(
+            account: account,
+            path: path,
+            configLoader: configLoader,
+            serverEnvironmentService: serverEnvironmentService,
+            fullHandleService: fullHandleService
+        )
+        let builds = try await listAccountImageBuildsService.listAccountImageBuilds(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            imageID: imageID
+        )
+        if json {
+            try Noora.current.json(builds)
+            return
+        }
+        if builds.isEmpty {
+            Noora.current.passthrough("The image has not been built yet.\n")
+            return
+        }
+        // Three columns keep the full build ID, which `logs --build` takes, inside an 80-column terminal.
+        let rows = builds.map { build in
+            [
+                build.build_id,
+                build.state.rawValue == "converted" ? "Ready" : build.state.rawValue.capitalized,
+                Formatters.formatDate(build.requested_at),
+            ]
+        }
+        try await Noora.current.paginatedTable(
+            headers: ["Build", "State", "Requested"],
+            pageSize: rows.count,
+            totalPages: 1,
+            startPage: 0,
+            loadPage: { _ in rows }
+        )
+    }
+}
+
+protocol RunnerImageLogsCommandServicing {
+    func run(imageID: String, buildID: String?, account: String?, path: String?, json: Bool) async throws
+}
+
+struct RunnerImageLogsCommandService: RunnerImageLogsCommandServicing {
+    private let configLoader: ConfigLoading
+    private let serverEnvironmentService: ServerEnvironmentServicing
+    private let fullHandleService: FullHandleServicing
+    private let listAccountImageBuildsService: ListAccountImageBuildsServicing
+    private let getAccountImageBuildService: GetAccountImageBuildServicing
+
+    init(
+        configLoader: ConfigLoading = ConfigLoader(),
+        serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
+        fullHandleService: FullHandleServicing = FullHandleService(),
+        listAccountImageBuildsService: ListAccountImageBuildsServicing = ListAccountImageBuildsService(),
+        getAccountImageBuildService: GetAccountImageBuildServicing = GetAccountImageBuildService()
+    ) {
+        self.configLoader = configLoader
+        self.serverEnvironmentService = serverEnvironmentService
+        self.fullHandleService = fullHandleService
+        self.listAccountImageBuildsService = listAccountImageBuildsService
+        self.getAccountImageBuildService = getAccountImageBuildService
+    }
+
+    func run(imageID: String, buildID: String?, account: String?, path: String?, json: Bool) async throws {
+        let (accountHandle, serverURL) = try await RunnerAccount.resolve(
+            account: account,
+            path: path,
+            configLoader: configLoader,
+            serverEnvironmentService: serverEnvironmentService,
+            fullHandleService: fullHandleService
+        )
+        var buildID = buildID
+        if buildID == nil {
+            buildID = try await listAccountImageBuildsService.listAccountImageBuilds(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                imageID: imageID
+            ).first?.build_id
+        }
+        guard let buildID else {
+            Noora.current.passthrough("The image has not been built yet.\n")
+            return
+        }
+        let build = try await getAccountImageBuildService.getAccountImageBuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            imageID: imageID,
+            buildID: buildID
+        )
+        if json {
+            try Noora.current.json(build)
+            return
+        }
+        let kind = build.kind == .update ? "Update" : "Build"
+        Noora.current.passthrough("\(kind) \(build.build_id): \(RunnerImagePhase.label(build.state.rawValue))\n\n")
+        if let log = build.log, !log.isEmpty {
+            Noora.current.passthrough("\(log.hasSuffix("\n") ? log : log + "\n")")
+        } else {
+            Noora.current.passthrough(
+                "No build output. Images from a public source are only converted, and a Dockerfile build prints once it starts.\n"
             )
         }
     }

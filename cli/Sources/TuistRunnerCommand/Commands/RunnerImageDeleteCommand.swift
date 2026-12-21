@@ -6,7 +6,7 @@ public struct RunnerImageDeleteCommand: AsyncParsableCommand, NooraReadyCommand 
 
     public static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete an image. Refused while it builds or a runner profile uses it."
+        abstract: "Delete an image. Refused while it builds or a runner profile or agent environment uses it."
     )
 
     @Argument(help: "Image ID, from 'tuist runner image list'.")

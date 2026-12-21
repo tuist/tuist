@@ -78,6 +78,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     let simulatorsService: SimulatorsServicing
     private let prebuildsService: PrebuildsServicing
     private let snapshotsService: SandboxSnapshotsServicing
+    let agentEnvironmentsService: AgentEnvironmentsServicing
     let commandRunner: CommandRunning
     private let serverAuthenticationController: ServerAuthenticationControlling
     let now: @Sendable () -> Date
@@ -92,6 +93,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         simulatorsService: SimulatorsServicing = SimulatorsService(),
         prebuildsService: PrebuildsServicing = PrebuildsService(),
         snapshotsService: SandboxSnapshotsServicing = SandboxSnapshotsService(),
+        agentEnvironmentsService: AgentEnvironmentsServicing = AgentEnvironmentsService(),
         commandRunner: CommandRunning = CommandRunner(),
         serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
         now: @escaping @Sendable () -> Date = { Date() },
@@ -105,6 +107,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.simulatorsService = simulatorsService
         self.prebuildsService = prebuildsService
         self.snapshotsService = snapshotsService
+        self.agentEnvironmentsService = agentEnvironmentsService
         self.commandRunner = commandRunner
         self.serverAuthenticationController = serverAuthenticationController
         self.now = now

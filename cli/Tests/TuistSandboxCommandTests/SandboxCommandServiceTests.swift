@@ -24,6 +24,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     private let prebuildsService = MockPrebuildsServicing()
     private let simulatorsService = MockSimulatorsServicing()
     private let snapshotsService = MockSandboxSnapshotsServicing()
+    private let agentEnvironmentsService = MockAgentEnvironmentsServicing()
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
@@ -42,7 +43,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
                 sandboxesService: sandboxesService,
                 simulatorsService: simulatorsService,
                 prebuildsService: prebuildsService,
-                snapshotsService: snapshotsService
+                snapshotsService: snapshotsService,
+                agentEnvironmentsService: agentEnvironmentsService
             )
         }
         return SandboxCommandService(
@@ -454,6 +456,45 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         )
 
         #expect(ui().contains("Limit sandbox access to their creator: on"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func listsAgentEnvironmentsWithTheImageEachBoots() async throws {
+        let imageID = "01a29000-0000-7000-8000-0000000000aa"
+        given(agentEnvironmentsService).listAgentEnvironments(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL)
+        ).willReturn([
+            .init(id: 7, name: "web", kind: "claude_code", platform: "linux", accountImageID: imageID, template: "img-1"),
+            .init(id: 8, name: "ios", kind: "claude_code", platform: "macos", accountImageID: nil, template: "default"),
+        ])
+
+        try await subject().listEnvironments(options: Self.values())
+
+        #expect(ui().contains(imageID))
+        #expect(ui().contains("Tuist image"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func goingBackToTheTuistImageSendsAnEmptyImageID() async throws {
+        // The generated client drops nil fields, so only an empty string reaches the server as "no image".
+        given(agentEnvironmentsService).setAgentEnvironmentImage(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            agentEnvironmentID: .value(7),
+            accountImageID: .value("")
+        ).willReturn(.init(
+            id: 7,
+            name: "web",
+            kind: "claude_code",
+            platform: "linux",
+            accountImageID: nil,
+            template: "default"
+        ))
+
+        try await subject().setEnvironmentImage(options: Self.values(), environmentID: 7, imageID: nil)
+
+        #expect(ui().contains("Environment web now boots the Tuist image."))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

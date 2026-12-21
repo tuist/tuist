@@ -25,9 +25,15 @@ public struct RunnerProfileUpdateCommand: AsyncParsableCommand, NooraReadyComman
 
     @Option(
         name: .customLong("image"),
-        help: "ID of a converted account image for a Linux profile's jobs. To go back to the Tuist runner image, use the API or MCP."
+        help: "ID of a converted account image for a Linux profile's jobs."
     )
     var imageID: String?
+
+    @Flag(
+        name: .customLong("clear-image"),
+        help: "Run a Linux profile's jobs on the Tuist runner image again instead of an account image."
+    )
+    var clearImage = false
 
     @OptionGroup var cacheOptions: RunnerProfileCacheOptions
 
@@ -38,7 +44,8 @@ public struct RunnerProfileUpdateCommand: AsyncParsableCommand, NooraReadyComman
             vcpus: vcpus,
             memoryGB: memoryGB,
             xcodeVersion: xcodeVersion,
-            accountImageID: imageID,
+            // The server reads an empty ID as no image: the generated client can't send null.
+            accountImageID: clearImage ? "" : imageID,
             saveCacheFromAllBranches: cacheOptions.saveCacheFromAllBranches,
             saveCacheFromDefaultBranch: cacheOptions.saveCacheFromDefaultBranch,
             saveCacheFromBranches: cacheOptions.branches
@@ -48,6 +55,9 @@ public struct RunnerProfileUpdateCommand: AsyncParsableCommand, NooraReadyComman
     public var jsonThroughNoora: Bool { true }
 
     public func validate() throws {
+        if clearImage, imageID != nil {
+            throw ValidationError("Pass either --image or --clear-image.")
+        }
         if changes == RunnerProfileChanges() {
             throw ValidationError("Pass at least one option to change.")
         }
