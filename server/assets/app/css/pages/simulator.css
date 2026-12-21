@@ -10,8 +10,8 @@
   & > [data-part="header"] {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     justify-content: space-between;
+    align-items: center;
     gap: var(--noora-spacing-4);
 
     & > [data-part="actions"] {
@@ -24,9 +24,9 @@
   & [data-part="install-previews"] {
     display: flex;
     flex-direction: column;
+    padding: var(--noora-spacing-4) var(--noora-spacing-6);
     max-height: 60vh;
     overflow-y: auto;
-    padding: var(--noora-spacing-4) var(--noora-spacing-6);
 
     & > [data-part="install-empty"] {
       margin: 0;
@@ -44,11 +44,11 @@
 
     & [data-part="install-item"] {
       display: flex;
-      align-items: center;
       justify-content: space-between;
+      align-items: center;
       gap: var(--noora-spacing-5);
-      padding: var(--noora-spacing-4) 0;
       border-block-end: 1px solid var(--noora-surface-border-primary);
+      padding: var(--noora-spacing-4) 0;
 
       &:last-child {
         border-block-end: none;
