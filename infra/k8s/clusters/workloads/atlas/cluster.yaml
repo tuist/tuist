@@ -97,8 +97,11 @@ spec:
         value: true
       - name: workerNodeTaints
         value: ""
+      # The kubelet must expose the real systemd-resolved resolver file to
+      # pods, not Ubuntu's loopback stub at /etc/resolv.conf (CoreDNS on a
+      # worker otherwise fails with "plugin/loop: Loop detected").
       - name: workerResolvConf
-        value: ""
+        value: /run/systemd/resolve/resolv.conf
       - name: statefulRaidLevel
         value: 1
       # Encryption at rest for Secrets: off -> identity-first ->
