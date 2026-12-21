@@ -40,6 +40,10 @@ enum SandboxOutput {
             let expiry = sandbox.expires_at.map { ", expires \(Formatters.formatDate($0))" } ?? ""
             lines.append("Lifetime: \(minutes(lifetime))\(expiry)")
         }
+        if sandbox.persistent == true {
+            let retention = sandbox.retention_days.map { ", deleted after \($0) days asleep" } ?? ", never expires"
+            lines.append("Persistent: sleeps when idle\(retention)")
+        }
         if let pausedAt = sandbox.paused_at { lines.append("Paused: \(Formatters.formatDate(pausedAt))") }
         if let archivedAt = sandbox.archived_at {
             let size = sandbox.archive_bytes.map { " (\(Formatters.formatBytes($0)))" } ?? ""

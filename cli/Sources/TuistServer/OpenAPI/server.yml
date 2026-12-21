@@ -19187,6 +19187,12 @@ components:
           type: string
           x-struct:
           x-validate:
+        persistent:
+          default: false
+          description: 'Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps.'
+          type: boolean
+          x-struct:
+          x-validate:
         platform:
           description: 'Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.'
           enum:
@@ -19200,6 +19206,13 @@ components:
           maxLength: 500
           minLength: 3
           type: string
+          x-struct:
+          x-validate:
+        retention_days:
+          description: 'With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.'
+          maximum: 3650
+          minimum: 1
+          type: integer
           x-struct:
           x-validate:
         snapshot_id:
@@ -21654,7 +21667,7 @@ components:
           x-struct:
           x-validate:
         lifetime_seconds:
-          description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+          description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
           nullable: true
           type: integer
           x-struct:
@@ -21680,6 +21693,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        persistent:
+          description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+          type: boolean
+          x-struct:
+          x-validate:
         platform:
           default: linux
           enum:
@@ -21696,6 +21714,12 @@ components:
         resident:
           description: Whether a macOS sandbox retains its process and capacity.
           type: boolean
+          x-struct:
+          x-validate:
+        retention_days:
+          description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+          nullable: true
+          type: integer
           x-struct:
           x-validate:
         state:
@@ -24046,7 +24070,7 @@ components:
                 x-struct:
                 x-validate:
               lifetime_seconds:
-                description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                 nullable: true
                 type: integer
                 x-struct:
@@ -24072,6 +24096,11 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              persistent:
+                description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                type: boolean
+                x-struct:
+                x-validate:
               platform:
                 default: linux
                 enum:
@@ -24088,6 +24117,12 @@ components:
               resident:
                 description: Whether a macOS sandbox retains its process and capacity.
                 type: boolean
+                x-struct:
+                x-validate:
+              retention_days:
+                description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                nullable: true
+                type: integer
                 x-struct:
                 x-validate:
               state:
@@ -30281,7 +30316,7 @@ paths:
                           x-struct:
                           x-validate:
                         lifetime_seconds:
-                          description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                          description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                           nullable: true
                           type: integer
                           x-struct:
@@ -30307,6 +30342,11 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        persistent:
+                          description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                          type: boolean
+                          x-struct:
+                          x-validate:
                         platform:
                           default: linux
                           enum:
@@ -30323,6 +30363,12 @@ paths:
                         resident:
                           description: Whether a macOS sandbox retains its process and capacity.
                           type: boolean
+                          x-struct:
+                          x-validate:
+                        retention_days:
+                          description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                          nullable: true
+                          type: integer
                           x-struct:
                           x-validate:
                         state:
@@ -30427,7 +30473,7 @@ paths:
         - Sandboxes
     post:
       callbacks: {}
-      description: "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`."
+      description: "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. With `persistent: true` (Linux only) the sandbox has no lifetime: it sleeps when idle and is never deleted for inactivity, and servers without sandbox archives answer 422 `persistent_unavailable`. Every error carries a stable `code`."
       operationId: createSandbox
       parameters:
         - description: The account handle.
@@ -30517,6 +30563,12 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                persistent:
+                  default: false
+                  description: 'Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps.'
+                  type: boolean
+                  x-struct:
+                  x-validate:
                 platform:
                   description: 'Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.'
                   enum:
@@ -30530,6 +30582,13 @@ paths:
                   maxLength: 500
                   minLength: 3
                   type: string
+                  x-struct:
+                  x-validate:
+                retention_days:
+                  description: 'With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.'
+                  maximum: 3650
+                  minimum: 1
+                  type: integer
                   x-struct:
                   x-validate:
                 snapshot_id:
@@ -30688,7 +30747,7 @@ paths:
                     x-struct:
                     x-validate:
                   lifetime_seconds:
-                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                     nullable: true
                     type: integer
                     x-struct:
@@ -30714,6 +30773,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  persistent:
+                    description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   platform:
                     default: linux
                     enum:
@@ -30730,6 +30794,12 @@ paths:
                   resident:
                     description: Whether a macOS sandbox retains its process and capacity.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  retention_days:
+                    description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                    nullable: true
+                    type: integer
                     x-struct:
                     x-validate:
                   state:
@@ -37418,7 +37488,7 @@ paths:
                     x-struct:
                     x-validate:
                   lifetime_seconds:
-                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                     nullable: true
                     type: integer
                     x-struct:
@@ -37444,6 +37514,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  persistent:
+                    description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   platform:
                     default: linux
                     enum:
@@ -37460,6 +37535,12 @@ paths:
                   resident:
                     description: Whether a macOS sandbox retains its process and capacity.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  retention_days:
+                    description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                    nullable: true
+                    type: integer
                     x-struct:
                     x-validate:
                   state:
@@ -45136,7 +45217,7 @@ paths:
                     x-struct:
                     x-validate:
                   lifetime_seconds:
-                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                     nullable: true
                     type: integer
                     x-struct:
@@ -45162,6 +45243,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  persistent:
+                    description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   platform:
                     default: linux
                     enum:
@@ -45178,6 +45264,12 @@ paths:
                   resident:
                     description: Whether a macOS sandbox retains its process and capacity.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  retention_days:
+                    description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                    nullable: true
+                    type: integer
                     x-struct:
                     x-validate:
                   state:
@@ -52355,7 +52447,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend:
     post:
       callbacks: {}
-      description: Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
+      description: Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; persistent sandboxes and sandboxes an integration owns have no lifetime and answer 409.
       operationId: extendSandbox
       parameters:
         - description: The account handle.
@@ -52503,7 +52595,7 @@ paths:
                     x-struct:
                     x-validate:
                   lifetime_seconds:
-                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                     nullable: true
                     type: integer
                     x-struct:
@@ -52529,6 +52621,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  persistent:
+                    description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   platform:
                     default: linux
                     enum:
@@ -52545,6 +52642,12 @@ paths:
                   resident:
                     description: Whether a macOS sandbox retains its process and capacity.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  retention_days:
+                    description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                    nullable: true
+                    type: integer
                     x-struct:
                     x-validate:
                   state:
@@ -58050,7 +58153,7 @@ paths:
                     x-struct:
                     x-validate:
                   lifetime_seconds:
-                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                     nullable: true
                     type: integer
                     x-struct:
@@ -58076,6 +58179,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  persistent:
+                    description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   platform:
                     default: linux
                     enum:
@@ -58092,6 +58200,12 @@ paths:
                   resident:
                     description: Whether a macOS sandbox retains its process and capacity.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  retention_days:
+                    description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                    nullable: true
+                    type: integer
                     x-struct:
                     x-validate:
                   state:
@@ -66286,7 +66400,7 @@ paths:
                     x-struct:
                     x-validate:
                   lifetime_seconds:
-                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    description: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                     nullable: true
                     type: integer
                     x-struct:
@@ -66312,6 +66426,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  persistent:
+                    description: 'Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.'
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   platform:
                     default: linux
                     enum:
@@ -66328,6 +66447,12 @@ paths:
                   resident:
                     description: Whether a macOS sandbox retains its process and capacity.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  retention_days:
+                    description: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                    nullable: true
+                    type: integer
                     x-struct:
                     x-validate:
                   state:

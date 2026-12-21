@@ -148,6 +148,24 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var lifetimeMinutes: Int?
 
+    @Flag(
+        help: """
+        Linux: keep the sandbox instead of giving it a lifetime. It sleeps when idle, moving to object storage after a \
+        few hours paused, wakes on the next command, and is never deleted for inactivity. Its stored files are billed \
+        while it sleeps. Not with --lifetime-minutes.
+        """
+    )
+    var persistent: Bool = false
+
+    @Option(
+        name: .customLong("retention-days"),
+        help: """
+        With --persistent: delete the sandbox once it has slept this many days (1-3650) without waking. \
+        Without it, the sandbox is kept until you delete it.
+        """
+    )
+    var retentionDays: Int?
+
     @Option(
         name: .customLong("wait-timeout"),
         help: """
@@ -256,6 +274,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
         _ = try SandboxLabels.parse(labels)
         _ = try waitTimeoutSeconds
+        try validatePersistent(platform: platform)
         if let guaranteedVCPUs {
             if platform != .linux {
                 throw ValidationError("--guaranteed-vcpus is for Linux sandboxes; a macOS sandbox holds every vCPU.")
@@ -263,6 +282,22 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             if !Self.guarantees.contains(guaranteedVCPUs) {
                 throw ValidationError("--guaranteed-vcpus must be one of 1, 2, 4 or 8.")
             }
+        }
+    }
+
+    private func validatePersistent(platform: Platform) throws {
+        if let retentionDays {
+            if !persistent { throw ValidationError("--retention-days is for persistent sandboxes; add --persistent.") }
+            if !(1 ... 3650).contains(retentionDays) {
+                throw ValidationError("--retention-days takes 1 to 3650 days.")
+            }
+        }
+        guard persistent else { return }
+        if platform != .linux {
+            throw ValidationError("--persistent is for Linux sandboxes; a Mac's memory restores only on its host.")
+        }
+        if lifetimeMinutes != nil {
+            throw ValidationError("A persistent sandbox has no lifetime; drop --lifetime-minutes.")
         }
     }
 
@@ -278,6 +313,8 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             workspaceGB: workspaceGb,
             guaranteedVCPUs: guaranteedVCPUs,
             lifetimeMinutes: lifetimeMinutes,
+            persistent: persistent,
+            retentionDays: retentionDays,
             repository: repository,
             name: name,
             labels: try SandboxLabels.parse(labels),

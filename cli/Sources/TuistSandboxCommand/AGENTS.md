@@ -33,6 +33,12 @@
   commands, pauses and archives it). Sandboxes without a lifetime (Amp Orbs,
   Claude sessions, servers before lifetimes) send no `expires_at`, so show
   and list treat it as optional.
+- `create --persistent` (Linux only, refused with `--lifetime-minutes`) sends
+  `persistent: true` and no lifetime; the server sleeps the sandbox in the
+  archive tier when idle and never deletes it for inactivity, unless
+  `--retention-days` (1–3650, only with `--persistent`) sends `retention_days`,
+  after which many days asleep the server deletes it. `show` prints both when
+  the server sends them.
 - Show the dashboard `status` and fall back to `state` for servers that do not
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
 - `tuist simulator` (`SimulatorCommand`, `SandboxCommandService+Simulators`) drives

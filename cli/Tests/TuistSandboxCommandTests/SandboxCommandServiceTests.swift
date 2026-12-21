@@ -502,6 +502,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(2),
             lifetimeSeconds: .value(1800),
+            persistent: .any, retentionDays: .any,
             repository: .value(nil),
             name: .value("thread-42"),
             labels: .value(["team": "ios", "thread": "42"]),
@@ -540,6 +541,40 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--guaranteed-vcpus", "3"]) }
     }
 
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func createsAPersistentLinuxSandbox() async throws {
+        let created = Self.sandbox(status: "starting")
+            .replacingOccurrences(of: "\"vcpus\":4", with: "\"vcpus\":16,\"persistent\":true,\"retention_days\":30")
+        given(sandboxesService).createSandbox(
+            accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
+            osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any,
+            lifetimeSeconds: .value(nil), persistent: .value(true), retentionDays: .value(30), repository: .any, name: .any,
+            labels: .any, egress: .any, snapshotID: .any
+        ).willReturn(try Self.decode(created))
+
+        let command = try SandboxCreateCommand.parse(["--persistent", "--retention-days", "30"])
+        try await subject().create(
+            options: Self.values(),
+            platform: command.resolvedPlatform.server,
+            template: nil,
+            vcpus: nil,
+            memoryGB: nil,
+            workspaceGB: nil,
+            lifetimeMinutes: command.lifetimeMinutes,
+            persistent: command.persistent,
+            retentionDays: command.retentionDays
+        )
+
+        #expect(ui().contains("Persistent: sleeps when idle, deleted after 30 days asleep"))
+        #expect(!ui().contains("Lifetime:"))
+        // Linux only, and it has no lifetime.
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--persistent", "--platform", "macos"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--persistent", "--lifetime-minutes", "30"]) }
+        // A retention needs --persistent, within 1 to 3650 days.
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--retention-days", "30"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--persistent", "--retention-days", "0"]) }
+    }
+
     private static let fleetBusy = SandboxesServiceError.unavailable(
         SandboxServerError(message: "Every sandbox host is busy right now.", code: "fleet_busy")
     )
@@ -551,8 +586,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
             vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -673,6 +708,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
+            persistent: .any, retentionDays: .any,
             repository: .value(nil),
             name: .value(nil),
             labels: .value([:]),
@@ -712,6 +748,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
+            persistent: .any, retentionDays: .any,
             repository: .value(nil),
             name: .value(nil),
             labels: .value([:]),
@@ -751,6 +788,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
+            persistent: .any, retentionDays: .any,
             repository: .value(nil),
             name: .value(nil),
             labels: .value([:]),
@@ -792,6 +830,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
+            persistent: .any, retentionDays: .any,
             repository: .value("acme/app"),
             name: .value(nil),
             labels: .value([:]),
@@ -893,7 +932,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .value(nil), template: .value(nil), xcodeVersion: .value(nil),
             osVersion: .value(nil), vcpus: .any, memoryMB: .any, workspaceGB: .value(nil), guaranteedVCPUs: .any,
-            lifetimeSeconds: .any, repository: .value(nil), name: .any, labels: .any, egress: .value(nil),
+            lifetimeSeconds: .any, persistent: .any, retentionDays: .any, repository: .value(nil), name: .any, labels: .any,
+            egress: .value(nil),
             snapshotID: .value(snapshotID)
         ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
 
@@ -932,7 +972,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
             osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any, name: .any, labels: .any,
+            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any,
             egress: .value(ServerSandboxEgress(
                 cidrs: ["203.0.113.0/24", "10.0.0.5"],
                 domains: ["api.github.com", "*.npmjs.org"]
@@ -1315,7 +1355,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
             osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
+            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
         ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,

@@ -74,7 +74,7 @@ public protocol APIProtocol: Sendable {
     func listSandboxes(_ input: Operations.listSandboxes.Input) async throws -> Operations.listSandboxes.Output
     /// Create a sandbox.
     ///
-    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.
+    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. With `persistent: true` (Linux only) the sandbox has no lifetime: it sleeps when idle and is never deleted for inactivity, and servers without sandbox archives answer 422 `persistent_unavailable`. Every error carries a stable `code`.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
@@ -860,7 +860,7 @@ public protocol APIProtocol: Sendable {
     func listTestCaseRuns(_ input: Operations.listTestCaseRuns.Input) async throws -> Operations.listTestCaseRuns.Output
     /// Extend a sandbox.
     ///
-    /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
+    /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; persistent sandboxes and sandboxes an integration owns have no lifetime and answer 409.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/post(extendSandbox)`.
@@ -2431,7 +2431,7 @@ extension APIProtocol {
     }
     /// Create a sandbox.
     ///
-    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.
+    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. With `persistent: true` (Linux only) the sandbox has no lifetime: it sleeps when idle and is never deleted for inactivity, and servers without sandbox archives answer 422 `persistent_unavailable`. Every error carries a stable `code`.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
@@ -4335,7 +4335,7 @@ extension APIProtocol {
     }
     /// Extend a sandbox.
     ///
-    /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
+    /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; persistent sandboxes and sandboxes an integration owns have no lifetime and answer 409.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/post(extendSandbox)`.
@@ -37546,6 +37546,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/os_version`.
             public var os_version: Swift.String?
+            /// Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/persistent`.
+            public var persistent: Swift.Bool?
             /// Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/platform`.
@@ -37561,6 +37565,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
             public var repository: Swift.String?
+            /// With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/retention_days`.
+            public var retention_days: Swift.Int?
             /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/snapshot_id`.
@@ -37601,8 +37609,10 @@ public enum Components {
             ///   - memory_mb:
             ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
+            ///   - persistent: Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+            ///   - retention_days: With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.
             ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
@@ -37617,8 +37627,10 @@ public enum Components {
                 memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload? = nil,
                 name: Swift.String? = nil,
                 os_version: Swift.String? = nil,
+                persistent: Swift.Bool? = nil,
                 platform: Components.Schemas.CreateSandbox.platformPayload? = nil,
                 repository: Swift.String? = nil,
+                retention_days: Swift.Int? = nil,
                 snapshot_id: Swift.String? = nil,
                 template: Swift.String? = nil,
                 vcpus: Components.Schemas.CreateSandbox.vcpusPayload? = nil,
@@ -37633,8 +37645,10 @@ public enum Components {
                 self.memory_mb = memory_mb
                 self.name = name
                 self.os_version = os_version
+                self.persistent = persistent
                 self.platform = platform
                 self.repository = repository
+                self.retention_days = retention_days
                 self.snapshot_id = snapshot_id
                 self.template = template
                 self.vcpus = vcpus
@@ -37650,8 +37664,10 @@ public enum Components {
                 case memory_mb
                 case name
                 case os_version
+                case persistent
                 case platform
                 case repository
+                case retention_days
                 case snapshot_id
                 case template
                 case vcpus
@@ -41131,7 +41147,7 @@ public enum Components {
             public var labels: Components.Schemas.Sandbox.labelsPayload?
             /// - Remark: Generated from `#/components/schemas/Sandbox/last_active_at`.
             public var last_active_at: Foundation.Date?
-            /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+            /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
             ///
             /// - Remark: Generated from `#/components/schemas/Sandbox/lifetime_seconds`.
             public var lifetime_seconds: Swift.Int?
@@ -41145,6 +41161,10 @@ public enum Components {
             public var node_name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Sandbox/paused_at`.
             public var paused_at: Foundation.Date?
+            /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/persistent`.
+            public var persistent: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Sandbox/platform`.
             @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case linux = "linux"
@@ -41158,6 +41178,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Sandbox/resident`.
             public var resident: Swift.Bool?
+            /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/retention_days`.
+            public var retention_days: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/Sandbox/state`.
             @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case creating = "creating"
@@ -41203,14 +41227,16 @@ public enum Components {
             ///   - inserted_at:
             ///   - labels: The labels its creator gave it. Empty when it has none.
             ///   - last_active_at:
-            ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+            ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
             ///   - memory_mb:
             ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
             ///   - node_name:
             ///   - paused_at:
+            ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
             ///   - platform:
             ///   - residency_work_id:
             ///   - resident: Whether a macOS sandbox retains its process and capacity.
+            ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
             ///   - state:
             ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
             ///   - template:
@@ -41238,9 +41264,11 @@ public enum Components {
                 name: Swift.String? = nil,
                 node_name: Swift.String? = nil,
                 paused_at: Foundation.Date? = nil,
+                persistent: Swift.Bool? = nil,
                 platform: Components.Schemas.Sandbox.platformPayload? = nil,
                 residency_work_id: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
+                retention_days: Swift.Int? = nil,
                 state: Components.Schemas.Sandbox.statePayload,
                 status: Swift.String? = nil,
                 template: Swift.String,
@@ -41268,9 +41296,11 @@ public enum Components {
                 self.name = name
                 self.node_name = node_name
                 self.paused_at = paused_at
+                self.persistent = persistent
                 self.platform = platform
                 self.residency_work_id = residency_work_id
                 self.resident = resident
+                self.retention_days = retention_days
                 self.state = state
                 self.status = status
                 self.template = template
@@ -41299,9 +41329,11 @@ public enum Components {
                 case name
                 case node_name
                 case paused_at
+                case persistent
                 case platform
                 case residency_work_id
                 case resident
+                case retention_days
                 case state
                 case status
                 case template
@@ -44509,7 +44541,7 @@ public enum Components {
                 public var labels: Components.Schemas.Sandboxes.sandboxesPayloadPayload.labelsPayload?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/last_active_at`.
                 public var last_active_at: Foundation.Date?
-                /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/lifetime_seconds`.
                 public var lifetime_seconds: Swift.Int?
@@ -44523,6 +44555,10 @@ public enum Components {
                 public var node_name: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/paused_at`.
                 public var paused_at: Foundation.Date?
+                /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/persistent`.
+                public var persistent: Swift.Bool?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/platform`.
                 @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                     case linux = "linux"
@@ -44536,6 +44572,10 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/resident`.
                 public var resident: Swift.Bool?
+                /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/retention_days`.
+                public var retention_days: Swift.Int?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/state`.
                 @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                     case creating = "creating"
@@ -44581,14 +44621,16 @@ public enum Components {
                 ///   - inserted_at:
                 ///   - labels: The labels its creator gave it. Empty when it has none.
                 ///   - last_active_at:
-                ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                 ///   - memory_mb:
                 ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                 ///   - node_name:
                 ///   - paused_at:
+                ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                 ///   - platform:
                 ///   - residency_work_id:
                 ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                 ///   - state:
                 ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                 ///   - template:
@@ -44616,9 +44658,11 @@ public enum Components {
                     name: Swift.String? = nil,
                     node_name: Swift.String? = nil,
                     paused_at: Foundation.Date? = nil,
+                    persistent: Swift.Bool? = nil,
                     platform: Components.Schemas.Sandboxes.sandboxesPayloadPayload.platformPayload? = nil,
                     residency_work_id: Swift.String? = nil,
                     resident: Swift.Bool? = nil,
+                    retention_days: Swift.Int? = nil,
                     state: Components.Schemas.Sandboxes.sandboxesPayloadPayload.statePayload,
                     status: Swift.String? = nil,
                     template: Swift.String,
@@ -44646,9 +44690,11 @@ public enum Components {
                     self.name = name
                     self.node_name = node_name
                     self.paused_at = paused_at
+                    self.persistent = persistent
                     self.platform = platform
                     self.residency_work_id = residency_work_id
                     self.resident = resident
+                    self.retention_days = retention_days
                     self.state = state
                     self.status = status
                     self.template = template
@@ -44677,9 +44723,11 @@ public enum Components {
                     case name
                     case node_name
                     case paused_at
+                    case persistent
                     case platform
                     case residency_work_id
                     case resident
+                    case retention_days
                     case state
                     case status
                     case template
@@ -56669,7 +56717,7 @@ public enum Operations {
                             public var labels: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.labelsPayload?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/last_active_at`.
                             public var last_active_at: Foundation.Date?
-                            /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                            /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/lifetime_seconds`.
                             public var lifetime_seconds: Swift.Int?
@@ -56683,6 +56731,10 @@ public enum Operations {
                             public var node_name: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/paused_at`.
                             public var paused_at: Foundation.Date?
+                            /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/persistent`.
+                            public var persistent: Swift.Bool?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/platform`.
                             @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                                 case linux = "linux"
@@ -56696,6 +56748,10 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/resident`.
                             public var resident: Swift.Bool?
+                            /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/retention_days`.
+                            public var retention_days: Swift.Int?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/state`.
                             @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                                 case creating = "creating"
@@ -56741,14 +56797,16 @@ public enum Operations {
                             ///   - inserted_at:
                             ///   - labels: The labels its creator gave it. Empty when it has none.
                             ///   - last_active_at:
-                            ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                            ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                             ///   - memory_mb:
                             ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                             ///   - node_name:
                             ///   - paused_at:
+                            ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                             ///   - platform:
                             ///   - residency_work_id:
                             ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                            ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                             ///   - state:
                             ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                             ///   - template:
@@ -56776,9 +56834,11 @@ public enum Operations {
                                 name: Swift.String? = nil,
                                 node_name: Swift.String? = nil,
                                 paused_at: Foundation.Date? = nil,
+                                persistent: Swift.Bool? = nil,
                                 platform: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.platformPayload? = nil,
                                 residency_work_id: Swift.String? = nil,
                                 resident: Swift.Bool? = nil,
+                                retention_days: Swift.Int? = nil,
                                 state: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.statePayload,
                                 status: Swift.String? = nil,
                                 template: Swift.String,
@@ -56806,9 +56866,11 @@ public enum Operations {
                                 self.name = name
                                 self.node_name = node_name
                                 self.paused_at = paused_at
+                                self.persistent = persistent
                                 self.platform = platform
                                 self.residency_work_id = residency_work_id
                                 self.resident = resident
+                                self.retention_days = retention_days
                                 self.state = state
                                 self.status = status
                                 self.template = template
@@ -56837,9 +56899,11 @@ public enum Operations {
                                 case name
                                 case node_name
                                 case paused_at
+                                case persistent
                                 case platform
                                 case residency_work_id
                                 case resident
+                                case retention_days
                                 case state
                                 case status
                                 case template
@@ -57149,7 +57213,7 @@ public enum Operations {
     }
     /// Create a sandbox.
     ///
-    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.
+    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. With `persistent: true` (Linux only) the sandbox has no lifetime: it sleeps when idle and is never deleted for inactivity, and servers without sandbox archives answer 422 `persistent_unavailable`. Every error carries a stable `code`.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
@@ -57284,6 +57348,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/os_version`.
                     public var os_version: Swift.String?
+                    /// Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/persistent`.
+                    public var persistent: Swift.Bool?
                     /// Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/platform`.
@@ -57299,6 +57367,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
                     public var repository: Swift.String?
+                    /// With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/retention_days`.
+                    public var retention_days: Swift.Int?
                     /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/snapshot_id`.
@@ -57339,8 +57411,10 @@ public enum Operations {
                     ///   - memory_mb:
                     ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
+                    ///   - persistent: Linux only: create a persistent sandbox instead of one with a lifetime, so leave out `lifetime_seconds`. It runs until it is idle (no command, exec or SSH session), then sleeps: it pauses, and after a few hours paused its files, and its memory when it can, move to object storage. Any command or resume wakes it, in about 15 to 45 seconds from storage. It is never deleted for inactivity, only by a delete. It is billed for its CPU and memory while it runs, like any sandbox, and for its stored archive, per GiB-month, while it sleeps.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+                    ///   - retention_days: With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.
                     ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
@@ -57355,8 +57429,10 @@ public enum Operations {
                         memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload? = nil,
                         name: Swift.String? = nil,
                         os_version: Swift.String? = nil,
+                        persistent: Swift.Bool? = nil,
                         platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload? = nil,
                         repository: Swift.String? = nil,
+                        retention_days: Swift.Int? = nil,
                         snapshot_id: Swift.String? = nil,
                         template: Swift.String? = nil,
                         vcpus: Operations.createSandbox.Input.Body.jsonPayload.vcpusPayload? = nil,
@@ -57371,8 +57447,10 @@ public enum Operations {
                         self.memory_mb = memory_mb
                         self.name = name
                         self.os_version = os_version
+                        self.persistent = persistent
                         self.platform = platform
                         self.repository = repository
+                        self.retention_days = retention_days
                         self.snapshot_id = snapshot_id
                         self.template = template
                         self.vcpus = vcpus
@@ -57388,8 +57466,10 @@ public enum Operations {
                         case memory_mb
                         case name
                         case os_version
+                        case persistent
                         case platform
                         case repository
+                        case retention_days
                         case snapshot_id
                         case template
                         case vcpus
@@ -57530,7 +57610,7 @@ public enum Operations {
                         public var labels: Operations.createSandbox.Output.Created.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
-                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/lifetime_seconds`.
                         public var lifetime_seconds: Swift.Int?
@@ -57544,6 +57624,10 @@ public enum Operations {
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/paused_at`.
                         public var paused_at: Foundation.Date?
+                        /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/persistent`.
+                        public var persistent: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/platform`.
                         @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case linux = "linux"
@@ -57557,6 +57641,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/resident`.
                         public var resident: Swift.Bool?
+                        /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/retention_days`.
+                        public var retention_days: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/state`.
                         @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case creating = "creating"
@@ -57602,14 +57690,16 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
-                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
                         ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
+                        ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                         ///   - platform:
                         ///   - residency_work_id:
                         ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                         ///   - state:
                         ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                         ///   - template:
@@ -57637,9 +57727,11 @@ public enum Operations {
                             name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
+                            persistent: Swift.Bool? = nil,
                             platform: Operations.createSandbox.Output.Created.Body.jsonPayload.platformPayload? = nil,
                             residency_work_id: Swift.String? = nil,
                             resident: Swift.Bool? = nil,
+                            retention_days: Swift.Int? = nil,
                             state: Operations.createSandbox.Output.Created.Body.jsonPayload.statePayload,
                             status: Swift.String? = nil,
                             template: Swift.String,
@@ -57667,9 +57759,11 @@ public enum Operations {
                             self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
+                            self.persistent = persistent
                             self.platform = platform
                             self.residency_work_id = residency_work_id
                             self.resident = resident
+                            self.retention_days = retention_days
                             self.state = state
                             self.status = status
                             self.template = template
@@ -57698,9 +57792,11 @@ public enum Operations {
                             case name
                             case node_name
                             case paused_at
+                            case persistent
                             case platform
                             case residency_work_id
                             case resident
+                            case retention_days
                             case state
                             case status
                             case template
@@ -78492,7 +78588,7 @@ public enum Operations {
                         public var labels: Operations.getSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
-                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/lifetime_seconds`.
                         public var lifetime_seconds: Swift.Int?
@@ -78506,6 +78602,10 @@ public enum Operations {
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/paused_at`.
                         public var paused_at: Foundation.Date?
+                        /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/persistent`.
+                        public var persistent: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/platform`.
                         @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case linux = "linux"
@@ -78519,6 +78619,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/resident`.
                         public var resident: Swift.Bool?
+                        /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/retention_days`.
+                        public var retention_days: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/state`.
                         @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case creating = "creating"
@@ -78564,14 +78668,16 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
-                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
                         ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
+                        ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                         ///   - platform:
                         ///   - residency_work_id:
                         ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                         ///   - state:
                         ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                         ///   - template:
@@ -78599,9 +78705,11 @@ public enum Operations {
                             name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
+                            persistent: Swift.Bool? = nil,
                             platform: Operations.getSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
                             residency_work_id: Swift.String? = nil,
                             resident: Swift.Bool? = nil,
+                            retention_days: Swift.Int? = nil,
                             state: Operations.getSandbox.Output.Ok.Body.jsonPayload.statePayload,
                             status: Swift.String? = nil,
                             template: Swift.String,
@@ -78629,9 +78737,11 @@ public enum Operations {
                             self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
+                            self.persistent = persistent
                             self.platform = platform
                             self.residency_work_id = residency_work_id
                             self.resident = resident
+                            self.retention_days = retention_days
                             self.state = state
                             self.status = status
                             self.template = template
@@ -78660,9 +78770,11 @@ public enum Operations {
                             case name
                             case node_name
                             case paused_at
+                            case persistent
                             case platform
                             case residency_work_id
                             case resident
+                            case retention_days
                             case state
                             case status
                             case template
@@ -102756,7 +102868,7 @@ public enum Operations {
                         public var labels: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
-                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/lifetime_seconds`.
                         public var lifetime_seconds: Swift.Int?
@@ -102770,6 +102882,10 @@ public enum Operations {
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/paused_at`.
                         public var paused_at: Foundation.Date?
+                        /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/persistent`.
+                        public var persistent: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/platform`.
                         @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case linux = "linux"
@@ -102783,6 +102899,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/resident`.
                         public var resident: Swift.Bool?
+                        /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/retention_days`.
+                        public var retention_days: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/state`.
                         @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case creating = "creating"
@@ -102828,14 +102948,16 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
-                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
                         ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
+                        ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                         ///   - platform:
                         ///   - residency_work_id:
                         ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                         ///   - state:
                         ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                         ///   - template:
@@ -102863,9 +102985,11 @@ public enum Operations {
                             name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
+                            persistent: Swift.Bool? = nil,
                             platform: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
                             residency_work_id: Swift.String? = nil,
                             resident: Swift.Bool? = nil,
+                            retention_days: Swift.Int? = nil,
                             state: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.statePayload,
                             status: Swift.String? = nil,
                             template: Swift.String,
@@ -102893,9 +103017,11 @@ public enum Operations {
                             self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
+                            self.persistent = persistent
                             self.platform = platform
                             self.residency_work_id = residency_work_id
                             self.resident = resident
+                            self.retention_days = retention_days
                             self.state = state
                             self.status = status
                             self.template = template
@@ -102924,9 +103050,11 @@ public enum Operations {
                             case name
                             case node_name
                             case paused_at
+                            case persistent
                             case platform
                             case residency_work_id
                             case resident
+                            case retention_days
                             case state
                             case status
                             case template
@@ -123495,7 +123623,7 @@ public enum Operations {
     }
     /// Extend a sandbox.
     ///
-    /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
+    /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; persistent sandboxes and sandboxes an integration owns have no lifetime and answer 409.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/post(extendSandbox)`.
@@ -123689,7 +123817,7 @@ public enum Operations {
                         public var labels: Operations.extendSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
-                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/lifetime_seconds`.
                         public var lifetime_seconds: Swift.Int?
@@ -123703,6 +123831,10 @@ public enum Operations {
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/paused_at`.
                         public var paused_at: Foundation.Date?
+                        /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/persistent`.
+                        public var persistent: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/platform`.
                         @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case linux = "linux"
@@ -123716,6 +123848,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/resident`.
                         public var resident: Swift.Bool?
+                        /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/retention_days`.
+                        public var retention_days: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/state`.
                         @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case creating = "creating"
@@ -123761,14 +123897,16 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
-                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
                         ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
+                        ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                         ///   - platform:
                         ///   - residency_work_id:
                         ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                         ///   - state:
                         ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                         ///   - template:
@@ -123796,9 +123934,11 @@ public enum Operations {
                             name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
+                            persistent: Swift.Bool? = nil,
                             platform: Operations.extendSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
                             residency_work_id: Swift.String? = nil,
                             resident: Swift.Bool? = nil,
+                            retention_days: Swift.Int? = nil,
                             state: Operations.extendSandbox.Output.Ok.Body.jsonPayload.statePayload,
                             status: Swift.String? = nil,
                             template: Swift.String,
@@ -123826,9 +123966,11 @@ public enum Operations {
                             self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
+                            self.persistent = persistent
                             self.platform = platform
                             self.residency_work_id = residency_work_id
                             self.resident = resident
+                            self.retention_days = retention_days
                             self.state = state
                             self.status = status
                             self.template = template
@@ -123857,9 +123999,11 @@ public enum Operations {
                             case name
                             case node_name
                             case paused_at
+                            case persistent
                             case platform
                             case residency_work_id
                             case resident
+                            case retention_days
                             case state
                             case status
                             case template
@@ -138654,7 +138798,7 @@ public enum Operations {
                         public var labels: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
-                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/lifetime_seconds`.
                         public var lifetime_seconds: Swift.Int?
@@ -138668,6 +138812,10 @@ public enum Operations {
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/paused_at`.
                         public var paused_at: Foundation.Date?
+                        /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/persistent`.
+                        public var persistent: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/platform`.
                         @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case linux = "linux"
@@ -138681,6 +138829,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/resident`.
                         public var resident: Swift.Bool?
+                        /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/retention_days`.
+                        public var retention_days: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/state`.
                         @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case creating = "creating"
@@ -138726,14 +138878,16 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
-                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
                         ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
+                        ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                         ///   - platform:
                         ///   - residency_work_id:
                         ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                         ///   - state:
                         ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                         ///   - template:
@@ -138761,9 +138915,11 @@ public enum Operations {
                             name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
+                            persistent: Swift.Bool? = nil,
                             platform: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.platformPayload? = nil,
                             residency_work_id: Swift.String? = nil,
                             resident: Swift.Bool? = nil,
+                            retention_days: Swift.Int? = nil,
                             state: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.statePayload,
                             status: Swift.String? = nil,
                             template: Swift.String,
@@ -138791,9 +138947,11 @@ public enum Operations {
                             self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
+                            self.persistent = persistent
                             self.platform = platform
                             self.residency_work_id = residency_work_id
                             self.resident = resident
+                            self.retention_days = retention_days
                             self.state = state
                             self.status = status
                             self.template = template
@@ -138822,9 +138980,11 @@ public enum Operations {
                             case name
                             case node_name
                             case paused_at
+                            case persistent
                             case platform
                             case residency_work_id
                             case resident
+                            case retention_days
                             case state
                             case status
                             case template
@@ -162990,7 +163150,7 @@ public enum Operations {
                         public var labels: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
-                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        /// How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/lifetime_seconds`.
                         public var lifetime_seconds: Swift.Int?
@@ -163004,6 +163164,10 @@ public enum Operations {
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/paused_at`.
                         public var paused_at: Foundation.Date?
+                        /// Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/persistent`.
+                        public var persistent: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/platform`.
                         @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case linux = "linux"
@@ -163017,6 +163181,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/resident`.
                         public var resident: Swift.Bool?
+                        /// For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/retention_days`.
+                        public var retention_days: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/state`.
                         @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case creating = "creating"
@@ -163062,14 +163230,16 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
-                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for persistent sandboxes and for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
                         ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
+                        ///   - persistent: Whether the sandbox is persistent: it has no lifetime, sleeps (pauses, then moves to object storage) when idle, wakes on the next command, and is never deleted for inactivity unless it has a `retention_days`. Its stored archive is billed while it sleeps.
                         ///   - platform:
                         ///   - residency_work_id:
                         ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - retention_days: For a persistent sandbox, the days it may sleep before it is deleted. Null keeps it until it is deleted.
                         ///   - state:
                         ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
                         ///   - template:
@@ -163097,9 +163267,11 @@ public enum Operations {
                             name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
+                            persistent: Swift.Bool? = nil,
                             platform: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
                             residency_work_id: Swift.String? = nil,
                             resident: Swift.Bool? = nil,
+                            retention_days: Swift.Int? = nil,
                             state: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.statePayload,
                             status: Swift.String? = nil,
                             template: Swift.String,
@@ -163127,9 +163299,11 @@ public enum Operations {
                             self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
+                            self.persistent = persistent
                             self.platform = platform
                             self.residency_work_id = residency_work_id
                             self.resident = resident
+                            self.retention_days = retention_days
                             self.state = state
                             self.status = status
                             self.template = template
@@ -163158,9 +163332,11 @@ public enum Operations {
                             case name
                             case node_name
                             case paused_at
+                            case persistent
                             case platform
                             case residency_work_id
                             case resident
+                            case retention_days
                             case state
                             case status
                             case template
