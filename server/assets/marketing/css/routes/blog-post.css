@@ -131,6 +131,18 @@
       margin-top: var(--noora-spacing-11);
       width: 100%;
 
+      /* Post tables hold short phrases, so let cells wrap within the column
+         instead of Noora's single-line `min-width: max-content`, as text
+         pages do (page.css). Narrow screens still scroll horizontally. */
+      & .noora-table table {
+        min-width: 100%;
+
+        & tbody tr td {
+          vertical-align: top;
+          min-width: 5rem;
+        }
+      }
+
       /* Every image on the post rounds at 8px, like the hero above —
          prose.css's site-wide 12px loses here. */
       & img,
