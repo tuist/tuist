@@ -216,7 +216,7 @@ check_tools() {
 }
 
 build() (
-    local stage=$1 release=$2 target fmt root value key='' binary payload name
+    local stage=$1 release=$2 target fmt root value binary payload name
     check_tools
     case $(uname -s) in Linux) target=linux-x86_64; fmt=appimage;; MINGW*|MSYS*) target=windows-x86_64; fmt=nsis;; *) fail 'Package natively on Linux/Windows x86_64 only';; esac
     case $(uname -m) in x86_64|amd64|AMD64) ;; *) fail 'Package natively on x86_64 only';; esac
@@ -237,12 +237,10 @@ build() (
         toml > "$root/struo.toml"
     value=$(version "$root")
     if test "$release" = true; then
+        # Only public keys reach the build host; `feed` signs the payload.
         required DESKTOP_UPDATE_PUBLIC_KEY
         required DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY
-        key=$DESKTOP_UPDATE_PUBLIC_KEY
-        stamp "$root" "$key" "$DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY" "$fmt" >/dev/null
-        required CARGO_PACKAGER_SIGN_PRIVATE_KEY
-        test "${CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD+x}" = x || fail 'Missing signing password variable'
+        stamp "$root" "$DESKTOP_UPDATE_PUBLIC_KEY" "$DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY" "$fmt" >/dev/null
     else
         printf '%s\n' "$fmt" > "$root/crates/updater/src/package-kind.txt"
     fi
@@ -292,9 +290,12 @@ build() (
     fi
     mkdir "$stage/assets"
     cp "$payload" "$stage/assets/"
-    test -z "$key" || sign "$stage/assets/$(basename "$payload")" "$key"
-    jq -n --arg version "$value" --arg target "$target" --arg fmt "$fmt" --arg payload "$(basename "$payload")" --argjson signed "$release" \
-      '{version:$version,target:$target,format:$fmt,payload:$payload,signed:$signed}' | tee "$stage/assets/$target.json"
+    # A release record names the keys the binary pins, so `feed` refuses to
+    # sign a payload that would not trust the keys signing its feed.
+    jq -n --arg version "$value" --arg target "$target" --arg fmt "$fmt" --arg payload "$(basename "$payload")" --argjson release "$release" \
+      --arg key "${DESKTOP_UPDATE_PUBLIC_KEY:-}" --arg mldsa65_key "${DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY:-}" \
+      '{version:$version,target:$target,format:$fmt,payload:$payload,release:$release} +
+       if $release then {public_key:$key,mldsa65_public_key:$mldsa65_key} else {} end' | tee "$stage/assets/$target.json"
 )
 
 feed() (
@@ -308,12 +309,14 @@ feed() (
     for target in linux-x86_64 windows-x86_64; do
         fmt=appimage
         test "$target" != windows-x86_64 || fmt=nsis
-        jq -e --arg target "$target" --arg fmt "$fmt" '.target == $target and .format == $fmt and .signed == true' "$directory/$target.json" >/dev/null || fail 'Wrong or unsigned platform'
+        jq -e --arg target "$target" --arg fmt "$fmt" '.target == $target and .format == $fmt and .release == true' "$directory/$target.json" >/dev/null || fail 'Wrong or non-release platform'
+        jq -e --arg key "$key" --arg mldsa65_key "$mldsa65_key" '.public_key == $key and .mldsa65_public_key == $mldsa65_key' "$directory/$target.json" >/dev/null ||
+            fail "The $target build pins different update keys"
         name=$(jq -er .payload "$directory/$target.json")
         [[ $name =~ ^[A-Za-z0-9_.-]+$ ]] && [[ $name != . && $name != .. ]] || fail 'Unsafe payload name'
         case "$fmt:$name" in appimage:*.AppImage|nsis:*.exe) ;; *) fail 'Wrong updater payload extension';; esac
         path=$directory/$name
-        verify "$path" "$key"
+        sign "$path" "$key"
         signature=$(cat "$path.sig")
         mldsa65_sign "$path" "$temp/payload.mldsa65" "$mldsa65_key"
         jq --arg target "$target" --arg fmt "$fmt" --arg signature "$signature" --rawfile mldsa65 "$temp/payload.mldsa65" \

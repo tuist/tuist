@@ -126,25 +126,26 @@ for target in linux-x86_64 windows-x86_64; do
     fmt=appimage; name=Luft_1.2.3.AppImage
     if test "$target" = windows-x86_64; then fmt=nsis; name=Luft_1.2.3.exe; fi
     printf payload > "$temp/assets/$name"
-    printf signature > "$temp/assets/$name.sig"
-    jq -n --arg target "$target" --arg fmt "$fmt" --arg name "$name" '{version:"1.2.3",target:$target,format:$fmt,signed:true,payload:$name}' > "$temp/assets/$target.json"
+    jq -n --arg target "$target" --arg fmt "$fmt" --arg name "$name" --arg key "$key" --arg mldsa65_key "$mldsa65_key" \
+      '{version:"1.2.3",target:$target,format:$fmt,release:true,payload:$name,public_key:$key,mldsa65_public_key:$mldsa65_key}' > "$temp/assets/$target.json"
 done
 (
-    verify() { test -f "$1" && test "$2" = "$key"; }
-    sign() { printf feed-signature > "$1.sig"; }
+    sign() { test -f "$1" && test "$2" = "$key" && printf 'minisign-%s' "${1##*/}" > "$1.sig"; }
     mldsa65_sign() { test "$3" = "$mldsa65_key" && printf 'mldsa65-%s' "${1##*/}" > "$2"; }
     feed "$temp/assets" "$temp/feed/latest.json" "$key" "$mldsa65_key" Notes >/dev/null
 )
 jq -e '.platforms["linux-x86_64"].mldsa65_signature == "mldsa65-Luft_1.2.3.AppImage" and .platforms["windows-x86_64"].mldsa65_signature == "mldsa65-Luft_1.2.3.exe"' "$temp/feed/latest.json" >/dev/null
+jq -e '.platforms["linux-x86_64"].signature == "minisign-Luft_1.2.3.AppImage" and .platforms["windows-x86_64"].signature == "minisign-Luft_1.2.3.exe"' "$temp/feed/latest.json" >/dev/null
+test "$(cat "$temp/feed/latest.json.sig")" = minisign-latest.json
 test "$(cat "$temp/feed/latest.json.mldsa65")" = mldsa65-latest.json
 jq -e '.version == "1.2.3" and .notes == "Notes" and (.platforms | length == 2) and .platforms["linux-x86_64"].format == "appimage" and .platforms["windows-x86_64"].url == "https://github.com/tuist/tuist/releases/download/desktop@1.2.3/Luft_1.2.3.exe"' "$temp/feed/latest.json" >/dev/null
 if grep -q SHA256SUMS "$temp/assets/SHA256SUMS"; then fail 'Checksums include themselves'; fi
 cp "$temp/assets/linux-x86_64.json" "$temp/record"
-for mutation in '.signed=false' '.target="windows-x86_64"' '.version="1.2.4"' '.payload="../other.AppImage"' '.format="deb"'; do
+for mutation in '.release=false' 'del(.public_key)' '.mldsa65_public_key="other"' '.target="windows-x86_64"' '.version="1.2.4"' '.payload="../other.AppImage"' '.format="deb"'; do
     jq "$mutation" "$temp/record" > "$temp/assets/linux-x86_64.json"
-    if (verify() { :; }; sign() { :; }; mldsa65_sign() { :; }; feed "$temp/assets" "$temp/feed/latest.json" "$key" "$mldsa65_key" '') >/dev/null 2>&1; then fail "Accepted invalid feed: $mutation"; fi
+    if (sign() { :; }; mldsa65_sign() { :; }; feed "$temp/assets" "$temp/feed/latest.json" "$key" "$mldsa65_key" '') >/dev/null 2>&1; then fail "Accepted invalid feed: $mutation"; fi
 done
-echo 'PASS feed artifacts and rejection of unsigned/mismatched/traversal records'
+echo 'PASS feed artifacts and rejection of non-release/other-key/mismatched/traversal records'
 
 if command -v minisign >/dev/null && command -v cargo-packager >/dev/null; then
     cargo-packager signer generate --password '' --path "$temp/signing"
