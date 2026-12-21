@@ -10190,7 +10190,8 @@ Seven rules in folder `Alerts`, group `Remote execution`, recorded in
 [`remote-execution-alert-rules.json`](remote-execution-alert-rules.json).
 The first five run as one copy per Pulse metrics source (15 in all). The
 last two, **Remote execution actions failing** and **Remote execution
-workers missing**, run on production Pulse only.
+workers missing**, run on production Pulse only, with Error: Error like the
+deadline rules.
 Create them through `POST /api/v1/provisioning/alert-rules` with
 `X-Disable-Provenance: true` when remote execution is first enabled for an
 account (`infra/sandbox-image/remote-execution.md`). Merging the file does not
