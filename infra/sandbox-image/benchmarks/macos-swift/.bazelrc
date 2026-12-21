@@ -1,0 +1,4 @@
+# Every action runs on a remote macOS VM; nothing here builds on the client.
+build --extra_execution_platforms=//:macos
+build --noremote_local_fallback
+try-import %workspace%/.bazelrc.tuist

@@ -70,7 +70,7 @@ on:
       workload:
         description: Bazel workspace to build (external ones are pinned below)
         type: choice
-        options: [kura, abseil-cpp, protobuf]
+        options: [kura, abseil-cpp, protobuf, macos-swift]
         default: kura
       tuist_project:
         description: Tuist project whose CAS scope the run uses; a never-used project makes the first run cold
@@ -126,11 +126,19 @@ jobs:
           case "$WORKLOAD" in
             abseil-cpp) repo=abseil/abseil-cpp sha=5a15bf2b34b3d929bfb516d59339b3f6ee2aa677 ;;
             protobuf) repo=protocolbuffers/protobuf sha=c0d0827c8d52ab52afdf4ee477b58e78b4c903ef ;;
+            # In this repository at source_ref: every action runs on macOS
+            # (infra/sandbox-image/remote-execution-macos.md).
+            macos-swift) repo= ;;
             *) echo "::error::unknown workload $WORKLOAD"; exit 1 ;;
           esac
-          git init -q bench-workload
-          git -C bench-workload fetch -q --depth 1 "https://github.com/$repo" "$sha"
-          git -C bench-workload checkout -q FETCH_HEAD
+          if [ -z "$repo" ]; then
+            cp -R infra/sandbox-image/benchmarks/macos-swift bench-workload
+            bench-workload/generate.sh
+          else
+            git init -q bench-workload
+            git -C bench-workload fetch -q --depth 1 "https://github.com/$repo" "$sha"
+            git -C bench-workload checkout -q FETCH_HEAD
+          fi
           cp kura/mise.toml kura/mise.lock bench-workload/
           rm -f bench-workload/.bazelversion
           printf 'project = "%s"\n' "$TUIST_PROJECT" > bench-workload/tuist.toml
