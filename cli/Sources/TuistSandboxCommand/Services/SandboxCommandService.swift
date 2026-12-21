@@ -23,6 +23,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case invalidPreviewURL(String)
     case openSSHTooOld(Int, host: String)
     case simulatorWindowUnsupported
+    case screenWindowUnsupported
     case noSandboxNamed(String, account: String)
 
     var errorDescription: String? {
@@ -59,6 +60,8 @@ enum SandboxCommandError: LocalizedError, Equatable {
                 + "OpenSSH \(major). Upgrade it, or reach a sandbox with ssh <name>@\(host)."
         case .simulatorWindowUnsupported:
             return "The simulator window needs macOS. Pass --json for the view's WebSocket and tokens to show it another way."
+        case .screenWindowUnsupported:
+            return "The screen window needs macOS. Pass --json for the view's WebSocket and tokens, or open its dashboard_url in a browser."
         case let .noSandboxNamed(name, account):
             return "The account \(account) has no sandbox named \(name). `tuist sandbox list` shows its sandboxes."
         }
@@ -716,6 +719,40 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(result, options: options) {
             "Saved the \(target.rawValue) screenshot (\($0.width)×\($0.height)) to \($0.path)."
         }
+    }
+
+    /// Shows a macOS sandbox's whole screen in a window until it closes, or with `--json` prints the view for another
+    /// program.
+    func openScreen(options: SandboxOptions.Values, sandboxID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let service = sandboxesService
+        let open = { @Sendable in
+            try await service.openSandboxView(accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID)
+        }
+        if options.json {
+            return try output(try await open(), options: options) { $0.websocket_url }
+        }
+        #if os(macOS)
+            let sandbox = try? await sandboxesService.getSandbox(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                sandboxID: sandboxID
+            )
+            Noora.current.passthrough("Showing sandbox \(sandboxID)'s screen. Closing the window leaves the sandbox running.\n")
+            try await SimulatorWindow.show(
+                title: sandbox?.name ?? "Sandbox \(sandboxID.prefix(8))",
+                subtitle: "macOS sandbox",
+                deviceType: nil,
+                platform: nil,
+                desktop: true
+            ) {
+                let view = try await open()
+                guard let url = URL(string: view.websocket_url) else { throw URLError(.badURL) }
+                return .init(url: url, accessToken: view.access_token, streamToken: view.stream_token, frame: nil)
+            }
+        #else
+            throw SandboxCommandError.screenWindowUnsupported
+        #endif
     }
 
     /// Forwards connections to a local port to a port on the sandbox's loopback until the process ends.

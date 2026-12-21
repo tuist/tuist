@@ -200,6 +200,25 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
+    func theScreenWithJSONPrintsTheSandboxesViewInsteadOfOpeningAWindow() async throws {
+        given(sandboxesService).openSandboxView(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            sandboxID: .value(Self.id)
+        ).willReturn(try Self.decode("""
+        {"url":"https://view.ports.tuist.run/","access_token":"access","stream_token":"stream",
+         "websocket_url":"wss://view.ports.tuist.run/?tuist_port_grant=g",
+         "dashboard_url":"https://tuist.dev/tuist/sandboxes/\(Self.id)?tab=screen","sandbox_id":"\(Self.id)"}
+        """))
+
+        try await subject().openScreen(options: Self.values(json: true), sandboxID: Self.id)
+
+        #expect(ui().contains("tuist_port_grant=g"))
+        #expect(ui().contains("tab=screen"))
+        verify(sandboxesService).getSandbox(accountHandle: .any, serverURL: .any, sandboxID: .any).called(0)
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
     func aPreviewLinkInstallsThatPreviewFromTheLinksServerAndAccount() async throws {
         given(simulatorsService).installSimulatorApp(
             accountHandle: .value("linked-account"),
@@ -918,7 +937,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         let snapshotID = "6d1f0a2e-3c4b-4d5e-8f90-a1b2c3d4e5f6"
         let snapshot = """
         {"id":"\(snapshotID)","name":"seeded","sandbox_id":"\(Self.id)","platform":"darwin","template":"xcode-27.2",
-         "workspace_gb":30,"status":"ready","size_bytes":2048,"created_at":"2026-12-01T10:00:00Z",
+         "workspace_gb":30,"memory":false,"status":"ready","size_bytes":2048,"created_at":"2026-12-01T10:00:00Z",
          "expires_at":"2026-12-01T13:00:00Z"}
         """
         given(snapshotsService).createSnapshot(

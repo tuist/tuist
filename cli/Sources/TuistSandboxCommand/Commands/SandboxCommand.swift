@@ -17,6 +17,7 @@ public struct SandboxCommand: AsyncParsableCommand {
                 SandboxSyncCommand.self,
                 SandboxCopyCommand.self,
                 SandboxScreenshotCommand.self,
+                SandboxScreenCommand.self,
                 SandboxPortForwardCommand.self,
                 SandboxSSHConfigCommand.self,
                 SandboxExposeCommand.self,

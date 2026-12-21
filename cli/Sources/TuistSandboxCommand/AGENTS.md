@@ -87,6 +87,17 @@
   simstream's framebuffer stays portrait, so `RotatingView` turns the whole device by the orientation simstream sends and AppKit maps
   clicks back. `SimulatorAppIdentity` names the process "Tuist
   Simulator" and sets the Tuist app's icon before AppKit starts, since the `tuist` executable has no bundle.
+- `sandbox screen` calls `openSandboxView` (`POST .../sandboxes/:id/view`, the dashboard's Screen tab and
+  MCP `open_sandbox_view`, behind the account's `sandbox_desktop_view` flag) and shows a macOS sandbox's
+  whole screen in `SimulatorWindow`'s `desktop` mode: simstream's `display` stream with no device frame,
+  device menu items or rotation, the window shaped like the stream, and Save Screen and Record Screen
+  only. Input is the Display protocol in `infra/simstream/README.md`, sent as the dashboard's
+  `DesktopScreen.js` sends it: mouse (left, right, middle, and moves without a button through a tracking
+  area), scroll wheel, printable characters as `text`, other keys as HID usages including both Command keys
+  and F1-F12, Cmd+V as `paste`. Command goes to the Mac, so the Screen menu's items take no shortcuts and
+  only Cmd+W, Cmd+Q, Cmd+M and Cmd+H stay local; AppKit sends no key up for a key pressed with Command, so
+  that key goes down and up at once. Keys still down when the window stops being key are released.
+  `--json` prints the view and is the only form off macOS.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`

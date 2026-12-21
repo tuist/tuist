@@ -29,12 +29,16 @@
 
         /// Shows the window, opens the view behind its spinner, and runs until the window closes; throws what
         /// ended it otherwise. `subtitle` is the runtime, such as "iOS 27.2", under the device's name. An `android`
-        /// `platform` gets Android's controls: Back, Home and the app switcher, and no rotating or shaking.
+        /// `platform` gets Android's controls: Back, Home and the app switcher, and no rotating or shaking. A
+        /// `desktop` view is a macOS sandbox's whole screen from simstream's `display` mode: no device frame or
+        /// device controls, and the mouse, scroll wheel and keys, Command included, go to the Mac as its desktop
+        /// input (`DesktopScreen.js` in the dashboard does the same).
         static func show(
             title: String,
             subtitle: String,
             deviceType: String?,
             platform: String?,
+            desktop: Bool = false,
             open: @escaping @Sendable () async throws -> Endpoint
         ) async throws {
             try await MainActor.run {
@@ -47,6 +51,7 @@
                     subtitle: subtitle,
                     chrome: deviceType.flatMap(DeviceChrome.load),
                     android: platform == "android",
+                    desktop: desktop,
                     open: open
                 )
                 app.mainMenu = viewer.mainMenu()
@@ -59,6 +64,9 @@
 
         private let title: String
         private let android: Bool
+        private let desktop: Bool
+        /// Desktop keys sent down and not yet up, released when the window stops being key so none stays down on the Mac.
+        private var heldKeys = Set<Int>()
         private let open: @Sendable () async throws -> Endpoint
         private let window: NSWindow
         private let rotator: RotatingView
@@ -104,15 +112,18 @@
             subtitle: String,
             chrome: DeviceChrome?,
             android: Bool,
+            desktop: Bool,
             open: @escaping @Sendable () async throws -> Endpoint
         ) {
             self.title = title
             self.android = android
+            self.desktop = desktop
             self.open = open
             device = DeviceView(chrome: chrome)
             rotator = RotatingView(content: device)
             backdrop = TitlebarBackdropView(content: rotator)
-            shape = chrome?.size ?? NSSize(width: 390, height: 844)
+            // A sandbox's display is 2560x1600 until the stream says otherwise.
+            shape = chrome?.size ?? (desktop ? NSSize(width: 1440, height: 900) : NSSize(width: 390, height: 844))
             let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window = NSWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
             // Swift owns the window; AppKit's default release on close would free it a second time, which crashed
@@ -127,7 +138,8 @@
             // stays whole on a window as narrow as the device, where toolbar items fold into an overflow menu.
             window.toolbar = NSToolbar(identifier: "simulator")
             window.toolbarStyle = .unifiedCompact
-            let buttons = NSStackView(views: (android ? Self.androidTitlebarButtons : Self.titlebarButtons).map { entry in
+            let entries = desktop ? Self.desktopTitlebarButtons : android ? Self.androidTitlebarButtons : Self.titlebarButtons
+            let buttons = NSStackView(views: entries.map { entry in
                 let button = NSButton(
                     image: NSImage(systemSymbolName: entry.symbol, accessibilityDescription: entry.title) ?? NSImage(),
                     target: self,
@@ -158,8 +170,19 @@
             window.center()
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(screen)
-            screen.onTouch = { [weak self] point, phase, twoFingers, sentAt in
-                self?.touch(point, phase: phase, twoFingers: twoFingers, sentAt: sentAt)
+            if desktop {
+                screen.onMouse = { [weak self] point, phase, button in
+                    var message: [String: Any] = ["t": "mouse", "x": point.x, "y": point.y, "p": phase]
+                    if let button { message["b"] = button }
+                    self?.send(message)
+                }
+                screen.onScroll = { [weak self] point, dx, dy in
+                    self?.send(["t": "scroll", "x": point.x, "y": point.y, "dx": dx, "dy": dy])
+                }
+            } else {
+                screen.onTouch = { [weak self] point, phase, twoFingers, sentAt in
+                    self?.touch(point, phase: phase, twoFingers: twoFingers, sentAt: sentAt)
+                }
             }
             screen.onKey = { [weak self] event, down in self?.key(event, down: down) }
             screen.onModifiers = { [weak self] event in self?.modifiers(event) }
@@ -537,6 +560,7 @@
         }
 
         private func key(_ event: NSEvent, down: Bool) {
+            if desktop { return desktopKey(event, down: down) }
             if event.modifierFlags.contains(.command) {
                 if down { shortcut(event) }
                 return
@@ -557,6 +581,34 @@
                     send(["t": "key", "u": key, "d": down])
                 }
             }
+        }
+
+        /// As the dashboard sends them: printable characters as text, so this Mac's keyboard layout decides what is
+        /// typed; other keys, and keys pressed with Command or Control, as HID usages, so shortcuts reach the Mac.
+        private func desktopKey(_ event: NSEvent, down: Bool) {
+            let flags = event.modifierFlags
+            if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "v" {
+                if down, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+                    send(["t": "paste", "s": text])
+                }
+                return
+            }
+            if !flags.contains(.command), !flags.contains(.control), let text = event.characters,
+               text.count == 1, let scalar = text.unicodeScalars.first,
+               scalar.value >= 0x20, scalar.value != 0x7F, !(0xF700 ... 0xF8FF).contains(scalar.value)
+            {
+                if down { send(["t": "text", "s": text]) }
+                return
+            }
+            guard let usage = Self.usages[event.keyCode] ?? Self.desktopUsages[event.keyCode] else { return }
+            // AppKit sends no key up for a key pressed while Command is down, so a shortcut's key goes down and up at
+            // once; Command itself is held through `modifiers`.
+            if flags.contains(.command) {
+                if down { [true, false].forEach { send(["t": "key", "u": usage, "d": $0]) } }
+                return
+            }
+            if down { heldKeys.insert(usage) } else { heldKeys.remove(usage) }
+            send(["t": "key", "u": usage, "d": down])
         }
 
         private func button(_ name: String) {
@@ -584,7 +636,7 @@
             guard let png = rep.representation(using: .png, properties: [:]) else { return }
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-            let name = "Simulator Screenshot - \(title) - \(formatter.string(from: Date())).png"
+            let name = "\(desktop ? "Sandbox" : "Simulator") Screenshot - \(title) - \(formatter.string(from: Date())).png"
             let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser
             let url = desktop.appendingPathComponent(name)
@@ -734,6 +786,12 @@
             ] + actions[0],
         ] + actions.dropFirst(2)
 
+        /// A sandbox's screen has no device to press, turn or shake, and its menu items take no shortcuts, so Cmd+S, Cmd+R
+        /// and the rest reach the Mac.
+        private static let desktopActions: [[Action]] = actions.dropFirst(2).map { group in
+            group.map { Action(title: $0.title, selector: $0.selector, key: "", modifiers: []) }
+        }
+
         private static let actions: [[Action]] = [
             [
                 Action(title: "Home", selector: #selector(SimulatorWindow.pressHome), key: "h", modifiers: [.command, .shift]),
@@ -812,10 +870,11 @@
                 .separator(),
                 item("Quit \(name)", #selector(SimulatorWindow.closeWindow), "q"),
             ]))
-            let device = Self.actions(android: android).enumerated().flatMap { index, group in
+            let actions = desktop ? Self.desktopActions : Self.actions(android: android)
+            let device = actions.enumerated().flatMap { index, group in
                 (index > 0 ? [NSMenuItem.separator()] : []) + group.map { item($0.title, $0.selector, $0.key, $0.modifiers) }
             }
-            main.addItem(submenu("Device", device))
+            main.addItem(submenu(desktop ? "Screen" : "Device", device))
             main.addItem(submenu("Window", [
                 item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
                 item("Close", #selector(SimulatorWindow.closeWindow), "w"),
@@ -847,17 +906,30 @@
             TitlebarButton(symbol: "camera", title: "Save Screen", selector: #selector(SimulatorWindow.saveScreenshot)),
         ]
 
-        /// Shift, Option, Control and Caps Lock, by side. Command stays on this Mac for the shortcuts above.
+        /// A sandbox's screen has no Home or Rotate; the window keeps Save Screen and Record Screen.
+        private static let desktopTitlebarButtons = [
+            TitlebarButton(symbol: "camera", title: "Save Screen", selector: #selector(SimulatorWindow.saveScreenshot)),
+            TitlebarButton(symbol: "record.circle", title: "Record Screen", selector: #selector(SimulatorWindow.toggleRecording)),
+        ]
+
+        /// Shift, Option, Control and Caps Lock, by side. Command stays on this Mac for the shortcuts above, except on a
+        /// sandbox's screen, where it is held on the Mac too.
         private func modifiers(_ event: NSEvent) {
-            let flags: [UInt16: NSEvent.ModifierFlags] = [
+            var flags: [UInt16: NSEvent.ModifierFlags] = [
                 0x38: .shift, 0x3C: .shift, 0x3A: .option, 0x3D: .option, 0x3B: .control, 0x3E: .control,
             ]
-            guard let usage = Self.usages[event.keyCode] else { return }
+            if desktop {
+                flags[0x37] = .command
+                flags[0x36] = .command
+            }
+            guard let usage = Self.usages[event.keyCode] ?? (desktop ? Self.desktopUsages[event.keyCode] : nil) else { return }
             if event.keyCode == 0x39 {
                 send(["t": "key", "u": usage, "d": true])
                 send(["t": "key", "u": usage, "d": false])
             } else if let flag = flags[event.keyCode] {
-                send(["t": "key", "u": usage, "d": event.modifierFlags.contains(flag)])
+                let down = event.modifierFlags.contains(flag)
+                if desktop, down { heldKeys.insert(usage) } else { heldKeys.remove(usage) }
+                send(["t": "key", "u": usage, "d": down])
             }
         }
 
@@ -876,7 +948,22 @@
             0x7E: 0x52, 0x3B: 0xE0, 0x38: 0xE1, 0x3A: 0xE2, 0x3E: 0xE4, 0x3C: 0xE5, 0x3D: 0xE6,
         ]
 
+        /// Keys a sandbox's screen takes beyond a simulator's: both Command keys and F1-F12.
+        private static let desktopUsages: [UInt16: Int] = [
+            0x37: 0xE3, 0x36: 0xE7,
+            0x7A: 0x3A, 0x78: 0x3B, 0x63: 0x3C, 0x76: 0x3D, 0x60: 0x3E, 0x61: 0x3F,
+            0x62: 0x40, 0x64: 0x41, 0x65: 0x42, 0x6D: 0x43, 0x67: 0x44, 0x6F: 0x45,
+        ]
+
         // MARK: NSWindowDelegate
+
+        /// Keys still down when the window stops being key, such as Command after Cmd+Tab, would stay down on the Mac.
+        func windowDidResignKey(_: Notification) {
+            for usage in heldKeys {
+                send(["t": "key", "u": usage, "d": false])
+            }
+            heldKeys.removeAll()
+        }
 
         /// Keeps the device's shape while the window resizes.
         func windowWillResize(_: NSWindow, to size: NSSize) -> NSSize {
@@ -925,6 +1012,16 @@
         /// The frame on screen, kept until the next replaces it so the decoder doesn't reuse its surface.
         private(set) var currentFrame: CVImageBuffer?
         var onTouch: ((CGPoint, Int, Bool, TimeInterval) -> Void)?
+        /// A desktop's mouse instead of touches: the point, the phase (0 down, 1 move, 2 up) and the DOM's button number
+        /// (0 left, 1 middle, 2 right), nil for a move without one pressed.
+        var onMouse: ((CGPoint, Int, Int?) -> Void)? {
+            didSet { updateTrackingAreas() }
+        }
+
+        /// A desktop's scroll wheel: the point and the distance in pixels, signed as a browser's wheel event's.
+        var onScroll: ((CGPoint, CGFloat, CGFloat) -> Void)?
+        /// The desktop button held down, as the dashboard keeps one at a time.
+        private var pressedButton: Int?
         var onKey: ((NSEvent, Bool) -> Void)?
         var onModifiers: ((NSEvent) -> Void)?
         /// Menu shortcuts first; what no menu item takes goes to iOS.
@@ -1016,9 +1113,33 @@
         override var acceptsFirstResponder: Bool { true }
         override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
-        override func mouseDown(with event: NSEvent) { touch(event, phase: 0) }
-        override func mouseDragged(with event: NSEvent) { touch(event, phase: 1) }
-        override func mouseUp(with event: NSEvent) { touch(event, phase: 2) }
+        override func mouseDown(with event: NSEvent) { leftMouse(event, phase: 0) }
+        override func mouseDragged(with event: NSEvent) { leftMouse(event, phase: 1) }
+        override func mouseUp(with event: NSEvent) { leftMouse(event, phase: 2) }
+        override func rightMouseDown(with event: NSEvent) { mouse(event, phase: 0, button: 2) }
+        override func rightMouseDragged(with event: NSEvent) { mouse(event, phase: 1, button: 2) }
+        override func rightMouseUp(with event: NSEvent) { mouse(event, phase: 2, button: 2) }
+        override func otherMouseDown(with event: NSEvent) { if event.buttonNumber == 2 { mouse(event, phase: 0, button: 1) } }
+        override func otherMouseDragged(with event: NSEvent) { if event.buttonNumber == 2 { mouse(event, phase: 1, button: 1) } }
+        override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { mouse(event, phase: 2, button: 1) } }
+        override func mouseMoved(with event: NSEvent) { if pressedButton == nil { mouse(event, phase: 1, button: nil) } }
+
+        override func scrollWheel(with event: NSEvent) {
+            guard let onScroll, let point = normalized(event) else { return }
+            // AppKit's deltas point where the content moves, a browser's where the view does; a wheel without
+            // precise deltas counts lines, which the dashboard takes as 16 pixels.
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+            onScroll(point, -event.scrollingDeltaX * scale, -event.scrollingDeltaY * scale)
+        }
+
+        /// Moves without a button pressed only reach the view through a tracking area.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            guard onMouse != nil else { return }
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        }
+
         override func keyDown(with event: NSEvent) { onKey?(event, true) }
         override func keyUp(with event: NSEvent) { onKey?(event, false) }
         override func flagsChanged(with event: NSEvent) { onModifiers?(event) }
@@ -1034,13 +1155,35 @@
         }
 
         private func touch(_ event: NSEvent, phase: Int) {
-            guard bounds.width > 0, bounds.height > 0 else { return }
+            guard let point = normalized(event) else { return }
+            onTouch?(point, phase, event.modifierFlags.contains(.option), event.timestamp)
+        }
+
+        /// The left button touches a simulator and clicks a desktop.
+        private func leftMouse(_ event: NSEvent, phase: Int) {
+            if onMouse == nil { touch(event, phase: phase) } else { mouse(event, phase: phase, button: 0) }
+        }
+
+        private func mouse(_ event: NSEvent, phase: Int, button: Int?) {
+            guard let onMouse, let point = normalized(event) else { return }
+            switch phase {
+            case 0:
+                guard pressedButton == nil else { return }
+                pressedButton = button
+            case 2:
+                guard pressedButton != nil, pressedButton == button else { return }
+                pressedButton = nil
+            default:
+                guard pressedButton == button else { return }
+            }
+            onMouse(point, phase, button)
+        }
+
+        /// The event's position on the screen, from 0 to 1, from the top left.
+        private func normalized(_ event: NSEvent) -> CGPoint? {
+            guard bounds.width > 0, bounds.height > 0 else { return nil }
             let point = convert(event.locationInWindow, from: nil)
-            let normalized = CGPoint(
-                x: min(max(point.x / bounds.width, 0), 1),
-                y: min(max(point.y / bounds.height, 0), 1)
-            )
-            onTouch?(normalized, phase, event.modifierFlags.contains(.option), event.timestamp)
+            return CGPoint(x: min(max(point.x / bounds.width, 0), 1), y: min(max(point.y / bounds.height, 0), 1))
         }
     }
 

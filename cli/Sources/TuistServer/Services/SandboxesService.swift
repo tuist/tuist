@@ -19,6 +19,7 @@ public typealias ServerSandboxCommand = Components.Schemas.SandboxStartedCommand
 public typealias ServerSandboxCommandLogLine = Components.Schemas.SandboxCommandLogLine
 public typealias ServerSandboxPort = Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload
 public typealias ServerSandboxPorts = Operations.listSandboxPorts.Output.Ok.Body.jsonPayload
+public typealias ServerSandboxView = Components.Schemas.SandboxView
 
 /// A sandbox action that answers the sandbox it changed.
 public enum SandboxTransition: String, Sendable {
@@ -91,6 +92,9 @@ public protocol SandboxesServicing: Sendable {
         serverURL: URL,
         sandboxID: String
     ) async throws -> ServerSandbox
+    /// Starts a macOS sandbox's live view of its whole screen, resuming it when paused, and answers the WebSocket to
+    /// watch and drive it through.
+    func openSandboxView(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandboxView
     func deleteSandbox(accountHandle: String, serverURL: URL, sandboxID: String) async throws
     /// Starts a command detached in the sandbox (`POST .../commands`), which outlives any one request. Sent again with the
     /// same `id`, it answers the command the first request started instead of starting another. With `waitSeconds`, the
@@ -483,6 +487,27 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         // `no_lifetime`: an integration owns the sandbox, or it predates lifetimes.
         case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func openSandboxView(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandboxView {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).openSandboxView(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        // `desktop_view_unsupported` (not a macOS sandbox) or `desktop_view_unavailable` (not enabled for the account).
+        case let .unprocessableContent(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
         }
     }

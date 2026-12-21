@@ -17,6 +17,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}/runs/get(listTestCaseRunsByTestCase)`.
     @available(*, deprecated)
     func listTestCaseRunsByTestCase(_ input: Operations.listTestCaseRunsByTestCase.Input) async throws -> Operations.listTestCaseRunsByTestCase.Output
+    /// List the apps installed on a simulator.
+    ///
+    /// Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)`.
+    func listSimulatorApps(_ input: Operations.listSimulatorApps.Input) async throws -> Operations.listSimulatorApps.Output
     /// Create a test case run attachment and get a presigned upload URL.
     ///
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/attachments`.
@@ -36,7 +43,7 @@ public protocol APIProtocol: Sendable {
     func listSimulators(_ input: Operations.listSimulators.Input) async throws -> Operations.listSimulators.Output
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 10 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -289,6 +296,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/post(cancelSandboxCommand)`.
     func cancelSandboxCommand(_ input: Operations.cancelSandboxCommand.Input) async throws -> Operations.cancelSandboxCommand.Output
+    /// Grant, revoke or reset an app's privacy permission on a simulator.
+    ///
+    /// Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)`.
+    func setSimulatorPrivacy(_ input: Operations.setSimulatorPrivacy.Input) async throws -> Operations.setSimulatorPrivacy.Output
     /// Revokes a project token.
     ///
     /// - Remark: HTTP `DELETE /api/projects/{account_handle}/{project_handle}/tokens/{id}`.
@@ -561,6 +575,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/crates/{crate_id}/compilations`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/cargo/crates/{crate_id}/compilations/get(listProjectCargoCrateHistory)`.
     func listProjectCargoCrateHistory(_ input: Operations.listProjectCargoCrateHistory.Input) async throws -> Operations.listProjectCargoCrateHistory.Output
+    /// Simulate a simulator's location.
+    ///
+    /// Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)`.
+    func setSimulatorLocation(_ input: Operations.setSimulatorLocation.Input) async throws -> Operations.setSimulatorLocation.Output
     /// Get a command.
     ///
     /// With `wait_seconds`, waits until the command ends or the time passes.
@@ -953,6 +974,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/remote-execution/activity`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/remote-execution/activity/get(getRemoteExecutionActivity)`.
     func getRemoteExecutionActivity(_ input: Operations.getRemoteExecutionActivity.Input) async throws -> Operations.getRemoteExecutionActivity.Output
+    /// Send a push notification to a simulator's app.
+    ///
+    /// Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)`.
+    func pushSimulatorNotification(_ input: Operations.pushSimulatorNotification.Input) async throws -> Operations.pushSimulatorNotification.Output
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -1075,6 +1103,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/previews/latest`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/previews/latest/get(getLatestPreview)`.
     func getLatestPreview(_ input: Operations.getLatestPreview.Input) async throws -> Operations.getLatestPreview.Output
+    /// Read a simulator's pasteboard.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)`.
+    func getSimulatorClipboard(_ input: Operations.getSimulatorClipboard.Input) async throws -> Operations.getSimulatorClipboard.Output
+    /// Put text on a simulator's pasteboard.
+    ///
+    /// Puts `text` on the pasteboard, so a paste in the app inserts it.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)`.
+    func setSimulatorClipboard(_ input: Operations.setSimulatorClipboard.Input) async throws -> Operations.setSimulatorClipboard.Output
     /// It generates a signed URL for uploading a part
     ///
     /// Given an upload ID and a part number, this endpoint returns a signed URL that can be used to upload a part of a multipart upload. The URL is short-lived and expires in 120 seconds.
@@ -1742,6 +1782,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/auth/apple`.
     /// - Remark: Generated from `#/paths//api/auth/apple/post(authenticateApple)`.
     func authenticateApple(_ input: Operations.authenticateApple.Input) async throws -> Operations.authenticateApple.Output
+    /// Get a simulator's appearance, contrast and text size.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)`.
+    func getSimulatorSettings(_ input: Operations.getSimulatorSettings.Input) async throws -> Operations.getSimulatorSettings.Output
+    /// Change a simulator's appearance, contrast or text size.
+    ///
+    /// Sets the settings given and returns all of them. Running apps see the change at once.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)`.
+    func updateSimulatorSettings(_ input: Operations.updateSimulatorSettings.Input) async throws -> Operations.updateSimulatorSettings.Output
     /// Get one sanitized log captured for a Bazel invocation.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/logs/{invocation_log_id}`.
@@ -1863,6 +1915,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}/get(getGradleBuild)`.
     func getGradleBuild(_ input: Operations.getGradleBuild.Input) async throws -> Operations.getGradleBuild.Output
+    /// Override what a simulator's status bar shows.
+    ///
+    /// Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)`.
+    func setSimulatorStatusBar(_ input: Operations.setSimulatorStatusBar.Input) async throws -> Operations.setSimulatorStatusBar.Output
     /// Get the baseline of a snapshot set for a checkout.
     ///
     /// The build a build of the set uploaded from this checkout would be compared with, and its images, each with a presigned URL to download the PNG from. Clients use it to verify images locally against the baseline instead of keeping reference images in the repository. `build` is null and `images` empty while the set has no baseline.
@@ -1930,6 +1989,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/builds/upload/complete`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/upload/complete/post(completeBuildsMultipartUpload)`.
     func completeBuildsMultipartUpload(_ input: Operations.completeBuildsMultipartUpload.Input) async throws -> Operations.completeBuildsMultipartUpload.Output
+    /// Open a macOS sandbox's live view.
+    ///
+    /// Starts streaming the sandbox's whole screen and returns a WebSocket that sends it as H.264 and takes mouse, scroll, key, text and paste messages. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. Opening it resumes a paused sandbox; the stream stops 5 minutes after its last viewer leaves, and opening it again restarts it. `desktop_view_unsupported` (422) for a sandbox that has no screen to show, `desktop_view_unavailable` (409) for one whose image predates live view.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/view`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)`.
+    func openSandboxView(_ input: Operations.openSandboxView.Input) async throws -> Operations.openSandboxView.Output
     /// Open a URL on a simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url`.
@@ -2219,65 +2285,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/cache/token`.
     /// - Remark: Generated from `#/paths//api/cache/token/post(getCacheToken)`.
     func getCacheToken(_ input: Operations.getCacheToken.Input) async throws -> Operations.getCacheToken.Output
-    /// Simulate a simulator's location.
-    ///
-    /// Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)`.
-    func setSimulatorLocation(_ input: Operations.setSimulatorLocation.Input) async throws -> Operations.setSimulatorLocation.Output
-    /// Send a push notification to a simulator's app.
-    ///
-    /// Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)`.
-    func pushSimulatorNotification(_ input: Operations.pushSimulatorNotification.Input) async throws -> Operations.pushSimulatorNotification.Output
-    /// Get a simulator's appearance, contrast and text size.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)`.
-    func getSimulatorSettings(_ input: Operations.getSimulatorSettings.Input) async throws -> Operations.getSimulatorSettings.Output
-    /// Change a simulator's appearance, contrast or text size.
-    ///
-    /// Sets the settings given and returns all of them. Running apps see the change at once.
-    ///
-    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)`.
-    func updateSimulatorSettings(_ input: Operations.updateSimulatorSettings.Input) async throws -> Operations.updateSimulatorSettings.Output
-    /// Override what a simulator's status bar shows.
-    ///
-    /// Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)`.
-    func setSimulatorStatusBar(_ input: Operations.setSimulatorStatusBar.Input) async throws -> Operations.setSimulatorStatusBar.Output
-    /// Read a simulator's pasteboard.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)`.
-    func getSimulatorClipboard(_ input: Operations.getSimulatorClipboard.Input) async throws -> Operations.getSimulatorClipboard.Output
-    /// Put text on a simulator's pasteboard.
-    ///
-    /// Puts `text` on the pasteboard, so a paste in the app inserts it.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)`.
-    func setSimulatorClipboard(_ input: Operations.setSimulatorClipboard.Input) async throws -> Operations.setSimulatorClipboard.Output
-    /// Grant, revoke or reset an app's privacy permission on a simulator.
-    ///
-    /// Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)`.
-    func setSimulatorPrivacy(_ input: Operations.setSimulatorPrivacy.Input) async throws -> Operations.setSimulatorPrivacy.Output
-    /// List the apps installed on a simulator.
-    ///
-    /// Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)`.
-    func listSimulatorApps(_ input: Operations.listSimulatorApps.Input) async throws -> Operations.listSimulatorApps.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -2295,6 +2302,21 @@ extension APIProtocol {
         try await listTestCaseRunsByTestCase(Operations.listTestCaseRunsByTestCase.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// List the apps installed on a simulator.
+    ///
+    /// Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)`.
+    public func listSimulatorApps(
+        path: Operations.listSimulatorApps.Input.Path,
+        headers: Operations.listSimulatorApps.Input.Headers = .init()
+    ) async throws -> Operations.listSimulatorApps.Output {
+        try await listSimulatorApps(Operations.listSimulatorApps.Input(
+            path: path,
             headers: headers
         ))
     }
@@ -2337,7 +2359,7 @@ extension APIProtocol {
     }
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 10 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -2942,6 +2964,23 @@ extension APIProtocol {
         try await cancelSandboxCommand(Operations.cancelSandboxCommand.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Grant, revoke or reset an app's privacy permission on a simulator.
+    ///
+    /// Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)`.
+    public func setSimulatorPrivacy(
+        path: Operations.setSimulatorPrivacy.Input.Path,
+        headers: Operations.setSimulatorPrivacy.Input.Headers = .init(),
+        body: Operations.setSimulatorPrivacy.Input.Body? = nil
+    ) async throws -> Operations.setSimulatorPrivacy.Output {
+        try await setSimulatorPrivacy(Operations.setSimulatorPrivacy.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Revokes a project token.
@@ -3608,6 +3647,23 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Simulate a simulator's location.
+    ///
+    /// Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)`.
+    public func setSimulatorLocation(
+        path: Operations.setSimulatorLocation.Input.Path,
+        headers: Operations.setSimulatorLocation.Input.Headers = .init(),
+        body: Operations.setSimulatorLocation.Input.Body? = nil
+    ) async throws -> Operations.setSimulatorLocation.Output {
+        try await setSimulatorLocation(Operations.setSimulatorLocation.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Get a command.
@@ -4570,6 +4626,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Send a push notification to a simulator's app.
+    ///
+    /// Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)`.
+    public func pushSimulatorNotification(
+        path: Operations.pushSimulatorNotification.Input.Path,
+        headers: Operations.pushSimulatorNotification.Input.Headers = .init(),
+        body: Operations.pushSimulatorNotification.Input.Body? = nil
+    ) async throws -> Operations.pushSimulatorNotification.Output {
+        try await pushSimulatorNotification(Operations.pushSimulatorNotification.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -4846,6 +4919,36 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Read a simulator's pasteboard.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)`.
+    public func getSimulatorClipboard(
+        path: Operations.getSimulatorClipboard.Input.Path,
+        headers: Operations.getSimulatorClipboard.Input.Headers = .init()
+    ) async throws -> Operations.getSimulatorClipboard.Output {
+        try await getSimulatorClipboard(Operations.getSimulatorClipboard.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Put text on a simulator's pasteboard.
+    ///
+    /// Puts `text` on the pasteboard, so a paste in the app inserts it.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)`.
+    public func setSimulatorClipboard(
+        path: Operations.setSimulatorClipboard.Input.Path,
+        headers: Operations.setSimulatorClipboard.Input.Headers = .init(),
+        body: Operations.setSimulatorClipboard.Input.Body? = nil
+    ) async throws -> Operations.setSimulatorClipboard.Output {
+        try await setSimulatorClipboard(Operations.setSimulatorClipboard.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// It generates a signed URL for uploading a part
@@ -6461,6 +6564,36 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Get a simulator's appearance, contrast and text size.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)`.
+    public func getSimulatorSettings(
+        path: Operations.getSimulatorSettings.Input.Path,
+        headers: Operations.getSimulatorSettings.Input.Headers = .init()
+    ) async throws -> Operations.getSimulatorSettings.Output {
+        try await getSimulatorSettings(Operations.getSimulatorSettings.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Change a simulator's appearance, contrast or text size.
+    ///
+    /// Sets the settings given and returns all of them. Running apps see the change at once.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)`.
+    public func updateSimulatorSettings(
+        path: Operations.updateSimulatorSettings.Input.Path,
+        headers: Operations.updateSimulatorSettings.Input.Headers = .init(),
+        body: Operations.updateSimulatorSettings.Input.Body? = nil
+    ) async throws -> Operations.updateSimulatorSettings.Output {
+        try await updateSimulatorSettings(Operations.updateSimulatorSettings.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Get one sanitized log captured for a Bazel invocation.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/logs/{invocation_log_id}`.
@@ -6756,6 +6889,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Override what a simulator's status bar shows.
+    ///
+    /// Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)`.
+    public func setSimulatorStatusBar(
+        path: Operations.setSimulatorStatusBar.Input.Path,
+        headers: Operations.setSimulatorStatusBar.Input.Headers = .init(),
+        body: Operations.setSimulatorStatusBar.Input.Body? = nil
+    ) async throws -> Operations.setSimulatorStatusBar.Output {
+        try await setSimulatorStatusBar(Operations.setSimulatorStatusBar.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Get the baseline of a snapshot set for a checkout.
     ///
     /// The build a build of the set uploaded from this checkout would be compared with, and its images, each with a presigned URL to download the PNG from. Clients use it to verify images locally against the baseline instead of keeping reference images in the repository. `build` is null and `images` empty while the set has no baseline.
@@ -6915,6 +7065,21 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Open a macOS sandbox's live view.
+    ///
+    /// Starts streaming the sandbox's whole screen and returns a WebSocket that sends it as H.264 and takes mouse, scroll, key, text and paste messages. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. Opening it resumes a paused sandbox; the stream stops 5 minutes after its last viewer leaves, and opening it again restarts it. `desktop_view_unsupported` (422) for a sandbox that has no screen to show, `desktop_view_unavailable` (409) for one whose image predates live view.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/view`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)`.
+    public func openSandboxView(
+        path: Operations.openSandboxView.Input.Path,
+        headers: Operations.openSandboxView.Input.Headers = .init()
+    ) async throws -> Operations.openSandboxView.Output {
+        try await openSandboxView(Operations.openSandboxView.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Open a URL on a simulator.
@@ -7610,149 +7775,6 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Simulate a simulator's location.
-    ///
-    /// Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)`.
-    public func setSimulatorLocation(
-        path: Operations.setSimulatorLocation.Input.Path,
-        headers: Operations.setSimulatorLocation.Input.Headers = .init(),
-        body: Operations.setSimulatorLocation.Input.Body? = nil
-    ) async throws -> Operations.setSimulatorLocation.Output {
-        try await setSimulatorLocation(Operations.setSimulatorLocation.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Send a push notification to a simulator's app.
-    ///
-    /// Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)`.
-    public func pushSimulatorNotification(
-        path: Operations.pushSimulatorNotification.Input.Path,
-        headers: Operations.pushSimulatorNotification.Input.Headers = .init(),
-        body: Operations.pushSimulatorNotification.Input.Body? = nil
-    ) async throws -> Operations.pushSimulatorNotification.Output {
-        try await pushSimulatorNotification(Operations.pushSimulatorNotification.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Get a simulator's appearance, contrast and text size.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)`.
-    public func getSimulatorSettings(
-        path: Operations.getSimulatorSettings.Input.Path,
-        headers: Operations.getSimulatorSettings.Input.Headers = .init()
-    ) async throws -> Operations.getSimulatorSettings.Output {
-        try await getSimulatorSettings(Operations.getSimulatorSettings.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Change a simulator's appearance, contrast or text size.
-    ///
-    /// Sets the settings given and returns all of them. Running apps see the change at once.
-    ///
-    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)`.
-    public func updateSimulatorSettings(
-        path: Operations.updateSimulatorSettings.Input.Path,
-        headers: Operations.updateSimulatorSettings.Input.Headers = .init(),
-        body: Operations.updateSimulatorSettings.Input.Body? = nil
-    ) async throws -> Operations.updateSimulatorSettings.Output {
-        try await updateSimulatorSettings(Operations.updateSimulatorSettings.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Override what a simulator's status bar shows.
-    ///
-    /// Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)`.
-    public func setSimulatorStatusBar(
-        path: Operations.setSimulatorStatusBar.Input.Path,
-        headers: Operations.setSimulatorStatusBar.Input.Headers = .init(),
-        body: Operations.setSimulatorStatusBar.Input.Body? = nil
-    ) async throws -> Operations.setSimulatorStatusBar.Output {
-        try await setSimulatorStatusBar(Operations.setSimulatorStatusBar.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Read a simulator's pasteboard.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)`.
-    public func getSimulatorClipboard(
-        path: Operations.getSimulatorClipboard.Input.Path,
-        headers: Operations.getSimulatorClipboard.Input.Headers = .init()
-    ) async throws -> Operations.getSimulatorClipboard.Output {
-        try await getSimulatorClipboard(Operations.getSimulatorClipboard.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Put text on a simulator's pasteboard.
-    ///
-    /// Puts `text` on the pasteboard, so a paste in the app inserts it.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)`.
-    public func setSimulatorClipboard(
-        path: Operations.setSimulatorClipboard.Input.Path,
-        headers: Operations.setSimulatorClipboard.Input.Headers = .init(),
-        body: Operations.setSimulatorClipboard.Input.Body? = nil
-    ) async throws -> Operations.setSimulatorClipboard.Output {
-        try await setSimulatorClipboard(Operations.setSimulatorClipboard.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Grant, revoke or reset an app's privacy permission on a simulator.
-    ///
-    /// Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)`.
-    public func setSimulatorPrivacy(
-        path: Operations.setSimulatorPrivacy.Input.Path,
-        headers: Operations.setSimulatorPrivacy.Input.Headers = .init(),
-        body: Operations.setSimulatorPrivacy.Input.Body? = nil
-    ) async throws -> Operations.setSimulatorPrivacy.Output {
-        try await setSimulatorPrivacy(Operations.setSimulatorPrivacy.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// List the apps installed on a simulator.
-    ///
-    /// Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)`.
-    public func listSimulatorApps(
-        path: Operations.listSimulatorApps.Input.Path,
-        headers: Operations.listSimulatorApps.Input.Headers = .init()
-    ) async throws -> Operations.listSimulatorApps.Output {
-        try await listSimulatorApps(Operations.listSimulatorApps.Input(
-            path: path,
-            headers: headers
-        ))
-    }
 }
 
 /// Server URLs defined in the OpenAPI document.
@@ -7832,6 +7854,98 @@ public enum Components {
                 case has_next_page
                 case has_previous_page
                 case start_cursor
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxView`.
+        public struct SandboxView: Codable, Hashable, Sendable {
+            /// Admits the caller through the gateway while they keep access to the sandbox. A secret.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxView/access_token`.
+            public var access_token: Swift.String
+            /// The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxView/dashboard_url`.
+            public var dashboard_url: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxView/sandbox_id`.
+            public var sandbox_id: Swift.String
+            /// The sandbox's stream secret, the same for every viewer.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxView/stream_token`.
+            public var stream_token: Swift.String
+            /// The view's HTTPS URL on the sandbox-ports domain.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxView/url`.
+            public var url: Swift.String
+            /// Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxView/websocket_url`.
+            public var websocket_url: Swift.String
+            /// Creates a new `SandboxView`.
+            ///
+            /// - Parameters:
+            ///   - access_token: Admits the caller through the gateway while they keep access to the sandbox. A secret.
+            ///   - dashboard_url: The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret.
+            ///   - sandbox_id:
+            ///   - stream_token: The sandbox's stream secret, the same for every viewer.
+            ///   - url: The view's HTTPS URL on the sandbox-ports domain.
+            ///   - websocket_url: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON.
+            public init(
+                access_token: Swift.String,
+                dashboard_url: Swift.String,
+                sandbox_id: Swift.String,
+                stream_token: Swift.String,
+                url: Swift.String,
+                websocket_url: Swift.String
+            ) {
+                self.access_token = access_token
+                self.dashboard_url = dashboard_url
+                self.sandbox_id = sandbox_id
+                self.stream_token = stream_token
+                self.url = url
+                self.websocket_url = websocket_url
+            }
+            public enum CodingKeys: String, CodingKey {
+                case access_token
+                case dashboard_url
+                case sandbox_id
+                case stream_token
+                case url
+                case websocket_url
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.access_token = try container.decode(
+                    Swift.String.self,
+                    forKey: .access_token
+                )
+                self.dashboard_url = try container.decode(
+                    Swift.String.self,
+                    forKey: .dashboard_url
+                )
+                self.sandbox_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .sandbox_id
+                )
+                self.stream_token = try container.decode(
+                    Swift.String.self,
+                    forKey: .stream_token
+                )
+                self.url = try container.decode(
+                    Swift.String.self,
+                    forKey: .url
+                )
+                self.websocket_url = try container.decode(
+                    Swift.String.self,
+                    forKey: .websocket_url
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "access_token",
+                    "dashboard_url",
+                    "sandbox_id",
+                    "stream_token",
+                    "url",
+                    "websocket_url"
+                ])
             }
         }
         /// Fires once a job created through the runners API completes, fails or is cancelled. The `object` carries the final `conclusion`.
@@ -9267,6 +9381,10 @@ public enum Components {
                 public var expires_at: Foundation.Date
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/id`.
                 public var id: Swift.String
+                /// Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/memory`.
+                public var memory: Swift.Bool
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/name`.
                 public var name: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/platform`.
@@ -9301,6 +9419,7 @@ public enum Components {
                 ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                 ///   - expires_at: When it is deleted.
                 ///   - id:
+                ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
                 ///   - name:
                 ///   - platform:
                 ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
@@ -9313,6 +9432,7 @@ public enum Components {
                     egress: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload? = nil,
                     expires_at: Foundation.Date,
                     id: Swift.String,
+                    memory: Swift.Bool,
                     name: Swift.String? = nil,
                     platform: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.platformPayload,
                     sandbox_id: Swift.String? = nil,
@@ -9325,6 +9445,7 @@ public enum Components {
                     self.egress = egress
                     self.expires_at = expires_at
                     self.id = id
+                    self.memory = memory
                     self.name = name
                     self.platform = platform
                     self.sandbox_id = sandbox_id
@@ -9338,6 +9459,7 @@ public enum Components {
                     case egress
                     case expires_at
                     case id
+                    case memory
                     case name
                     case platform
                     case sandbox_id
@@ -9363,6 +9485,10 @@ public enum Components {
                     self.id = try container.decode(
                         Swift.String.self,
                         forKey: .id
+                    )
+                    self.memory = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .memory
                     )
                     self.name = try container.decodeIfPresent(
                         Swift.String.self,
@@ -9397,6 +9523,7 @@ public enum Components {
                         "egress",
                         "expires_at",
                         "id",
+                        "memory",
                         "name",
                         "platform",
                         "sandbox_id",
@@ -11727,6 +11854,81 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CacheRunsIndexPage`.
         public typealias CacheRunsIndexPage = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar`.
+        public struct SimulatorStatusBar: Codable, Hashable, Sendable {
+            /// Whether every override was dropped.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/cleared`.
+            public var cleared: Swift.Bool
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/device`.
+            public var device: Swift.String
+            /// The overrides this call set; earlier ones of other fields stay.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/overrides`.
+            public struct overridesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `overridesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                public init(from decoder: any Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// The overrides this call set; earlier ones of other fields stay.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/overrides`.
+            public var overrides: Components.Schemas.SimulatorStatusBar.overridesPayload
+            /// Creates a new `SimulatorStatusBar`.
+            ///
+            /// - Parameters:
+            ///   - cleared: Whether every override was dropped.
+            ///   - device: The simulator's UDID.
+            ///   - overrides: The overrides this call set; earlier ones of other fields stay.
+            public init(
+                cleared: Swift.Bool,
+                device: Swift.String,
+                overrides: Components.Schemas.SimulatorStatusBar.overridesPayload
+            ) {
+                self.cleared = cleared
+                self.device = device
+                self.overrides = overrides
+            }
+            public enum CodingKeys: String, CodingKey {
+                case cleared
+                case device
+                case overrides
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.cleared = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .cleared
+                )
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                self.overrides = try container.decode(
+                    Components.Schemas.SimulatorStatusBar.overridesPayload.self,
+                    forKey: .overrides
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "cleared",
+                    "device",
+                    "overrides"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CreateNotificationRule`.
         public struct CreateNotificationRule: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CreateNotificationRule/actionsPayload`.
@@ -13535,6 +13737,271 @@ public enum Components {
                     "device",
                     "max_seconds",
                     "recording"
+                ])
+            }
+        }
+        /// The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame`.
+        public struct SimulatorDeviceFrame: Codable, Hashable, Sendable {
+            /// The bezel beside the screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/bezel_x`.
+            public var bezel_x: Swift.Double
+            /// The bezel above and below the screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/bezel_y`.
+            public var bezel_y: Swift.Double
+            /// The body's corner radius.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/body_radius`.
+            public var body_radius: Swift.Double
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/buttonsPayload`.
+            public struct buttonsPayloadPayload: Codable, Hashable, Sendable {
+                /// Its length along its side, as a percentage of the frame.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/buttonsPayload/length`.
+                public var length: Swift.Double
+                /// `left`, `right` or `top`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/buttonsPayload/side`.
+                public var side: Swift.String
+                /// Where it starts along its side, as a percentage of the frame.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/buttonsPayload/start`.
+                public var start: Swift.Double
+                /// Creates a new `buttonsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - length: Its length along its side, as a percentage of the frame.
+                ///   - side: `left`, `right` or `top`.
+                ///   - start: Where it starts along its side, as a percentage of the frame.
+                public init(
+                    length: Swift.Double,
+                    side: Swift.String,
+                    start: Swift.Double
+                ) {
+                    self.length = length
+                    self.side = side
+                    self.start = start
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case length
+                    case side
+                    case start
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.length = try container.decode(
+                        Swift.Double.self,
+                        forKey: .length
+                    )
+                    self.side = try container.decode(
+                        Swift.String.self,
+                        forKey: .side
+                    )
+                    self.start = try container.decode(
+                        Swift.Double.self,
+                        forKey: .start
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "length",
+                        "side",
+                        "start"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/buttons`.
+            public typealias buttonsPayload = [Components.Schemas.SimulatorDeviceFrame.buttonsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/buttons`.
+            public var buttons: Components.Schemas.SimulatorDeviceFrame.buttonsPayload
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/cutout`.
+            public struct cutoutPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/cutout/height`.
+                public var height: Swift.Double
+                /// `island`, `notch` or `hole`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/cutout/kind`.
+                public var kind: Swift.String
+                /// From the screen's top edge.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/cutout/top`.
+                public var top: Swift.Double
+                /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/cutout/width`.
+                public var width: Swift.Double
+                /// Creates a new `cutoutPayload`.
+                ///
+                /// - Parameters:
+                ///   - height:
+                ///   - kind: `island`, `notch` or `hole`.
+                ///   - top: From the screen's top edge.
+                ///   - width:
+                public init(
+                    height: Swift.Double,
+                    kind: Swift.String,
+                    top: Swift.Double,
+                    width: Swift.Double
+                ) {
+                    self.height = height
+                    self.kind = kind
+                    self.top = top
+                    self.width = width
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case height
+                    case kind
+                    case top
+                    case width
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.height = try container.decode(
+                        Swift.Double.self,
+                        forKey: .height
+                    )
+                    self.kind = try container.decode(
+                        Swift.String.self,
+                        forKey: .kind
+                    )
+                    self.top = try container.decode(
+                        Swift.Double.self,
+                        forKey: .top
+                    )
+                    self.width = try container.decode(
+                        Swift.Double.self,
+                        forKey: .width
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "height",
+                        "kind",
+                        "top",
+                        "width"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/cutout`.
+            public var cutout: Components.Schemas.SimulatorDeviceFrame.cutoutPayload?
+            /// Whether a home button sits below the screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/home_button`.
+            public var home_button: Swift.Bool
+            /// The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/kind`.
+            public var kind: Swift.String
+            /// The screen's corner radius.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/radius`.
+            public var radius: Swift.Double
+            /// The screen's height in pixels in its native orientation.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/screen_height`.
+            public var screen_height: Swift.Int
+            /// The screen's width in pixels in its native orientation.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrame/screen_width`.
+            public var screen_width: Swift.Int
+            /// Creates a new `SimulatorDeviceFrame`.
+            ///
+            /// - Parameters:
+            ///   - bezel_x: The bezel beside the screen.
+            ///   - bezel_y: The bezel above and below the screen.
+            ///   - body_radius: The body's corner radius.
+            ///   - buttons:
+            ///   - cutout:
+            ///   - home_button: Whether a home button sits below the screen.
+            ///   - kind: The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`.
+            ///   - radius: The screen's corner radius.
+            ///   - screen_height: The screen's height in pixels in its native orientation.
+            ///   - screen_width: The screen's width in pixels in its native orientation.
+            public init(
+                bezel_x: Swift.Double,
+                bezel_y: Swift.Double,
+                body_radius: Swift.Double,
+                buttons: Components.Schemas.SimulatorDeviceFrame.buttonsPayload,
+                cutout: Components.Schemas.SimulatorDeviceFrame.cutoutPayload? = nil,
+                home_button: Swift.Bool,
+                kind: Swift.String,
+                radius: Swift.Double,
+                screen_height: Swift.Int,
+                screen_width: Swift.Int
+            ) {
+                self.bezel_x = bezel_x
+                self.bezel_y = bezel_y
+                self.body_radius = body_radius
+                self.buttons = buttons
+                self.cutout = cutout
+                self.home_button = home_button
+                self.kind = kind
+                self.radius = radius
+                self.screen_height = screen_height
+                self.screen_width = screen_width
+            }
+            public enum CodingKeys: String, CodingKey {
+                case bezel_x
+                case bezel_y
+                case body_radius
+                case buttons
+                case cutout
+                case home_button
+                case kind
+                case radius
+                case screen_height
+                case screen_width
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.bezel_x = try container.decode(
+                    Swift.Double.self,
+                    forKey: .bezel_x
+                )
+                self.bezel_y = try container.decode(
+                    Swift.Double.self,
+                    forKey: .bezel_y
+                )
+                self.body_radius = try container.decode(
+                    Swift.Double.self,
+                    forKey: .body_radius
+                )
+                self.buttons = try container.decode(
+                    Components.Schemas.SimulatorDeviceFrame.buttonsPayload.self,
+                    forKey: .buttons
+                )
+                self.cutout = try container.decodeIfPresent(
+                    Components.Schemas.SimulatorDeviceFrame.cutoutPayload.self,
+                    forKey: .cutout
+                )
+                self.home_button = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .home_button
+                )
+                self.kind = try container.decode(
+                    Swift.String.self,
+                    forKey: .kind
+                )
+                self.radius = try container.decode(
+                    Swift.Double.self,
+                    forKey: .radius
+                )
+                self.screen_height = try container.decode(
+                    Swift.Int.self,
+                    forKey: .screen_height
+                )
+                self.screen_width = try container.decode(
+                    Swift.Int.self,
+                    forKey: .screen_width
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "bezel_x",
+                    "bezel_y",
+                    "body_radius",
+                    "buttons",
+                    "cutout",
+                    "home_button",
+                    "kind",
+                    "radius",
+                    "screen_height",
+                    "screen_width"
                 ])
             }
         }
@@ -15694,6 +16161,72 @@ public enum Components {
                 case _type = "type"
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SimulatorSettings`.
+        public struct SimulatorSettings: Codable, Hashable, Sendable {
+            /// `light` or `dark`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/appearance`.
+            public var appearance: Swift.String?
+            /// The Dynamic Type text size.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/content_size`.
+            public var content_size: Swift.String?
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/device`.
+            public var device: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/increase_contrast`.
+            public var increase_contrast: Swift.Bool?
+            /// Creates a new `SimulatorSettings`.
+            ///
+            /// - Parameters:
+            ///   - appearance: `light` or `dark`.
+            ///   - content_size: The Dynamic Type text size.
+            ///   - device: The simulator's UDID.
+            ///   - increase_contrast:
+            public init(
+                appearance: Swift.String? = nil,
+                content_size: Swift.String? = nil,
+                device: Swift.String,
+                increase_contrast: Swift.Bool? = nil
+            ) {
+                self.appearance = appearance
+                self.content_size = content_size
+                self.device = device
+                self.increase_contrast = increase_contrast
+            }
+            public enum CodingKeys: String, CodingKey {
+                case appearance
+                case content_size
+                case device
+                case increase_contrast
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.appearance = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .appearance
+                )
+                self.content_size = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .content_size
+                )
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                self.increase_contrast = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .increase_contrast
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "appearance",
+                    "content_size",
+                    "device",
+                    "increase_contrast"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GitHistorySettings`.
         public struct GitHistorySettings: Codable, Hashable, Sendable {
             /// How many files of a commit's tree to list (`uploadCommitListing`); beyond it the listing is marked truncated.
@@ -17331,6 +17864,68 @@ public enum Components {
                 case state
                 case target_platform
                 case updated_at
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy`.
+        public struct SimulatorPrivacy: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/action`.
+            public var action: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/app_id`.
+            public var app_id: Swift.String?
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/device`.
+            public var device: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/service`.
+            public var service: Swift.String
+            /// Creates a new `SimulatorPrivacy`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - app_id:
+            ///   - device: The simulator's UDID.
+            ///   - service:
+            public init(
+                action: Swift.String,
+                app_id: Swift.String? = nil,
+                device: Swift.String,
+                service: Swift.String
+            ) {
+                self.action = action
+                self.app_id = app_id
+                self.device = device
+                self.service = service
+            }
+            public enum CodingKeys: String, CodingKey {
+                case action
+                case app_id
+                case device
+                case service
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.action = try container.decode(
+                    Swift.String.self,
+                    forKey: .action
+                )
+                self.app_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .app_id
+                )
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                self.service = try container.decode(
+                    Swift.String.self,
+                    forKey: .service
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "action",
+                    "app_id",
+                    "device",
+                    "service"
+                ])
             }
         }
         /// Which of the reported test cases have not run in CI on the project's default branch in the trailing ninety days, how many times each should be rerun, the guard that fired if one did, and the parameters the pass runs under.
@@ -19555,6 +20150,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxSnapshot/expires_in_seconds`.
             public var expires_in_seconds: Swift.Int?
+            /// Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxSnapshot/memory`.
+            public var memory: Swift.Bool?
             /// A label for the snapshot.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxSnapshot/name`.
@@ -19563,16 +20162,20 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - expires_in_seconds: How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.
+            ///   - memory: Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept.
             ///   - name: A label for the snapshot.
             public init(
                 expires_in_seconds: Swift.Int? = nil,
+                memory: Swift.Bool? = nil,
                 name: Swift.String? = nil
             ) {
                 self.expires_in_seconds = expires_in_seconds
+                self.memory = memory
                 self.name = name
             }
             public enum CodingKeys: String, CodingKey {
                 case expires_in_seconds
+                case memory
                 case name
             }
             public init(from decoder: any Decoder) throws {
@@ -19581,12 +20184,17 @@ public enum Components {
                     Swift.Int.self,
                     forKey: .expires_in_seconds
                 )
+                self.memory = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .memory
+                )
                 self.name = try container.decodeIfPresent(
                     Swift.String.self,
                     forKey: .name
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "expires_in_seconds",
+                    "memory",
                     "name"
                 ])
             }
@@ -21915,6 +22523,70 @@ public enum Components {
                     "projected_minutes",
                     "trial_credit_cents",
                     "value_cents"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SimulatorApp`.
+        public struct SimulatorApp: Codable, Hashable, Sendable {
+            /// The bundle identifier.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorApp/app_id`.
+            public var app_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SimulatorApp/name`.
+            public var name: Swift.String?
+            /// The URL schemes the app registered, which open its deep links.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorApp/url_schemes`.
+            public var url_schemes: [Swift.String]
+            /// - Remark: Generated from `#/components/schemas/SimulatorApp/version`.
+            public var version: Swift.String?
+            /// Creates a new `SimulatorApp`.
+            ///
+            /// - Parameters:
+            ///   - app_id: The bundle identifier.
+            ///   - name:
+            ///   - url_schemes: The URL schemes the app registered, which open its deep links.
+            ///   - version:
+            public init(
+                app_id: Swift.String,
+                name: Swift.String? = nil,
+                url_schemes: [Swift.String],
+                version: Swift.String? = nil
+            ) {
+                self.app_id = app_id
+                self.name = name
+                self.url_schemes = url_schemes
+                self.version = version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case app_id
+                case name
+                case url_schemes
+                case version
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.app_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .app_id
+                )
+                self.name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                self.url_schemes = try container.decode(
+                    [Swift.String].self,
+                    forKey: .url_schemes
+                )
+                self.version = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .version
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "app_id",
+                    "name",
+                    "url_schemes",
+                    "version"
                 ])
             }
         }
@@ -24755,6 +25427,70 @@ public enum Components {
             case tests = "tests"
             case builds = "builds"
         }
+        /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameCutout`.
+        public struct SimulatorDeviceFrameCutout: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameCutout/height`.
+            public var height: Swift.Double
+            /// `island`, `notch` or `hole`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameCutout/kind`.
+            public var kind: Swift.String
+            /// From the screen's top edge.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameCutout/top`.
+            public var top: Swift.Double
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameCutout/width`.
+            public var width: Swift.Double
+            /// Creates a new `SimulatorDeviceFrameCutout`.
+            ///
+            /// - Parameters:
+            ///   - height:
+            ///   - kind: `island`, `notch` or `hole`.
+            ///   - top: From the screen's top edge.
+            ///   - width:
+            public init(
+                height: Swift.Double,
+                kind: Swift.String,
+                top: Swift.Double,
+                width: Swift.Double
+            ) {
+                self.height = height
+                self.kind = kind
+                self.top = top
+                self.width = width
+            }
+            public enum CodingKeys: String, CodingKey {
+                case height
+                case kind
+                case top
+                case width
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.height = try container.decode(
+                    Swift.Double.self,
+                    forKey: .height
+                )
+                self.kind = try container.decode(
+                    Swift.String.self,
+                    forKey: .kind
+                )
+                self.top = try container.decode(
+                    Swift.Double.self,
+                    forKey: .top
+                )
+                self.width = try container.decode(
+                    Swift.Double.self,
+                    forKey: .width
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "height",
+                    "kind",
+                    "top",
+                    "width"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ExecSandboxCommand`.
         public struct ExecSandboxCommand: Codable, Hashable, Sendable {
             /// The shell command to run.
@@ -26152,8 +26888,8 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/platform`.
             @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case linux = "linux"
                 case darwin = "darwin"
+                case linux = "linux"
             }
             /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
             ///
@@ -26656,6 +27392,61 @@ public enum Components {
                 case partial
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameButton`.
+        public struct SimulatorDeviceFrameButton: Codable, Hashable, Sendable {
+            /// Its length along its side, as a percentage of the frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameButton/length`.
+            public var length: Swift.Double
+            /// `left`, `right` or `top`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameButton/side`.
+            public var side: Swift.String
+            /// Where it starts along its side, as a percentage of the frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorDeviceFrameButton/start`.
+            public var start: Swift.Double
+            /// Creates a new `SimulatorDeviceFrameButton`.
+            ///
+            /// - Parameters:
+            ///   - length: Its length along its side, as a percentage of the frame.
+            ///   - side: `left`, `right` or `top`.
+            ///   - start: Where it starts along its side, as a percentage of the frame.
+            public init(
+                length: Swift.Double,
+                side: Swift.String,
+                start: Swift.Double
+            ) {
+                self.length = length
+                self.side = side
+                self.start = start
+            }
+            public enum CodingKeys: String, CodingKey {
+                case length
+                case side
+                case start
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.length = try container.decode(
+                    Swift.Double.self,
+                    forKey: .length
+                )
+                self.side = try container.decode(
+                    Swift.String.self,
+                    forKey: .side
+                )
+                self.start = try container.decode(
+                    Swift.Double.self,
+                    forKey: .start
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "length",
+                    "side",
+                    "start"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RunnerXcodeVersion`.
         public struct RunnerXcodeVersion: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunnerXcodeVersion/default`.
@@ -26677,6 +27468,112 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case _default = "default"
                 case xcode_version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SimulatorApps`.
+        public struct SimulatorApps: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload`.
+            public struct appsPayloadPayload: Codable, Hashable, Sendable {
+                /// The bundle identifier.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/app_id`.
+                public var app_id: Swift.String
+                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/name`.
+                public var name: Swift.String?
+                /// The URL schemes the app registered, which open its deep links.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/url_schemes`.
+                public var url_schemes: [Swift.String]
+                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/version`.
+                public var version: Swift.String?
+                /// Creates a new `appsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - app_id: The bundle identifier.
+                ///   - name:
+                ///   - url_schemes: The URL schemes the app registered, which open its deep links.
+                ///   - version:
+                public init(
+                    app_id: Swift.String,
+                    name: Swift.String? = nil,
+                    url_schemes: [Swift.String],
+                    version: Swift.String? = nil
+                ) {
+                    self.app_id = app_id
+                    self.name = name
+                    self.url_schemes = url_schemes
+                    self.version = version
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case app_id
+                    case name
+                    case url_schemes
+                    case version
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.app_id = try container.decode(
+                        Swift.String.self,
+                        forKey: .app_id
+                    )
+                    self.name = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .name
+                    )
+                    self.url_schemes = try container.decode(
+                        [Swift.String].self,
+                        forKey: .url_schemes
+                    )
+                    self.version = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .version
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "app_id",
+                        "name",
+                        "url_schemes",
+                        "version"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SimulatorApps/apps`.
+            public typealias appsPayload = [Components.Schemas.SimulatorApps.appsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/SimulatorApps/apps`.
+            public var apps: Components.Schemas.SimulatorApps.appsPayload
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorApps/device`.
+            public var device: Swift.String
+            /// Creates a new `SimulatorApps`.
+            ///
+            /// - Parameters:
+            ///   - apps:
+            ///   - device: The simulator's UDID.
+            public init(
+                apps: Components.Schemas.SimulatorApps.appsPayload,
+                device: Swift.String
+            ) {
+                self.apps = apps
+                self.device = device
+            }
+            public enum CodingKeys: String, CodingKey {
+                case apps
+                case device
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.apps = try container.decode(
+                    Components.Schemas.SimulatorApps.appsPayload.self,
+                    forKey: .apps
+                )
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "apps",
+                    "device"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/RunnerShellSession`.
@@ -28811,18 +29708,19 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/channel_name`.
             public var channel_name: Swift.String?
-            /// For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+            /// For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module; daily sends that message once a day at 09:00 in the project's Slack report time zone, or UTC when it has none.
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/delivery`.
             @frozen public enum deliveryPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case immediate = "immediate"
                 case grouped = "grouped"
+                case daily = "daily"
             }
-            /// For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+            /// For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module; daily sends that message once a day at 09:00 in the project's Slack report time zone, or UTC when it has none.
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/delivery`.
             public var delivery: Components.Schemas.AutomationAlertAction.deliveryPayload?
-            /// For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
+            /// For send_slack actions with grouped or daily delivery. Template of each test's line in the message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/digest_message`.
             public var digest_message: Swift.String?
@@ -28873,8 +29771,8 @@ public enum Components {
             /// - Parameters:
             ///   - channel: Slack channel ID. Required for send_slack actions.
             ///   - channel_name: Slack channel name for display.
-            ///   - delivery: For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
-            ///   - digest_message: For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
+            ///   - delivery: For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module; daily sends that message once a day at 09:00 in the project's Slack report time zone, or UTC when it has none.
+            ///   - digest_message: For send_slack actions with grouped or daily delivery. Template of each test's line in the message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
             ///   - label: Label name. Required for add_label and remove_label actions.
             ///   - message: Message template. Required for send_slack actions. Supports {{variable}} interpolation.
             ///   - recipient: Member @handle for send_email. Sends one email per match.
@@ -29010,8 +29908,8 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookPreview/visibility`.
             @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case _private = "private"
                 case _public = "public"
+                case _private = "private"
             }
             /// Sharing visibility of the preview. `null` for previews uploaded before the account had a default visibility configured.
             ///
@@ -31941,6 +32839,146 @@ public enum Components {
                 case _type = "type"
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation`.
+        public struct SetSimulatorLocation: Codable, Hashable, Sendable {
+            /// Stop any route and drop the simulated location.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/clear`.
+            public var clear: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/latitude`.
+            public var latitude: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/longitude`.
+            public var longitude: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/routePayload`.
+            public struct routePayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/routePayload/latitude`.
+                public var latitude: Swift.Double
+                /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/routePayload/longitude`.
+                public var longitude: Swift.Double
+                /// Creates a new `routePayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - latitude:
+                ///   - longitude:
+                public init(
+                    latitude: Swift.Double,
+                    longitude: Swift.Double
+                ) {
+                    self.latitude = latitude
+                    self.longitude = longitude
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case latitude
+                    case longitude
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.latitude = try container.decode(
+                        Swift.Double.self,
+                        forKey: .latitude
+                    )
+                    self.longitude = try container.decode(
+                        Swift.Double.self,
+                        forKey: .longitude
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "latitude",
+                        "longitude"
+                    ])
+                }
+            }
+            /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/route`.
+            public typealias routePayload = [Components.Schemas.SetSimulatorLocation.routePayloadPayload]
+            /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/route`.
+            public var route: Components.Schemas.SetSimulatorLocation.routePayload?
+            /// One of Xcode's moving location scenarios, which loops.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/scenario`.
+            @frozen public enum scenarioPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case city_bicycle_ride = "city_bicycle_ride"
+                case city_run = "city_run"
+                case freeway_drive = "freeway_drive"
+            }
+            /// One of Xcode's moving location scenarios, which loops.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/scenario`.
+            public var scenario: Components.Schemas.SetSimulatorLocation.scenarioPayload?
+            /// A route's speed in meters a second. Defaults to 20.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/speed_mps`.
+            public var speed_mps: Swift.Double?
+            /// Creates a new `SetSimulatorLocation`.
+            ///
+            /// - Parameters:
+            ///   - clear: Stop any route and drop the simulated location.
+            ///   - latitude:
+            ///   - longitude:
+            ///   - route: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+            ///   - scenario: One of Xcode's moving location scenarios, which loops.
+            ///   - speed_mps: A route's speed in meters a second. Defaults to 20.
+            public init(
+                clear: Swift.Bool? = nil,
+                latitude: Swift.Double? = nil,
+                longitude: Swift.Double? = nil,
+                route: Components.Schemas.SetSimulatorLocation.routePayload? = nil,
+                scenario: Components.Schemas.SetSimulatorLocation.scenarioPayload? = nil,
+                speed_mps: Swift.Double? = nil
+            ) {
+                self.clear = clear
+                self.latitude = latitude
+                self.longitude = longitude
+                self.route = route
+                self.scenario = scenario
+                self.speed_mps = speed_mps
+            }
+            public enum CodingKeys: String, CodingKey {
+                case clear
+                case latitude
+                case longitude
+                case route
+                case scenario
+                case speed_mps
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.clear = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .clear
+                )
+                self.latitude = try container.decodeIfPresent(
+                    Swift.Double.self,
+                    forKey: .latitude
+                )
+                self.longitude = try container.decodeIfPresent(
+                    Swift.Double.self,
+                    forKey: .longitude
+                )
+                self.route = try container.decodeIfPresent(
+                    Components.Schemas.SetSimulatorLocation.routePayload.self,
+                    forKey: .route
+                )
+                self.scenario = try container.decodeIfPresent(
+                    Components.Schemas.SetSimulatorLocation.scenarioPayload.self,
+                    forKey: .scenario
+                )
+                self.speed_mps = try container.decodeIfPresent(
+                    Swift.Double.self,
+                    forKey: .speed_mps
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "clear",
+                    "latitude",
+                    "longitude",
+                    "route",
+                    "scenario",
+                    "speed_mps"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/UploadCommitListingRequest`.
         public struct UploadCommitListingRequest: Codable, Hashable, Sendable {
             /// Whether this request ends the listing (true by default).
@@ -32998,6 +34036,68 @@ public enum Components {
                 case charge_cents
                 case included
                 case used
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification`.
+        public struct PushSimulatorNotification: Codable, Hashable, Sendable {
+            /// The installed app's bundle identifier.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification/app_id`.
+            public var app_id: Swift.String
+            /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification/payload`.
+            public struct payloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `payloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                public init(from decoder: any Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification/payload`.
+            public var payload: Components.Schemas.PushSimulatorNotification.payloadPayload
+            /// Creates a new `PushSimulatorNotification`.
+            ///
+            /// - Parameters:
+            ///   - app_id: The installed app's bundle identifier.
+            ///   - payload: The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
+            public init(
+                app_id: Swift.String,
+                payload: Components.Schemas.PushSimulatorNotification.payloadPayload
+            ) {
+                self.app_id = app_id
+                self.payload = payload
+            }
+            public enum CodingKeys: String, CodingKey {
+                case app_id
+                case payload
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.app_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .app_id
+                )
+                self.payload = try container.decode(
+                    Components.Schemas.PushSimulatorNotification.payloadPayload.self,
+                    forKey: .payload
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "app_id",
+                    "payload"
+                ])
             }
         }
         /// The page number for offset pagination. Defaults to the first page when no cursor is supplied. Omit when using `after` or `before`.
@@ -34842,6 +35942,48 @@ public enum Components {
                     "meta",
                     "occurrence_series",
                     "warnings"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SimulatorLocation`.
+        public struct SimulatorLocation: Codable, Hashable, Sendable {
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorLocation/device`.
+            public var device: Swift.String
+            /// `point`, `route`, `scenario` or `cleared`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorLocation/mode`.
+            public var mode: Swift.String
+            /// Creates a new `SimulatorLocation`.
+            ///
+            /// - Parameters:
+            ///   - device: The simulator's UDID.
+            ///   - mode: `point`, `route`, `scenario` or `cleared`.
+            public init(
+                device: Swift.String,
+                mode: Swift.String
+            ) {
+                self.device = device
+                self.mode = mode
+            }
+            public enum CodingKeys: String, CodingKey {
+                case device
+                case mode
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                self.mode = try container.decode(
+                    Swift.String.self,
+                    forKey: .mode
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "device",
+                    "mode"
                 ])
             }
         }
@@ -39480,7 +40622,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/outcome`.
             public var outcome: Swift.String
-            /// Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, or, on runs recorded before dirty checkouts were selected, `dirty_checkout`.
+            /// Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. An open set that may grow: a client treats a reason it doesn't know as any other fallback and runs every test. Today one of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, `run_policy_all_tests` (the run policy runs every test), or, on runs recorded before dirty checkouts were selected, `dirty_checkout`.
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/reason`.
             public var reason: Swift.String?
@@ -39498,7 +40640,7 @@ public enum Components {
             ///   - matched_pattern: On `tracked_file_changed`, the tracked-file pattern `matched_path` matched: one of the build system's defaults or one of the request's `tracked_files`.
             ///   - matched_pattern_default: Sent with `matched_pattern`: whether it's one of the build system's defaults rather than one of the request's `tracked_files`. A default can be opted out of with a `!` pattern.
             ///   - outcome: `selected` or `fallback`. On `fallback` the client runs default selective testing: the tests in the modules hashing left. A plain string so new outcomes don't break older clients, which treat an unknown outcome as `fallback`.
-            ///   - reason: Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, or, on runs recorded before dirty checkouts were selected, `dirty_checkout`.
+            ///   - reason: Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. An open set that may grow: a client treats a reason it doesn't know as any other fallback and runs every test. Today one of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, `run_policy_all_tests` (the run policy runs every test), or, on runs recorded before dirty checkouts were selected, `dirty_checkout`.
             ///   - skipped_tests: The tests not to run, present when the outcome is `selected`. Sharded runs ignore it and read each shard's list from the shard instead. A test the server doesn't know, such as one added in this change, is never on it and runs.
             public init(
                 counts: Components.Schemas.TestImpactRun.countsPayload? = nil,
@@ -40910,6 +42052,33 @@ public enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SetSimulatorClipboard`.
+        public struct SetSimulatorClipboard: Codable, Hashable, Sendable {
+            /// The text to put on the pasteboard.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetSimulatorClipboard/text`.
+            public var text: Swift.String
+            /// Creates a new `SetSimulatorClipboard`.
+            ///
+            /// - Parameters:
+            ///   - text: The text to put on the pasteboard.
+            public init(text: Swift.String) {
+                self.text = text
+            }
+            public enum CodingKeys: String, CodingKey {
+                case text
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.text = try container.decode(
+                    Swift.String.self,
+                    forKey: .text
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "text"
+                ])
+            }
+        }
         /// Represents an multipart upload's part identified by the upload id and the part number
         ///
         /// - Remark: Generated from `#/components/schemas/ArtifactMultipartUploadPart`.
@@ -42250,6 +43419,61 @@ public enum Components {
                 case target
                 case title
                 case truncated
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SimulatorClipboard`.
+        public struct SimulatorClipboard: Codable, Hashable, Sendable {
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorClipboard/device`.
+            public var device: Swift.String
+            /// The pasteboard's text.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorClipboard/text`.
+            public var text: Swift.String
+            /// Whether the text was cut to its first 900 KB.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorClipboard/truncated`.
+            public var truncated: Swift.Bool
+            /// Creates a new `SimulatorClipboard`.
+            ///
+            /// - Parameters:
+            ///   - device: The simulator's UDID.
+            ///   - text: The pasteboard's text.
+            ///   - truncated: Whether the text was cut to its first 900 KB.
+            public init(
+                device: Swift.String,
+                text: Swift.String,
+                truncated: Swift.Bool
+            ) {
+                self.device = device
+                self.text = text
+                self.truncated = truncated
+            }
+            public enum CodingKeys: String, CodingKey {
+                case device
+                case text
+                case truncated
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                self.text = try container.decode(
+                    Swift.String.self,
+                    forKey: .text
+                )
+                self.truncated = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .truncated
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "device",
+                    "text",
+                    "truncated"
+                ])
             }
         }
         /// The schema for a test case.
@@ -44901,6 +46125,46 @@ public enum Components {
                 case xcode_version
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SimulatorNotificationSent`.
+        public struct SimulatorNotificationSent: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SimulatorNotificationSent/app_id`.
+            public var app_id: Swift.String
+            /// The simulator's UDID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SimulatorNotificationSent/device`.
+            public var device: Swift.String
+            /// Creates a new `SimulatorNotificationSent`.
+            ///
+            /// - Parameters:
+            ///   - app_id:
+            ///   - device: The simulator's UDID.
+            public init(
+                app_id: Swift.String,
+                device: Swift.String
+            ) {
+                self.app_id = app_id
+                self.device = device
+            }
+            public enum CodingKeys: String, CodingKey {
+                case app_id
+                case device
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.app_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .app_id
+                )
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "app_id",
+                    "device"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/AbsentCacheArtifact`.
         public struct AbsentCacheArtifact: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AbsentCacheArtifact/errorsPayload`.
@@ -47021,6 +48285,44 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/BuildCASOutputsIndexPage`.
         public typealias BuildCASOutputsIndexPage = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/SimulatorRoutePoint`.
+        public struct SimulatorRoutePoint: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SimulatorRoutePoint/latitude`.
+            public var latitude: Swift.Double
+            /// - Remark: Generated from `#/components/schemas/SimulatorRoutePoint/longitude`.
+            public var longitude: Swift.Double
+            /// Creates a new `SimulatorRoutePoint`.
+            ///
+            /// - Parameters:
+            ///   - latitude:
+            ///   - longitude:
+            public init(
+                latitude: Swift.Double,
+                longitude: Swift.Double
+            ) {
+                self.latitude = latitude
+                self.longitude = longitude
+            }
+            public enum CodingKeys: String, CodingKey {
+                case latitude
+                case longitude
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.latitude = try container.decode(
+                    Swift.Double.self,
+                    forKey: .latitude
+                )
+                self.longitude = try container.decode(
+                    Swift.Double.self,
+                    forKey: .longitude
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "latitude",
+                    "longitude"
+                ])
+            }
+        }
         /// The maximum number of CAS outputs to return in a single page.
         ///
         /// - Remark: Generated from `#/components/schemas/BuildCASOutputsIndexPageSize`.
@@ -47083,6 +48385,10 @@ public enum Components {
             public var expires_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/id`.
             public var id: Swift.String
+            /// Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/memory`.
+            public var memory: Swift.Bool
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/name`.
             public var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/platform`.
@@ -47117,6 +48423,7 @@ public enum Components {
             ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
             ///   - expires_at: When it is deleted.
             ///   - id:
+            ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
             ///   - name:
             ///   - platform:
             ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
@@ -47129,6 +48436,7 @@ public enum Components {
                 egress: Components.Schemas.SandboxSnapshot.egressPayload? = nil,
                 expires_at: Foundation.Date,
                 id: Swift.String,
+                memory: Swift.Bool,
                 name: Swift.String? = nil,
                 platform: Components.Schemas.SandboxSnapshot.platformPayload,
                 sandbox_id: Swift.String? = nil,
@@ -47141,6 +48449,7 @@ public enum Components {
                 self.egress = egress
                 self.expires_at = expires_at
                 self.id = id
+                self.memory = memory
                 self.name = name
                 self.platform = platform
                 self.sandbox_id = sandbox_id
@@ -47154,6 +48463,7 @@ public enum Components {
                 case egress
                 case expires_at
                 case id
+                case memory
                 case name
                 case platform
                 case sandbox_id
@@ -47179,6 +48489,10 @@ public enum Components {
                 self.id = try container.decode(
                     Swift.String.self,
                     forKey: .id
+                )
+                self.memory = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .memory
                 )
                 self.name = try container.decodeIfPresent(
                     Swift.String.self,
@@ -47213,6 +48527,7 @@ public enum Components {
                     "egress",
                     "expires_at",
                     "id",
+                    "memory",
                     "name",
                     "platform",
                     "sandbox_id",
@@ -48430,7 +49745,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/fallback_reason`.
             public var fallback_reason: Swift.String?
-            /// The git branch, shown on the overview.
+            /// The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/git_branch`.
             public var git_branch: Swift.String?
@@ -48657,7 +49972,7 @@ public enum Components {
             ///   - coverage_policy: Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy.
             ///   - dirty: Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`.
             ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files.
-            ///   - git_branch: The git branch, shown on the overview.
+            ///   - git_branch: The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected.
             ///   - gradle: Gradle only: the scope the invocation tests.
             ///   - head_sha: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
             ///   - mix: Mix only: the scope the invocation tests.
@@ -51283,783 +52598,6 @@ public enum Components {
                 case token
             }
         }
-        /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification`.
-        public struct PushSimulatorNotification: Codable, Hashable, Sendable {
-            /// The installed app's bundle identifier.
-            ///
-            /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification/app_id`.
-            public var app_id: Swift.String
-            /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
-            ///
-            /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification/payload`.
-            public struct payloadPayload: Codable, Hashable, Sendable {
-                /// A container of undocumented properties.
-                public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
-                /// Creates a new `payloadPayload`.
-                ///
-                /// - Parameters:
-                ///   - additionalProperties: A container of undocumented properties.
-                public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
-                    self.additionalProperties = additionalProperties
-                }
-                public init(from decoder: any Decoder) throws {
-                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
-                }
-                public func encode(to encoder: any Encoder) throws {
-                    try encoder.encodeAdditionalProperties(additionalProperties)
-                }
-            }
-            /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
-            ///
-            /// - Remark: Generated from `#/components/schemas/PushSimulatorNotification/payload`.
-            public var payload: Components.Schemas.PushSimulatorNotification.payloadPayload
-            /// Creates a new `PushSimulatorNotification`.
-            ///
-            /// - Parameters:
-            ///   - app_id: The installed app's bundle identifier.
-            ///   - payload: The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
-            public init(
-                app_id: Swift.String,
-                payload: Components.Schemas.PushSimulatorNotification.payloadPayload
-            ) {
-                self.app_id = app_id
-                self.payload = payload
-            }
-            public enum CodingKeys: String, CodingKey {
-                case app_id
-                case payload
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.app_id = try container.decode(
-                    Swift.String.self,
-                    forKey: .app_id
-                )
-                self.payload = try container.decode(
-                    Components.Schemas.PushSimulatorNotification.payloadPayload.self,
-                    forKey: .payload
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "app_id",
-                    "payload"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SetSimulatorClipboard`.
-        public struct SetSimulatorClipboard: Codable, Hashable, Sendable {
-            /// The text to put on the pasteboard.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorClipboard/text`.
-            public var text: Swift.String
-            /// Creates a new `SetSimulatorClipboard`.
-            ///
-            /// - Parameters:
-            ///   - text: The text to put on the pasteboard.
-            public init(text: Swift.String) {
-                self.text = text
-            }
-            public enum CodingKeys: String, CodingKey {
-                case text
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.text = try container.decode(
-                    Swift.String.self,
-                    forKey: .text
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "text"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation`.
-        public struct SetSimulatorLocation: Codable, Hashable, Sendable {
-            /// Stop any route and drop the simulated location.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/clear`.
-            public var clear: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/latitude`.
-            public var latitude: Swift.Double?
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/longitude`.
-            public var longitude: Swift.Double?
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/routePayload`.
-            public struct routePayloadPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/routePayload/latitude`.
-                public var latitude: Swift.Double
-                /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/routePayload/longitude`.
-                public var longitude: Swift.Double
-                /// Creates a new `routePayloadPayload`.
-                ///
-                /// - Parameters:
-                ///   - latitude:
-                ///   - longitude:
-                public init(
-                    latitude: Swift.Double,
-                    longitude: Swift.Double
-                ) {
-                    self.latitude = latitude
-                    self.longitude = longitude
-                }
-                public enum CodingKeys: String, CodingKey {
-                    case latitude
-                    case longitude
-                }
-                public init(from decoder: any Decoder) throws {
-                    let container = try decoder.container(keyedBy: CodingKeys.self)
-                    self.latitude = try container.decode(
-                        Swift.Double.self,
-                        forKey: .latitude
-                    )
-                    self.longitude = try container.decode(
-                        Swift.Double.self,
-                        forKey: .longitude
-                    )
-                    try decoder.ensureNoAdditionalProperties(knownKeys: [
-                        "latitude",
-                        "longitude"
-                    ])
-                }
-            }
-            /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/route`.
-            public typealias routePayload = [Components.Schemas.SetSimulatorLocation.routePayloadPayload]
-            /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/route`.
-            public var route: Components.Schemas.SetSimulatorLocation.routePayload?
-            /// One of Xcode's moving location scenarios, which loops.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/scenario`.
-            @frozen public enum scenarioPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case city_bicycle_ride = "city_bicycle_ride"
-                case city_run = "city_run"
-                case freeway_drive = "freeway_drive"
-            }
-            /// One of Xcode's moving location scenarios, which loops.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/scenario`.
-            public var scenario: Components.Schemas.SetSimulatorLocation.scenarioPayload?
-            /// A route's speed in meters a second. Defaults to 20.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SetSimulatorLocation/speed_mps`.
-            public var speed_mps: Swift.Double?
-            /// Creates a new `SetSimulatorLocation`.
-            ///
-            /// - Parameters:
-            ///   - clear: Stop any route and drop the simulated location.
-            ///   - latitude:
-            ///   - longitude:
-            ///   - route: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-            ///   - scenario: One of Xcode's moving location scenarios, which loops.
-            ///   - speed_mps: A route's speed in meters a second. Defaults to 20.
-            public init(
-                clear: Swift.Bool? = nil,
-                latitude: Swift.Double? = nil,
-                longitude: Swift.Double? = nil,
-                route: Components.Schemas.SetSimulatorLocation.routePayload? = nil,
-                scenario: Components.Schemas.SetSimulatorLocation.scenarioPayload? = nil,
-                speed_mps: Swift.Double? = nil
-            ) {
-                self.clear = clear
-                self.latitude = latitude
-                self.longitude = longitude
-                self.route = route
-                self.scenario = scenario
-                self.speed_mps = speed_mps
-            }
-            public enum CodingKeys: String, CodingKey {
-                case clear
-                case latitude
-                case longitude
-                case route
-                case scenario
-                case speed_mps
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.clear = try container.decodeIfPresent(
-                    Swift.Bool.self,
-                    forKey: .clear
-                )
-                self.latitude = try container.decodeIfPresent(
-                    Swift.Double.self,
-                    forKey: .latitude
-                )
-                self.longitude = try container.decodeIfPresent(
-                    Swift.Double.self,
-                    forKey: .longitude
-                )
-                self.route = try container.decodeIfPresent(
-                    Components.Schemas.SetSimulatorLocation.routePayload.self,
-                    forKey: .route
-                )
-                self.scenario = try container.decodeIfPresent(
-                    Components.Schemas.SetSimulatorLocation.scenarioPayload.self,
-                    forKey: .scenario
-                )
-                self.speed_mps = try container.decodeIfPresent(
-                    Swift.Double.self,
-                    forKey: .speed_mps
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "clear",
-                    "latitude",
-                    "longitude",
-                    "route",
-                    "scenario",
-                    "speed_mps"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorApp`.
-        public struct SimulatorApp: Codable, Hashable, Sendable {
-            /// The bundle identifier.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorApp/app_id`.
-            public var app_id: Swift.String
-            /// - Remark: Generated from `#/components/schemas/SimulatorApp/name`.
-            public var name: Swift.String?
-            /// The URL schemes the app registered, which open its deep links.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorApp/url_schemes`.
-            public var url_schemes: [Swift.String]
-            /// - Remark: Generated from `#/components/schemas/SimulatorApp/version`.
-            public var version: Swift.String?
-            /// Creates a new `SimulatorApp`.
-            ///
-            /// - Parameters:
-            ///   - app_id: The bundle identifier.
-            ///   - name:
-            ///   - url_schemes: The URL schemes the app registered, which open its deep links.
-            ///   - version:
-            public init(
-                app_id: Swift.String,
-                name: Swift.String? = nil,
-                url_schemes: [Swift.String],
-                version: Swift.String? = nil
-            ) {
-                self.app_id = app_id
-                self.name = name
-                self.url_schemes = url_schemes
-                self.version = version
-            }
-            public enum CodingKeys: String, CodingKey {
-                case app_id
-                case name
-                case url_schemes
-                case version
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.app_id = try container.decode(
-                    Swift.String.self,
-                    forKey: .app_id
-                )
-                self.name = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .name
-                )
-                self.url_schemes = try container.decode(
-                    [Swift.String].self,
-                    forKey: .url_schemes
-                )
-                self.version = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .version
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "app_id",
-                    "name",
-                    "url_schemes",
-                    "version"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorApps`.
-        public struct SimulatorApps: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload`.
-            public struct appsPayloadPayload: Codable, Hashable, Sendable {
-                /// The bundle identifier.
-                ///
-                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/app_id`.
-                public var app_id: Swift.String
-                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/name`.
-                public var name: Swift.String?
-                /// The URL schemes the app registered, which open its deep links.
-                ///
-                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/url_schemes`.
-                public var url_schemes: [Swift.String]
-                /// - Remark: Generated from `#/components/schemas/SimulatorApps/appsPayload/version`.
-                public var version: Swift.String?
-                /// Creates a new `appsPayloadPayload`.
-                ///
-                /// - Parameters:
-                ///   - app_id: The bundle identifier.
-                ///   - name:
-                ///   - url_schemes: The URL schemes the app registered, which open its deep links.
-                ///   - version:
-                public init(
-                    app_id: Swift.String,
-                    name: Swift.String? = nil,
-                    url_schemes: [Swift.String],
-                    version: Swift.String? = nil
-                ) {
-                    self.app_id = app_id
-                    self.name = name
-                    self.url_schemes = url_schemes
-                    self.version = version
-                }
-                public enum CodingKeys: String, CodingKey {
-                    case app_id
-                    case name
-                    case url_schemes
-                    case version
-                }
-                public init(from decoder: any Decoder) throws {
-                    let container = try decoder.container(keyedBy: CodingKeys.self)
-                    self.app_id = try container.decode(
-                        Swift.String.self,
-                        forKey: .app_id
-                    )
-                    self.name = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .name
-                    )
-                    self.url_schemes = try container.decode(
-                        [Swift.String].self,
-                        forKey: .url_schemes
-                    )
-                    self.version = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .version
-                    )
-                    try decoder.ensureNoAdditionalProperties(knownKeys: [
-                        "app_id",
-                        "name",
-                        "url_schemes",
-                        "version"
-                    ])
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/SimulatorApps/apps`.
-            public typealias appsPayload = [Components.Schemas.SimulatorApps.appsPayloadPayload]
-            /// - Remark: Generated from `#/components/schemas/SimulatorApps/apps`.
-            public var apps: Components.Schemas.SimulatorApps.appsPayload
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorApps/device`.
-            public var device: Swift.String
-            /// Creates a new `SimulatorApps`.
-            ///
-            /// - Parameters:
-            ///   - apps:
-            ///   - device: The simulator's UDID.
-            public init(
-                apps: Components.Schemas.SimulatorApps.appsPayload,
-                device: Swift.String
-            ) {
-                self.apps = apps
-                self.device = device
-            }
-            public enum CodingKeys: String, CodingKey {
-                case apps
-                case device
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.apps = try container.decode(
-                    Components.Schemas.SimulatorApps.appsPayload.self,
-                    forKey: .apps
-                )
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "apps",
-                    "device"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorClipboard`.
-        public struct SimulatorClipboard: Codable, Hashable, Sendable {
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorClipboard/device`.
-            public var device: Swift.String
-            /// The pasteboard's text.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorClipboard/text`.
-            public var text: Swift.String
-            /// Whether the text was cut to its first 900 KB.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorClipboard/truncated`.
-            public var truncated: Swift.Bool
-            /// Creates a new `SimulatorClipboard`.
-            ///
-            /// - Parameters:
-            ///   - device: The simulator's UDID.
-            ///   - text: The pasteboard's text.
-            ///   - truncated: Whether the text was cut to its first 900 KB.
-            public init(
-                device: Swift.String,
-                text: Swift.String,
-                truncated: Swift.Bool
-            ) {
-                self.device = device
-                self.text = text
-                self.truncated = truncated
-            }
-            public enum CodingKeys: String, CodingKey {
-                case device
-                case text
-                case truncated
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                self.text = try container.decode(
-                    Swift.String.self,
-                    forKey: .text
-                )
-                self.truncated = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .truncated
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "device",
-                    "text",
-                    "truncated"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorLocation`.
-        public struct SimulatorLocation: Codable, Hashable, Sendable {
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorLocation/device`.
-            public var device: Swift.String
-            /// `point`, `route`, `scenario` or `cleared`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorLocation/mode`.
-            public var mode: Swift.String
-            /// Creates a new `SimulatorLocation`.
-            ///
-            /// - Parameters:
-            ///   - device: The simulator's UDID.
-            ///   - mode: `point`, `route`, `scenario` or `cleared`.
-            public init(
-                device: Swift.String,
-                mode: Swift.String
-            ) {
-                self.device = device
-                self.mode = mode
-            }
-            public enum CodingKeys: String, CodingKey {
-                case device
-                case mode
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                self.mode = try container.decode(
-                    Swift.String.self,
-                    forKey: .mode
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "device",
-                    "mode"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorNotificationSent`.
-        public struct SimulatorNotificationSent: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SimulatorNotificationSent/app_id`.
-            public var app_id: Swift.String
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorNotificationSent/device`.
-            public var device: Swift.String
-            /// Creates a new `SimulatorNotificationSent`.
-            ///
-            /// - Parameters:
-            ///   - app_id:
-            ///   - device: The simulator's UDID.
-            public init(
-                app_id: Swift.String,
-                device: Swift.String
-            ) {
-                self.app_id = app_id
-                self.device = device
-            }
-            public enum CodingKeys: String, CodingKey {
-                case app_id
-                case device
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.app_id = try container.decode(
-                    Swift.String.self,
-                    forKey: .app_id
-                )
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "app_id",
-                    "device"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy`.
-        public struct SimulatorPrivacy: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/action`.
-            public var action: Swift.String
-            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/app_id`.
-            public var app_id: Swift.String?
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/device`.
-            public var device: Swift.String
-            /// - Remark: Generated from `#/components/schemas/SimulatorPrivacy/service`.
-            public var service: Swift.String
-            /// Creates a new `SimulatorPrivacy`.
-            ///
-            /// - Parameters:
-            ///   - action:
-            ///   - app_id:
-            ///   - device: The simulator's UDID.
-            ///   - service:
-            public init(
-                action: Swift.String,
-                app_id: Swift.String? = nil,
-                device: Swift.String,
-                service: Swift.String
-            ) {
-                self.action = action
-                self.app_id = app_id
-                self.device = device
-                self.service = service
-            }
-            public enum CodingKeys: String, CodingKey {
-                case action
-                case app_id
-                case device
-                case service
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.action = try container.decode(
-                    Swift.String.self,
-                    forKey: .action
-                )
-                self.app_id = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .app_id
-                )
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                self.service = try container.decode(
-                    Swift.String.self,
-                    forKey: .service
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "action",
-                    "app_id",
-                    "device",
-                    "service"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorRoutePoint`.
-        public struct SimulatorRoutePoint: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SimulatorRoutePoint/latitude`.
-            public var latitude: Swift.Double
-            /// - Remark: Generated from `#/components/schemas/SimulatorRoutePoint/longitude`.
-            public var longitude: Swift.Double
-            /// Creates a new `SimulatorRoutePoint`.
-            ///
-            /// - Parameters:
-            ///   - latitude:
-            ///   - longitude:
-            public init(
-                latitude: Swift.Double,
-                longitude: Swift.Double
-            ) {
-                self.latitude = latitude
-                self.longitude = longitude
-            }
-            public enum CodingKeys: String, CodingKey {
-                case latitude
-                case longitude
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.latitude = try container.decode(
-                    Swift.Double.self,
-                    forKey: .latitude
-                )
-                self.longitude = try container.decode(
-                    Swift.Double.self,
-                    forKey: .longitude
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "latitude",
-                    "longitude"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorSettings`.
-        public struct SimulatorSettings: Codable, Hashable, Sendable {
-            /// `light` or `dark`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/appearance`.
-            public var appearance: Swift.String?
-            /// The Dynamic Type text size.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/content_size`.
-            public var content_size: Swift.String?
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/device`.
-            public var device: Swift.String
-            /// - Remark: Generated from `#/components/schemas/SimulatorSettings/increase_contrast`.
-            public var increase_contrast: Swift.Bool?
-            /// Creates a new `SimulatorSettings`.
-            ///
-            /// - Parameters:
-            ///   - appearance: `light` or `dark`.
-            ///   - content_size: The Dynamic Type text size.
-            ///   - device: The simulator's UDID.
-            ///   - increase_contrast:
-            public init(
-                appearance: Swift.String? = nil,
-                content_size: Swift.String? = nil,
-                device: Swift.String,
-                increase_contrast: Swift.Bool? = nil
-            ) {
-                self.appearance = appearance
-                self.content_size = content_size
-                self.device = device
-                self.increase_contrast = increase_contrast
-            }
-            public enum CodingKeys: String, CodingKey {
-                case appearance
-                case content_size
-                case device
-                case increase_contrast
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.appearance = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .appearance
-                )
-                self.content_size = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .content_size
-                )
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                self.increase_contrast = try container.decodeIfPresent(
-                    Swift.Bool.self,
-                    forKey: .increase_contrast
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "appearance",
-                    "content_size",
-                    "device",
-                    "increase_contrast"
-                ])
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar`.
-        public struct SimulatorStatusBar: Codable, Hashable, Sendable {
-            /// Whether every override was dropped.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/cleared`.
-            public var cleared: Swift.Bool
-            /// The simulator's UDID.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/device`.
-            public var device: Swift.String
-            /// The overrides this call set; earlier ones of other fields stay.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/overrides`.
-            public struct overridesPayload: Codable, Hashable, Sendable {
-                /// A container of undocumented properties.
-                public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
-                /// Creates a new `overridesPayload`.
-                ///
-                /// - Parameters:
-                ///   - additionalProperties: A container of undocumented properties.
-                public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
-                    self.additionalProperties = additionalProperties
-                }
-                public init(from decoder: any Decoder) throws {
-                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
-                }
-                public func encode(to encoder: any Encoder) throws {
-                    try encoder.encodeAdditionalProperties(additionalProperties)
-                }
-            }
-            /// The overrides this call set; earlier ones of other fields stay.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SimulatorStatusBar/overrides`.
-            public var overrides: Components.Schemas.SimulatorStatusBar.overridesPayload
-            /// Creates a new `SimulatorStatusBar`.
-            ///
-            /// - Parameters:
-            ///   - cleared: Whether every override was dropped.
-            ///   - device: The simulator's UDID.
-            ///   - overrides: The overrides this call set; earlier ones of other fields stay.
-            public init(
-                cleared: Swift.Bool,
-                device: Swift.String,
-                overrides: Components.Schemas.SimulatorStatusBar.overridesPayload
-            ) {
-                self.cleared = cleared
-                self.device = device
-                self.overrides = overrides
-            }
-            public enum CodingKeys: String, CodingKey {
-                case cleared
-                case device
-                case overrides
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.cleared = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .cleared
-                )
-                self.device = try container.decode(
-                    Swift.String.self,
-                    forKey: .device
-                )
-                self.overrides = try container.decode(
-                    Components.Schemas.SimulatorStatusBar.overridesPayload.self,
-                    forKey: .overrides
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "cleared",
-                    "device",
-                    "overrides"
-                ])
-            }
-        }
     }
     /// Types generated from the `#/components/parameters` section of the OpenAPI document.
     public enum Parameters {}
@@ -52356,6 +52894,742 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List the apps installed on a simulator.
+    ///
+    /// Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)`.
+    public enum listSimulatorApps {
+        public static let id: Swift.String = "listSimulatorApps"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.listSimulatorApps.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSimulatorApps.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSimulatorApps.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listSimulatorApps.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listSimulatorApps.Input.Path,
+                headers: Operations.listSimulatorApps.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload`.
+                        public struct appsPayloadPayload: Codable, Hashable, Sendable {
+                            /// The bundle identifier.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/app_id`.
+                            public var app_id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/name`.
+                            public var name: Swift.String?
+                            /// The URL schemes the app registered, which open its deep links.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/url_schemes`.
+                            public var url_schemes: [Swift.String]
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/version`.
+                            public var version: Swift.String?
+                            /// Creates a new `appsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - app_id: The bundle identifier.
+                            ///   - name:
+                            ///   - url_schemes: The URL schemes the app registered, which open its deep links.
+                            ///   - version:
+                            public init(
+                                app_id: Swift.String,
+                                name: Swift.String? = nil,
+                                url_schemes: [Swift.String],
+                                version: Swift.String? = nil
+                            ) {
+                                self.app_id = app_id
+                                self.name = name
+                                self.url_schemes = url_schemes
+                                self.version = version
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case app_id
+                                case name
+                                case url_schemes
+                                case version
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.app_id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .app_id
+                                )
+                                self.name = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .name
+                                )
+                                self.url_schemes = try container.decode(
+                                    [Swift.String].self,
+                                    forKey: .url_schemes
+                                )
+                                self.version = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .version
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "app_id",
+                                    "name",
+                                    "url_schemes",
+                                    "version"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/apps`.
+                        public typealias appsPayload = [Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/apps`.
+                        public var apps: Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayload
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - apps:
+                        ///   - device: The simulator's UDID.
+                        public init(
+                            apps: Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayload,
+                            device: Swift.String
+                        ) {
+                            self.apps = apps
+                            self.device = device
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case apps
+                            case device
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.apps = try container.decode(
+                                Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayload.self,
+                                forKey: .apps
+                            )
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "apps",
+                                "device"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/application\/json`.
+                    case json(Operations.listSimulatorApps.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listSimulatorApps.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Apps
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listSimulatorApps.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listSimulatorApps.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listSimulatorApps.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listSimulatorApps.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listSimulatorApps.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listSimulatorApps.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listSimulatorApps.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listSimulatorApps.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.listSimulatorApps.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.listSimulatorApps.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.listSimulatorApps.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.listSimulatorApps.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listSimulatorApps.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listSimulatorApps.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listSimulatorApps.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listSimulatorApps.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listSimulatorApps.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.listSimulatorApps.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.listSimulatorApps.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.listSimulatorApps.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.listSimulatorApps.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorApps.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorApps.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.listSimulatorApps.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.listSimulatorApps.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
                             response: self
                         )
                     }
@@ -53483,7 +54757,7 @@ public enum Operations {
     }
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 10 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -66710,7 +67984,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The app does not run on a simulator
+            /// The app does not run on a simulator, or simctl failed
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/install/post(installSimulatorApp)/responses/422`.
             ///
@@ -74934,6 +76208,788 @@ public enum Operations {
             }
         }
     }
+    /// Grant, revoke or reset an app's privacy permission on a simulator.
+    ///
+    /// Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)`.
+    public enum setSimulatorPrivacy {
+        public static let id: Swift.String = "setSimulatorPrivacy"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.setSimulatorPrivacy.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorPrivacy.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorPrivacy.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.setSimulatorPrivacy.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// `grant` or `revoke` without a prompt, or `reset` so the app asks again.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/action`.
+                    @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case grant = "grant"
+                        case revoke = "revoke"
+                        case reset = "reset"
+                    }
+                    /// `grant` or `revoke` without a prompt, or `reset` so the app asks again.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/action`.
+                    public var action: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.actionPayload
+                    /// The installed app's bundle identifier. Optional only for `reset`, which then resets every app.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/app_id`.
+                    public var app_id: Swift.String?
+                    /// The permission; `all` is every one.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/service`.
+                    @frozen public enum servicePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case all = "all"
+                        case calendar = "calendar"
+                        case contacts_hyphen_limited = "contacts-limited"
+                        case contacts = "contacts"
+                        case location = "location"
+                        case location_hyphen_always = "location-always"
+                        case photos_hyphen_add = "photos-add"
+                        case photos = "photos"
+                        case media_hyphen_library = "media-library"
+                        case microphone = "microphone"
+                        case motion = "motion"
+                        case reminders = "reminders"
+                        case siri = "siri"
+                    }
+                    /// The permission; `all` is every one.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/service`.
+                    public var service: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.servicePayload
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - action: `grant` or `revoke` without a prompt, or `reset` so the app asks again.
+                    ///   - app_id: The installed app's bundle identifier. Optional only for `reset`, which then resets every app.
+                    ///   - service: The permission; `all` is every one.
+                    public init(
+                        action: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.actionPayload,
+                        app_id: Swift.String? = nil,
+                        service: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.servicePayload
+                    ) {
+                        self.action = action
+                        self.app_id = app_id
+                        self.service = service
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case action
+                        case app_id
+                        case service
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.action = try container.decode(
+                            Operations.setSimulatorPrivacy.Input.Body.jsonPayload.actionPayload.self,
+                            forKey: .action
+                        )
+                        self.app_id = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .app_id
+                        )
+                        self.service = try container.decode(
+                            Operations.setSimulatorPrivacy.Input.Body.jsonPayload.servicePayload.self,
+                            forKey: .service
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "action",
+                            "app_id",
+                            "service"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/content/application\/json`.
+                case json(Operations.setSimulatorPrivacy.Input.Body.jsonPayload)
+            }
+            public var body: Operations.setSimulatorPrivacy.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.setSimulatorPrivacy.Input.Path,
+                headers: Operations.setSimulatorPrivacy.Input.Headers = .init(),
+                body: Operations.setSimulatorPrivacy.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/action`.
+                        public var action: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/app_id`.
+                        public var app_id: Swift.String?
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/service`.
+                        public var service: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - action:
+                        ///   - app_id:
+                        ///   - device: The simulator's UDID.
+                        ///   - service:
+                        public init(
+                            action: Swift.String,
+                            app_id: Swift.String? = nil,
+                            device: Swift.String,
+                            service: Swift.String
+                        ) {
+                            self.action = action
+                            self.app_id = app_id
+                            self.device = device
+                            self.service = service
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case action
+                            case app_id
+                            case device
+                            case service
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.action = try container.decode(
+                                Swift.String.self,
+                                forKey: .action
+                            )
+                            self.app_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .app_id
+                            )
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.service = try container.decode(
+                                Swift.String.self,
+                                forKey: .service
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "action",
+                                "app_id",
+                                "device",
+                                "service"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/application\/json`.
+                    case json(Operations.setSimulatorPrivacy.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.setSimulatorPrivacy.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Permission
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.setSimulatorPrivacy.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.setSimulatorPrivacy.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.setSimulatorPrivacy.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.setSimulatorPrivacy.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.setSimulatorPrivacy.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.setSimulatorPrivacy.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.setSimulatorPrivacy.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.setSimulatorPrivacy.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.setSimulatorPrivacy.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.setSimulatorPrivacy.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.setSimulatorPrivacy.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.setSimulatorPrivacy.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.setSimulatorPrivacy.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.setSimulatorPrivacy.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.setSimulatorPrivacy.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.setSimulatorPrivacy.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.setSimulatorPrivacy.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.setSimulatorPrivacy.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.setSimulatorPrivacy.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.setSimulatorPrivacy.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.setSimulatorPrivacy.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorPrivacy.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorPrivacy.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.setSimulatorPrivacy.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.setSimulatorPrivacy.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Revokes a project token.
     ///
     /// - Remark: HTTP `DELETE /api/projects/{account_handle}/{project_handle}/tokens/{id}`.
@@ -82779,8 +84835,8 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/platform`.
                     @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case linux = "linux"
                         case darwin = "darwin"
+                        case linux = "linux"
                     }
                     /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
                     ///
@@ -96533,6 +98589,57 @@ public enum Operations {
                     }
                 }
             }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/logs/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/logs/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorLogs.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorLogs.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/logs/get(getSimulatorLogs)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getSimulatorLogs.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getSimulatorLogs.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct TooManyRequests: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/logs/GET/responses/429/headers`.
                 public struct Headers: Sendable, Hashable {
@@ -97465,6 +99572,827 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Simulate a simulator's location.
+    ///
+    /// Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)`.
+    public enum setSimulatorLocation {
+        public static let id: Swift.String = "setSimulatorLocation"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.setSimulatorLocation.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorLocation.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorLocation.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.setSimulatorLocation.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Stop any route and drop the simulated location.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/clear`.
+                    public var clear: Swift.Bool?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/latitude`.
+                    public var latitude: Swift.Double?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/longitude`.
+                    public var longitude: Swift.Double?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/routePayload`.
+                    public struct routePayloadPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/routePayload/latitude`.
+                        public var latitude: Swift.Double
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/routePayload/longitude`.
+                        public var longitude: Swift.Double
+                        /// Creates a new `routePayloadPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - latitude:
+                        ///   - longitude:
+                        public init(
+                            latitude: Swift.Double,
+                            longitude: Swift.Double
+                        ) {
+                            self.latitude = latitude
+                            self.longitude = longitude
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case latitude
+                            case longitude
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.latitude = try container.decode(
+                                Swift.Double.self,
+                                forKey: .latitude
+                            )
+                            self.longitude = try container.decode(
+                                Swift.Double.self,
+                                forKey: .longitude
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "latitude",
+                                "longitude"
+                            ])
+                        }
+                    }
+                    /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/route`.
+                    public typealias routePayload = [Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayloadPayload]
+                    /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/route`.
+                    public var route: Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayload?
+                    /// One of Xcode's moving location scenarios, which loops.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/scenario`.
+                    @frozen public enum scenarioPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case city_bicycle_ride = "city_bicycle_ride"
+                        case city_run = "city_run"
+                        case freeway_drive = "freeway_drive"
+                    }
+                    /// One of Xcode's moving location scenarios, which loops.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/scenario`.
+                    public var scenario: Operations.setSimulatorLocation.Input.Body.jsonPayload.scenarioPayload?
+                    /// A route's speed in meters a second. Defaults to 20.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/speed_mps`.
+                    public var speed_mps: Swift.Double?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - clear: Stop any route and drop the simulated location.
+                    ///   - latitude:
+                    ///   - longitude:
+                    ///   - route: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+                    ///   - scenario: One of Xcode's moving location scenarios, which loops.
+                    ///   - speed_mps: A route's speed in meters a second. Defaults to 20.
+                    public init(
+                        clear: Swift.Bool? = nil,
+                        latitude: Swift.Double? = nil,
+                        longitude: Swift.Double? = nil,
+                        route: Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayload? = nil,
+                        scenario: Operations.setSimulatorLocation.Input.Body.jsonPayload.scenarioPayload? = nil,
+                        speed_mps: Swift.Double? = nil
+                    ) {
+                        self.clear = clear
+                        self.latitude = latitude
+                        self.longitude = longitude
+                        self.route = route
+                        self.scenario = scenario
+                        self.speed_mps = speed_mps
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case clear
+                        case latitude
+                        case longitude
+                        case route
+                        case scenario
+                        case speed_mps
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.clear = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .clear
+                        )
+                        self.latitude = try container.decodeIfPresent(
+                            Swift.Double.self,
+                            forKey: .latitude
+                        )
+                        self.longitude = try container.decodeIfPresent(
+                            Swift.Double.self,
+                            forKey: .longitude
+                        )
+                        self.route = try container.decodeIfPresent(
+                            Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayload.self,
+                            forKey: .route
+                        )
+                        self.scenario = try container.decodeIfPresent(
+                            Operations.setSimulatorLocation.Input.Body.jsonPayload.scenarioPayload.self,
+                            forKey: .scenario
+                        )
+                        self.speed_mps = try container.decodeIfPresent(
+                            Swift.Double.self,
+                            forKey: .speed_mps
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "clear",
+                            "latitude",
+                            "longitude",
+                            "route",
+                            "scenario",
+                            "speed_mps"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/content/application\/json`.
+                case json(Operations.setSimulatorLocation.Input.Body.jsonPayload)
+            }
+            public var body: Operations.setSimulatorLocation.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.setSimulatorLocation.Input.Path,
+                headers: Operations.setSimulatorLocation.Input.Headers = .init(),
+                body: Operations.setSimulatorLocation.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// `point`, `route`, `scenario` or `cleared`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/json/mode`.
+                        public var mode: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - device: The simulator's UDID.
+                        ///   - mode: `point`, `route`, `scenario` or `cleared`.
+                        public init(
+                            device: Swift.String,
+                            mode: Swift.String
+                        ) {
+                            self.device = device
+                            self.mode = mode
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case device
+                            case mode
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.mode = try container.decode(
+                                Swift.String.self,
+                                forKey: .mode
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "device",
+                                "mode"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/application\/json`.
+                    case json(Operations.setSimulatorLocation.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.setSimulatorLocation.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Location set
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.setSimulatorLocation.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.setSimulatorLocation.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.setSimulatorLocation.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.setSimulatorLocation.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.setSimulatorLocation.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.setSimulatorLocation.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.setSimulatorLocation.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.setSimulatorLocation.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.setSimulatorLocation.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.setSimulatorLocation.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.setSimulatorLocation.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.setSimulatorLocation.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.setSimulatorLocation.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.setSimulatorLocation.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.setSimulatorLocation.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.setSimulatorLocation.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.setSimulatorLocation.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.setSimulatorLocation.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.setSimulatorLocation.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.setSimulatorLocation.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.setSimulatorLocation.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorLocation.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorLocation.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.setSimulatorLocation.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.setSimulatorLocation.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
                             response: self
                         )
                     }
@@ -113897,6 +116825,57 @@ public enum Operations {
                     }
                 }
             }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulatorUpload.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulatorUpload.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads/post(createSimulatorUpload)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createSimulatorUpload.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createSimulatorUpload.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct TooManyRequests: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads/POST/responses/429/headers`.
                 public struct Headers: Sendable, Hashable {
@@ -125240,6 +128219,57 @@ public enum Operations {
                     }
                 }
             }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/launch/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/launch/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.launchSimulatorApp.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.launchSimulatorApp.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/launch/post(launchSimulatorApp)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.launchSimulatorApp.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.launchSimulatorApp.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct TooManyRequests: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/launch/POST/responses/429/headers`.
                 public struct Headers: Sendable, Hashable {
@@ -128443,6 +131473,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.sendSimulatorInput.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.sendSimulatorInput.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/post(sendSimulatorInput)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.sendSimulatorInput.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.sendSimulatorInput.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -133840,6 +136921,747 @@ public enum Operations {
             }
         }
     }
+    /// Send a push notification to a simulator's app.
+    ///
+    /// Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)`.
+    public enum pushSimulatorNotification {
+        public static let id: Swift.String = "pushSimulatorNotification"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.pushSimulatorNotification.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.pushSimulatorNotification.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.pushSimulatorNotification.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.pushSimulatorNotification.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The installed app's bundle identifier.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json/app_id`.
+                    public var app_id: Swift.String
+                    /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json/payload`.
+                    public struct payloadPayload: Codable, Hashable, Sendable {
+                        /// A container of undocumented properties.
+                        public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                        /// Creates a new `payloadPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - additionalProperties: A container of undocumented properties.
+                        public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                            self.additionalProperties = additionalProperties
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                        }
+                        public func encode(to encoder: any Encoder) throws {
+                            try encoder.encodeAdditionalProperties(additionalProperties)
+                        }
+                    }
+                    /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json/payload`.
+                    public var payload: Operations.pushSimulatorNotification.Input.Body.jsonPayload.payloadPayload
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - app_id: The installed app's bundle identifier.
+                    ///   - payload: The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
+                    public init(
+                        app_id: Swift.String,
+                        payload: Operations.pushSimulatorNotification.Input.Body.jsonPayload.payloadPayload
+                    ) {
+                        self.app_id = app_id
+                        self.payload = payload
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case app_id
+                        case payload
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.app_id = try container.decode(
+                            Swift.String.self,
+                            forKey: .app_id
+                        )
+                        self.payload = try container.decode(
+                            Operations.pushSimulatorNotification.Input.Body.jsonPayload.payloadPayload.self,
+                            forKey: .payload
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "app_id",
+                            "payload"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/content/application\/json`.
+                case json(Operations.pushSimulatorNotification.Input.Body.jsonPayload)
+            }
+            public var body: Operations.pushSimulatorNotification.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.pushSimulatorNotification.Input.Path,
+                headers: Operations.pushSimulatorNotification.Input.Headers = .init(),
+                body: Operations.pushSimulatorNotification.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/json/app_id`.
+                        public var app_id: Swift.String
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - app_id:
+                        ///   - device: The simulator's UDID.
+                        public init(
+                            app_id: Swift.String,
+                            device: Swift.String
+                        ) {
+                            self.app_id = app_id
+                            self.device = device
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case app_id
+                            case device
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.app_id = try container.decode(
+                                Swift.String.self,
+                                forKey: .app_id
+                            )
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "app_id",
+                                "device"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/application\/json`.
+                    case json(Operations.pushSimulatorNotification.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.pushSimulatorNotification.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Notification sent
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.pushSimulatorNotification.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.pushSimulatorNotification.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.pushSimulatorNotification.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.pushSimulatorNotification.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.pushSimulatorNotification.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.pushSimulatorNotification.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.pushSimulatorNotification.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.pushSimulatorNotification.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.pushSimulatorNotification.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.pushSimulatorNotification.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.pushSimulatorNotification.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.pushSimulatorNotification.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.pushSimulatorNotification.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.pushSimulatorNotification.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.pushSimulatorNotification.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.pushSimulatorNotification.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.pushSimulatorNotification.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.pushSimulatorNotification.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.pushSimulatorNotification.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.pushSimulatorNotification.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.pushSimulatorNotification.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.pushSimulatorNotification.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.pushSimulatorNotification.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.pushSimulatorNotification.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.pushSimulatorNotification.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -137802,6 +141624,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/json/expires_in_seconds`.
                     public var expires_in_seconds: Swift.Int?
+                    /// Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/json/memory`.
+                    public var memory: Swift.Bool?
                     /// A label for the snapshot.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/json/name`.
@@ -137810,16 +141636,20 @@ public enum Operations {
                     ///
                     /// - Parameters:
                     ///   - expires_in_seconds: How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.
+                    ///   - memory: Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept.
                     ///   - name: A label for the snapshot.
                     public init(
                         expires_in_seconds: Swift.Int? = nil,
+                        memory: Swift.Bool? = nil,
                         name: Swift.String? = nil
                     ) {
                         self.expires_in_seconds = expires_in_seconds
+                        self.memory = memory
                         self.name = name
                     }
                     public enum CodingKeys: String, CodingKey {
                         case expires_in_seconds
+                        case memory
                         case name
                     }
                     public init(from decoder: any Decoder) throws {
@@ -137828,12 +141658,17 @@ public enum Operations {
                             Swift.Int.self,
                             forKey: .expires_in_seconds
                         )
+                        self.memory = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .memory
+                        )
                         self.name = try container.decodeIfPresent(
                             Swift.String.self,
                             forKey: .name
                         )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
                             "expires_in_seconds",
+                            "memory",
                             "name"
                         ])
                     }
@@ -137920,6 +141755,10 @@ public enum Operations {
                         public var expires_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/id`.
                         public var id: Swift.String
+                        /// Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/memory`.
+                        public var memory: Swift.Bool
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/name`.
                         public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/platform`.
@@ -137954,6 +141793,7 @@ public enum Operations {
                         ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                         ///   - expires_at: When it is deleted.
                         ///   - id:
+                        ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
                         ///   - name:
                         ///   - platform:
                         ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
@@ -137966,6 +141806,7 @@ public enum Operations {
                             egress: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload? = nil,
                             expires_at: Foundation.Date,
                             id: Swift.String,
+                            memory: Swift.Bool,
                             name: Swift.String? = nil,
                             platform: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.platformPayload,
                             sandbox_id: Swift.String? = nil,
@@ -137978,6 +141819,7 @@ public enum Operations {
                             self.egress = egress
                             self.expires_at = expires_at
                             self.id = id
+                            self.memory = memory
                             self.name = name
                             self.platform = platform
                             self.sandbox_id = sandbox_id
@@ -137991,6 +141833,7 @@ public enum Operations {
                             case egress
                             case expires_at
                             case id
+                            case memory
                             case name
                             case platform
                             case sandbox_id
@@ -138016,6 +141859,10 @@ public enum Operations {
                             self.id = try container.decode(
                                 Swift.String.self,
                                 forKey: .id
+                            )
+                            self.memory = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .memory
                             )
                             self.name = try container.decodeIfPresent(
                                 Swift.String.self,
@@ -138050,6 +141897,7 @@ public enum Operations {
                                 "egress",
                                 "expires_at",
                                 "id",
+                                "memory",
                                 "name",
                                 "platform",
                                 "sandbox_id",
@@ -142996,6 +146844,1410 @@ public enum Operations {
             }
         }
     }
+    /// Read a simulator's pasteboard.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)`.
+    public enum getSimulatorClipboard {
+        public static let id: Swift.String = "getSimulatorClipboard"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.getSimulatorClipboard.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorClipboard.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorClipboard.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSimulatorClipboard.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getSimulatorClipboard.Input.Path,
+                headers: Operations.getSimulatorClipboard.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// The pasteboard's text.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json/text`.
+                        public var text: Swift.String
+                        /// Whether the text was cut to its first 900 KB.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json/truncated`.
+                        public var truncated: Swift.Bool
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - device: The simulator's UDID.
+                        ///   - text: The pasteboard's text.
+                        ///   - truncated: Whether the text was cut to its first 900 KB.
+                        public init(
+                            device: Swift.String,
+                            text: Swift.String,
+                            truncated: Swift.Bool
+                        ) {
+                            self.device = device
+                            self.text = text
+                            self.truncated = truncated
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case device
+                            case text
+                            case truncated
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.text = try container.decode(
+                                Swift.String.self,
+                                forKey: .text
+                            )
+                            self.truncated = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .truncated
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "device",
+                                "text",
+                                "truncated"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSimulatorClipboard.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSimulatorClipboard.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Pasteboard
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSimulatorClipboard.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSimulatorClipboard.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.getSimulatorClipboard.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.getSimulatorClipboard.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSimulatorClipboard.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSimulatorClipboard.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getSimulatorClipboard.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getSimulatorClipboard.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.getSimulatorClipboard.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.getSimulatorClipboard.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getSimulatorClipboard.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getSimulatorClipboard.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSimulatorClipboard.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSimulatorClipboard.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSimulatorClipboard.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSimulatorClipboard.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSimulatorClipboard.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.getSimulatorClipboard.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.getSimulatorClipboard.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.getSimulatorClipboard.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.getSimulatorClipboard.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorClipboard.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorClipboard.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.getSimulatorClipboard.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.getSimulatorClipboard.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Put text on a simulator's pasteboard.
+    ///
+    /// Puts `text` on the pasteboard, so a paste in the app inserts it.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)`.
+    public enum setSimulatorClipboard {
+        public static let id: Swift.String = "setSimulatorClipboard"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.setSimulatorClipboard.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorClipboard.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorClipboard.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.setSimulatorClipboard.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The text to put on the pasteboard.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody/json/text`.
+                    public var text: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - text: The text to put on the pasteboard.
+                    public init(text: Swift.String) {
+                        self.text = text
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case text
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.text = try container.decode(
+                            Swift.String.self,
+                            forKey: .text
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "text"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody/content/application\/json`.
+                case json(Operations.setSimulatorClipboard.Input.Body.jsonPayload)
+            }
+            public var body: Operations.setSimulatorClipboard.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.setSimulatorClipboard.Input.Path,
+                headers: Operations.setSimulatorClipboard.Input.Headers = .init(),
+                body: Operations.setSimulatorClipboard.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// The pasteboard's text.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json/text`.
+                        public var text: Swift.String
+                        /// Whether the text was cut to its first 900 KB.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json/truncated`.
+                        public var truncated: Swift.Bool
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - device: The simulator's UDID.
+                        ///   - text: The pasteboard's text.
+                        ///   - truncated: Whether the text was cut to its first 900 KB.
+                        public init(
+                            device: Swift.String,
+                            text: Swift.String,
+                            truncated: Swift.Bool
+                        ) {
+                            self.device = device
+                            self.text = text
+                            self.truncated = truncated
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case device
+                            case text
+                            case truncated
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.text = try container.decode(
+                                Swift.String.self,
+                                forKey: .text
+                            )
+                            self.truncated = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .truncated
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "device",
+                                "text",
+                                "truncated"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/application\/json`.
+                    case json(Operations.setSimulatorClipboard.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.setSimulatorClipboard.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Pasteboard
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.setSimulatorClipboard.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.setSimulatorClipboard.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.setSimulatorClipboard.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.setSimulatorClipboard.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.setSimulatorClipboard.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.setSimulatorClipboard.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.setSimulatorClipboard.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.setSimulatorClipboard.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.setSimulatorClipboard.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.setSimulatorClipboard.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.setSimulatorClipboard.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.setSimulatorClipboard.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.setSimulatorClipboard.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.setSimulatorClipboard.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.setSimulatorClipboard.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.setSimulatorClipboard.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.setSimulatorClipboard.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.setSimulatorClipboard.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.setSimulatorClipboard.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.setSimulatorClipboard.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.setSimulatorClipboard.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorClipboard.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorClipboard.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.setSimulatorClipboard.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.setSimulatorClipboard.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// It generates a signed URL for uploading a part
     ///
     /// Given an upload ID and a part number, this endpoint returns a signed URL that can be used to upload a part of a multipart upload. The URL is short-lived and expires in 120 seconds.
@@ -145140,6 +150392,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorUI.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorUI.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getSimulatorUI.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getSimulatorUI.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -160656,6 +165959,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulatorCrashes.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulatorCrashes.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/get(listSimulatorCrashes)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.listSimulatorCrashes.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.listSimulatorCrashes.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -178910,7 +184264,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/fallback_reason`.
                     public var fallback_reason: Swift.String?
-                    /// The git branch, shown on the overview.
+                    /// The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/git_branch`.
                     public var git_branch: Swift.String?
@@ -179137,7 +184491,7 @@ public enum Operations {
                     ///   - coverage_policy: Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy.
                     ///   - dirty: Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`.
                     ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files.
-                    ///   - git_branch: The git branch, shown on the overview.
+                    ///   - git_branch: The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected.
                     ///   - gradle: Gradle only: the scope the invocation tests.
                     ///   - head_sha: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
                     ///   - mix: Mix only: the scope the invocation tests.
@@ -188428,6 +193782,57 @@ public enum Operations {
                     }
                 }
             }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorScreenshot.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorScreenshot.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/get(getSimulatorScreenshot)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getSimulatorScreenshot.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getSimulatorScreenshot.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct TooManyRequests: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/GET/responses/429/headers`.
                 public struct Headers: Sendable, Hashable {
@@ -193419,6 +198824,10 @@ public enum Operations {
                             public var expires_at: Foundation.Date
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/id`.
                             public var id: Swift.String
+                            /// Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/memory`.
+                            public var memory: Swift.Bool
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/name`.
                             public var name: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/platform`.
@@ -193453,6 +198862,7 @@ public enum Operations {
                             ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                             ///   - expires_at: When it is deleted.
                             ///   - id:
+                            ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
                             ///   - name:
                             ///   - platform:
                             ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
@@ -193465,6 +198875,7 @@ public enum Operations {
                                 egress: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload? = nil,
                                 expires_at: Foundation.Date,
                                 id: Swift.String,
+                                memory: Swift.Bool,
                                 name: Swift.String? = nil,
                                 platform: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.platformPayload,
                                 sandbox_id: Swift.String? = nil,
@@ -193477,6 +198888,7 @@ public enum Operations {
                                 self.egress = egress
                                 self.expires_at = expires_at
                                 self.id = id
+                                self.memory = memory
                                 self.name = name
                                 self.platform = platform
                                 self.sandbox_id = sandbox_id
@@ -193490,6 +198902,7 @@ public enum Operations {
                                 case egress
                                 case expires_at
                                 case id
+                                case memory
                                 case name
                                 case platform
                                 case sandbox_id
@@ -193515,6 +198928,10 @@ public enum Operations {
                                 self.id = try container.decode(
                                     Swift.String.self,
                                     forKey: .id
+                                )
+                                self.memory = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .memory
                                 )
                                 self.name = try container.decodeIfPresent(
                                     Swift.String.self,
@@ -193549,6 +198966,7 @@ public enum Operations {
                                     "egress",
                                     "expires_at",
                                     "id",
+                                    "memory",
                                     "name",
                                     "platform",
                                     "sandbox_id",
@@ -195800,6 +201218,10 @@ public enum Operations {
                         public var expires_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/id`.
                         public var id: Swift.String
+                        /// Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/memory`.
+                        public var memory: Swift.Bool
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/name`.
                         public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/platform`.
@@ -195834,6 +201256,7 @@ public enum Operations {
                         ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
                         ///   - expires_at: When it is deleted.
                         ///   - id:
+                        ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
                         ///   - name:
                         ///   - platform:
                         ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
@@ -195846,6 +201269,7 @@ public enum Operations {
                             egress: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload? = nil,
                             expires_at: Foundation.Date,
                             id: Swift.String,
+                            memory: Swift.Bool,
                             name: Swift.String? = nil,
                             platform: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.platformPayload,
                             sandbox_id: Swift.String? = nil,
@@ -195858,6 +201282,7 @@ public enum Operations {
                             self.egress = egress
                             self.expires_at = expires_at
                             self.id = id
+                            self.memory = memory
                             self.name = name
                             self.platform = platform
                             self.sandbox_id = sandbox_id
@@ -195871,6 +201296,7 @@ public enum Operations {
                             case egress
                             case expires_at
                             case id
+                            case memory
                             case name
                             case platform
                             case sandbox_id
@@ -195896,6 +201322,10 @@ public enum Operations {
                             self.id = try container.decode(
                                 Swift.String.self,
                                 forKey: .id
+                            )
+                            self.memory = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .memory
                             )
                             self.name = try container.decodeIfPresent(
                                 Swift.String.self,
@@ -195930,6 +201360,7 @@ public enum Operations {
                                 "egress",
                                 "expires_at",
                                 "id",
+                                "memory",
                                 "name",
                                 "platform",
                                 "sandbox_id",
@@ -197717,6 +203148,57 @@ public enum Operations {
                     }
                 }
             }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSimulatorView.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSimulatorView.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/post(openSimulatorView)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.openSimulatorView.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.openSimulatorView.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct TooManyRequests: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view/POST/responses/429/headers`.
                 public struct Headers: Sendable, Hashable {
@@ -198198,6 +203680,1480 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get a simulator's appearance, contrast and text size.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)`.
+    public enum getSimulatorSettings {
+        public static let id: Swift.String = "getSimulatorSettings"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.getSimulatorSettings.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorSettings.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorSettings.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSimulatorSettings.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getSimulatorSettings.Input.Path,
+                headers: Operations.getSimulatorSettings.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// `light` or `dark`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/appearance`.
+                        public var appearance: Swift.String?
+                        /// The Dynamic Type text size.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/content_size`.
+                        public var content_size: Swift.String?
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/increase_contrast`.
+                        public var increase_contrast: Swift.Bool?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - appearance: `light` or `dark`.
+                        ///   - content_size: The Dynamic Type text size.
+                        ///   - device: The simulator's UDID.
+                        ///   - increase_contrast:
+                        public init(
+                            appearance: Swift.String? = nil,
+                            content_size: Swift.String? = nil,
+                            device: Swift.String,
+                            increase_contrast: Swift.Bool? = nil
+                        ) {
+                            self.appearance = appearance
+                            self.content_size = content_size
+                            self.device = device
+                            self.increase_contrast = increase_contrast
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case appearance
+                            case content_size
+                            case device
+                            case increase_contrast
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.appearance = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .appearance
+                            )
+                            self.content_size = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .content_size
+                            )
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.increase_contrast = try container.decodeIfPresent(
+                                Swift.Bool.self,
+                                forKey: .increase_contrast
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "appearance",
+                                "content_size",
+                                "device",
+                                "increase_contrast"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSimulatorSettings.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSimulatorSettings.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Settings
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSimulatorSettings.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSimulatorSettings.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.getSimulatorSettings.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.getSimulatorSettings.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSimulatorSettings.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSimulatorSettings.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getSimulatorSettings.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getSimulatorSettings.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.getSimulatorSettings.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.getSimulatorSettings.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getSimulatorSettings.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getSimulatorSettings.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSimulatorSettings.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSimulatorSettings.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSimulatorSettings.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSimulatorSettings.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSimulatorSettings.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.getSimulatorSettings.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.getSimulatorSettings.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.getSimulatorSettings.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.getSimulatorSettings.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorSettings.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorSettings.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.getSimulatorSettings.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.getSimulatorSettings.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Change a simulator's appearance, contrast or text size.
+    ///
+    /// Sets the settings given and returns all of them. Running apps see the change at once.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)`.
+    public enum updateSimulatorSettings {
+        public static let id: Swift.String = "updateSimulatorSettings"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.updateSimulatorSettings.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSimulatorSettings.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSimulatorSettings.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.updateSimulatorSettings.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/appearance`.
+                    @frozen public enum appearancePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case light = "light"
+                        case dark = "dark"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/appearance`.
+                    public var appearance: Operations.updateSimulatorSettings.Input.Body.jsonPayload.appearancePayload?
+                    /// The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/content_size`.
+                    @frozen public enum content_sizePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case extra_hyphen_small = "extra-small"
+                        case small = "small"
+                        case medium = "medium"
+                        case large = "large"
+                        case extra_hyphen_large = "extra-large"
+                        case extra_hyphen_extra_hyphen_large = "extra-extra-large"
+                        case extra_hyphen_extra_hyphen_extra_hyphen_large = "extra-extra-extra-large"
+                        case accessibility_hyphen_medium = "accessibility-medium"
+                        case accessibility_hyphen_large = "accessibility-large"
+                        case accessibility_hyphen_extra_hyphen_large = "accessibility-extra-large"
+                        case accessibility_hyphen_extra_hyphen_extra_hyphen_large = "accessibility-extra-extra-large"
+                        case accessibility_hyphen_extra_hyphen_extra_hyphen_extra_hyphen_large = "accessibility-extra-extra-extra-large"
+                    }
+                    /// The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/content_size`.
+                    public var content_size: Operations.updateSimulatorSettings.Input.Body.jsonPayload.content_sizePayload?
+                    /// The Increase Contrast accessibility setting.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/increase_contrast`.
+                    public var increase_contrast: Swift.Bool?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - appearance:
+                    ///   - content_size: The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
+                    ///   - increase_contrast: The Increase Contrast accessibility setting.
+                    public init(
+                        appearance: Operations.updateSimulatorSettings.Input.Body.jsonPayload.appearancePayload? = nil,
+                        content_size: Operations.updateSimulatorSettings.Input.Body.jsonPayload.content_sizePayload? = nil,
+                        increase_contrast: Swift.Bool? = nil
+                    ) {
+                        self.appearance = appearance
+                        self.content_size = content_size
+                        self.increase_contrast = increase_contrast
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case appearance
+                        case content_size
+                        case increase_contrast
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.appearance = try container.decodeIfPresent(
+                            Operations.updateSimulatorSettings.Input.Body.jsonPayload.appearancePayload.self,
+                            forKey: .appearance
+                        )
+                        self.content_size = try container.decodeIfPresent(
+                            Operations.updateSimulatorSettings.Input.Body.jsonPayload.content_sizePayload.self,
+                            forKey: .content_size
+                        )
+                        self.increase_contrast = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .increase_contrast
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "appearance",
+                            "content_size",
+                            "increase_contrast"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/content/application\/json`.
+                case json(Operations.updateSimulatorSettings.Input.Body.jsonPayload)
+            }
+            public var body: Operations.updateSimulatorSettings.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.updateSimulatorSettings.Input.Path,
+                headers: Operations.updateSimulatorSettings.Input.Headers = .init(),
+                body: Operations.updateSimulatorSettings.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// `light` or `dark`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/appearance`.
+                        public var appearance: Swift.String?
+                        /// The Dynamic Type text size.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/content_size`.
+                        public var content_size: Swift.String?
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/increase_contrast`.
+                        public var increase_contrast: Swift.Bool?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - appearance: `light` or `dark`.
+                        ///   - content_size: The Dynamic Type text size.
+                        ///   - device: The simulator's UDID.
+                        ///   - increase_contrast:
+                        public init(
+                            appearance: Swift.String? = nil,
+                            content_size: Swift.String? = nil,
+                            device: Swift.String,
+                            increase_contrast: Swift.Bool? = nil
+                        ) {
+                            self.appearance = appearance
+                            self.content_size = content_size
+                            self.device = device
+                            self.increase_contrast = increase_contrast
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case appearance
+                            case content_size
+                            case device
+                            case increase_contrast
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.appearance = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .appearance
+                            )
+                            self.content_size = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .content_size
+                            )
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.increase_contrast = try container.decodeIfPresent(
+                                Swift.Bool.self,
+                                forKey: .increase_contrast
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "appearance",
+                                "content_size",
+                                "device",
+                                "increase_contrast"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/application\/json`.
+                    case json(Operations.updateSimulatorSettings.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.updateSimulatorSettings.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Settings
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.updateSimulatorSettings.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.updateSimulatorSettings.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.updateSimulatorSettings.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.updateSimulatorSettings.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.updateSimulatorSettings.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.updateSimulatorSettings.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.updateSimulatorSettings.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.updateSimulatorSettings.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.updateSimulatorSettings.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.updateSimulatorSettings.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.updateSimulatorSettings.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.updateSimulatorSettings.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.updateSimulatorSettings.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.updateSimulatorSettings.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.updateSimulatorSettings.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.updateSimulatorSettings.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.updateSimulatorSettings.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.updateSimulatorSettings.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.updateSimulatorSettings.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.updateSimulatorSettings.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.updateSimulatorSettings.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSimulatorSettings.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSimulatorSettings.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.updateSimulatorSettings.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.updateSimulatorSettings.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
                             response: self
                         )
                     }
@@ -207516,6 +214472,885 @@ public enum Operations {
             }
         }
     }
+    /// Override what a simulator's status bar shows.
+    ///
+    /// Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)`.
+    public enum setSimulatorStatusBar {
+        public static let id: Swift.String = "setSimulatorStatusBar"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The simulator's `id`.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - simulator_id: The simulator's `id`.
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.setSimulatorStatusBar.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorStatusBar.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorStatusBar.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.setSimulatorStatusBar.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/battery_level`.
+                    public var battery_level: Swift.Int?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/battery_state`.
+                    @frozen public enum battery_statePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case charging = "charging"
+                        case charged = "charged"
+                        case discharging = "discharging"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/battery_state`.
+                    public var battery_state: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.battery_statePayload?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/cellular_bars`.
+                    public var cellular_bars: Swift.Int?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/cellular_mode`.
+                    @frozen public enum cellular_modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case notSupported = "notSupported"
+                        case searching = "searching"
+                        case failed = "failed"
+                        case active = "active"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/cellular_mode`.
+                    public var cellular_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.cellular_modePayload?
+                    /// Drop every override instead of setting any.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/clear`.
+                    public var clear: Swift.Bool?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/data_network`.
+                    @frozen public enum data_networkPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case hide = "hide"
+                        case wifi = "wifi"
+                        case _3g = "3g"
+                        case _4g = "4g"
+                        case lte = "lte"
+                        case lte_hyphen_a = "lte-a"
+                        case lte_plus_ = "lte+"
+                        case _5g = "5g"
+                        case _5g_plus_ = "5g+"
+                        case _5g_hyphen_uwb = "5g-uwb"
+                        case _5g_hyphen_uc = "5g-uc"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/data_network`.
+                    public var data_network: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.data_networkPayload?
+                    /// The carrier's name; empty hides it.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/operator_name`.
+                    public var operator_name: Swift.String?
+                    /// The time shown, such as `9:41`; an ISO 8601 date and time sets the date too.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/time`.
+                    public var time: Swift.String?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/wifi_bars`.
+                    public var wifi_bars: Swift.Int?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/wifi_mode`.
+                    @frozen public enum wifi_modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case searching = "searching"
+                        case failed = "failed"
+                        case active = "active"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/wifi_mode`.
+                    public var wifi_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.wifi_modePayload?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - battery_level:
+                    ///   - battery_state:
+                    ///   - cellular_bars:
+                    ///   - cellular_mode:
+                    ///   - clear: Drop every override instead of setting any.
+                    ///   - data_network:
+                    ///   - operator_name: The carrier's name; empty hides it.
+                    ///   - time: The time shown, such as `9:41`; an ISO 8601 date and time sets the date too.
+                    ///   - wifi_bars:
+                    ///   - wifi_mode:
+                    public init(
+                        battery_level: Swift.Int? = nil,
+                        battery_state: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.battery_statePayload? = nil,
+                        cellular_bars: Swift.Int? = nil,
+                        cellular_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.cellular_modePayload? = nil,
+                        clear: Swift.Bool? = nil,
+                        data_network: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.data_networkPayload? = nil,
+                        operator_name: Swift.String? = nil,
+                        time: Swift.String? = nil,
+                        wifi_bars: Swift.Int? = nil,
+                        wifi_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.wifi_modePayload? = nil
+                    ) {
+                        self.battery_level = battery_level
+                        self.battery_state = battery_state
+                        self.cellular_bars = cellular_bars
+                        self.cellular_mode = cellular_mode
+                        self.clear = clear
+                        self.data_network = data_network
+                        self.operator_name = operator_name
+                        self.time = time
+                        self.wifi_bars = wifi_bars
+                        self.wifi_mode = wifi_mode
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case battery_level
+                        case battery_state
+                        case cellular_bars
+                        case cellular_mode
+                        case clear
+                        case data_network
+                        case operator_name
+                        case time
+                        case wifi_bars
+                        case wifi_mode
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.battery_level = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .battery_level
+                        )
+                        self.battery_state = try container.decodeIfPresent(
+                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.battery_statePayload.self,
+                            forKey: .battery_state
+                        )
+                        self.cellular_bars = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .cellular_bars
+                        )
+                        self.cellular_mode = try container.decodeIfPresent(
+                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.cellular_modePayload.self,
+                            forKey: .cellular_mode
+                        )
+                        self.clear = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .clear
+                        )
+                        self.data_network = try container.decodeIfPresent(
+                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.data_networkPayload.self,
+                            forKey: .data_network
+                        )
+                        self.operator_name = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .operator_name
+                        )
+                        self.time = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .time
+                        )
+                        self.wifi_bars = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .wifi_bars
+                        )
+                        self.wifi_mode = try container.decodeIfPresent(
+                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.wifi_modePayload.self,
+                            forKey: .wifi_mode
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "battery_level",
+                            "battery_state",
+                            "cellular_bars",
+                            "cellular_mode",
+                            "clear",
+                            "data_network",
+                            "operator_name",
+                            "time",
+                            "wifi_bars",
+                            "wifi_mode"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/content/application\/json`.
+                case json(Operations.setSimulatorStatusBar.Input.Body.jsonPayload)
+            }
+            public var body: Operations.setSimulatorStatusBar.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.setSimulatorStatusBar.Input.Path,
+                headers: Operations.setSimulatorStatusBar.Input.Headers = .init(),
+                body: Operations.setSimulatorStatusBar.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Whether every override was dropped.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/cleared`.
+                        public var cleared: Swift.Bool
+                        /// The simulator's UDID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/device`.
+                        public var device: Swift.String
+                        /// The overrides this call set; earlier ones of other fields stay.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/overrides`.
+                        public struct overridesPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                            /// Creates a new `overridesPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The overrides this call set; earlier ones of other fields stay.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/overrides`.
+                        public var overrides: Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload.overridesPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - cleared: Whether every override was dropped.
+                        ///   - device: The simulator's UDID.
+                        ///   - overrides: The overrides this call set; earlier ones of other fields stay.
+                        public init(
+                            cleared: Swift.Bool,
+                            device: Swift.String,
+                            overrides: Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload.overridesPayload
+                        ) {
+                            self.cleared = cleared
+                            self.device = device
+                            self.overrides = overrides
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case cleared
+                            case device
+                            case overrides
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.cleared = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .cleared
+                            )
+                            self.device = try container.decode(
+                                Swift.String.self,
+                                forKey: .device
+                            )
+                            self.overrides = try container.decode(
+                                Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload.overridesPayload.self,
+                                forKey: .overrides
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "cleared",
+                                "device",
+                                "overrides"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/application\/json`.
+                    case json(Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Status bar
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.setSimulatorStatusBar.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.setSimulatorStatusBar.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.setSimulatorStatusBar.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.setSimulatorStatusBar.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.setSimulatorStatusBar.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.setSimulatorStatusBar.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator, its device or the element was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.setSimulatorStatusBar.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.setSimulatorStatusBar.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.setSimulatorStatusBar.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.setSimulatorStatusBar.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.setSimulatorStatusBar.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.setSimulatorStatusBar.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.setSimulatorStatusBar.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.setSimulatorStatusBar.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.setSimulatorStatusBar.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.setSimulatorStatusBar.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.setSimulatorStatusBar.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.setSimulatorStatusBar.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.setSimulatorStatusBar.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.setSimulatorStatusBar.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.setSimulatorStatusBar.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setSimulatorStatusBar.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setSimulatorStatusBar.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.setSimulatorStatusBar.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.setSimulatorStatusBar.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get the baseline of a snapshot set for a checkout.
     ///
     /// The build a build of the set uploaded from this checkout would be compared with, and its images, each with a presigned URL to download the PNG from. Clients use it to verify images locally against the baseline instead of keeping reference images in the repository. `build` is null and `images` empty while the set has no baseline.
@@ -212834,6 +220669,677 @@ public enum Operations {
             }
         }
     }
+    /// Open a macOS sandbox's live view.
+    ///
+    /// Starts streaming the sandbox's whole screen and returns a WebSocket that sends it as H.264 and takes mouse, scroll, key, text and paste messages. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. Opening it resumes a paused sandbox; the stream stops 5 minutes after its last viewer leaves, and opening it again restarts it. `desktop_view_unsupported` (422) for a sandbox that has no screen to show, `desktop_view_unavailable` (409) for one whose image predates live view.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/view`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)`.
+    public enum openSandboxView {
+        public static let id: Swift.String = "openSandboxView"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The sandbox identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - sandbox_id: The sandbox identifier.
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                }
+            }
+            public var path: Operations.openSandboxView.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.openSandboxView.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.openSandboxView.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.openSandboxView.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.openSandboxView.Input.Path,
+                headers: Operations.openSandboxView.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Admits the caller through the gateway while they keep access to the sandbox. A secret.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json/access_token`.
+                        public var access_token: Swift.String
+                        /// The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json/dashboard_url`.
+                        public var dashboard_url: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json/sandbox_id`.
+                        public var sandbox_id: Swift.String
+                        /// The sandbox's stream secret, the same for every viewer.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json/stream_token`.
+                        public var stream_token: Swift.String
+                        /// The view's HTTPS URL on the sandbox-ports domain.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json/url`.
+                        public var url: Swift.String
+                        /// Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/json/websocket_url`.
+                        public var websocket_url: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - access_token: Admits the caller through the gateway while they keep access to the sandbox. A secret.
+                        ///   - dashboard_url: The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret.
+                        ///   - sandbox_id:
+                        ///   - stream_token: The sandbox's stream secret, the same for every viewer.
+                        ///   - url: The view's HTTPS URL on the sandbox-ports domain.
+                        ///   - websocket_url: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON.
+                        public init(
+                            access_token: Swift.String,
+                            dashboard_url: Swift.String,
+                            sandbox_id: Swift.String,
+                            stream_token: Swift.String,
+                            url: Swift.String,
+                            websocket_url: Swift.String
+                        ) {
+                            self.access_token = access_token
+                            self.dashboard_url = dashboard_url
+                            self.sandbox_id = sandbox_id
+                            self.stream_token = stream_token
+                            self.url = url
+                            self.websocket_url = websocket_url
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case access_token
+                            case dashboard_url
+                            case sandbox_id
+                            case stream_token
+                            case url
+                            case websocket_url
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.access_token = try container.decode(
+                                Swift.String.self,
+                                forKey: .access_token
+                            )
+                            self.dashboard_url = try container.decode(
+                                Swift.String.self,
+                                forKey: .dashboard_url
+                            )
+                            self.sandbox_id = try container.decode(
+                                Swift.String.self,
+                                forKey: .sandbox_id
+                            )
+                            self.stream_token = try container.decode(
+                                Swift.String.self,
+                                forKey: .stream_token
+                            )
+                            self.url = try container.decode(
+                                Swift.String.self,
+                                forKey: .url
+                            )
+                            self.websocket_url = try container.decode(
+                                Swift.String.self,
+                                forKey: .websocket_url
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "access_token",
+                                "dashboard_url",
+                                "sandbox_id",
+                                "stream_token",
+                                "url",
+                                "websocket_url"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/200/content/application\/json`.
+                    case json(Operations.openSandboxView.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.openSandboxView.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// View
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.openSandboxView.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.openSandboxView.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.openSandboxView.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.openSandboxView.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.openSandboxView.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.openSandboxView.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.openSandboxView.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.openSandboxView.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox has no screen to show
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.openSandboxView.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.openSandboxView.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.openSandboxView.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.openSandboxView.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.openSandboxView.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.openSandboxView.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.openSandboxView.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.openSandboxView.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.openSandboxView.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.openSandboxView.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.openSandboxView.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/POST/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxView.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxView.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/view/post(openSandboxView)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.openSandboxView.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.openSandboxView.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Open a URL on a simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url`.
@@ -213215,6 +221721,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSimulatorURL.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSimulatorURL.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/post(openSimulatorURL)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.openSimulatorURL.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.openSimulatorURL.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -222687,6 +231244,57 @@ public enum Operations {
                     }
                 }
             }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.startSimulatorRecording.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.startSimulatorRecording.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/post(startSimulatorRecording)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.startSimulatorRecording.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.startSimulatorRecording.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct TooManyRequests: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/POST/responses/429/headers`.
                 public struct Headers: Sendable, Hashable {
@@ -223336,6 +231944,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/DELETE/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.stopSimulatorRecording.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.stopSimulatorRecording.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording/delete(stopSimulatorRecording)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.stopSimulatorRecording.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.stopSimulatorRecording.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -227954,11 +236613,11 @@ public enum Operations {
                     @frozen public enum build_systemPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case xcode = "xcode"
                         case gradle = "gradle"
-                        case mix = "mix"
                         case bazel = "bazel"
-                        case cargo = "cargo"
                         case struo = "struo"
                         case once = "once"
+                        case mix = "mix"
+                        case cargo = "cargo"
                     }
                     /// The build system used by the project.
                     ///
@@ -230107,6 +238766,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/{name}/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/{name}/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSimulatorCrash.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSimulatorCrash.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// simctl or the simulator's helper failed (`simulator_failed`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/{name}/get(getSimulatorCrash)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getSimulatorCrash.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getSimulatorCrash.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -235337,6384 +244047,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "code402",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Simulate a simulator's location.
-    ///
-    /// Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)`.
-    public enum setSimulatorLocation {
-        public static let id: Swift.String = "setSimulatorLocation"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.setSimulatorLocation.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorLocation.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorLocation.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.setSimulatorLocation.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// Stop any route and drop the simulated location.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/clear`.
-                    public var clear: Swift.Bool?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/latitude`.
-                    public var latitude: Swift.Double?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/longitude`.
-                    public var longitude: Swift.Double?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/routePayload`.
-                    public struct routePayloadPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/routePayload/latitude`.
-                        public var latitude: Swift.Double
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/routePayload/longitude`.
-                        public var longitude: Swift.Double
-                        /// Creates a new `routePayloadPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - latitude:
-                        ///   - longitude:
-                        public init(
-                            latitude: Swift.Double,
-                            longitude: Swift.Double
-                        ) {
-                            self.latitude = latitude
-                            self.longitude = longitude
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case latitude
-                            case longitude
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.latitude = try container.decode(
-                                Swift.Double.self,
-                                forKey: .latitude
-                            )
-                            self.longitude = try container.decode(
-                                Swift.Double.self,
-                                forKey: .longitude
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "latitude",
-                                "longitude"
-                            ])
-                        }
-                    }
-                    /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/route`.
-                    public typealias routePayload = [Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayloadPayload]
-                    /// Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/route`.
-                    public var route: Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayload?
-                    /// One of Xcode's moving location scenarios, which loops.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/scenario`.
-                    @frozen public enum scenarioPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case city_bicycle_ride = "city_bicycle_ride"
-                        case city_run = "city_run"
-                        case freeway_drive = "freeway_drive"
-                    }
-                    /// One of Xcode's moving location scenarios, which loops.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/scenario`.
-                    public var scenario: Operations.setSimulatorLocation.Input.Body.jsonPayload.scenarioPayload?
-                    /// A route's speed in meters a second. Defaults to 20.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/json/speed_mps`.
-                    public var speed_mps: Swift.Double?
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - clear: Stop any route and drop the simulated location.
-                    ///   - latitude:
-                    ///   - longitude:
-                    ///   - route: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-                    ///   - scenario: One of Xcode's moving location scenarios, which loops.
-                    ///   - speed_mps: A route's speed in meters a second. Defaults to 20.
-                    public init(
-                        clear: Swift.Bool? = nil,
-                        latitude: Swift.Double? = nil,
-                        longitude: Swift.Double? = nil,
-                        route: Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayload? = nil,
-                        scenario: Operations.setSimulatorLocation.Input.Body.jsonPayload.scenarioPayload? = nil,
-                        speed_mps: Swift.Double? = nil
-                    ) {
-                        self.clear = clear
-                        self.latitude = latitude
-                        self.longitude = longitude
-                        self.route = route
-                        self.scenario = scenario
-                        self.speed_mps = speed_mps
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case clear
-                        case latitude
-                        case longitude
-                        case route
-                        case scenario
-                        case speed_mps
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.clear = try container.decodeIfPresent(
-                            Swift.Bool.self,
-                            forKey: .clear
-                        )
-                        self.latitude = try container.decodeIfPresent(
-                            Swift.Double.self,
-                            forKey: .latitude
-                        )
-                        self.longitude = try container.decodeIfPresent(
-                            Swift.Double.self,
-                            forKey: .longitude
-                        )
-                        self.route = try container.decodeIfPresent(
-                            Operations.setSimulatorLocation.Input.Body.jsonPayload.routePayload.self,
-                            forKey: .route
-                        )
-                        self.scenario = try container.decodeIfPresent(
-                            Operations.setSimulatorLocation.Input.Body.jsonPayload.scenarioPayload.self,
-                            forKey: .scenario
-                        )
-                        self.speed_mps = try container.decodeIfPresent(
-                            Swift.Double.self,
-                            forKey: .speed_mps
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "clear",
-                            "latitude",
-                            "longitude",
-                            "route",
-                            "scenario",
-                            "speed_mps"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/requestBody/content/application\/json`.
-                case json(Operations.setSimulatorLocation.Input.Body.jsonPayload)
-            }
-            public var body: Operations.setSimulatorLocation.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.setSimulatorLocation.Input.Path,
-                headers: Operations.setSimulatorLocation.Input.Headers = .init(),
-                body: Operations.setSimulatorLocation.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// `point`, `route`, `scenario` or `cleared`.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/json/mode`.
-                        public var mode: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - device: The simulator's UDID.
-                        ///   - mode: `point`, `route`, `scenario` or `cleared`.
-                        public init(
-                            device: Swift.String,
-                            mode: Swift.String
-                        ) {
-                            self.device = device
-                            self.mode = mode
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case device
-                            case mode
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.mode = try container.decode(
-                                Swift.String.self,
-                                forKey: .mode
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "device",
-                                "mode"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/200/content/application\/json`.
-                    case json(Operations.setSimulatorLocation.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.setSimulatorLocation.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Location set
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.setSimulatorLocation.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.setSimulatorLocation.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.setSimulatorLocation.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.setSimulatorLocation.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.setSimulatorLocation.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.setSimulatorLocation.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.setSimulatorLocation.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.setSimulatorLocation.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.setSimulatorLocation.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.setSimulatorLocation.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.setSimulatorLocation.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.setSimulatorLocation.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.setSimulatorLocation.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.setSimulatorLocation.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.setSimulatorLocation.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.setSimulatorLocation.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.setSimulatorLocation.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.setSimulatorLocation.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.setSimulatorLocation.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/PUT/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorLocation.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorLocation.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location/put(setSimulatorLocation)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.setSimulatorLocation.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.setSimulatorLocation.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Send a push notification to a simulator's app.
-    ///
-    /// Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)`.
-    public enum pushSimulatorNotification {
-        public static let id: Swift.String = "pushSimulatorNotification"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.pushSimulatorNotification.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.pushSimulatorNotification.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.pushSimulatorNotification.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.pushSimulatorNotification.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The installed app's bundle identifier.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json/app_id`.
-                    public var app_id: Swift.String
-                    /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json/payload`.
-                    public struct payloadPayload: Codable, Hashable, Sendable {
-                        /// A container of undocumented properties.
-                        public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
-                        /// Creates a new `payloadPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - additionalProperties: A container of undocumented properties.
-                        public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
-                            self.additionalProperties = additionalProperties
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
-                        }
-                        public func encode(to encoder: any Encoder) throws {
-                            try encoder.encodeAdditionalProperties(additionalProperties)
-                        }
-                    }
-                    /// The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/json/payload`.
-                    public var payload: Operations.pushSimulatorNotification.Input.Body.jsonPayload.payloadPayload
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - app_id: The installed app's bundle identifier.
-                    ///   - payload: The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.
-                    public init(
-                        app_id: Swift.String,
-                        payload: Operations.pushSimulatorNotification.Input.Body.jsonPayload.payloadPayload
-                    ) {
-                        self.app_id = app_id
-                        self.payload = payload
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case app_id
-                        case payload
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.app_id = try container.decode(
-                            Swift.String.self,
-                            forKey: .app_id
-                        )
-                        self.payload = try container.decode(
-                            Operations.pushSimulatorNotification.Input.Body.jsonPayload.payloadPayload.self,
-                            forKey: .payload
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "app_id",
-                            "payload"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/requestBody/content/application\/json`.
-                case json(Operations.pushSimulatorNotification.Input.Body.jsonPayload)
-            }
-            public var body: Operations.pushSimulatorNotification.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.pushSimulatorNotification.Input.Path,
-                headers: Operations.pushSimulatorNotification.Input.Headers = .init(),
-                body: Operations.pushSimulatorNotification.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/json/app_id`.
-                        public var app_id: Swift.String
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - app_id:
-                        ///   - device: The simulator's UDID.
-                        public init(
-                            app_id: Swift.String,
-                            device: Swift.String
-                        ) {
-                            self.app_id = app_id
-                            self.device = device
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case app_id
-                            case device
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.app_id = try container.decode(
-                                Swift.String.self,
-                                forKey: .app_id
-                            )
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "app_id",
-                                "device"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/200/content/application\/json`.
-                    case json(Operations.pushSimulatorNotification.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.pushSimulatorNotification.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Notification sent
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.pushSimulatorNotification.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.pushSimulatorNotification.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.pushSimulatorNotification.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.pushSimulatorNotification.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.pushSimulatorNotification.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.pushSimulatorNotification.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.pushSimulatorNotification.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.pushSimulatorNotification.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.pushSimulatorNotification.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.pushSimulatorNotification.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.pushSimulatorNotification.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.pushSimulatorNotification.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.pushSimulatorNotification.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.pushSimulatorNotification.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.pushSimulatorNotification.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.pushSimulatorNotification.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.pushSimulatorNotification.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.pushSimulatorNotification.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.pushSimulatorNotification.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/POST/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pushSimulatorNotification.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pushSimulatorNotification.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push/post(pushSimulatorNotification)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.pushSimulatorNotification.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.pushSimulatorNotification.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Get a simulator's appearance, contrast and text size.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)`.
-    public enum getSimulatorSettings {
-        public static let id: Swift.String = "getSimulatorSettings"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.getSimulatorSettings.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorSettings.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorSettings.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.getSimulatorSettings.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.getSimulatorSettings.Input.Path,
-                headers: Operations.getSimulatorSettings.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// `light` or `dark`.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/appearance`.
-                        public var appearance: Swift.String?
-                        /// The Dynamic Type text size.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/content_size`.
-                        public var content_size: Swift.String?
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/json/increase_contrast`.
-                        public var increase_contrast: Swift.Bool?
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - appearance: `light` or `dark`.
-                        ///   - content_size: The Dynamic Type text size.
-                        ///   - device: The simulator's UDID.
-                        ///   - increase_contrast:
-                        public init(
-                            appearance: Swift.String? = nil,
-                            content_size: Swift.String? = nil,
-                            device: Swift.String,
-                            increase_contrast: Swift.Bool? = nil
-                        ) {
-                            self.appearance = appearance
-                            self.content_size = content_size
-                            self.device = device
-                            self.increase_contrast = increase_contrast
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case appearance
-                            case content_size
-                            case device
-                            case increase_contrast
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.appearance = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .appearance
-                            )
-                            self.content_size = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .content_size
-                            )
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.increase_contrast = try container.decodeIfPresent(
-                                Swift.Bool.self,
-                                forKey: .increase_contrast
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "appearance",
-                                "content_size",
-                                "device",
-                                "increase_contrast"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/200/content/application\/json`.
-                    case json(Operations.getSimulatorSettings.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.getSimulatorSettings.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Settings
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.getSimulatorSettings.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.getSimulatorSettings.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.getSimulatorSettings.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.getSimulatorSettings.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.getSimulatorSettings.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.getSimulatorSettings.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.getSimulatorSettings.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.getSimulatorSettings.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.getSimulatorSettings.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.getSimulatorSettings.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.getSimulatorSettings.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.getSimulatorSettings.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.getSimulatorSettings.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.getSimulatorSettings.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.getSimulatorSettings.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.getSimulatorSettings.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.getSimulatorSettings.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.getSimulatorSettings.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.getSimulatorSettings.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/GET/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorSettings.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorSettings.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/get(getSimulatorSettings)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.getSimulatorSettings.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.getSimulatorSettings.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Change a simulator's appearance, contrast or text size.
-    ///
-    /// Sets the settings given and returns all of them. Running apps see the change at once.
-    ///
-    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)`.
-    public enum updateSimulatorSettings {
-        public static let id: Swift.String = "updateSimulatorSettings"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.updateSimulatorSettings.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSimulatorSettings.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSimulatorSettings.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.updateSimulatorSettings.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/appearance`.
-                    @frozen public enum appearancePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case light = "light"
-                        case dark = "dark"
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/appearance`.
-                    public var appearance: Operations.updateSimulatorSettings.Input.Body.jsonPayload.appearancePayload?
-                    /// The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/content_size`.
-                    @frozen public enum content_sizePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case extra_hyphen_small = "extra-small"
-                        case small = "small"
-                        case medium = "medium"
-                        case large = "large"
-                        case extra_hyphen_large = "extra-large"
-                        case extra_hyphen_extra_hyphen_large = "extra-extra-large"
-                        case extra_hyphen_extra_hyphen_extra_hyphen_large = "extra-extra-extra-large"
-                        case accessibility_hyphen_medium = "accessibility-medium"
-                        case accessibility_hyphen_large = "accessibility-large"
-                        case accessibility_hyphen_extra_hyphen_large = "accessibility-extra-large"
-                        case accessibility_hyphen_extra_hyphen_extra_hyphen_large = "accessibility-extra-extra-large"
-                        case accessibility_hyphen_extra_hyphen_extra_hyphen_extra_hyphen_large = "accessibility-extra-extra-extra-large"
-                    }
-                    /// The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/content_size`.
-                    public var content_size: Operations.updateSimulatorSettings.Input.Body.jsonPayload.content_sizePayload?
-                    /// The Increase Contrast accessibility setting.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/json/increase_contrast`.
-                    public var increase_contrast: Swift.Bool?
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - appearance:
-                    ///   - content_size: The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
-                    ///   - increase_contrast: The Increase Contrast accessibility setting.
-                    public init(
-                        appearance: Operations.updateSimulatorSettings.Input.Body.jsonPayload.appearancePayload? = nil,
-                        content_size: Operations.updateSimulatorSettings.Input.Body.jsonPayload.content_sizePayload? = nil,
-                        increase_contrast: Swift.Bool? = nil
-                    ) {
-                        self.appearance = appearance
-                        self.content_size = content_size
-                        self.increase_contrast = increase_contrast
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case appearance
-                        case content_size
-                        case increase_contrast
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.appearance = try container.decodeIfPresent(
-                            Operations.updateSimulatorSettings.Input.Body.jsonPayload.appearancePayload.self,
-                            forKey: .appearance
-                        )
-                        self.content_size = try container.decodeIfPresent(
-                            Operations.updateSimulatorSettings.Input.Body.jsonPayload.content_sizePayload.self,
-                            forKey: .content_size
-                        )
-                        self.increase_contrast = try container.decodeIfPresent(
-                            Swift.Bool.self,
-                            forKey: .increase_contrast
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "appearance",
-                            "content_size",
-                            "increase_contrast"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/requestBody/content/application\/json`.
-                case json(Operations.updateSimulatorSettings.Input.Body.jsonPayload)
-            }
-            public var body: Operations.updateSimulatorSettings.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.updateSimulatorSettings.Input.Path,
-                headers: Operations.updateSimulatorSettings.Input.Headers = .init(),
-                body: Operations.updateSimulatorSettings.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// `light` or `dark`.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/appearance`.
-                        public var appearance: Swift.String?
-                        /// The Dynamic Type text size.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/content_size`.
-                        public var content_size: Swift.String?
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/json/increase_contrast`.
-                        public var increase_contrast: Swift.Bool?
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - appearance: `light` or `dark`.
-                        ///   - content_size: The Dynamic Type text size.
-                        ///   - device: The simulator's UDID.
-                        ///   - increase_contrast:
-                        public init(
-                            appearance: Swift.String? = nil,
-                            content_size: Swift.String? = nil,
-                            device: Swift.String,
-                            increase_contrast: Swift.Bool? = nil
-                        ) {
-                            self.appearance = appearance
-                            self.content_size = content_size
-                            self.device = device
-                            self.increase_contrast = increase_contrast
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case appearance
-                            case content_size
-                            case device
-                            case increase_contrast
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.appearance = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .appearance
-                            )
-                            self.content_size = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .content_size
-                            )
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.increase_contrast = try container.decodeIfPresent(
-                                Swift.Bool.self,
-                                forKey: .increase_contrast
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "appearance",
-                                "content_size",
-                                "device",
-                                "increase_contrast"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/200/content/application\/json`.
-                    case json(Operations.updateSimulatorSettings.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.updateSimulatorSettings.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Settings
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.updateSimulatorSettings.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.updateSimulatorSettings.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.updateSimulatorSettings.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.updateSimulatorSettings.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.updateSimulatorSettings.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.updateSimulatorSettings.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.updateSimulatorSettings.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.updateSimulatorSettings.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.updateSimulatorSettings.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.updateSimulatorSettings.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.updateSimulatorSettings.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.updateSimulatorSettings.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.updateSimulatorSettings.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.updateSimulatorSettings.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.updateSimulatorSettings.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.updateSimulatorSettings.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.updateSimulatorSettings.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.updateSimulatorSettings.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.updateSimulatorSettings.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/PATCH/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.updateSimulatorSettings.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.updateSimulatorSettings.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings/patch(updateSimulatorSettings)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.updateSimulatorSettings.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.updateSimulatorSettings.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Override what a simulator's status bar shows.
-    ///
-    /// Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)`.
-    public enum setSimulatorStatusBar {
-        public static let id: Swift.String = "setSimulatorStatusBar"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.setSimulatorStatusBar.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorStatusBar.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorStatusBar.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.setSimulatorStatusBar.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/battery_level`.
-                    public var battery_level: Swift.Int?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/battery_state`.
-                    @frozen public enum battery_statePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case charging = "charging"
-                        case charged = "charged"
-                        case discharging = "discharging"
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/battery_state`.
-                    public var battery_state: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.battery_statePayload?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/cellular_bars`.
-                    public var cellular_bars: Swift.Int?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/cellular_mode`.
-                    @frozen public enum cellular_modePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case notSupported = "notSupported"
-                        case searching = "searching"
-                        case failed = "failed"
-                        case active = "active"
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/cellular_mode`.
-                    public var cellular_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.cellular_modePayload?
-                    /// Drop every override instead of setting any.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/clear`.
-                    public var clear: Swift.Bool?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/data_network`.
-                    @frozen public enum data_networkPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case hide = "hide"
-                        case wifi = "wifi"
-                        case _3g = "3g"
-                        case _4g = "4g"
-                        case lte = "lte"
-                        case lte_hyphen_a = "lte-a"
-                        case lte_plus_ = "lte+"
-                        case _5g = "5g"
-                        case _5g_plus_ = "5g+"
-                        case _5g_hyphen_uwb = "5g-uwb"
-                        case _5g_hyphen_uc = "5g-uc"
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/data_network`.
-                    public var data_network: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.data_networkPayload?
-                    /// The carrier's name; empty hides it.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/operator_name`.
-                    public var operator_name: Swift.String?
-                    /// The time shown, such as `9:41`; an ISO 8601 date and time sets the date too.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/time`.
-                    public var time: Swift.String?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/wifi_bars`.
-                    public var wifi_bars: Swift.Int?
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/wifi_mode`.
-                    @frozen public enum wifi_modePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case searching = "searching"
-                        case failed = "failed"
-                        case active = "active"
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/json/wifi_mode`.
-                    public var wifi_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.wifi_modePayload?
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - battery_level:
-                    ///   - battery_state:
-                    ///   - cellular_bars:
-                    ///   - cellular_mode:
-                    ///   - clear: Drop every override instead of setting any.
-                    ///   - data_network:
-                    ///   - operator_name: The carrier's name; empty hides it.
-                    ///   - time: The time shown, such as `9:41`; an ISO 8601 date and time sets the date too.
-                    ///   - wifi_bars:
-                    ///   - wifi_mode:
-                    public init(
-                        battery_level: Swift.Int? = nil,
-                        battery_state: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.battery_statePayload? = nil,
-                        cellular_bars: Swift.Int? = nil,
-                        cellular_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.cellular_modePayload? = nil,
-                        clear: Swift.Bool? = nil,
-                        data_network: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.data_networkPayload? = nil,
-                        operator_name: Swift.String? = nil,
-                        time: Swift.String? = nil,
-                        wifi_bars: Swift.Int? = nil,
-                        wifi_mode: Operations.setSimulatorStatusBar.Input.Body.jsonPayload.wifi_modePayload? = nil
-                    ) {
-                        self.battery_level = battery_level
-                        self.battery_state = battery_state
-                        self.cellular_bars = cellular_bars
-                        self.cellular_mode = cellular_mode
-                        self.clear = clear
-                        self.data_network = data_network
-                        self.operator_name = operator_name
-                        self.time = time
-                        self.wifi_bars = wifi_bars
-                        self.wifi_mode = wifi_mode
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case battery_level
-                        case battery_state
-                        case cellular_bars
-                        case cellular_mode
-                        case clear
-                        case data_network
-                        case operator_name
-                        case time
-                        case wifi_bars
-                        case wifi_mode
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.battery_level = try container.decodeIfPresent(
-                            Swift.Int.self,
-                            forKey: .battery_level
-                        )
-                        self.battery_state = try container.decodeIfPresent(
-                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.battery_statePayload.self,
-                            forKey: .battery_state
-                        )
-                        self.cellular_bars = try container.decodeIfPresent(
-                            Swift.Int.self,
-                            forKey: .cellular_bars
-                        )
-                        self.cellular_mode = try container.decodeIfPresent(
-                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.cellular_modePayload.self,
-                            forKey: .cellular_mode
-                        )
-                        self.clear = try container.decodeIfPresent(
-                            Swift.Bool.self,
-                            forKey: .clear
-                        )
-                        self.data_network = try container.decodeIfPresent(
-                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.data_networkPayload.self,
-                            forKey: .data_network
-                        )
-                        self.operator_name = try container.decodeIfPresent(
-                            Swift.String.self,
-                            forKey: .operator_name
-                        )
-                        self.time = try container.decodeIfPresent(
-                            Swift.String.self,
-                            forKey: .time
-                        )
-                        self.wifi_bars = try container.decodeIfPresent(
-                            Swift.Int.self,
-                            forKey: .wifi_bars
-                        )
-                        self.wifi_mode = try container.decodeIfPresent(
-                            Operations.setSimulatorStatusBar.Input.Body.jsonPayload.wifi_modePayload.self,
-                            forKey: .wifi_mode
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "battery_level",
-                            "battery_state",
-                            "cellular_bars",
-                            "cellular_mode",
-                            "clear",
-                            "data_network",
-                            "operator_name",
-                            "time",
-                            "wifi_bars",
-                            "wifi_mode"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/requestBody/content/application\/json`.
-                case json(Operations.setSimulatorStatusBar.Input.Body.jsonPayload)
-            }
-            public var body: Operations.setSimulatorStatusBar.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.setSimulatorStatusBar.Input.Path,
-                headers: Operations.setSimulatorStatusBar.Input.Headers = .init(),
-                body: Operations.setSimulatorStatusBar.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// Whether every override was dropped.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/cleared`.
-                        public var cleared: Swift.Bool
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// The overrides this call set; earlier ones of other fields stay.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/overrides`.
-                        public struct overridesPayload: Codable, Hashable, Sendable {
-                            /// A container of undocumented properties.
-                            public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
-                            /// Creates a new `overridesPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - additionalProperties: A container of undocumented properties.
-                            public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
-                                self.additionalProperties = additionalProperties
-                            }
-                            public init(from decoder: any Decoder) throws {
-                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
-                            }
-                            public func encode(to encoder: any Encoder) throws {
-                                try encoder.encodeAdditionalProperties(additionalProperties)
-                            }
-                        }
-                        /// The overrides this call set; earlier ones of other fields stay.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/json/overrides`.
-                        public var overrides: Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload.overridesPayload
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - cleared: Whether every override was dropped.
-                        ///   - device: The simulator's UDID.
-                        ///   - overrides: The overrides this call set; earlier ones of other fields stay.
-                        public init(
-                            cleared: Swift.Bool,
-                            device: Swift.String,
-                            overrides: Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload.overridesPayload
-                        ) {
-                            self.cleared = cleared
-                            self.device = device
-                            self.overrides = overrides
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case cleared
-                            case device
-                            case overrides
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.cleared = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .cleared
-                            )
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.overrides = try container.decode(
-                                Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload.overridesPayload.self,
-                                forKey: .overrides
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "cleared",
-                                "device",
-                                "overrides"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/200/content/application\/json`.
-                    case json(Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.setSimulatorStatusBar.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Status bar
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.setSimulatorStatusBar.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.setSimulatorStatusBar.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.setSimulatorStatusBar.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.setSimulatorStatusBar.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.setSimulatorStatusBar.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.setSimulatorStatusBar.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.setSimulatorStatusBar.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.setSimulatorStatusBar.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.setSimulatorStatusBar.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.setSimulatorStatusBar.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.setSimulatorStatusBar.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.setSimulatorStatusBar.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.setSimulatorStatusBar.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.setSimulatorStatusBar.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.setSimulatorStatusBar.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.setSimulatorStatusBar.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.setSimulatorStatusBar.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.setSimulatorStatusBar.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.setSimulatorStatusBar.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/PUT/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorStatusBar.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorStatusBar.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar/put(setSimulatorStatusBar)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.setSimulatorStatusBar.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.setSimulatorStatusBar.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Read a simulator's pasteboard.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)`.
-    public enum getSimulatorClipboard {
-        public static let id: Swift.String = "getSimulatorClipboard"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.getSimulatorClipboard.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorClipboard.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSimulatorClipboard.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.getSimulatorClipboard.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.getSimulatorClipboard.Input.Path,
-                headers: Operations.getSimulatorClipboard.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// The pasteboard's text.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json/text`.
-                        public var text: Swift.String
-                        /// Whether the text was cut to its first 900 KB.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/json/truncated`.
-                        public var truncated: Swift.Bool
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - device: The simulator's UDID.
-                        ///   - text: The pasteboard's text.
-                        ///   - truncated: Whether the text was cut to its first 900 KB.
-                        public init(
-                            device: Swift.String,
-                            text: Swift.String,
-                            truncated: Swift.Bool
-                        ) {
-                            self.device = device
-                            self.text = text
-                            self.truncated = truncated
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case device
-                            case text
-                            case truncated
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.text = try container.decode(
-                                Swift.String.self,
-                                forKey: .text
-                            )
-                            self.truncated = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .truncated
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "device",
-                                "text",
-                                "truncated"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/200/content/application\/json`.
-                    case json(Operations.getSimulatorClipboard.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.getSimulatorClipboard.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Pasteboard
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.getSimulatorClipboard.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.getSimulatorClipboard.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.getSimulatorClipboard.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.getSimulatorClipboard.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.getSimulatorClipboard.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.getSimulatorClipboard.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.getSimulatorClipboard.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.getSimulatorClipboard.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.getSimulatorClipboard.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.getSimulatorClipboard.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.getSimulatorClipboard.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.getSimulatorClipboard.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.getSimulatorClipboard.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.getSimulatorClipboard.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.getSimulatorClipboard.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.getSimulatorClipboard.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.getSimulatorClipboard.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.getSimulatorClipboard.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.getSimulatorClipboard.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/GET/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getSimulatorClipboard.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getSimulatorClipboard.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/get(getSimulatorClipboard)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.getSimulatorClipboard.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.getSimulatorClipboard.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Put text on a simulator's pasteboard.
-    ///
-    /// Puts `text` on the pasteboard, so a paste in the app inserts it.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)`.
-    public enum setSimulatorClipboard {
-        public static let id: Swift.String = "setSimulatorClipboard"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.setSimulatorClipboard.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorClipboard.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorClipboard.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.setSimulatorClipboard.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The text to put on the pasteboard.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody/json/text`.
-                    public var text: Swift.String
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - text: The text to put on the pasteboard.
-                    public init(text: Swift.String) {
-                        self.text = text
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case text
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.text = try container.decode(
-                            Swift.String.self,
-                            forKey: .text
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "text"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/requestBody/content/application\/json`.
-                case json(Operations.setSimulatorClipboard.Input.Body.jsonPayload)
-            }
-            public var body: Operations.setSimulatorClipboard.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.setSimulatorClipboard.Input.Path,
-                headers: Operations.setSimulatorClipboard.Input.Headers = .init(),
-                body: Operations.setSimulatorClipboard.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// The pasteboard's text.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json/text`.
-                        public var text: Swift.String
-                        /// Whether the text was cut to its first 900 KB.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/json/truncated`.
-                        public var truncated: Swift.Bool
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - device: The simulator's UDID.
-                        ///   - text: The pasteboard's text.
-                        ///   - truncated: Whether the text was cut to its first 900 KB.
-                        public init(
-                            device: Swift.String,
-                            text: Swift.String,
-                            truncated: Swift.Bool
-                        ) {
-                            self.device = device
-                            self.text = text
-                            self.truncated = truncated
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case device
-                            case text
-                            case truncated
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.text = try container.decode(
-                                Swift.String.self,
-                                forKey: .text
-                            )
-                            self.truncated = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .truncated
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "device",
-                                "text",
-                                "truncated"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/200/content/application\/json`.
-                    case json(Operations.setSimulatorClipboard.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.setSimulatorClipboard.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Pasteboard
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.setSimulatorClipboard.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.setSimulatorClipboard.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.setSimulatorClipboard.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.setSimulatorClipboard.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.setSimulatorClipboard.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.setSimulatorClipboard.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.setSimulatorClipboard.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.setSimulatorClipboard.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.setSimulatorClipboard.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.setSimulatorClipboard.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.setSimulatorClipboard.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.setSimulatorClipboard.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.setSimulatorClipboard.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.setSimulatorClipboard.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.setSimulatorClipboard.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.setSimulatorClipboard.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.setSimulatorClipboard.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.setSimulatorClipboard.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.setSimulatorClipboard.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/PUT/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorClipboard.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorClipboard.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard/put(setSimulatorClipboard)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.setSimulatorClipboard.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.setSimulatorClipboard.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Grant, revoke or reset an app's privacy permission on a simulator.
-    ///
-    /// Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)`.
-    public enum setSimulatorPrivacy {
-        public static let id: Swift.String = "setSimulatorPrivacy"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.setSimulatorPrivacy.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorPrivacy.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setSimulatorPrivacy.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.setSimulatorPrivacy.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// `grant` or `revoke` without a prompt, or `reset` so the app asks again.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/action`.
-                    @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case grant = "grant"
-                        case revoke = "revoke"
-                        case reset = "reset"
-                    }
-                    /// `grant` or `revoke` without a prompt, or `reset` so the app asks again.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/action`.
-                    public var action: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.actionPayload
-                    /// The installed app's bundle identifier. Optional only for `reset`, which then resets every app.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/app_id`.
-                    public var app_id: Swift.String?
-                    /// The permission; `all` is every one.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/service`.
-                    @frozen public enum servicePayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case all = "all"
-                        case calendar = "calendar"
-                        case contacts_hyphen_limited = "contacts-limited"
-                        case contacts = "contacts"
-                        case location = "location"
-                        case location_hyphen_always = "location-always"
-                        case photos_hyphen_add = "photos-add"
-                        case photos = "photos"
-                        case media_hyphen_library = "media-library"
-                        case microphone = "microphone"
-                        case motion = "motion"
-                        case reminders = "reminders"
-                        case siri = "siri"
-                    }
-                    /// The permission; `all` is every one.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/json/service`.
-                    public var service: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.servicePayload
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - action: `grant` or `revoke` without a prompt, or `reset` so the app asks again.
-                    ///   - app_id: The installed app's bundle identifier. Optional only for `reset`, which then resets every app.
-                    ///   - service: The permission; `all` is every one.
-                    public init(
-                        action: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.actionPayload,
-                        app_id: Swift.String? = nil,
-                        service: Operations.setSimulatorPrivacy.Input.Body.jsonPayload.servicePayload
-                    ) {
-                        self.action = action
-                        self.app_id = app_id
-                        self.service = service
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case action
-                        case app_id
-                        case service
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.action = try container.decode(
-                            Operations.setSimulatorPrivacy.Input.Body.jsonPayload.actionPayload.self,
-                            forKey: .action
-                        )
-                        self.app_id = try container.decodeIfPresent(
-                            Swift.String.self,
-                            forKey: .app_id
-                        )
-                        self.service = try container.decode(
-                            Operations.setSimulatorPrivacy.Input.Body.jsonPayload.servicePayload.self,
-                            forKey: .service
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "action",
-                            "app_id",
-                            "service"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/requestBody/content/application\/json`.
-                case json(Operations.setSimulatorPrivacy.Input.Body.jsonPayload)
-            }
-            public var body: Operations.setSimulatorPrivacy.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.setSimulatorPrivacy.Input.Path,
-                headers: Operations.setSimulatorPrivacy.Input.Headers = .init(),
-                body: Operations.setSimulatorPrivacy.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/action`.
-                        public var action: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/app_id`.
-                        public var app_id: Swift.String?
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/json/service`.
-                        public var service: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - action:
-                        ///   - app_id:
-                        ///   - device: The simulator's UDID.
-                        ///   - service:
-                        public init(
-                            action: Swift.String,
-                            app_id: Swift.String? = nil,
-                            device: Swift.String,
-                            service: Swift.String
-                        ) {
-                            self.action = action
-                            self.app_id = app_id
-                            self.device = device
-                            self.service = service
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case action
-                            case app_id
-                            case device
-                            case service
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.action = try container.decode(
-                                Swift.String.self,
-                                forKey: .action
-                            )
-                            self.app_id = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .app_id
-                            )
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            self.service = try container.decode(
-                                Swift.String.self,
-                                forKey: .service
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "action",
-                                "app_id",
-                                "device",
-                                "service"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/200/content/application\/json`.
-                    case json(Operations.setSimulatorPrivacy.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.setSimulatorPrivacy.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Permission
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.setSimulatorPrivacy.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.setSimulatorPrivacy.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.setSimulatorPrivacy.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.setSimulatorPrivacy.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.setSimulatorPrivacy.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.setSimulatorPrivacy.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.setSimulatorPrivacy.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.setSimulatorPrivacy.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.setSimulatorPrivacy.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.setSimulatorPrivacy.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.setSimulatorPrivacy.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.setSimulatorPrivacy.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.setSimulatorPrivacy.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.setSimulatorPrivacy.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.setSimulatorPrivacy.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.setSimulatorPrivacy.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.setSimulatorPrivacy.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.setSimulatorPrivacy.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.setSimulatorPrivacy.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/POST/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.setSimulatorPrivacy.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.setSimulatorPrivacy.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy/post(setSimulatorPrivacy)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.setSimulatorPrivacy.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.setSimulatorPrivacy.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// List the apps installed on a simulator.
-    ///
-    /// Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)`.
-    public enum listSimulatorApps {
-        public static let id: Swift.String = "listSimulatorApps"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The simulator's `id`.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/path/simulator_id`.
-                public var simulator_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - simulator_id: The simulator's `id`.
-                public init(
-                    account_handle: Swift.String,
-                    simulator_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.simulator_id = simulator_id
-                }
-            }
-            public var path: Operations.listSimulatorApps.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSimulatorApps.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSimulatorApps.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.listSimulatorApps.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.listSimulatorApps.Input.Path,
-                headers: Operations.listSimulatorApps.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload`.
-                        public struct appsPayloadPayload: Codable, Hashable, Sendable {
-                            /// The bundle identifier.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/app_id`.
-                            public var app_id: Swift.String
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/name`.
-                            public var name: Swift.String?
-                            /// The URL schemes the app registered, which open its deep links.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/url_schemes`.
-                            public var url_schemes: [Swift.String]
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/appsPayload/version`.
-                            public var version: Swift.String?
-                            /// Creates a new `appsPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - app_id: The bundle identifier.
-                            ///   - name:
-                            ///   - url_schemes: The URL schemes the app registered, which open its deep links.
-                            ///   - version:
-                            public init(
-                                app_id: Swift.String,
-                                name: Swift.String? = nil,
-                                url_schemes: [Swift.String],
-                                version: Swift.String? = nil
-                            ) {
-                                self.app_id = app_id
-                                self.name = name
-                                self.url_schemes = url_schemes
-                                self.version = version
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case app_id
-                                case name
-                                case url_schemes
-                                case version
-                            }
-                            public init(from decoder: any Decoder) throws {
-                                let container = try decoder.container(keyedBy: CodingKeys.self)
-                                self.app_id = try container.decode(
-                                    Swift.String.self,
-                                    forKey: .app_id
-                                )
-                                self.name = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .name
-                                )
-                                self.url_schemes = try container.decode(
-                                    [Swift.String].self,
-                                    forKey: .url_schemes
-                                )
-                                self.version = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .version
-                                )
-                                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                    "app_id",
-                                    "name",
-                                    "url_schemes",
-                                    "version"
-                                ])
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/apps`.
-                        public typealias appsPayload = [Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/apps`.
-                        public var apps: Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayload
-                        /// The simulator's UDID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/json/device`.
-                        public var device: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - apps:
-                        ///   - device: The simulator's UDID.
-                        public init(
-                            apps: Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayload,
-                            device: Swift.String
-                        ) {
-                            self.apps = apps
-                            self.device = device
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case apps
-                            case device
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.apps = try container.decode(
-                                Operations.listSimulatorApps.Output.Ok.Body.jsonPayload.appsPayload.self,
-                                forKey: .apps
-                            )
-                            self.device = try container.decode(
-                                Swift.String.self,
-                                forKey: .device
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "apps",
-                                "device"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/200/content/application\/json`.
-                    case json(Operations.listSimulatorApps.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.listSimulatorApps.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Apps
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.listSimulatorApps.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.listSimulatorApps.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.listSimulatorApps.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.listSimulatorApps.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.listSimulatorApps.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.listSimulatorApps.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The simulator, its device or the element was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.listSimulatorApps.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.listSimulatorApps.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.listSimulatorApps.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.listSimulatorApps.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.listSimulatorApps.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.listSimulatorApps.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.listSimulatorApps.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.listSimulatorApps.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.listSimulatorApps.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.listSimulatorApps.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.listSimulatorApps.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.listSimulatorApps.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.listSimulatorApps.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/GET/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listSimulatorApps.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listSimulatorApps.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps/get(listSimulatorApps)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.listSimulatorApps.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.listSimulatorApps.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
                             response: self
                         )
                     }

@@ -55,6 +55,50 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxView:
+      additionalProperties: false
+      properties:
+        access_token:
+          description: Admits the caller through the gateway while they keep access to the sandbox. A secret.
+          type: string
+          x-struct:
+          x-validate:
+        dashboard_url:
+          description: The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret.
+          type: string
+          x-struct:
+          x-validate:
+        sandbox_id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        stream_token:
+          description: The sandbox's stream secret, the same for every viewer.
+          type: string
+          x-struct:
+          x-validate:
+        url:
+          description: The view's HTTPS URL on the sandbox-ports domain.
+          type: string
+          x-struct:
+          x-validate:
+        websocket_url:
+          description: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - access_token
+        - dashboard_url
+        - sandbox_id
+        - stream_token
+        - url
+        - websocket_url
+      title: SandboxView
+      type: object
+      x-struct:
+      x-validate:
     WebhookRunnerJobCompletedEvent:
       description: Fires once a job created through the runners API completes, fails or is cancelled. The `object` carries the final `conclusion`.
       properties:
@@ -955,6 +999,11 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              memory:
+                description: "Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks."
+                type: boolean
+                x-struct:
+                x-validate:
               name:
                 nullable: true
                 type: string
@@ -999,6 +1048,7 @@ components:
               - egress
               - expires_at
               - id
+              - memory
               - name
               - platform
               - sandbox_id
@@ -1292,12 +1342,12 @@ components:
           x-validate:
       required:
         - page
-        - end_at
+        - total_pages
         - page_size
         - total_count
-        - total_pages
         - has_next_page
         - has_previous_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -1494,8 +1544,8 @@ components:
                 - build_id
                 - git_branch
                 - is_ci
-                - build_system
                 - project_id
+                - build_system
               type: object
               x-struct:
               x-validate:
@@ -1536,8 +1586,8 @@ components:
               required:
                 - git_branch
                 - is_ci
-                - test_run_id
                 - project_id
+                - test_run_id
               type: object
               x-struct:
               x-validate:
@@ -2417,6 +2467,33 @@ components:
       minimum: 1
       title: CacheRunsIndexPage
       type: integer
+      x-struct:
+      x-validate:
+    SimulatorStatusBar:
+      additionalProperties: false
+      properties:
+        cleared:
+          description: Whether every override was dropped.
+          type: boolean
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        overrides:
+          additionalProperties: true
+          description: The overrides this call set; earlier ones of other fields stay.
+          type: object
+          x-struct:
+          x-validate:
+      required:
+        - cleared
+        - device
+        - overrides
+      title: SimulatorStatusBar
+      type: object
       x-struct:
       x-validate:
     CreateNotificationRule:
@@ -3810,6 +3887,133 @@ components:
       type: object
       x-struct:
       x-validate:
+    SimulatorDeviceFrame:
+      additionalProperties: false
+      description: "The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button."
+      properties:
+        bezel_x:
+          description: The bezel beside the screen.
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+        bezel_y:
+          description: The bezel above and below the screen.
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+        body_radius:
+          description: The body's corner radius.
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+        buttons:
+          items:
+            additionalProperties: false
+            properties:
+              length:
+                description: Its length along its side, as a percentage of the frame.
+                type: number
+                x-struct:
+                x-validate:
+              side:
+                description: '`left`, `right` or `top`.'
+                type: string
+                x-struct:
+                x-validate:
+              start:
+                description: Where it starts along its side, as a percentage of the frame.
+                type: number
+                x-struct:
+                x-validate:
+            required:
+              - length
+              - side
+              - start
+            title: SimulatorDeviceFrameButton
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        cutout:
+          additionalProperties: false
+          nullable: true
+          properties:
+            height:
+              minimum: 0
+              type: number
+              x-struct:
+              x-validate:
+            kind:
+              description: '`island`, `notch` or `hole`.'
+              type: string
+              x-struct:
+              x-validate:
+            top:
+              description: From the screen's top edge.
+              minimum: 0
+              type: number
+              x-struct:
+              x-validate:
+            width:
+              minimum: 0
+              type: number
+              x-struct:
+              x-validate:
+          required:
+            - height
+            - kind
+            - top
+            - width
+          title: SimulatorDeviceFrameCutout
+          type: object
+          x-struct:
+          x-validate:
+        home_button:
+          description: Whether a home button sits below the screen.
+          type: boolean
+          x-struct:
+          x-validate:
+        kind:
+          description: The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`.
+          type: string
+          x-struct:
+          x-validate:
+        radius:
+          description: The screen's corner radius.
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+        screen_height:
+          description: The screen's height in pixels in its native orientation.
+          type: integer
+          x-struct:
+          x-validate:
+        screen_width:
+          description: The screen's width in pixels in its native orientation.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - bezel_x
+        - bezel_y
+        - body_radius
+        - buttons
+        - cutout
+        - home_button
+        - kind
+        - radius
+        - screen_height
+        - screen_width
+      title: SimulatorDeviceFrame
+      type: object
+      x-struct:
+      x-validate:
     CacheArtifactExistence:
       description: The artifact exists in the cache and can be downloaded
       properties:
@@ -4661,8 +4865,8 @@ components:
               x-struct:
               x-validate:
           required:
-            - end
             - start
+            - end
           type: object
           x-struct:
           x-validate:
@@ -5293,6 +5497,40 @@ components:
       required:
         - type
       title: SandboxCommandLogLine
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorSettings:
+      additionalProperties: false
+      properties:
+        appearance:
+          description: '`light` or `dark`.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        content_size:
+          description: The Dynamic Type text size.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        increase_contrast:
+          nullable: true
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - appearance
+        - content_size
+        - device
+        - increase_contrast
+      title: SimulatorSettings
       type: object
       x-struct:
       x-validate:
@@ -6470,6 +6708,36 @@ components:
       title: AccountImage
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.AccountImage
+      x-validate:
+    SimulatorPrivacy:
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+          x-struct:
+          x-validate:
+        app_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        service:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - action
+        - app_id
+        - device
+        - service
+      title: SimulatorPrivacy
+      type: object
+      x-struct:
       x-validate:
     StressPlan:
       description: Which of the reported test cases have not run in CI on the project's default branch in the trailing ninety days, how many times each should be rerun, the guard that fired if one did, and the parameters the pass runs under.
@@ -7876,6 +8144,12 @@ components:
           type: integer
           x-struct:
           x-validate:
+        memory:
+          default: false
+          description: "Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept."
+          type: boolean
+          x-struct:
+          x-validate:
         name:
           description: A label for the snapshot.
           maxLength: 255
@@ -8086,8 +8360,8 @@ components:
                 - build_id
                 - git_branch
                 - is_ci
-                - build_system
                 - project_id
+                - build_system
               type: object
               x-struct:
               x-validate:
@@ -8176,10 +8450,10 @@ components:
               required:
                 - product
                 - currency
-                - account_name
+                - measure
                 - period_start
                 - period_end
-                - measure
+                - account_name
                 - amount_cents
                 - threshold_cents
               type: object
@@ -8276,8 +8550,8 @@ components:
         - id
         - unit
         - value
-        - previous_value
         - points
+        - previous_value
       title: PulseWidget
       type: object
       x-struct:
@@ -8623,12 +8897,12 @@ components:
               x-validate:
           required:
             - page
-            - end_at
+            - total_pages
             - page_size
             - total_count
-            - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -9202,6 +9476,42 @@ components:
       type: object
       x-struct:
       x-validate:
+    SimulatorApp:
+      additionalProperties: false
+      properties:
+        app_id:
+          description: The bundle identifier.
+          type: string
+          x-struct:
+          x-validate:
+        name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        url_schemes:
+          description: The URL schemes the app registered, which open its deep links.
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        version:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - name
+        - url_schemes
+        - version
+      title: SimulatorApp
+      type: object
+      x-struct:
+      x-validate:
     TestCaseEventsPage:
       default: 1
       description: The page number to return.
@@ -9424,14 +9734,14 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
+              - execution_ms
+              - queued_at
               - status_code
               - mnemonic
               - execution_path
               - cached_result
-              - queued_at
               - queue_ms
               - input_fetch_ms
-              - execution_ms
               - output_upload_ms
             title: BazelRemoteAction
             type: object
@@ -11050,6 +11360,40 @@ components:
       type: string
       x-struct: Elixir.TuistWeb.API.Schemas.CacheCategory
       x-validate:
+    SimulatorDeviceFrameCutout:
+      additionalProperties: false
+      nullable: true
+      properties:
+        height:
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+        kind:
+          description: '`island`, `notch` or `hole`.'
+          type: string
+          x-struct:
+          x-validate:
+        top:
+          description: From the screen's top edge.
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+        width:
+          minimum: 0
+          type: number
+          x-struct:
+          x-validate:
+      required:
+        - height
+        - kind
+        - top
+        - width
+      title: SimulatorDeviceFrameCutout
+      type: object
+      x-struct:
+      x-validate:
     ExecSandboxCommand:
       properties:
         command:
@@ -12017,14 +12361,14 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
+        - execution_ms
+        - queued_at
         - status_code
         - mnemonic
         - execution_path
         - cached_result
-        - queued_at
         - queue_ms
         - input_fetch_ms
-        - execution_ms
         - output_upload_ms
       title: BazelRemoteAction
       type: object
@@ -12043,8 +12387,8 @@ components:
         platform:
           description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
           enum:
-            - linux
             - darwin
+            - linux
           type: string
           x-struct:
           x-validate:
@@ -12395,6 +12739,32 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Tests.XcodeCoverage
       x-validate:
+    SimulatorDeviceFrameButton:
+      additionalProperties: false
+      properties:
+        length:
+          description: Its length along its side, as a percentage of the frame.
+          type: number
+          x-struct:
+          x-validate:
+        side:
+          description: '`left`, `right` or `top`.'
+          type: string
+          x-struct:
+          x-validate:
+        start:
+          description: Where it starts along its side, as a percentage of the frame.
+          type: number
+          x-struct:
+          x-validate:
+      required:
+        - length
+        - side
+        - start
+      title: SimulatorDeviceFrameButton
+      type: object
+      x-struct:
+      x-validate:
     RunnerXcodeVersion:
       properties:
         default:
@@ -12409,6 +12779,61 @@ components:
         - xcode_version
         - default
       title: RunnerXcodeVersion
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorApps:
+      additionalProperties: false
+      properties:
+        apps:
+          items:
+            additionalProperties: false
+            properties:
+              app_id:
+                description: The bundle identifier.
+                type: string
+                x-struct:
+                x-validate:
+              name:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              url_schemes:
+                description: The URL schemes the app registered, which open its deep links.
+                items:
+                  type: string
+                  x-struct:
+                  x-validate:
+                type: array
+                x-struct:
+                x-validate:
+              version:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - app_id
+              - name
+              - url_schemes
+              - version
+            title: SimulatorApp
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - apps
+        - device
+      title: SimulatorApps
       type: object
       x-struct:
       x-validate:
@@ -13176,8 +13601,8 @@ components:
             - build_id
             - git_branch
             - is_ci
-            - build_system
             - project_id
+            - build_system
           type: object
           x-struct:
           x-validate:
@@ -13586,8 +14011,8 @@ components:
         - server_name
         - release
         - environment
-        - trace_id
         - account_handle
+        - trace_id
         - event_id
       title: PulseErrorEvent
       type: object
@@ -13899,15 +14324,16 @@ components:
           x-struct:
           x-validate:
         delivery:
-          description: For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+          description: For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module; daily sends that message once a day at 09:00 in the project's Slack report time zone, or UTC when it has none.
           enum:
             - immediate
             - grouped
+            - daily
           type: string
           x-struct:
           x-validate:
         digest_message:
-          description: For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
+          description: For send_slack actions with grouped or daily delivery. Template of each test's line in the message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
           type: string
           x-struct:
           x-validate:
@@ -14065,8 +14491,8 @@ components:
         visibility:
           description: Sharing visibility of the preview. `null` for previews uploaded before the account had a default visibility configured.
           enum:
-            - private
             - public
+            - private
           nullable: true
           type: string
           x-struct:
@@ -15819,6 +16245,75 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Webhook.PreviewPublishedEvent
       x-validate:
+    SetSimulatorLocation:
+      additionalProperties: false
+      properties:
+        clear:
+          description: Stop any route and drop the simulated location.
+          type: boolean
+          x-struct:
+          x-validate:
+        latitude:
+          maximum: 90
+          minimum: -90
+          type: number
+          x-struct:
+          x-validate:
+        longitude:
+          maximum: 180
+          minimum: -180
+          type: number
+          x-struct:
+          x-validate:
+        route:
+          description: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+          items:
+            additionalProperties: false
+            properties:
+              latitude:
+                maximum: 90
+                minimum: -90
+                type: number
+                x-struct:
+                x-validate:
+              longitude:
+                maximum: 180
+                minimum: -180
+                type: number
+                x-struct:
+                x-validate:
+            required:
+              - latitude
+              - longitude
+            title: SimulatorRoutePoint
+            type: object
+            x-struct:
+            x-validate:
+          maxItems: 1000
+          minItems: 2
+          type: array
+          x-struct:
+          x-validate:
+        scenario:
+          description: One of Xcode's moving location scenarios, which loops.
+          enum:
+            - city_bicycle_ride
+            - city_run
+            - freeway_drive
+          type: string
+          x-struct:
+          x-validate:
+        speed_mps:
+          description: A route's speed in meters a second. Defaults to 20.
+          maximum: 1000
+          minimum: 0.1
+          type: number
+          x-struct:
+          x-validate:
+      title: SetSimulatorLocation
+      type: object
+      x-struct:
+      x-validate:
     UploadCommitListingRequest:
       properties:
         complete:
@@ -16549,6 +17044,29 @@ components:
       title: OrganizationUsageRunnerMinutes
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.OrganizationUsageRunnerMinutes
+      x-validate:
+    PushSimulatorNotification:
+      additionalProperties: false
+      properties:
+        app_id:
+          description: The installed app's bundle identifier.
+          maxLength: 255
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+        payload:
+          additionalProperties: true
+          description: 'The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.'
+          type: object
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - payload
+      title: PushSimulatorNotification
+      type: object
+      x-struct:
       x-validate:
     BuildsIndexPage:
       description: The page number for offset pagination. Defaults to the first page when no cursor is supplied. Omit when using `after` or `before`.
@@ -17307,8 +17825,8 @@ components:
               - server_name
               - release
               - environment
-              - trace_id
               - account_handle
+              - trace_id
               - event_id
             title: PulseErrorEvent
             type: object
@@ -17497,12 +18015,12 @@ components:
               x-validate:
           required:
             - page
-            - end_at
+            - total_pages
             - page_size
             - total_count
-            - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -17541,9 +18059,29 @@ components:
         - events
         - warnings
         - issue
-        - occurrence_series
         - latest_event
+        - occurrence_series
       title: PulseErrorIssue
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorLocation:
+      additionalProperties: false
+      properties:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        mode:
+          description: '`point`, `route`, `scenario` or `cleared`.'
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - device
+        - mode
+      title: SimulatorLocation
       type: object
       x-struct:
       x-validate:
@@ -17875,8 +18413,8 @@ components:
           required:
             - git_branch
             - is_ci
-            - test_run_id
             - project_id
+            - test_run_id
           type: object
           x-struct:
           x-validate:
@@ -20424,8 +20962,8 @@ components:
               - id
               - unit
               - value
-              - previous_value
               - points
+              - previous_value
             title: PulseWidget
             type: object
             x-struct:
@@ -20522,7 +21060,7 @@ components:
           x-struct:
           x-validate:
         reason:
-          description: "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, or, on runs recorded before dirty checkouts were selected, `dirty_checkout`."
+          description: "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. An open set that may grow: a client treats a reason it doesn't know as any other fallback and runs every test. Today one of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, `run_policy_all_tests` (the run policy runs every test), or, on runs recorded before dirty checkouts were selected, `dirty_checkout`."
           type: string
           x-struct:
           x-validate:
@@ -21478,6 +22016,21 @@ components:
       type: object
       x-struct:
       x-validate:
+    SetSimulatorClipboard:
+      additionalProperties: false
+      properties:
+        text:
+          description: The text to put on the pasteboard.
+          maxLength: 100000
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - text
+      title: SetSimulatorClipboard
+      type: object
+      x-struct:
+      x-validate:
     ArtifactMultipartUploadPart:
       description: Represents an multipart upload's part identified by the upload id and the part number
       properties:
@@ -21842,8 +22395,8 @@ components:
           x-struct:
           x-validate:
       required:
-        - part_number
         - upload_id
+        - part_number
       title: GenerateShardUploadURLParams
       type: object
       x-struct:
@@ -22274,44 +22827,44 @@ components:
           x-validate:
       required:
         - platform
-        - stdout_truncated
-        - stderr_size_bytes
-        - invocation_id
+        - arguments_truncated
+        - tool_version
         - stdout_size_bytes
-        - status_message
+        - sandbox_id
+        - do_not_cache
+        - worker
+        - arguments
         - queue_ms
-        - tool_name
-        - output_upload_ms
-        - cached_result
-        - stderr
-        - output_paths
-        - stdout
-        - input_fetch_ms
-        - action_digest
-        - environment
-        - mnemonic
-        - exit_code
+        - working_directory
+        - status_message
         - timestamps
+        - action_digest
+        - tool_name
+        - stderr
+        - cached_result
+        - invocation_id
+        - output_paths
+        - configuration_id
+        - stdout
+        - mnemonic
+        - execution_path
+        - stdout_truncated
+        - output_count
+        - environment
+        - exit_code
+        - queued_at
         - id
         - timeout_ms
-        - do_not_cache
         - errors
-        - sandbox_id
-        - duration_ms
+        - output_upload_ms
         - target
-        - worker
-        - execution_ms
-        - working_directory
-        - configuration_id
-        - execution_path
-        - tool_version
-        - stderr_truncated
-        - memory_gb
-        - output_count
-        - queued_at
         - status_code
-        - arguments_truncated
-        - arguments
+        - execution_ms
+        - input_fetch_ms
+        - stderr_size_bytes
+        - stderr_truncated
+        - duration_ms
+        - memory_gb
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22434,6 +22987,32 @@ components:
         - message
         - truncated
       title: GradleBuildFailure
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorClipboard:
+      additionalProperties: false
+      properties:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        text:
+          description: The pasteboard's text.
+          type: string
+          x-struct:
+          x-validate:
+        truncated:
+          description: Whether the text was cut to its first 900 KB.
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - device
+        - text
+        - truncated
+      title: SimulatorClipboard
       type: object
       x-struct:
       x-validate:
@@ -24303,6 +24882,25 @@ components:
       type: object
       x-struct:
       x-validate:
+    SimulatorNotificationSent:
+      additionalProperties: false
+      properties:
+        app_id:
+          type: string
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - device
+      title: SimulatorNotificationSent
+      type: object
+      x-struct:
+      x-validate:
     AbsentCacheArtifact:
       properties:
         errors:
@@ -25567,6 +26165,28 @@ components:
       type: integer
       x-struct:
       x-validate:
+    SimulatorRoutePoint:
+      additionalProperties: false
+      properties:
+        latitude:
+          maximum: 90
+          minimum: -90
+          type: number
+          x-struct:
+          x-validate:
+        longitude:
+          maximum: 180
+          minimum: -180
+          type: number
+          x-struct:
+          x-validate:
+      required:
+        - latitude
+        - longitude
+      title: SimulatorRoutePoint
+      type: object
+      x-struct:
+      x-validate:
     BuildCASOutputsIndexPageSize:
       default: 20
       description: The maximum number of CAS outputs to return in a single page.
@@ -25621,6 +26241,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        memory:
+          description: "Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks."
+          type: boolean
+          x-struct:
+          x-validate:
         name:
           nullable: true
           type: string
@@ -25665,6 +26290,7 @@ components:
         - egress
         - expires_at
         - id
+        - memory
         - name
         - platform
         - sandbox_id
@@ -26590,7 +27216,7 @@ components:
           x-struct:
           x-validate:
         git_branch:
-          description: The git branch, shown on the overview.
+          description: The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected.
           type: string
           x-struct:
           x-validate:
@@ -28341,382 +28967,6 @@ components:
       type: object
       x-struct:
       x-validate:
-    PushSimulatorNotification:
-      additionalProperties: false
-      properties:
-        app_id:
-          description: The installed app's bundle identifier.
-          maxLength: 255
-          minLength: 1
-          type: string
-          x-struct:
-          x-validate:
-        payload:
-          additionalProperties: true
-          description: 'The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.'
-          type: object
-          x-struct:
-          x-validate:
-      required:
-        - app_id
-        - payload
-      title: PushSimulatorNotification
-      type: object
-      x-struct:
-      x-validate:
-    SetSimulatorClipboard:
-      additionalProperties: false
-      properties:
-        text:
-          description: The text to put on the pasteboard.
-          maxLength: 100000
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - text
-      title: SetSimulatorClipboard
-      type: object
-      x-struct:
-      x-validate:
-    SetSimulatorLocation:
-      additionalProperties: false
-      properties:
-        clear:
-          description: Stop any route and drop the simulated location.
-          type: boolean
-          x-struct:
-          x-validate:
-        latitude:
-          maximum: 90
-          minimum: -90
-          type: number
-          x-struct:
-          x-validate:
-        longitude:
-          maximum: 180
-          minimum: -180
-          type: number
-          x-struct:
-          x-validate:
-        route:
-          description: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-          items:
-            additionalProperties: false
-            properties:
-              latitude:
-                maximum: 90
-                minimum: -90
-                type: number
-                x-struct:
-                x-validate:
-              longitude:
-                maximum: 180
-                minimum: -180
-                type: number
-                x-struct:
-                x-validate:
-            required:
-              - latitude
-              - longitude
-            title: SimulatorRoutePoint
-            type: object
-            x-struct:
-            x-validate:
-          maxItems: 1000
-          minItems: 2
-          type: array
-          x-struct:
-          x-validate:
-        scenario:
-          description: One of Xcode's moving location scenarios, which loops.
-          enum:
-            - city_bicycle_ride
-            - city_run
-            - freeway_drive
-          type: string
-          x-struct:
-          x-validate:
-        speed_mps:
-          description: A route's speed in meters a second. Defaults to 20.
-          maximum: 1000
-          minimum: 0.1
-          type: number
-          x-struct:
-          x-validate:
-      title: SetSimulatorLocation
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorApp:
-      additionalProperties: false
-      properties:
-        app_id:
-          description: The bundle identifier.
-          type: string
-          x-struct:
-          x-validate:
-        name:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        url_schemes:
-          description: The URL schemes the app registered, which open its deep links.
-          items:
-            type: string
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-        version:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - app_id
-        - name
-        - url_schemes
-        - version
-      title: SimulatorApp
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorApps:
-      additionalProperties: false
-      properties:
-        apps:
-          items:
-            additionalProperties: false
-            properties:
-              app_id:
-                description: The bundle identifier.
-                type: string
-                x-struct:
-                x-validate:
-              name:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              url_schemes:
-                description: The URL schemes the app registered, which open its deep links.
-                items:
-                  type: string
-                  x-struct:
-                  x-validate:
-                type: array
-                x-struct:
-                x-validate:
-              version:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-            required:
-              - app_id
-              - name
-              - url_schemes
-              - version
-            title: SimulatorApp
-            type: object
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - apps
-        - device
-      title: SimulatorApps
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorClipboard:
-      additionalProperties: false
-      properties:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-        text:
-          description: The pasteboard's text.
-          type: string
-          x-struct:
-          x-validate:
-        truncated:
-          description: Whether the text was cut to its first 900 KB.
-          type: boolean
-          x-struct:
-          x-validate:
-      required:
-        - device
-        - text
-        - truncated
-      title: SimulatorClipboard
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorLocation:
-      additionalProperties: false
-      properties:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-        mode:
-          description: '`point`, `route`, `scenario` or `cleared`.'
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - device
-        - mode
-      title: SimulatorLocation
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorNotificationSent:
-      additionalProperties: false
-      properties:
-        app_id:
-          type: string
-          x-struct:
-          x-validate:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - app_id
-        - device
-      title: SimulatorNotificationSent
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorPrivacy:
-      additionalProperties: false
-      properties:
-        action:
-          type: string
-          x-struct:
-          x-validate:
-        app_id:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-        service:
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - action
-        - app_id
-        - device
-        - service
-      title: SimulatorPrivacy
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorRoutePoint:
-      additionalProperties: false
-      properties:
-        latitude:
-          maximum: 90
-          minimum: -90
-          type: number
-          x-struct:
-          x-validate:
-        longitude:
-          maximum: 180
-          minimum: -180
-          type: number
-          x-struct:
-          x-validate:
-      required:
-        - latitude
-        - longitude
-      title: SimulatorRoutePoint
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorSettings:
-      additionalProperties: false
-      properties:
-        appearance:
-          description: '`light` or `dark`.'
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        content_size:
-          description: The Dynamic Type text size.
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-        increase_contrast:
-          nullable: true
-          type: boolean
-          x-struct:
-          x-validate:
-      required:
-        - appearance
-        - content_size
-        - device
-        - increase_contrast
-      title: SimulatorSettings
-      type: object
-      x-struct:
-      x-validate:
-    SimulatorStatusBar:
-      additionalProperties: false
-      properties:
-        cleared:
-          description: Whether every override was dropped.
-          type: boolean
-          x-struct:
-          x-validate:
-        device:
-          description: The simulator's UDID.
-          type: string
-          x-struct:
-          x-validate:
-        overrides:
-          additionalProperties: true
-          description: The overrides this call set; earlier ones of other fields stay.
-          type: object
-          x-struct:
-          x-validate:
-      required:
-        - cleared
-        - device
-        - overrides
-      title: SimulatorStatusBar
-      type: object
-      x-struct:
-      x-validate:
   securitySchemes:
     authorization:
       scheme: bearer
@@ -28852,6 +29102,160 @@ paths:
       summary: 'List runs for a test case. Deprecated: use listTestCaseRuns with test_case_id query param instead.'
       tags:
         - Test Case Runs
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps:
+    get:
+      callbacks: {}
+      description: "Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links."
+      operationId: listSimulatorApps
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  apps:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        app_id:
+                          description: The bundle identifier.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        url_schemes:
+                          description: The URL schemes the app registered, which open its deep links.
+                          items:
+                            type: string
+                            x-struct:
+                            x-validate:
+                          type: array
+                          x-struct:
+                          x-validate:
+                        version:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - app_id
+                        - name
+                        - url_schemes
+                        - version
+                      title: SimulatorApp
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - apps
+                  - device
+                title: SimulatorApps
+                type: object
+                x-struct:
+                x-validate:
+          description: Apps
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: List the apps installed on a simulator.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/tests/attachments:
     post:
       callbacks: {}
@@ -29156,7 +29560,7 @@ paths:
         - Sandbox simulators
     post:
       callbacks: {}
-      description: 'Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.'
+      description: 'Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. With `platform: android` it is an Android emulator on a Linux sandbox of its own. With `wait_seconds`, a simulator not ready by then is answered `creating` and keeps booting; list the simulators until it is `ready` or `failed` (with `error_code` and `error_message`). Without it the request waits until the simulator is ready. A simulator unused for 10 minutes is deleted, and the Mac goes with its last simulator.'
       operationId: createSimulator
       parameters:
         - description: The account handle.
@@ -33183,7 +33587,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The app does not run on a simulator
+          description: The app does not run on a simulator, or simctl failed
         '429':
           content:
             application/json:
@@ -36216,6 +36620,185 @@ paths:
       summary: Stop a command.
       tags:
         - Sandbox commands
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy:
+    post:
+      callbacks: {}
+      description: Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
+      operationId: setSimulatorPrivacy
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                action:
+                  description: '`grant` or `revoke` without a prompt, or `reset` so the app asks again.'
+                  enum:
+                    - grant
+                    - revoke
+                    - reset
+                  type: string
+                  x-struct:
+                  x-validate:
+                app_id:
+                  description: The installed app's bundle identifier. Optional only for `reset`, which then resets every app.
+                  maxLength: 255
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+                service:
+                  description: The permission; `all` is every one.
+                  enum:
+                    - all
+                    - calendar
+                    - contacts-limited
+                    - contacts
+                    - location
+                    - location-always
+                    - photos-add
+                    - photos
+                    - media-library
+                    - microphone
+                    - motion
+                    - reminders
+                    - siri
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - action
+                - service
+              title: SimulatorPrivacy
+              type: object
+              x-struct:
+              x-validate:
+        description: Permission
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  action:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  app_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  service:
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - action
+                  - app_id
+                  - device
+                  - service
+                title: SimulatorPrivacy
+                type: object
+                x-struct:
+                x-validate:
+          description: Permission
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Grant, revoke or reset an app's privacy permission on a simulator.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/tokens/{id}:
     delete:
       callbacks: {}
@@ -38577,8 +39160,8 @@ paths:
                 platform:
                   description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
                   enum:
-                    - linux
                     - darwin
+                    - linux
                   type: string
                   x-struct:
                   x-validate:
@@ -39314,8 +39897,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - previous_value
                         - points
+                        - previous_value
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -43045,6 +43628,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -43389,6 +43978,199 @@ paths:
       summary: List recorded history for a Cargo crate across builds.
       tags:
         - CargoCrate
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location:
+    put:
+      callbacks: {}
+      description: "Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call."
+      operationId: setSimulatorLocation
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                clear:
+                  description: Stop any route and drop the simulated location.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                latitude:
+                  maximum: 90
+                  minimum: -90
+                  type: number
+                  x-struct:
+                  x-validate:
+                longitude:
+                  maximum: 180
+                  minimum: -180
+                  type: number
+                  x-struct:
+                  x-validate:
+                route:
+                  description: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
+                  items:
+                    additionalProperties: false
+                    properties:
+                      latitude:
+                        maximum: 90
+                        minimum: -90
+                        type: number
+                        x-struct:
+                        x-validate:
+                      longitude:
+                        maximum: 180
+                        minimum: -180
+                        type: number
+                        x-struct:
+                        x-validate:
+                    required:
+                      - latitude
+                      - longitude
+                    title: SimulatorRoutePoint
+                    type: object
+                    x-struct:
+                    x-validate:
+                  maxItems: 1000
+                  minItems: 2
+                  type: array
+                  x-struct:
+                  x-validate:
+                scenario:
+                  description: One of Xcode's moving location scenarios, which loops.
+                  enum:
+                    - city_bicycle_ride
+                    - city_run
+                    - freeway_drive
+                  type: string
+                  x-struct:
+                  x-validate:
+                speed_mps:
+                  description: A route's speed in meters a second. Defaults to 20.
+                  maximum: 1000
+                  minimum: 0.1
+                  type: number
+                  x-struct:
+                  x-validate:
+              title: SetSimulatorLocation
+              type: object
+              x-struct:
+              x-validate:
+        description: Location
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  mode:
+                    description: '`point`, `route`, `scenario` or `cleared`.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - device
+                  - mode
+                title: SimulatorLocation
+                type: object
+                x-struct:
+                x-validate:
+          description: Location set
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Simulate a simulator's location.
+      tags:
+        - Sandbox simulators
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}:
     get:
       callbacks: {}
@@ -48388,8 +49170,8 @@ paths:
                         - server_name
                         - release
                         - environment
-                        - trace_id
                         - account_handle
+                        - trace_id
                         - event_id
                       title: PulseErrorEvent
                       type: object
@@ -48578,12 +49360,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - end_at
+                      - total_pages
                       - page_size
                       - total_count
-                      - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -48622,8 +49404,8 @@ paths:
                   - events
                   - warnings
                   - issue
-                  - occurrence_series
                   - latest_event
+                  - occurrence_series
                 title: PulseErrorIssue
                 type: object
                 x-struct:
@@ -49091,9 +49873,9 @@ paths:
                     x-struct:
                     x-validate:
                 required:
+                  - expires_at
                   - id
                   - upload_url
-                  - expires_at
                 title: SimulatorUpload
                 type: object
                 x-struct:
@@ -49123,6 +49905,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -51361,44 +52149,44 @@ paths:
                     x-validate:
                 required:
                   - platform
-                  - stdout_truncated
-                  - stderr_size_bytes
-                  - invocation_id
+                  - arguments_truncated
+                  - tool_version
                   - stdout_size_bytes
-                  - status_message
+                  - sandbox_id
+                  - do_not_cache
+                  - worker
+                  - arguments
                   - queue_ms
-                  - tool_name
-                  - output_upload_ms
-                  - cached_result
-                  - stderr
-                  - output_paths
-                  - stdout
-                  - input_fetch_ms
-                  - action_digest
-                  - environment
-                  - mnemonic
-                  - exit_code
+                  - working_directory
+                  - status_message
                   - timestamps
+                  - action_digest
+                  - tool_name
+                  - stderr
+                  - cached_result
+                  - invocation_id
+                  - output_paths
+                  - configuration_id
+                  - stdout
+                  - mnemonic
+                  - execution_path
+                  - stdout_truncated
+                  - output_count
+                  - environment
+                  - exit_code
+                  - queued_at
                   - id
                   - timeout_ms
-                  - do_not_cache
                   - errors
-                  - sandbox_id
-                  - duration_ms
+                  - output_upload_ms
                   - target
-                  - worker
-                  - execution_ms
-                  - working_directory
-                  - configuration_id
-                  - execution_path
-                  - tool_version
-                  - stderr_truncated
-                  - memory_gb
-                  - output_count
-                  - queued_at
                   - status_code
-                  - arguments_truncated
-                  - arguments
+                  - execution_ms
+                  - input_fetch_ms
+                  - stderr_size_bytes
+                  - stderr_truncated
+                  - duration_ms
+                  - memory_gb
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -53028,6 +53816,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -53461,14 +54255,14 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
+                        - execution_ms
+                        - queued_at
                         - status_code
                         - mnemonic
                         - execution_path
                         - cached_result
-                        - queued_at
                         - queue_ms
                         - input_fetch_ms
-                        - execution_ms
                         - output_upload_ms
                       title: BazelRemoteAction
                       type: object
@@ -54065,6 +54859,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -56524,6 +57324,152 @@ paths:
       summary: List the project's remote actions running and queued right now.
       tags:
         - Remote execution
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push:
+    post:
+      callbacks: {}
+      description: Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
+      operationId: pushSimulatorNotification
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                app_id:
+                  description: The installed app's bundle identifier.
+                  maxLength: 255
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+                payload:
+                  additionalProperties: true
+                  description: 'The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.'
+                  type: object
+                  x-struct:
+                  x-validate:
+              required:
+                - app_id
+                - payload
+              title: PushSimulatorNotification
+              type: object
+              x-struct:
+              x-validate:
+        description: Notification
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  app_id:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - app_id
+                  - device
+                title: SimulatorNotificationSent
+                type: object
+                x-struct:
+                x-validate:
+          description: Notification sent
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Send a push notification to a simulator's app.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/builds/metrics/duration:
     get:
       callbacks: {}
@@ -57830,6 +58776,12 @@ paths:
                   type: integer
                   x-struct:
                   x-validate:
+                memory:
+                  default: false
+                  description: "Linux only: keep the sandbox's memory too, so sandboxes created from the snapshot on the host that saved it start with its processes (a dev server, a warm build) still running instead of booting its disks. Off, only the disks are kept."
+                  type: boolean
+                  x-struct:
+                  x-validate:
                 name:
                   description: A label for the snapshot.
                   maxLength: 255
@@ -57892,6 +58844,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  memory:
+                    description: "Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks."
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   name:
                     nullable: true
                     type: string
@@ -57936,6 +58893,7 @@ paths:
                   - egress
                   - expires_at
                   - id
+                  - memory
                   - name
                   - platform
                   - sandbox_id
@@ -59611,6 +60569,274 @@ paths:
       summary: Get the latest preview for a binary.
       tags:
         - Previews
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard:
+    get:
+      callbacks: {}
+      operationId: getSimulatorClipboard
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  text:
+                    description: The pasteboard's text.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  truncated:
+                    description: Whether the text was cut to its first 900 KB.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - device
+                  - text
+                  - truncated
+                title: SimulatorClipboard
+                type: object
+                x-struct:
+                x-validate:
+          description: Pasteboard
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Read a simulator's pasteboard.
+      tags:
+        - Sandbox simulators
+    put:
+      callbacks: {}
+      description: Puts `text` on the pasteboard, so a paste in the app inserts it.
+      operationId: setSimulatorClipboard
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                text:
+                  description: The text to put on the pasteboard.
+                  maxLength: 100000
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - text
+              title: SetSimulatorClipboard
+              type: object
+              x-struct:
+              x-validate:
+        description: Text
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  text:
+                    description: The pasteboard's text.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  truncated:
+                    description: Whether the text was cut to its first 900 KB.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - device
+                  - text
+                  - truncated
+                title: SimulatorClipboard
+                type: object
+                x-struct:
+                x-validate:
+          description: Pasteboard
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Put text on a simulator's pasteboard.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/generate-url:
     post:
       callbacks: {}
@@ -59940,12 +61166,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - end_at
+                      - total_pages
                       - page_size
                       - total_count
-                      - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -60333,6 +61559,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -65604,6 +66836,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -72323,7 +73561,7 @@ paths:
                   x-struct:
                   x-validate:
                 git_branch:
-                  description: The git branch, shown on the overview.
+                  description: The git branch, shown on the overview and matched against the project's branch rules, which decide whether every test runs and at which level coverage is collected.
                   type: string
                   x-struct:
                   x-validate:
@@ -75325,6 +76563,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -76959,6 +78203,11 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        memory:
+                          description: "Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks."
+                          type: boolean
+                          x-struct:
+                          x-validate:
                         name:
                           nullable: true
                           type: string
@@ -77003,6 +78252,7 @@ paths:
                         - egress
                         - expires_at
                         - id
+                        - memory
                         - name
                         - platform
                         - sandbox_id
@@ -77932,6 +79182,11 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  memory:
+                    description: "Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks."
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   name:
                     nullable: true
                     type: string
@@ -77976,6 +79231,7 @@ paths:
                   - egress
                   - expires_at
                   - id
+                  - memory
                   - name
                   - platform
                   - sandbox_id
@@ -78479,6 +79735,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -78572,6 +79834,312 @@ paths:
       summary: Authenticate with Apple identity token.
       tags:
         - Authentication
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings:
+    get:
+      callbacks: {}
+      operationId: getSimulatorSettings
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  appearance:
+                    description: '`light` or `dark`.'
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  content_size:
+                    description: The Dynamic Type text size.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  increase_contrast:
+                    nullable: true
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - appearance
+                  - content_size
+                  - device
+                  - increase_contrast
+                title: SimulatorSettings
+                type: object
+                x-struct:
+                x-validate:
+          description: Settings
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Get a simulator's appearance, contrast and text size.
+      tags:
+        - Sandbox simulators
+    patch:
+      callbacks: {}
+      description: Sets the settings given and returns all of them. Running apps see the change at once.
+      operationId: updateSimulatorSettings
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                appearance:
+                  enum:
+                    - light
+                    - dark
+                  type: string
+                  x-struct:
+                  x-validate:
+                content_size:
+                  description: The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
+                  enum:
+                    - extra-small
+                    - small
+                    - medium
+                    - large
+                    - extra-large
+                    - extra-extra-large
+                    - extra-extra-extra-large
+                    - accessibility-medium
+                    - accessibility-large
+                    - accessibility-extra-large
+                    - accessibility-extra-extra-large
+                    - accessibility-extra-extra-extra-large
+                  type: string
+                  x-struct:
+                  x-validate:
+                increase_contrast:
+                  description: The Increase Contrast accessibility setting.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+              title: SimulatorSettings
+              type: object
+              x-struct:
+              x-validate:
+        description: Settings
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  appearance:
+                    description: '`light` or `dark`.'
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  content_size:
+                    description: The Dynamic Type text size.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  increase_contrast:
+                    nullable: true
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - appearance
+                  - content_size
+                  - device
+                  - increase_contrast
+                title: SimulatorSettings
+                type: object
+                x-struct:
+                x-validate:
+          description: Settings
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Change a simulator's appearance, contrast or text size.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/logs/{invocation_log_id}:
     get:
       callbacks: {}
@@ -81911,6 +83479,221 @@ paths:
       summary: Get a Gradle build by ID.
       tags:
         - Gradle
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar:
+    put:
+      callbacks: {}
+      description: 'Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.'
+      operationId: setSimulatorStatusBar
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                battery_level:
+                  maximum: 100
+                  minimum: 0
+                  type: integer
+                  x-struct:
+                  x-validate:
+                battery_state:
+                  enum:
+                    - charging
+                    - charged
+                    - discharging
+                  type: string
+                  x-struct:
+                  x-validate:
+                cellular_bars:
+                  maximum: 4
+                  minimum: 0
+                  type: integer
+                  x-struct:
+                  x-validate:
+                cellular_mode:
+                  enum:
+                    - notSupported
+                    - searching
+                    - failed
+                    - active
+                  type: string
+                  x-struct:
+                  x-validate:
+                clear:
+                  description: Drop every override instead of setting any.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                data_network:
+                  enum:
+                    - hide
+                    - wifi
+                    - 3g
+                    - 4g
+                    - lte
+                    - lte-a
+                    - lte+
+                    - 5g
+                    - 5g+
+                    - 5g-uwb
+                    - 5g-uc
+                  type: string
+                  x-struct:
+                  x-validate:
+                operator_name:
+                  description: The carrier's name; empty hides it.
+                  maxLength: 64
+                  type: string
+                  x-struct:
+                  x-validate:
+                time:
+                  description: The time shown, such as `9:41`; an ISO 8601 date and time sets the date too.
+                  maxLength: 64
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+                wifi_bars:
+                  maximum: 3
+                  minimum: 0
+                  type: integer
+                  x-struct:
+                  x-validate:
+                wifi_mode:
+                  enum:
+                    - searching
+                    - failed
+                    - active
+                  type: string
+                  x-struct:
+                  x-validate:
+              title: SimulatorStatusBar
+              type: object
+              x-struct:
+              x-validate:
+        description: Status bar
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  cleared:
+                    description: Whether every override was dropped.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  overrides:
+                    additionalProperties: true
+                    description: The overrides this call set; earlier ones of other fields stay.
+                    type: object
+                    x-struct:
+                    x-validate:
+                required:
+                  - cleared
+                  - device
+                  - overrides
+                title: SimulatorStatusBar
+                type: object
+                x-struct:
+                x-validate:
+          description: Status bar
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Override what a simulator's status bar shows.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/snapshots/baseline:
     get:
       callbacks: {}
@@ -83837,6 +85620,143 @@ paths:
       summary: Complete a multipart upload for a build archive.
       tags:
         - Builds
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/view:
+    post:
+      callbacks: {}
+      description: Starts streaming the sandbox's whole screen and returns a WebSocket that sends it as H.264 and takes mouse, scroll, key, text and paste messages. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. Opening it resumes a paused sandbox; the stream stops 5 minutes after its last viewer leaves, and opening it again restarts it. `desktop_view_unsupported` (422) for a sandbox that has no screen to show, `desktop_view_unavailable` (409) for one whose image predates live view.
+      operationId: openSandboxView
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  access_token:
+                    description: Admits the caller through the gateway while they keep access to the sandbox. A secret.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  dashboard_url:
+                    description: The sandbox page's Screen tab on the Tuist dashboard, which shows it live to an account member signed in to Tuist. Give this link to a person; it holds no secret.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  sandbox_id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stream_token:
+                    description: The sandbox's stream secret, the same for every viewer.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  url:
+                    description: The view's HTTPS URL on the sandbox-ports domain.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_url:
+                    description: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames of the whole screen and takes mouse, scroll, key, text and paste messages as JSON.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - access_token
+                  - dashboard_url
+                  - sandbox_id
+                  - stream_token
+                  - url
+                  - websocket_url
+                title: SandboxView
+                type: object
+                x-struct:
+                x-validate:
+          description: View
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox has no screen to show
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Open a macOS sandbox's live view.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url:
     post:
       callbacks: {}
@@ -83926,6 +85846,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -86931,6 +88857,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The simulator is not recording, or not ready
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -87048,6 +88980,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -88797,11 +90735,11 @@ paths:
                   enum:
                     - xcode
                     - gradle
-                    - mix
                     - bazel
-                    - cargo
                     - struo
                     - once
+                    - mix
+                    - cargo
                   type: string
                   x-struct:
                   x-validate:
@@ -89358,6 +91296,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
         '429':
           content:
             application/json:
@@ -91387,1413 +93331,6 @@ paths:
       summary: Exchange the current credential for a cache token.
       tags:
         - Cache
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/location:
-    put:
-      callbacks: {}
-      description: "Sets a fixed `latitude` and `longitude`, moves the device along a `route` at `speed_mps`, runs one of Xcode's moving `scenario`s, or with `clear: true` stops them. Pass exactly one. A route or scenario keeps going until the next call."
-      operationId: setSimulatorLocation
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                clear:
-                  description: Stop any route and drop the simulated location.
-                  type: boolean
-                  x-struct:
-                  x-validate:
-                latitude:
-                  maximum: 90
-                  minimum: -90
-                  type: number
-                  x-struct:
-                  x-validate:
-                longitude:
-                  maximum: 180
-                  minimum: -180
-                  type: number
-                  x-struct:
-                  x-validate:
-                route:
-                  description: Points the device travels between, in order, at `speed_mps`; it keeps the last one.
-                  items:
-                    additionalProperties: false
-                    properties:
-                      latitude:
-                        maximum: 90
-                        minimum: -90
-                        type: number
-                        x-struct:
-                        x-validate:
-                      longitude:
-                        maximum: 180
-                        minimum: -180
-                        type: number
-                        x-struct:
-                        x-validate:
-                    required:
-                      - latitude
-                      - longitude
-                    title: SimulatorRoutePoint
-                    type: object
-                    x-struct:
-                    x-validate:
-                  maxItems: 1000
-                  minItems: 2
-                  type: array
-                  x-struct:
-                  x-validate:
-                scenario:
-                  description: One of Xcode's moving location scenarios, which loops.
-                  enum:
-                    - city_bicycle_ride
-                    - city_run
-                    - freeway_drive
-                  type: string
-                  x-struct:
-                  x-validate:
-                speed_mps:
-                  description: A route's speed in meters a second. Defaults to 20.
-                  maximum: 1000
-                  minimum: 0.1
-                  type: number
-                  x-struct:
-                  x-validate:
-              title: SetSimulatorLocation
-              type: object
-              x-struct:
-              x-validate:
-        description: Location
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  mode:
-                    description: '`point`, `route`, `scenario` or `cleared`.'
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - device
-                  - mode
-                title: SimulatorLocation
-                type: object
-                x-struct:
-                x-validate:
-          description: Location set
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Simulate a simulator's location.
-      tags:
-        - Sandbox simulators
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/push:
-    post:
-      callbacks: {}
-      description: Delivers an APNs `payload` to the installed app `app_id` as a remote notification, without APNs. The app must handle remote notifications to show it.
-      operationId: pushSimulatorNotification
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                app_id:
-                  description: The installed app's bundle identifier.
-                  maxLength: 255
-                  minLength: 1
-                  type: string
-                  x-struct:
-                  x-validate:
-                payload:
-                  additionalProperties: true
-                  description: 'The APNs payload, at most 4096 bytes as JSON, with an `aps` object, such as {"aps": {"alert": {"title": "Hi", "body": "There"}, "badge": 1}}; other keys reach the app as its user info.'
-                  type: object
-                  x-struct:
-                  x-validate:
-              required:
-                - app_id
-                - payload
-              title: PushSimulatorNotification
-              type: object
-              x-struct:
-              x-validate:
-        description: Notification
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  app_id:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - app_id
-                  - device
-                title: SimulatorNotificationSent
-                type: object
-                x-struct:
-                x-validate:
-          description: Notification sent
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Send a push notification to a simulator's app.
-      tags:
-        - Sandbox simulators
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/settings:
-    get:
-      callbacks: {}
-      operationId: getSimulatorSettings
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  appearance:
-                    description: '`light` or `dark`.'
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  content_size:
-                    description: The Dynamic Type text size.
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  increase_contrast:
-                    nullable: true
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                required:
-                  - appearance
-                  - content_size
-                  - device
-                  - increase_contrast
-                title: SimulatorSettings
-                type: object
-                x-struct:
-                x-validate:
-          description: Settings
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Get a simulator's appearance, contrast and text size.
-      tags:
-        - Sandbox simulators
-    patch:
-      callbacks: {}
-      description: Sets the settings given and returns all of them. Running apps see the change at once.
-      operationId: updateSimulatorSettings
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                appearance:
-                  enum:
-                    - light
-                    - dark
-                  type: string
-                  x-struct:
-                  x-validate:
-                content_size:
-                  description: The Dynamic Type text size; `accessibility-*` are the larger accessibility sizes.
-                  enum:
-                    - extra-small
-                    - small
-                    - medium
-                    - large
-                    - extra-large
-                    - extra-extra-large
-                    - extra-extra-extra-large
-                    - accessibility-medium
-                    - accessibility-large
-                    - accessibility-extra-large
-                    - accessibility-extra-extra-large
-                    - accessibility-extra-extra-extra-large
-                  type: string
-                  x-struct:
-                  x-validate:
-                increase_contrast:
-                  description: The Increase Contrast accessibility setting.
-                  type: boolean
-                  x-struct:
-                  x-validate:
-              title: SimulatorSettings
-              type: object
-              x-struct:
-              x-validate:
-        description: Settings
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  appearance:
-                    description: '`light` or `dark`.'
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  content_size:
-                    description: The Dynamic Type text size.
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  increase_contrast:
-                    nullable: true
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                required:
-                  - appearance
-                  - content_size
-                  - device
-                  - increase_contrast
-                title: SimulatorSettings
-                type: object
-                x-struct:
-                x-validate:
-          description: Settings
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Change a simulator's appearance, contrast or text size.
-      tags:
-        - Sandbox simulators
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/status-bar:
-    put:
-      callbacks: {}
-      description: 'Overrides the fields given, such as `time: "9:41"` and `battery_level: 100` for App Store screenshots, keeping earlier overrides of the others; `clear: true` drops them all.'
-      operationId: setSimulatorStatusBar
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                battery_level:
-                  maximum: 100
-                  minimum: 0
-                  type: integer
-                  x-struct:
-                  x-validate:
-                battery_state:
-                  enum:
-                    - charging
-                    - charged
-                    - discharging
-                  type: string
-                  x-struct:
-                  x-validate:
-                cellular_bars:
-                  maximum: 4
-                  minimum: 0
-                  type: integer
-                  x-struct:
-                  x-validate:
-                cellular_mode:
-                  enum:
-                    - notSupported
-                    - searching
-                    - failed
-                    - active
-                  type: string
-                  x-struct:
-                  x-validate:
-                clear:
-                  description: Drop every override instead of setting any.
-                  type: boolean
-                  x-struct:
-                  x-validate:
-                data_network:
-                  enum:
-                    - hide
-                    - wifi
-                    - 3g
-                    - 4g
-                    - lte
-                    - lte-a
-                    - lte+
-                    - 5g
-                    - 5g+
-                    - 5g-uwb
-                    - 5g-uc
-                  type: string
-                  x-struct:
-                  x-validate:
-                operator_name:
-                  description: The carrier's name; empty hides it.
-                  maxLength: 64
-                  type: string
-                  x-struct:
-                  x-validate:
-                time:
-                  description: The time shown, such as `9:41`; an ISO 8601 date and time sets the date too.
-                  maxLength: 64
-                  minLength: 1
-                  type: string
-                  x-struct:
-                  x-validate:
-                wifi_bars:
-                  maximum: 3
-                  minimum: 0
-                  type: integer
-                  x-struct:
-                  x-validate:
-                wifi_mode:
-                  enum:
-                    - searching
-                    - failed
-                    - active
-                  type: string
-                  x-struct:
-                  x-validate:
-              title: SimulatorStatusBar
-              type: object
-              x-struct:
-              x-validate:
-        description: Status bar
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  cleared:
-                    description: Whether every override was dropped.
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  overrides:
-                    additionalProperties: true
-                    description: The overrides this call set; earlier ones of other fields stay.
-                    type: object
-                    x-struct:
-                    x-validate:
-                required:
-                  - cleared
-                  - device
-                  - overrides
-                title: SimulatorStatusBar
-                type: object
-                x-struct:
-                x-validate:
-          description: Status bar
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Override what a simulator's status bar shows.
-      tags:
-        - Sandbox simulators
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/clipboard:
-    get:
-      callbacks: {}
-      operationId: getSimulatorClipboard
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  text:
-                    description: The pasteboard's text.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  truncated:
-                    description: Whether the text was cut to its first 900 KB.
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                required:
-                  - device
-                  - text
-                  - truncated
-                title: SimulatorClipboard
-                type: object
-                x-struct:
-                x-validate:
-          description: Pasteboard
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Read a simulator's pasteboard.
-      tags:
-        - Sandbox simulators
-    put:
-      callbacks: {}
-      description: Puts `text` on the pasteboard, so a paste in the app inserts it.
-      operationId: setSimulatorClipboard
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                text:
-                  description: The text to put on the pasteboard.
-                  maxLength: 100000
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - text
-              title: SetSimulatorClipboard
-              type: object
-              x-struct:
-              x-validate:
-        description: Text
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  text:
-                    description: The pasteboard's text.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  truncated:
-                    description: Whether the text was cut to its first 900 KB.
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                required:
-                  - device
-                  - text
-                  - truncated
-                title: SimulatorClipboard
-                type: object
-                x-struct:
-                x-validate:
-          description: Pasteboard
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Put text on a simulator's pasteboard.
-      tags:
-        - Sandbox simulators
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/privacy:
-    post:
-      callbacks: {}
-      description: Answers a permission, such as `photos` or `location`, for the installed app `app_id` so it never prompts (`grant`, `revoke`), or makes it prompt again (`reset`; without `app_id`, for every app). Some changes terminate the app.
-      operationId: setSimulatorPrivacy
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                action:
-                  description: '`grant` or `revoke` without a prompt, or `reset` so the app asks again.'
-                  enum:
-                    - grant
-                    - revoke
-                    - reset
-                  type: string
-                  x-struct:
-                  x-validate:
-                app_id:
-                  description: The installed app's bundle identifier. Optional only for `reset`, which then resets every app.
-                  maxLength: 255
-                  minLength: 1
-                  type: string
-                  x-struct:
-                  x-validate:
-                service:
-                  description: The permission; `all` is every one.
-                  enum:
-                    - all
-                    - calendar
-                    - contacts-limited
-                    - contacts
-                    - location
-                    - location-always
-                    - photos-add
-                    - photos
-                    - media-library
-                    - microphone
-                    - motion
-                    - reminders
-                    - siri
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - action
-                - service
-              title: SimulatorPrivacy
-              type: object
-              x-struct:
-              x-validate:
-        description: Permission
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  action:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  app_id:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  service:
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - action
-                  - app_id
-                  - device
-                  - service
-                title: SimulatorPrivacy
-                type: object
-                x-struct:
-                x-validate:
-          description: Permission
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Grant, revoke or reset an app's privacy permission on a simulator.
-      tags:
-        - Sandbox simulators
-  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/apps:
-    get:
-      callbacks: {}
-      description: "Lists the apps installed on the simulator, the system's left out, with each one's bundle identifier, name, version and the URL schemes it registered, which `openSimulatorURL` opens as deep links."
-      operationId: listSimulatorApps
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The simulator's `id`.
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  apps:
-                    items:
-                      additionalProperties: false
-                      properties:
-                        app_id:
-                          description: The bundle identifier.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        name:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        url_schemes:
-                          description: The URL schemes the app registered, which open its deep links.
-                          items:
-                            type: string
-                            x-struct:
-                            x-validate:
-                          type: array
-                          x-struct:
-                          x-validate:
-                        version:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - app_id
-                        - name
-                        - url_schemes
-                        - version
-                      title: SimulatorApp
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                  device:
-                    description: The simulator's UDID.
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - apps
-                  - device
-                title: SimulatorApps
-                type: object
-                x-struct:
-                x-validate:
-          description: Apps
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The simulator, its device or the element was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: List the apps installed on a simulator.
-      tags:
-        - Sandbox simulators
 security:
   - authorization: []
   - cookie: []
