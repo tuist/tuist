@@ -85,8 +85,21 @@
                 }
                 var environment = Environment.current.variables
                 environment["TUIST_INSPECT_TEST_WAIT"] = "YES"
+                var arguments = [executablePath.pathString, "inspect", "test"]
+                if let path {
+                    arguments.append(contentsOf: ["--path", path])
+                }
+                if let derivedDataPath {
+                    arguments.append(contentsOf: ["--derived-data-path", derivedDataPath])
+                }
+                if let mode {
+                    arguments.append(contentsOf: ["--mode", mode.rawValue])
+                }
+                if let resultBundlePath {
+                    arguments.append(resultBundlePath)
+                }
                 try backgroundProcessRunner.runInBackground(
-                    [executablePath.pathString, "inspect", "test"],
+                    arguments,
                     environment: environment
                 )
                 return

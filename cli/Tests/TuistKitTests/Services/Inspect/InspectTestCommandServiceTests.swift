@@ -508,4 +508,46 @@ struct InspectTestCommandServiceTests {
             )
             .called(1)
     }
+
+    @Test(.withMockedEnvironment())
+    func when_should_not_wait_forwards_arguments() async throws {
+        // Given
+        let mockedEnvironment = try #require(Environment.mocked)
+        mockedEnvironment.variables = [:]
+        mockedEnvironment.workspacePath = "/tmp/path"
+        mockedEnvironment.currentExecutablePathStub = "/usr/bin/tuist"
+
+        given(backgroundProcessRunner)
+            .runInBackground(.any, environment: .any)
+            .willReturn()
+
+        // When
+        try await subject.run(
+            path: "/tmp/project",
+            derivedDataPath: "/tmp/derived-data",
+            resultBundlePath: "/tmp/Test.xcresult",
+            mode: .remote
+        )
+
+        // Then
+        verify(backgroundProcessRunner)
+            .runInBackground(
+                .value([
+                    "/usr/bin/tuist",
+                    "inspect",
+                    "test",
+                    "--path",
+                    "/tmp/project",
+                    "--derived-data-path",
+                    "/tmp/derived-data",
+                    "--mode",
+                    "remote",
+                    "/tmp/Test.xcresult",
+                ]),
+                environment: .matching {
+                    $0["TUIST_INSPECT_TEST_WAIT"] == "YES"
+                }
+            )
+            .called(1)
+    }
 }
