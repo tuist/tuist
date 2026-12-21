@@ -92,7 +92,10 @@ dependencies:
     version: 0.30.0
     repository: oci://ghcr.io/cloudnative-pg/charts
     condition: cloudnative-pg.enabled
+  # CloudNativePG 1.30+ restores a new instance inside its own pod, which only
+  # the plugin's sidecar from v0.15.0 (chart 0.8.0) serves. Older plugins fail
+  # every recovery with "no plugin supports the restore job hooks capability".
   - name: plugin-barman-cloud
-    version: 0.7.0
+    version: 0.9.0
     repository: oci://ghcr.io/cloudnative-pg/charts
     condition: plugin-barman-cloud.enabled
