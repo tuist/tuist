@@ -129,13 +129,20 @@ defmodule Tuist.RemoteExecution.VMs do
   """
   def prepare_macos(%Sandbox{} = sandbox) do
     with {:ok, node} <- MacosCapacity.place(sandbox),
-         sandbox = %{sandbox | node_name: node},
-         {:ok, _} <- Nodes.call(node, "create", macos_create_args(sandbox), timeout: @macos_create_timeout_ms),
+         # Placement recorded the host's incarnation, which every command to it names.
+         node_uid = Repo.one(from(s in Sandbox, where: s.id == ^sandbox.id, select: s.node_uid)),
+         sandbox = %{sandbox | node_name: node, node_uid: node_uid},
+         {:ok, _} <-
+           Nodes.call(node, "create", host_args(sandbox, macos_create_args(sandbox)), timeout: @macos_create_timeout_ms),
          {:ok, _} <-
            Nodes.call(
              node,
              "hold_residency",
-             %{sandbox_id: sandbox.id, work_id: "remote-execution", issued_at_ms: System.system_time(:millisecond)},
+             host_args(sandbox, %{
+               sandbox_id: sandbox.id,
+               work_id: "remote-execution",
+               issued_at_ms: System.system_time(:millisecond)
+             }),
              timeout: 30_000
            ) do
       Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [state: :running])
@@ -158,6 +165,11 @@ defmodule Tuist.RemoteExecution.VMs do
 
     if sandbox.xcode_version, do: Map.put(args, :xcode_version, sandbox.xcode_version), else: args
   end
+
+  # A Mac runs only commands naming its current incarnation (`node_uid`), as
+  # agent sandboxes' calls do (`Tuist.Sandboxes`); Linux nodes take none.
+  defp host_args(%Sandbox{platform: :darwin, node_uid: node_uid}, args), do: Map.put(args, :node_uid, node_uid)
+  defp host_args(_sandbox, args), do: args
 
   # A bursting VM boots with more vCPUs than its shape, which validation does
   # not offer, and keeps the shape's as its guarantee.
@@ -318,7 +330,12 @@ defmodule Tuist.RemoteExecution.VMs do
       _ -> :ok
     end
 
-    result = Nodes.call(sandbox.node_name, "exec", args, timeout: @exec_timeout_ms + 10_000, on_stream: on_stream)
+    result =
+      Nodes.call(sandbox.node_name, "exec", host_args(sandbox, args),
+        timeout: @exec_timeout_ms + 10_000,
+        on_stream: on_stream
+      )
+
     stdout = IO.iodata_to_binary(Process.delete(:remote_execution_stdout))
 
     # The VM ran the executor whatever it printed, so its time counts even
@@ -392,12 +409,24 @@ defmodule Tuist.RemoteExecution.VMs do
 
   defp delete_vm(%Sandbox{node_name: nil}), do: :ok
 
-  defp delete_vm(%Sandbox{node_name: node, id: id}) do
-    case Nodes.call(node, "delete", %{sandbox_id: id}, timeout: @node_timeout_ms) do
+  defp delete_vm(%Sandbox{node_name: node, id: id} = sandbox) do
+    case Nodes.call(node, "delete", delete_args(sandbox), timeout: @node_timeout_ms) do
       {:ok, _} -> :ok
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # A delete names the Mac's current incarnation, not the row's: a row whose
+  # create never reached the host may carry a stale one, and the host answers
+  # success for a VM it does not hold (`Tuist.Sandboxes` deletes the same way).
+  defp delete_args(%Sandbox{platform: :darwin, node_name: node, id: id}) do
+    case Nodes.lookup(node) do
+      {:ok, _pid, %{generation: generation}} -> %{sandbox_id: id, node_uid: generation}
+      _ -> %{sandbox_id: id}
+    end
+  end
+
+  defp delete_args(%Sandbox{id: id}), do: %{sandbox_id: id}
 
   @doc "Extends the leases of the given rows; returns the ids that still exist."
   def renew([]), do: []
