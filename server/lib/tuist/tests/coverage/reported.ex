@@ -392,9 +392,10 @@ defmodule Tuist.Tests.Coverage.Reported do
         do: id
   end
 
-  # The targets some of the runs recorded test-level evidence for. Read
-  # from what the test case runs recorded at ingestion (`coverage_evidence`),
-  # which outlives the evidence rows themselves.
+  # The targets some of the runs recorded test-level evidence for, a test
+  # that executed no repository file (`external`) included: it was observed
+  # too. Read from what the test case runs recorded at ingestion
+  # (`coverage_evidence`), which outlives the evidence rows themselves.
   defp linked_targets(project_id, modules, run_ids) do
     run_ids
     |> Enum.chunk_every(@run_id_chunk)
@@ -403,7 +404,7 @@ defmodule Tuist.Tests.Coverage.Reported do
         from(r in TestCaseRun,
           where:
             r.project_id == ^project_id and r.test_run_id in ^runs and r.module_name in ^modules and
-              r.coverage_evidence == "own",
+              r.coverage_evidence in ["own", "external"],
           distinct: true,
           select: r.module_name
         )

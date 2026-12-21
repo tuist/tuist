@@ -30,6 +30,37 @@ struct TestCoverageEvidenceTests {
         ))
     }
 
+    @Test func keepsTheMarkOnlyOnTheTestsThatExecutedNoFileOfTheRepository() {
+        let marked = TestCoverageEvidence(
+            paths: evidence.paths,
+            scopes: [
+                .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0, 2], evidence: .external),
+                .init(
+                    kind: .test,
+                    module: "AppTests",
+                    suite: "MathTests",
+                    name: "testNothingOfOurs()",
+                    files: [2, 3],
+                    evidence: .external
+                ),
+                .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testNothing()", files: [], evidence: .external),
+            ]
+        )
+
+        #expect(marked.inRepository(manifest: manifest).scopes == [
+            .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0]),
+            .init(
+                kind: .test,
+                module: "AppTests",
+                suite: "MathTests",
+                name: "testNothingOfOurs()",
+                files: [],
+                evidence: .external
+            ),
+            .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testNothing()", files: [], evidence: .external),
+        ])
+    }
+
     @Test func keepsEachFilesLinesAndMergesThoseOfOneFileUnderTwoSpellings() {
         let evidence = TestCoverageEvidence(
             paths: evidence.paths,

@@ -866,6 +866,13 @@ extension XcodeBuildTestCommandService {
         } catch {
             runError = error
         }
+        // The export first: the evidence reads it to tell which targets the run measured.
+        _ = await coverageExportService.export(
+            resultBundlePath: resultBundlePath,
+            derivedDataDirectory: derivedDataPath,
+            config: config,
+            runStartedAt: runStartedAt
+        )
         if let session {
             _ = await testCoverageEvidenceService.record(
                 session: session,
@@ -873,12 +880,6 @@ extension XcodeBuildTestCommandService {
                 derivedDataDirectory: derivedDataPath
             )
         }
-        _ = await coverageExportService.export(
-            resultBundlePath: resultBundlePath,
-            derivedDataDirectory: derivedDataPath,
-            config: config,
-            runStartedAt: runStartedAt
-        )
         if let runError { throw runError }
     }
 }

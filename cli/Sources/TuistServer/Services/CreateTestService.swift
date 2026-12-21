@@ -614,6 +614,7 @@ private func stressFailures(
                     paths: storageKey == nil ? evidence.paths : nil,
                     scopes: storageKey != nil ? nil : evidence.scopes.map {
                         .init(
+                            evidence: $0.evidence.flatMap { .init(rawValue: $0.rawValue) },
                             files: $0.files,
                             kind: .init(rawValue: $0.kind.rawValue) ?? .target,
                             lines: $0.lines,

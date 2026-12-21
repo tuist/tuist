@@ -1413,6 +1413,13 @@ public struct TestService { // swiftlint:disable:this type_body_length
         } catch {
             runError = error
         }
+        // The export first: the evidence reads it to tell which targets the run measured.
+        _ = await coverageExportService.export(
+            resultBundlePath: resultBundlePath,
+            derivedDataDirectory: derivedDataPath,
+            config: config,
+            runStartedAt: runStartedAt
+        )
         if let session {
             _ = await testCoverageEvidenceService.record(
                 session: session,
@@ -1420,12 +1427,6 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 derivedDataDirectory: derivedDataPath
             )
         }
-        _ = await coverageExportService.export(
-            resultBundlePath: resultBundlePath,
-            derivedDataDirectory: derivedDataPath,
-            config: config,
-            runStartedAt: runStartedAt
-        )
         if let runError { throw runError }
     }
 
@@ -3119,6 +3120,14 @@ public struct TestService { // swiftlint:disable:this type_body_length
         )
         let runStartedAt = Date()
         let recordCoverageEvidence = {
+            guard action != .build else { return }
+            // The export first: the evidence reads it to tell which targets the run measured.
+            _ = await coverageExportService.export(
+                resultBundlePath: resultBundlePath,
+                derivedDataDirectory: projectDerivedDataDirectory,
+                config: config,
+                runStartedAt: runStartedAt
+            )
             if let evidenceSession {
                 _ = await testCoverageEvidenceService.record(
                     session: evidenceSession,
@@ -3126,13 +3135,6 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     derivedDataDirectory: projectDerivedDataDirectory
                 )
             }
-            guard action != .build else { return }
-            _ = await coverageExportService.export(
-                resultBundlePath: resultBundlePath,
-                derivedDataDirectory: projectDerivedDataDirectory,
-                config: config,
-                runStartedAt: runStartedAt
-            )
         }
 
         do {

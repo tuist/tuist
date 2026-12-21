@@ -221,6 +221,7 @@ public struct CoverageUploadService: CoverageUploadServicing {
             let name: String
             let files: [String]
             let lines: [[Int]]?
+            let evidence: String?
         }
         guard FileManager.default.createFile(atPath: path.pathString, contents: nil) else {
             throw CoverageUploadError.cannotWrite(path)
@@ -238,7 +239,8 @@ public struct CoverageUploadService: CoverageUploadServicing {
                     suite: scope.suite,
                     name: scope.name,
                     files: scope.files.compactMap { $0 < evidence.paths.count ? evidence.paths[$0] : nil },
-                    lines: scope.lines
+                    lines: scope.lines,
+                    evidence: scope.evidence?.rawValue
                 )
                 let data = try encoder.encode(line) + Data([UInt8(ascii: "\n")])
                 size += data.count

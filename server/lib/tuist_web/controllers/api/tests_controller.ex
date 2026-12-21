@@ -458,7 +458,7 @@ defmodule TuistWeb.API.TestsController do
                storage_key: %Schema{
                  type: :string,
                  description:
-                   "The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`."
+                   "The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` (`evidence` included) except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`."
                },
                paths: %Schema{type: :array, maxItems: 200_000, items: %Schema{type: :string}},
                scopes: %Schema{
@@ -481,6 +481,12 @@ defmodule TuistWeb.API.TestsController do
                        maxItems: 200_000,
                        items: %Schema{type: :integer},
                        description: "Indices into `paths`."
+                     },
+                     evidence: %Schema{
+                       type: :string,
+                       enum: ["external"],
+                       description:
+                         "On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored."
                      },
                      lines: %Schema{
                        type: :array,

@@ -267,6 +267,7 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
             }
 
             var filesByFunction: [String: [String: Set<String>]] = [:]
+            var unreadImages = 0
             var mappings: [String: VerifiedCoverageMapping] = [:]
             let profileCounts = await profileCounts(profile: profile)
             let images = Set(outputs.flatMap { $0.images.values.map(\.path) })
@@ -276,16 +277,40 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                 let remap: (String) -> String = { prefixMaps.remap($0, target: target) }
                 let table = await lcovTable(image: image, profile: profile, architecture: architecture, remap: remap)
                 filesByFunction[image] = table.filesByFunction
+                if table.failed { unreadImages += 1 }
                 if let mapping = CoverageMapping(imagePath: image)?.remappingFiles(remap) {
                     mappings[image] = VerifiedCoverageMapping(mapping: mapping, report: table, profileCounts: profileCounts)
                 }
             }
             let processCoverage = await fromProcesses
+            // A test that moved no repository file's counters ran only code outside the
+            // repository, unless the code it ran wasn't measured: an image llvm-cov couldn't read,
+            // or a repository target built without instrumentation.
+            let buildSources = await RunMetadataStorage.current.coverageBuildSources
+            let listed = try? await CoverageExportService.coverageTargets(
+                resultBundlePath: resultBundlePath,
+                derivedDataDirectory: derivedDataDirectory,
+                xcResultService: xcResultService
+            )
+            // Only the graph's targets say what the run built: the bundle's report lists only what
+            // the action compiled, never a binary taken from a cache.
+            let builtTargets = listed.flatMap { listed in
+                listed.fromReport ? nil : Dictionary(
+                    listed.targets.compactMap { target in target.buildProductPath.map { (target.name, $0) } },
+                    uniquingKeysWith: { first, _ in first }
+                )
+            }
+            let marksExternal = unreadImages == 0 && Self.instrumentsEveryRepositoryTarget(
+                export: resultBundlePath.appending(component: CoverageExport.fileName),
+                buildSources: buildSources,
+                builtTargets: builtTargets ?? [:]
+            )
             var evidence = Self.reduce(
                 outputs: outputs,
                 filesByFunction: filesByFunction,
                 mappings: mappings,
-                launched: processCoverage.launched
+                launched: processCoverage.launched,
+                marksExternal: marksExternal
             )
             evidence.status = evidence.scopes.isEmpty ? .failed : .collected
             return evidence
@@ -303,11 +328,18 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     ///
     /// `launched` holds what the processes a scope launched executed, the app a UI test drives: it
     /// joins the test's scope (the suite's, for a launch outside a test).
+    ///
+    /// With `marksExternal`, every test scope is marked ``TestCoverageEvidence/Scope/Evidence/external``
+    /// and a test that ran without overlapping another and executed no file keeps its scope with no
+    /// files: tying the evidence to the repository keeps the mark only on the scopes it leaves with
+    /// no file (`inRepository(manifest:)`), since only it knows which paths are the repository's.
+    /// Without it, a test that executed no file has no scope, as one nothing was recorded for.
     static func reduce(
         outputs: [CoverageObserverOutput],
         filesByFunction: [String: [String: Set<String>]],
         mappings: [String: VerifiedCoverageMapping] = [:],
-        launched: [CoverageObserverOutput.Launch.Scope: [String: IndexSet]] = [:]
+        launched: [CoverageObserverOutput.Launch.Scope: [String: IndexSet]] = [:],
+        marksExternal: Bool = false
     ) -> TestCoverageEvidence {
         struct Key: Hashable {
             let kind: TestCoverageEvidence.Kind
@@ -370,7 +402,7 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
         let paths = Set(files.values.flatMap { $0 }).sorted()
         let indexByPath = Dictionary(uniqueKeysWithValues: paths.enumerated().map { ($1, $0) })
         let scopes = files
-            .filter { !$0.value.isEmpty }
+            .filter { !$0.value.isEmpty || (marksExternal && $0.key.kind == .test) }
             .map { key, value in
                 let scopeFiles = value.sorted()
                 let scopeLines = lines[key] ?? [:]
@@ -379,7 +411,8 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                     files: scopeFiles.compactMap { indexByPath[$0] },
                     lines: scopeLines.isEmpty ? nil : scopeFiles.map {
                         TestCoverageEvidence.Scope.ranges(of: scopeLines[$0] ?? IndexSet())
-                    }
+                    },
+                    evidence: marksExternal && key.kind == .test ? .external : nil
                 )
             }
             .sorted { ($0.module, $0.suite, $0.name, $0.kind.rawValue) < ($1.module, $1.suite, $1.name, $1.kind.rawValue) }
@@ -406,6 +439,9 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
         private(set) var executableLines: [String: IndexSet] = [:]
         private(set) var coveredLines: [String: IndexSet] = [:]
         private var file: String?
+        /// Whether `llvm-cov` failed on the image, so a function missing from the table may be
+        /// one it never reported rather than one outside the repository.
+        var failed = false
         /// Applied to each file's path as its section opens.
         var remap: (String) -> String = { $0 }
 
@@ -429,6 +465,72 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                 if fields[1] != "0" { coveredLines[file, default: IndexSet()].insert(number) }
             }
         }
+    }
+
+    /// Whether the run measured every repository target it built: each target of the tested
+    /// schemes, test targets included, that compiles a file in the repository and whose product
+    /// the run used
+    /// (`builtTargets`, by name, found the way the coverage export finds them) has code in the
+    /// run's coverage export (`export`, written before the evidence is recorded), or a product
+    /// compiled with instrumentation (`isInstrumented(product:)`): a static library none of whose
+    /// code was linked into what ran, or one with no code that has coverage regions. Only then
+    /// does a test that moved no repository counter say it executed no repository code: a target
+    /// built without instrumentation (excluded from the scheme's coverage, a binary from a cache
+    /// built without it) runs without moving any, and a test whose own code in such a test target
+    /// changed would never run again. A target the run didn't build, such as one for
+    /// another platform, ran no code. False without the graph's targets (`tuist xcodebuild test`)
+    /// or an export.
+    static func instrumentsEveryRepositoryTarget(
+        export: AbsolutePath,
+        buildSources: CoverageBuildSources?,
+        builtTargets: [String: String]
+    ) -> Bool {
+        struct File: Decodable {
+            let targets: [String]
+            let executableLines: Int
+
+            enum CodingKeys: String, CodingKey {
+                case targets
+                case executableLines = "executable_lines"
+            }
+        }
+        guard let buildSources else { return false }
+        let repositoryTargets = Set(buildSources.targets.filter { target in
+            builtTargets[target.name] != nil && target.files
+                .contains { !$0.hasPrefix("/") && !XcodeCoverageParser.isDependencyPath($0) }
+        }.map(\.name))
+        guard !repositoryTargets.isEmpty, FileManager.default.fileExists(atPath: export.pathString) else { return false }
+        var instrumented: Set<String> = []
+        let decoder = JSONDecoder()
+        do {
+            try CoverageExport.forEachLine(of: export) { line in
+                guard !line.isEmpty else { return }
+                let file = try decoder.decode(File.self, from: Data(line.utf8))
+                if file.executableLines > 0 { instrumented.formUnion(file.targets) }
+            }
+        } catch {
+            Logger.current.debug("The run's coverage export could not be read: \(error.localizedDescription)")
+            return false
+        }
+        let missing = repositoryTargets.subtracting(instrumented)
+            .filter { !isInstrumented(product: builtTargets[$0]!) }
+        if !missing.isEmpty {
+            Logger.current.debug(
+                "No test is marked as executing only external code: no coverage for \(missing.sorted().joined(separator: ", "))"
+            )
+        }
+        return missing.isEmpty
+    }
+
+    /// Whether a product's code was compiled with instrumentation: an image or a static archive
+    /// holds coverage records (`__llvm_covfun`) for code with coverage regions, and a Swift or
+    /// Clang object compiled with `-profile-generate` references the profile runtime
+    /// (`__llvm_profile_runtime_user`) even when it has none. Read as bytes, so an archive's
+    /// objects count without extracting them.
+    static func isInstrumented(product: String) -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: product), options: .alwaysMapped) else { return false }
+        return data.range(of: Data("__llvm_covfun".utf8)) != nil || data
+            .range(of: Data("__llvm_profile_runtime_user".utf8)) != nil
     }
 
     // MARK: - Tools and files
@@ -467,6 +569,7 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
             table.read(Substring(String(decoding: pending, as: UTF8.self)))
         } catch {
             Logger.current.debug("llvm-cov could not read \(image): \(error.localizedDescription)")
+            table.failed = true
         }
         return table
     }

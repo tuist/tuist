@@ -154,8 +154,9 @@ defmodule Tuist.Tests.Coverage.Evidence do
   `record/4` returned `result`: `{status, states}`, `status/1` and
   `test_states/2` when the evidence was stored. An insert that failed
   (`:error`) stored at best part of the report, so no test is recorded as
-  having evidence of its own (`own`), which the fold reads as the only tests
-  it builds versions for, and a run that collected evidence is `failed`.
+  having evidence of its own (`own`) or none in the repository (`external`),
+  which the fold reads as the only tests it builds versions for, and a run
+  that collected evidence is `failed`.
   Overlapped tests had none either way.
   """
   def stored(project_id, evidence, :error) do
@@ -388,14 +389,46 @@ defmodule Tuist.Tests.Coverage.Evidence do
   What a report's evidence holds for each test it names, by `{name,
   module_name, suite_name}`, as their test case runs record it
   (`coverage_evidence`): `own` for the tests it holds evidence of their own
-  for (`tests_with_evidence/2`), `overlapped` for those it recorded only as
-  overlapping another test of their process (`overlapped_tests/2`). Tests it
-  doesn't name are `none`.
+  for (`tests_with_evidence/2`), `external` for those it observed executing
+  no repository file (`external_tests/2`), `overlapped` for those it recorded
+  only as overlapping another test of their process (`overlapped_tests/2`).
+  Tests it doesn't name are `none`.
   """
   def test_states(project_id, evidence) do
     overlapped = project_id |> overlapped_tests(evidence) |> Map.new(&{&1, "overlapped"})
+    external = project_id |> external_tests(evidence) |> Map.new(&{&1, "external"})
     own = project_id |> tests_with_evidence(evidence) |> Map.new(&{&1, "own"})
-    Map.merge(overlapped, own)
+    overlapped |> Map.merge(external) |> Map.merge(own)
+  end
+
+  @doc """
+  The tests the report observed executing no file in the repository, as
+  `{name, module_name, suite_name}`: a `test` scope marked `evidence:
+  "external"` with no file. The client marks one only when every repository
+  target the test can reach was instrumented, so an empty file set means
+  the test ran only dependencies' code, or nothing, rather than code nothing
+  measured. An empty scope without the mark says nothing, as before. Empty
+  when coverage is off for the project.
+  """
+  def external_tests(_project_id, nil), do: MapSet.new()
+
+  def external_tests(project_id, evidence) do
+    scopes = value(evidence, :scopes, [])
+
+    if scopes != [] and Coverage.enabled_for_project?(project_id) do
+      scopes |> Enum.map(&external_identity/1) |> Enum.reject(&is_nil/1) |> MapSet.new()
+    else
+      MapSet.new()
+    end
+  end
+
+  defp external_identity(scope) do
+    name = value(scope, :name, "")
+    module_name = value(scope, :module, "")
+
+    if value(scope, :kind, "") == "test" and value(scope, :evidence, "") == "external" and name != "" and
+         module_name != "" and value(scope, :files, []) == [],
+       do: {name, module_name, value(scope, :suite, "") || ""}
   end
 
   @doc """

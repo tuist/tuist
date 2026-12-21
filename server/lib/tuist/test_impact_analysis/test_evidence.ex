@@ -646,7 +646,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     cases AS (
       SELECT assumeNotNull(test_case_id) AS test_case_id, any(module_name) AS m, any(suite_name) AS s, any(name) AS n,
         max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky,
-        max(coverage_evidence = 'own') AS own
+        max(coverage_evidence = 'own') AS own, max(coverage_evidence = 'external') AS external
       FROM test_case_runs
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
         AND #{suite_part_sql("concat(module_name, '\\x1F', suite_name)")}
@@ -670,13 +670,16 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         multiIf(c.failed OR c.flaky, 'failed', c.passed, 'passed', 'none') AS status,
         arraySort(arrayDistinct(arrayConcat(o.paths, su.paths, tf.paths))) AS paths
       FROM cases AS c
-      INNER JOIN test_own AS o ON o.test_key = concat(c.m, '\\x1F', c.s, '\\x1F', c.n)
+      LEFT JOIN test_own AS o ON o.test_key = concat(c.m, '\\x1F', c.s, '\\x1F', c.n)
       LEFT JOIN suite_setup AS su ON su.suite_key = concat(c.m, '\\x1F', c.s)
       LEFT JOIN suite_test_files AS tf ON tf.suite_key = concat(c.m, '\\x1F', c.s)
-      -- Only tests ingestion recorded with evidence of their own: a report
+      -- Only tests ingestion recorded with evidence of their own (a report
       -- whose evidence insert failed can leave part of its rows behind, and
-      -- a test whose files they split would be keyed by some of them.
-      WHERE c.own
+      -- a test whose files they split would be keyed by some of them), with
+      -- rows of their own, or recorded as executing no repository file
+      -- (`external`), whose version is only their suite's files, often none.
+      WHERE (c.own AND notEmpty(o.test_key)) OR (c.external AND NOT c.own)
+      SETTINGS join_use_nulls = 0
     ),
     report_maps AS (
       SELECT CAST((groupArray(path), groupArray(blob)), 'Map(String, String)') AS blobs,
@@ -754,6 +757,19 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   defp array_digest_sql(pairs),
     do: "cityHash64(arrayReduce('groupBitXor', #{pairs}), arraySum(#{pairs}), toUInt64(length(#{pairs})))"
 
+  # The digest row of the empty file set, the version of a test that executed
+  # no repository file (`external`) in a suite that has none either, which
+  # the reads' `digests` would otherwise never hold: they read file sets path
+  # by path, and an empty one has no path. Its id and digest are what the
+  # write computes over an empty array (`keyed_sql/0`), and it always matches,
+  # every file of the empty set being unchanged.
+  defp empty_fileset_digest_sql do
+    """
+    SELECT cityHash64(CAST([] AS Array(String))) AS fileset_id,
+      cityHash64(toUInt64(0), toUInt64(0), toUInt64(0)) AS digest, toUInt64(0) AS missing
+    """
+  end
+
   @doc """
   Each matched test's verdict, `{:passed | :failed, run_id}`, by test case
   id: the newest confirmation of a version whose files match the checkout,
@@ -813,6 +829,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
               LEFT JOIN base AS b ON b.path = f.p
             )
             GROUP BY fileset_id
+            UNION ALL
+            #{empty_fileset_digest_sql()}
           ),
           matched AS (
             SELECT c.test_case_id AS test_case_id, c.fileset_id AS fileset_id, c.state_digest AS state_digest
@@ -996,6 +1014,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         )
         GROUP BY fileset_id
         SETTINGS join_use_nulls = 0
+        UNION ALL
+        #{empty_fileset_digest_sql()}
       ),
       matched AS (
         SELECT c.test_case_id AS test_case_id, c.scope AS scope, c.fileset_id AS fileset_id,

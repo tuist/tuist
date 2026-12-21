@@ -36,14 +36,34 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
         /// flattened (`[3, 5, 9, 9]` is lines 3 to 5 and line 9); empty for a file without line
         /// evidence. Nil when the scope has none at all, and then only ``files`` is known.
         public var lines: [[Int]]?
+        /// In the bundle, set on every test scope of a run that measured all its repository
+        /// targets; once tied to the repository (``TestCoverageEvidence/inRepository(manifest:)``),
+        /// only on the test scopes left with no file. Nil otherwise.
+        public var evidence: Evidence?
 
-        public init(kind: Kind, module: String, suite: String, name: String, files: [Int], lines: [[Int]]? = nil) {
+        public enum Evidence: String, Codable, Sendable {
+            /// The test ran, every repository target of the run was instrumented, and none of
+            /// their code moved: what it executed lives outside the repository (a dependency, the
+            /// SDK). Its scope has no files, and test selection skips it until its own suite changes.
+            case external
+        }
+
+        public init(
+            kind: Kind,
+            module: String,
+            suite: String,
+            name: String,
+            files: [Int],
+            lines: [[Int]]? = nil,
+            evidence: Evidence? = nil
+        ) {
             self.kind = kind
             self.module = module
             self.suite = suite
             self.name = name
             self.files = files
             self.lines = lines
+            self.evidence = evidence
         }
 
         public static func ranges(of lines: IndexSet) -> [Int] {
@@ -116,7 +136,8 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
 
     /// The evidence over repository-relative paths, without the files Git cannot vouch for
     /// (outside the checkout, or in a dependency checkout), without the target scopes older
-    /// clients wrote, and without the scopes left with nothing.
+    /// clients wrote, and without the scopes left with nothing, except a test the client marked
+    /// ``Scope/Evidence/external``, which keeps its scope with no files.
     public func inRepository(manifest: XcodeCoverageManifest) -> TestCoverageEvidence {
         let roots = XcodeCoverageParser.roots(manifest.rootDirectories)
         var keptPaths: [String] = []
@@ -141,8 +162,14 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
                 let ranges = scope.lines.flatMap { position < $0.count ? $0[position] : nil } ?? []
                 linesByFile[kept, default: IndexSet()].formUnion(Scope.lines(ofRanges: ranges))
             }
-            guard !linesByFile.isEmpty else { return nil }
             var scope = scope
+            guard !linesByFile.isEmpty else {
+                guard scope.kind == .test, scope.evidence == .external else { return nil }
+                scope.files = []
+                scope.lines = nil
+                return scope
+            }
+            scope.evidence = nil
             scope.files = linesByFile.keys.sorted()
             scope.lines = scope.lines == nil ? nil : scope.files.map { Scope.ranges(of: linesByFile[$0] ?? IndexSet()) }
             return scope

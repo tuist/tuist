@@ -77,6 +77,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
   defp run(project, account, sha, math_blob, add_status \\ "success", opts \\ []) do
     abs? = Keyword.get(opts, :abs, false)
     add_files = Keyword.get(opts, :add_files, [0])
+    previews? = Keyword.get(opts, :previews, false)
 
     CoverageFixtures.run_with_coverage(
       project,
@@ -101,7 +102,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
                 if(abs?,
                   do: [%{name: "testAbs()", test_suite_name: "MathTests", status: "success", duration: 50}],
                   else: []
-                )
+                ) ++ if(previews?, do: preview_cases(), else: [])
           }
         ],
         coverage_evidence: %{
@@ -123,10 +124,39 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
                   %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAbs()", files: [1], lines: [[1, 1]]}
                 ],
                 else: []
-              )
+              ) ++ if(previews?, do: preview_scopes(), else: [])
         }
       }
     )
+  end
+
+  # Tests that executed no repository file, as a dependency's SwiftUI
+  # previews do: in PreviewTests, one the client marked `external`, one it
+  # sent an empty scope for without the mark, and one it sent nothing for;
+  # in SetupTests, a marked one whose suite's setup ran Sources/Math.swift.
+  defp preview_cases do
+    [
+      %{name: "testExternal()", test_suite_name: "PreviewTests", status: "success", duration: 50},
+      %{name: "testUnmarked()", test_suite_name: "PreviewTests", status: "success", duration: 50},
+      %{name: "testUnobserved()", test_suite_name: "PreviewTests", status: "success", duration: 50},
+      %{name: "testExternalSetup()", test_suite_name: "SetupTests", status: "success", duration: 50}
+    ]
+  end
+
+  defp preview_scopes do
+    [
+      %{kind: "test", module: "AppTests", suite: "PreviewTests", name: "testExternal()", files: [], evidence: "external"},
+      %{kind: "test", module: "AppTests", suite: "PreviewTests", name: "testUnmarked()", files: []},
+      %{kind: "suite", module: "AppTests", suite: "SetupTests", name: "", files: [0], lines: [[1, 1]]},
+      %{
+        kind: "test",
+        module: "AppTests",
+        suite: "SetupTests",
+        name: "testExternalSetup()",
+        files: [],
+        evidence: "external"
+      }
+    ]
   end
 
   # The tests a request at `head` on the c2 baseline runs, when its checkout
@@ -557,5 +587,89 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     run(project, account, "c2", "b", "success", abs: true)
 
     assert selected(project, "c3", "a") == ["testAdd()"]
+  end
+
+  test "a test that executed no repository file is skipped on its empty evidence and carried, unlike unmarked or unobserved ones",
+       %{project: project, account: account} do
+    baseline = run(project, account, "c2", "b", "success", abs: true, previews: true)
+
+    %{rows: states} =
+      Tuist.IngestRepo.query!(
+        "SELECT name, toString(coverage_evidence) FROM test_case_runs WHERE project_id = {p:Int64} AND test_run_id = {r:UUID}",
+        %{p: project.id, r: baseline.id}
+      )
+
+    assert Map.new(states, &List.to_tuple/1) == %{
+             "testAdd()" => "own",
+             "testSub()" => "own",
+             "testAbs()" => "own",
+             "testExternal()" => "external",
+             "testUnmarked()" => "none",
+             "testUnobserved()" => "none",
+             "testExternalSetup()" => "external"
+           }
+
+    # Sources/Math.swift changes to bytes no run executed: testAdd() and the
+    # test whose suite's setup ran it are impacted; the tests nothing vouches
+    # for run; the test that executed no repository file doesn't.
+    listing(account, "c3", "z", "lock-1")
+
+    {:ok, %{run: impact_run, skipped_tests: skipped}} =
+      Runs.create(project, %{
+        build_system: "xcode",
+        head_sha: "c3",
+        baseline_sha: "c2",
+        git_branch: "feature",
+        modules: [%{name: "AppTests", skipped: false}],
+        changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "z", affected_modules: ["AppTests"]}],
+        xcode: %{scheme: "App"}
+      })
+
+    assert skipped |> Enum.map(& &1.name) |> Enum.sort() == ["testAbs()", "testExternal()", "testSub()"]
+
+    %{tests: decided} = Tuist.TestImpactAnalysis.Decision.stored(project.id, impact_run.id)
+    selected = for %{decision: :selected} = test <- decided, into: %{}, do: {test.name, to_string(test.reason)}
+
+    assert Map.take(selected, ~w[testAdd() testExternalSetup() testUnmarked() testUnobserved()]) == %{
+             "testAdd()" => "impacted",
+             "testExternalSetup()" => "impacted",
+             "testUnmarked()" => "no_evidence",
+             "testUnobserved()" => "no_evidence"
+           }
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [
+        CoverageFixtures.file("Sources/Math.swift", [1], git_blob_id: "z"),
+        CoverageFixtures.file("Sources/Sub.swift", [0])
+      ],
+      %{
+        git_commit_sha: "c3",
+        partial: true,
+        test_impact_run_id: impact_run.id,
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 1,
+            test_cases:
+              for name <- ~w[testAdd() testUnmarked() testUnobserved()] do
+                %{
+                  name: name,
+                  test_suite_name: if(name == "testAdd()", do: "MathTests", else: "PreviewTests"),
+                  status: "success",
+                  duration: 50
+                }
+              end ++
+                [%{name: "testExternalSetup()", test_suite_name: "SetupTests", status: "success", duration: 50}]
+          }
+        ]
+      }
+    )
+
+    # testSub() and testAbs() carry their lines of Sources/Sub.swift, and
+    # testExternal() its empty evidence: none of the three is a gap.
+    assert %{carried_tests_count: 3, gap_reasons: 0} = Reported.compute(project, "c3")
   end
 end

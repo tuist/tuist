@@ -15,7 +15,7 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     the test didn't run there).
   - `collection_off`: no ancestor run collected evidence at all.
   - `not_linked`: ancestor runs collected evidence, but none of the test's
-    target's tests recorded evidence of its own there
+    target's tests recorded test-level evidence there, `own` or `external`
     (`test_case_runs.coverage_evidence`): the target doesn't link
     TestCoverageAttribution.
   - `test_failed`: the test failed in the run its evidence comes from.

@@ -8280,6 +8280,16 @@ public enum Components {
                 public var paths: [Swift.String]?
                 /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload`.
                 public struct scopesPayloadPayload: Codable, Hashable, Sendable {
+                    /// On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/evidence`.
+                    @frozen public enum evidencePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case external = "external"
+                    }
+                    /// On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/evidence`.
+                    public var evidence: Components.Schemas.TestParams.coverage_evidencePayload.scopesPayloadPayload.evidencePayload?
                     /// Indices into `paths`.
                     ///
                     /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/files`.
@@ -8315,6 +8325,7 @@ public enum Components {
                     /// Creates a new `scopesPayloadPayload`.
                     ///
                     /// - Parameters:
+                    ///   - evidence: On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored.
                     ///   - files: Indices into `paths`.
                     ///   - kind: `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                     ///   - lines: The lines the scope ran in each of `files`, in the same order, as inclusive ranges flattened (`[3, 5, 9, 9]` is lines 3 to 5 and line 9); empty for a file without line evidence. Left out when the scope has none.
@@ -8322,6 +8333,7 @@ public enum Components {
                     ///   - name: The test's name; empty unless the scope is a test.
                     ///   - suite: Empty for a test outside any suite.
                     public init(
+                        evidence: Components.Schemas.TestParams.coverage_evidencePayload.scopesPayloadPayload.evidencePayload? = nil,
                         files: [Swift.Int],
                         kind: Components.Schemas.TestParams.coverage_evidencePayload.scopesPayloadPayload.kindPayload,
                         lines: [[Swift.Int]]? = nil,
@@ -8329,6 +8341,7 @@ public enum Components {
                         name: Swift.String? = nil,
                         suite: Swift.String? = nil
                     ) {
+                        self.evidence = evidence
                         self.files = files
                         self.kind = kind
                         self.lines = lines
@@ -8337,6 +8350,7 @@ public enum Components {
                         self.suite = suite
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case evidence
                         case files
                         case kind
                         case lines
@@ -8361,7 +8375,7 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/status`.
                 public var status: Components.Schemas.TestParams.coverage_evidencePayload.statusPayload?
-                /// The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
+                /// The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` (`evidence` included) except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
                 ///
                 /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/storage_key`.
                 public var storage_key: Swift.String?
@@ -8372,7 +8386,7 @@ public enum Components {
                 ///   - paths:
                 ///   - scopes:
                 ///   - status: Whether the run collected evidence: `collected`; `not_linked` when it asked for evidence but no test process recorded any (no test target links TestCoverageAttribution); `failed` when what they recorded could not be read. Left out by clients that don't report it.
-                ///   - storage_key: The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
+                ///   - storage_key: The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` (`evidence` included) except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
                 public init(
                     overlapped_tests: Components.Schemas.TestParams.coverage_evidencePayload.overlapped_testsPayload? = nil,
                     paths: [Swift.String]? = nil,
@@ -71913,6 +71927,16 @@ public enum Operations {
                         public var paths: [Swift.String]?
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload`.
                         public struct scopesPayloadPayload: Codable, Hashable, Sendable {
+                            /// On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/evidence`.
+                            @frozen public enum evidencePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case external = "external"
+                            }
+                            /// On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/evidence`.
+                            public var evidence: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.scopesPayloadPayload.evidencePayload?
                             /// Indices into `paths`.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/files`.
@@ -71948,6 +71972,7 @@ public enum Operations {
                             /// Creates a new `scopesPayloadPayload`.
                             ///
                             /// - Parameters:
+                            ///   - evidence: On a `test` scope with no `files`: `external` when the client observed the test, every repository target it can reach was instrumented, and it executed no file in the repository (only dependencies' code, or nothing). The test then has evidence with no files, so a pass vouches for it until a tracked file or its suite's files change. An empty scope without it is ignored.
                             ///   - files: Indices into `paths`.
                             ///   - kind: `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                             ///   - lines: The lines the scope ran in each of `files`, in the same order, as inclusive ranges flattened (`[3, 5, 9, 9]` is lines 3 to 5 and line 9); empty for a file without line evidence. Left out when the scope has none.
@@ -71955,6 +71980,7 @@ public enum Operations {
                             ///   - name: The test's name; empty unless the scope is a test.
                             ///   - suite: Empty for a test outside any suite.
                             public init(
+                                evidence: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.scopesPayloadPayload.evidencePayload? = nil,
                                 files: [Swift.Int],
                                 kind: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.scopesPayloadPayload.kindPayload,
                                 lines: [[Swift.Int]]? = nil,
@@ -71962,6 +71988,7 @@ public enum Operations {
                                 name: Swift.String? = nil,
                                 suite: Swift.String? = nil
                             ) {
+                                self.evidence = evidence
                                 self.files = files
                                 self.kind = kind
                                 self.lines = lines
@@ -71970,6 +71997,7 @@ public enum Operations {
                                 self.suite = suite
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case evidence
                                 case files
                                 case kind
                                 case lines
@@ -71994,7 +72022,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/status`.
                         public var status: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.statusPayload?
-                        /// The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
+                        /// The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` (`evidence` included) except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/storage_key`.
                         public var storage_key: Swift.String?
@@ -72005,7 +72033,7 @@ public enum Operations {
                         ///   - paths:
                         ///   - scopes:
                         ///   - status: Whether the run collected evidence: `collected`; `not_linked` when it asked for evidence but no test process recorded any (no test target links TestCoverageAttribution); `failed` when what they recorded could not be read. Left out by clients that don't report it.
-                        ///   - storage_key: The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
+                        ///   - storage_key: The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` (`evidence` included) except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`.
                         public init(
                             overlapped_tests: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.overlapped_testsPayload? = nil,
                             paths: [Swift.String]? = nil,

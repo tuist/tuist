@@ -4,6 +4,7 @@ import Foundation
 import TestCoverageAttribution
 import Testing
 import TuistConfig
+import TuistCore
 import TuistEnvironment
 import TuistTesting
 import XcodeGraph
@@ -74,6 +75,105 @@ struct TestCoverageEvidenceServiceTests {
             ],
             overlappedTests: [.init(module: "AppTests", suite: "SwiftTests", name: "overlaps()")]
         ))
+    }
+
+    @Test func marksTheTestsOfARunThatMeasuredEveryRepositoryTargetAndKeepsThoseThatExecutedNoFile() {
+        let records: [CoverageObserverOutput.Record] = [
+            .init(kind: .xctest, overlapped: false, module: "AppTests", suite: "MathTests", name: "testAdd", counters: [0: [0]]),
+            // Its only counter belongs to no function of the repository: a dependency's code.
+            .init(
+                kind: .xctest,
+                overlapped: false,
+                module: "AppTests",
+                suite: "ImageTests",
+                name: "testLoad",
+                counters: [0: [4]]
+            ),
+            .init(
+                kind: .swiftTesting,
+                overlapped: true,
+                module: "AppTests",
+                suite: "SwiftTests",
+                name: "overlaps()",
+                counters: [0: [4]]
+            ),
+        ]
+        let filesByFunction = ["/products/App": ["add": Set(["/src/Math.swift"])]]
+
+        let marked = TestCoverageEvidenceService.reduce(
+            outputs: [output(records)],
+            filesByFunction: filesByFunction,
+            marksExternal: true
+        )
+        let unmarked = TestCoverageEvidenceService.reduce(outputs: [output(records)], filesByFunction: filesByFunction)
+
+        #expect(marked == TestCoverageEvidence(
+            paths: ["/src/Math.swift"],
+            scopes: [
+                .init(kind: .test, module: "AppTests", suite: "ImageTests", name: "testLoad()", files: [], evidence: .external),
+                .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], evidence: .external),
+            ],
+            overlappedTests: [.init(module: "AppTests", suite: "SwiftTests", name: "overlaps()")]
+        ))
+        #expect(unmarked.scopes == [
+            .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0]),
+        ])
+    }
+
+    @Test(.inTemporaryDirectory) func marksOnlyARunWhoseExportHasCodeOfEveryRepositoryTargetItBuilt() throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let export = directory.appending(component: CoverageExport.fileName)
+        func write(_ lines: [String]) throws {
+            try (lines.joined(separator: "\n") + "\n").write(toFile: export.pathString, atomically: true, encoding: .utf8)
+        }
+        let sources = CoverageBuildSources(rootDirectories: ["/repo"], files: [:], targets: [
+            CoverageBuildTarget(name: "App.app", isTest: false, files: ["App/App.swift"]),
+            CoverageBuildTarget(name: "Core.framework", isTest: false, files: ["Core/Core.swift"]),
+            CoverageBuildTarget(name: "AppTests.xctest", isTest: true, files: ["AppTests/AppTests.swift"]),
+            // A dependency's checkout is not the repository's to measure.
+            CoverageBuildTarget(name: "Nuke.framework", isTest: false, files: ["Tuist/.build/checkouts/Nuke/Nuke.swift"]),
+            // Another platform's target, which the run didn't build.
+            CoverageBuildTarget(name: "Mac.framework", isTest: false, files: ["Mac/Mac.swift"]),
+        ])
+        // A static library built with instrumentation whose code nothing linked, and one built without.
+        let unlinked = directory.appending(component: "libUnlinked.a")
+        try Data("!<arch>\n___llvm_profile_runtime_user".utf8).write(to: URL(fileURLWithPath: unlinked.pathString))
+        let uninstrumented = directory.appending(component: "libPlain.a")
+        try Data("!<arch>\n_$s5Plain3addyyF".utf8).write(to: URL(fileURLWithPath: uninstrumented.pathString))
+        let built = [
+            "App.app": "/products/App.app/App",
+            "Core.framework": "/products/Core.framework/Core",
+            "AppTests.xctest": "/products/AppTests.xctest/AppTests",
+            "Nuke.framework": "/products/Nuke.framework/Nuke",
+        ]
+        let app = #"{"path":"/repo/App/App.swift","targets":["App.app"],"executable_lines":4}"#
+        let core = #"{"path":"/repo/Core/Core.swift","targets":["Core.framework"],"executable_lines":2}"#
+        let uninstrumentedCore = #"{"path":"/repo/Core/Core.swift","targets":["Core.framework"],"executable_lines":0}"#
+        let tests = #"{"path":"/repo/AppTests/AppTests.swift","targets":["AppTests.xctest"],"executable_lines":3}"#
+        func instruments(_ built: [String: String], buildSources: CoverageBuildSources?) -> Bool {
+            TestCoverageEvidenceService.instrumentsEveryRepositoryTarget(
+                export: export,
+                buildSources: buildSources,
+                builtTargets: built
+            )
+        }
+
+        try write([app, core, tests])
+        #expect(instruments(built, buildSources: sources))
+        #expect(!instruments(built, buildSources: nil))
+        try write([app, uninstrumentedCore, tests])
+        #expect(!instruments(built, buildSources: sources))
+        try write([app, tests])
+        #expect(!instruments(built, buildSources: sources))
+        #expect(instruments(built.merging(["Core.framework": unlinked.pathString]) { $1 }, buildSources: sources))
+        #expect(!instruments(built.merging(["Core.framework": uninstrumented.pathString]) { $1 }, buildSources: sources))
+        // A test target built without instrumentation: a change to a test's own code there
+        // would never select it. One whose files hold no code, such as a test case a package
+        // generates its tests for, counts when its product was compiled with instrumentation.
+        try write([app, core])
+        #expect(!instruments(built, buildSources: sources))
+        #expect(instruments(built.merging(["AppTests.xctest": unlinked.pathString]) { $1 }, buildSources: sources))
+        #expect(!instruments(built.merging(["AppTests.xctest": uninstrumented.pathString]) { $1 }, buildSources: sources))
     }
 
     @Test func addsWhatTheLaunchedAppExecutedToTheTestOrSuiteThatLaunchedIt() {

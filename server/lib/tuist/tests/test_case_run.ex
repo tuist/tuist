@@ -68,7 +68,7 @@ defmodule Tuist.Tests.TestCaseRun do
     field :test_run_destination_id, Ch, type: "Nullable(UUID)"
     field :is_new, :boolean, default: false
     field :is_quarantined, :boolean, default: false
-    field :coverage_evidence, Ch, type: "Enum8('none' = 0, 'own' = 1, 'overlapped' = 2)", default: "none"
+    field :coverage_evidence, Ch, type: "Enum8('none' = 0, 'own' = 1, 'overlapped' = 2, 'external' = 3)", default: "none"
     field :duration, Ch, type: "Int32"
     field :inserted_at, Ch, type: "DateTime64(6)"
     field :module_name, Ch, type: "String"
