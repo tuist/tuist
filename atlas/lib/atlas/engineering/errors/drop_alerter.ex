@@ -184,7 +184,7 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
           %{"type" => "mrkdwn", "text" => "*Buffer*\n`#{Map.get(bucket, :name, "?")}`"},
           %{
             "type" => "mrkdwn",
-            "text" => "*Bytes held for retry (last)*\n#{Map.get(bucket, :byte_size, 0)}"
+            "text" => "*Bytes held for retry (first failure)*\n#{Map.get(bucket, :byte_size, 0)}"
           },
           %{
             "type" => "mrkdwn",
@@ -239,9 +239,9 @@ defmodule Atlas.Engineering.Errors.DropAlerter do
           %{"type" => "mrkdwn", "text" => "*Buffer*\n`#{Map.get(bucket, :name, "?")}`"},
           %{
             "type" => "mrkdwn",
-            "text" => "*Bytes dropped (last)*\n#{Map.get(bucket, :byte_size, 0)}"
+            "text" => "*Bytes dropped (first drop)*\n#{Map.get(bucket, :byte_size, 0)}"
           },
-          %{"type" => "mrkdwn", "text" => "*Cause (first)*\n`#{bucket.sample}`"},
+          %{"type" => "mrkdwn", "text" => "*Cause (first drop)*\n`#{bucket.sample}`"},
           %{
             "type" => "mrkdwn",
             "text" => "*First drop*\n#{DateTime.to_iso8601(bucket.first_at)}"
