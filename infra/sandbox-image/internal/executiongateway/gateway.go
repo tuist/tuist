@@ -266,10 +266,15 @@ func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro
 		return err
 	}
 	inputs, action := g.prefetch(s.Context(), account, r.InstanceName, auth, r.ActionDigest)
-	memory, explicit, err := g.memory(s.Context(), account, r.InstanceName, auth, r.ActionDigest, action)
+	memory, explicit, read, err := g.memory(s.Context(), account, r.InstanceName, auth, r.ActionDigest, action)
 	if err != nil {
 		return err
 	}
+	platform := read.GetPlatform()
+	if platform == nil {
+		platform = prefetchedCommand(inputs, read.GetCommandDigest()).GetPlatform()
+	}
+	darwin, xcode := worker.DarwinPlatform(platform)
 	record := newRecording(s.Context(), account, r.InstanceName, auth, r.ActionDigest, action, inputs, memory)
 	// The server sizes the action from its earlier runs under this key.
 	// Without the prefetched command there is none, and it runs at the size
@@ -291,8 +296,9 @@ func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro
 		}
 	}
 	// Leases hold VMs of the account's default size; take checks the action
-	// fits one.
-	if !g.isSized(account, r.InstanceName, record.sizeKey) {
+	// fits one. They are Linux VMs: macOS actions always go to the scheduler,
+	// which runs them in its project's shared macOS VMs.
+	if !darwin && !g.isSized(account, r.InstanceName, record.sizeKey) {
 		if op, ok := g.direct(s.Context(), account, r.InstanceName, auth, r, inputs, memory, explicit); ok {
 			path, record.path = "lease", "lease"
 			code, err = g.stream(s, account, r.InstanceName, auth, op, record)
@@ -315,6 +321,12 @@ func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro
 	}
 	if sizing == "off" {
 		body["task_sizing"] = false
+	}
+	if darwin {
+		body["platform"] = "darwin"
+		if xcode != "" {
+			body["xcode_version"] = xcode
+		}
 	}
 	for key, value := range requestMetadata(s.Context()) {
 		body[key] = value

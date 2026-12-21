@@ -138,15 +138,15 @@ func (g *Gateway) learnEndpoint(ctx context.Context, account, project, auth stri
 // the call, so a slow or failed read is retried here with backoff for up to
 // ActionReadBudget before the call fails. A missing action runs at the default
 // size, where the VM reports it missing and Bazel uploads it again.
-func (g *Gateway) memory(parent context.Context, account, project, auth string, digest *re.Digest, action *re.Action) (int, bool, error) {
+func (g *Gateway) memory(parent context.Context, account, project, auth string, digest *re.Digest, action *re.Action) (int, bool, *re.Action, error) {
 	if action == nil {
 		url := g.endpoint(account, project)
 		if url == "" {
-			return worker.DefaultMemoryGB, false, nil
+			return worker.DefaultMemoryGB, false, nil, nil
 		}
 		conn, err := g.conn(url)
 		if err != nil {
-			return 0, false, err
+			return 0, false, nil, err
 		}
 		ctx, cancel := context.WithTimeout(parent, g.ActionReadBudget)
 		defer cancel()
@@ -156,24 +156,25 @@ func (g *Gateway) memory(parent context.Context, account, project, auth string, 
 			response, err := cas.BatchReadBlobs(ctx, &re.BatchReadBlobsRequest{InstanceName: project, Digests: []*re.Digest{digest}, DigestFunction: re.DigestFunction_SHA256})
 			if err == nil && len(response.Responses) == 1 {
 				if response.Responses[0].GetStatus().GetCode() == int32(codes.NotFound) {
-					return worker.DefaultMemoryGB, false, nil
+					return worker.DefaultMemoryGB, false, nil, nil
 				}
 				if matches(response.Responses[0], digest) {
 					action = &re.Action{}
 					if proto.Unmarshal(response.Responses[0].Data, action) != nil {
-						return 0, false, status.Error(codes.InvalidArgument, "invalid action")
+						return 0, false, nil, status.Error(codes.InvalidArgument, "invalid action")
 					}
 					break
 				}
 			}
 			select {
 			case <-ctx.Done():
-				return 0, false, status.Error(codes.Unavailable, "reading the action")
+				return 0, false, nil, status.Error(codes.Unavailable, "reading the action")
 			case <-time.After(delay):
 			}
 		}
 	}
-	return worker.MemoryGB(action.Platform)
+	memory, explicit, err := worker.MemoryGB(action.Platform)
+	return memory, explicit, action, err
 }
 
 // prefetch reads the action, its command and its input tree's directories and

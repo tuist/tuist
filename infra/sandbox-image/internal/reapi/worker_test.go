@@ -475,6 +475,39 @@ func TestWorkerRequiresImageAndExplicitEnvironment(t *testing.T) {
 	}
 }
 
+// A macOS worker runs only macOS actions for the Xcode its VM was chosen
+// for, and a Linux worker none of them.
+func TestWorkerRunsOnlyItsOwnPlatform(t *testing.T) {
+	darwin := func(m *memoryCAS, properties ...*re.Platform_Property) *re.Digest {
+		c := &re.Command{Arguments: []string{"/bin/sh", "-c", "true"}, EnvironmentVariables: []*re.Command_EnvironmentVariable{{Name: "PATH", Value: "/usr/bin:/bin"}}}
+		properties = append([]*re.Platform_Property{{Name: "OSFamily", Value: "Darwin"}, {Name: "Arch", Value: "arm64"}}, properties...)
+		return m.message(t, &re.Action{CommandDigest: m.message(t, c), InputRootDigest: m.message(t, &re.Directory{}), Platform: &re.Platform{Properties: properties}})
+	}
+	xcode := &re.Platform_Property{Name: XcodeProperty, Value: "27.2"}
+	for _, tc := range []struct {
+		name   string
+		darwin bool
+		xcode  string
+		action func(*memoryCAS) *re.Digest
+		code   codes.Code
+	}{
+		{"macOS action on macOS", true, "", func(m *memoryCAS) *re.Digest { return darwin(m) }, codes.OK},
+		{"its Xcode", true, "27.2", func(m *memoryCAS) *re.Digest { return darwin(m, xcode) }, codes.OK},
+		{"another Xcode", true, "27.3", func(m *memoryCAS) *re.Digest { return darwin(m, xcode) }, codes.FailedPrecondition},
+		{"no Xcode on a VM chosen for one", true, "27.2", func(m *memoryCAS) *re.Digest { return darwin(m) }, codes.FailedPrecondition},
+		{"Linux action on macOS", true, "", func(m *memoryCAS) *re.Digest { return action(t, m, "true", &re.Directory{}, nil) }, codes.FailedPrecondition},
+		{"macOS action on Linux", false, "", func(m *memoryCAS) *re.Digest { return darwin(m) }, codes.FailedPrecondition},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, m := harness(t)
+			w.Darwin, w.Xcode = tc.darwin, tc.xcode
+			if r, _ := w.Execute(context.Background(), tc.action(m)); r.Status.Code != int32(tc.code) {
+				t.Fatalf("status %v; want %v", r.Status, tc.code)
+			}
+		})
+	}
+}
+
 func TestWorkerKeepsTemporaryFilesOnTheWorkspaceDisk(t *testing.T) {
 	w, m := harness(t)
 	d := action(t, m, `printf x > "$TMPDIR/scratch" && printf '%s' "$TMPDIR"`, &re.Directory{}, nil)
