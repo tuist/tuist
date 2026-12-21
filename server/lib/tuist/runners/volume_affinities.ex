@@ -270,6 +270,18 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   defp note_poll(_fleet_name, _node_name, _idle), do: :ok
 
+  @doc """
+  Whether a runner of `fleet_name` on `node_name` polled and found no work in
+  the last #{@idle_seconds} seconds.
+  """
+  def idle_node?(fleet_name, node_name), do: idle?(fleet_name, node_name)
+
+  @doc """
+  The names of the Nodes `fleet_name`'s RunnerPool selects, read through the
+  same short-lived cache as dispatch.
+  """
+  def fleet_node_names(fleet_name), do: Enum.map(fleet_nodes(fleet_name), & &1.name)
+
   defp idle?(fleet_name, node_name),
     do: KeyValueStore.get(idle_key(fleet_name, node_name), persist_across_deployments: true) == true
 
@@ -535,7 +547,8 @@ defmodule Tuist.Runners.VolumeAffinities do
   # Buildkite step that waited on earlier steps carries its build's
   # `scheduled_at`, so it would otherwise arrive already overdue and never be
   # left to a holder.
-  defp head_overdue?(%{enqueued_at: %DateTime{} = head_enqueued_at} = head, tolerance_seconds) do
+  @doc false
+  def head_overdue?(%{enqueued_at: %DateTime{} = head_enqueued_at} = head, tolerance_seconds) do
     queued_at =
       case head do
         %{inserted_at: %DateTime{} = inserted_at} -> Enum.max([head_enqueued_at, inserted_at], DateTime)
@@ -547,5 +560,5 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   # Defensive: a head with no enqueue time can't be aged, so never treat it as
   # overdue — affinity may still prefer a resident candidate.
-  defp head_overdue?(_head, _tolerance_seconds), do: false
+  def head_overdue?(_head, _tolerance_seconds), do: false
 end

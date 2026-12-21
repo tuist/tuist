@@ -238,6 +238,17 @@ defmodule Tuist.Runners.PromExPlugin do
                 "their volumes, `head_overdue` means the starvation bound took precedence, and " <>
                 "`no_residency` means the node advertises no masters.",
             tags: [:fleet, :outcome]
+          ),
+          counter(
+            @metric_prefix ++ [:dispatch, :quiet_host, :count],
+            event_name: Telemetry.event_name_dispatch_quiet_host(),
+            measurement: :count,
+            description:
+              "Shadow-mode quiet-host decisions at macOS dispatch, one per COMMITTED dispatch. " <>
+                "`would_defer` means a runner on a Mac with a running job took a young job an idle " <>
+                "runner on a quiet Mac could have taken; `not_busy`, `no_quiet_runner`, " <>
+                "`resident_kept`, `overdue` and `beyond_quiet` mean it would have dispatched as it did.",
+            tags: [:fleet, :outcome]
           )
         ]
       ),

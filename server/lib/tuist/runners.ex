@@ -128,6 +128,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.MacosSandboxWarmPools
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.QuietHosts
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Sites
   alias Tuist.Runners.Telemetry
@@ -1153,7 +1154,7 @@ defmodule Tuist.Runners do
            excluded_repositories,
            excluded_workflow_job_ids
          ) do
-      {:ok, candidate, affinity_outcome} ->
+      {:ok, candidate, affinity_outcome, quiet_host_outcome} ->
         claim_candidate(%{
           namespace: namespace,
           sa_name: sa_name,
@@ -1164,6 +1165,7 @@ defmodule Tuist.Runners do
           site: pod.site,
           candidate: candidate,
           affinity_outcome: affinity_outcome,
+          quiet_host_outcome: quiet_host_outcome,
           retry_context: %{
             excluded_account_ids: excluded_account_ids,
             excluded_repositories: excluded_repositories,
@@ -1616,7 +1618,22 @@ defmodule Tuist.Runners do
       end
 
     note_poll(fleet_name, node_name, result)
-    result
+
+    case {result, picked} do
+      {{:ok, candidate, affinity_outcome}, {:ok, candidates}} ->
+        {:ok, candidate, affinity_outcome,
+         quiet_host_outcome(fleet_name, node_name, candidates, candidate, affinity_outcome)}
+
+      _ ->
+        result
+    end
+  end
+
+  # Shadow mode: reports whether a quiet-host preference would have left this
+  # job to an idle runner on a Mac with no running job, without acting on it.
+  defp quiet_host_outcome(fleet_name, node_name, candidates, candidate, affinity_outcome) do
+    if macos_fleet?(fleet_name),
+      do: QuietHosts.shadow_outcome(fleet_name, node_name, candidates, candidate, affinity_outcome)
   end
 
   # Whether this Node's runner is waiting for work is what lets other Nodes leave
@@ -1652,6 +1669,17 @@ defmodule Tuist.Runners do
   defp record_affinity_outcome(fleet_name, outcome) do
     :telemetry.execute(
       Telemetry.event_name_dispatch_affinity(),
+      %{count: 1},
+      %{fleet: fleet_name, outcome: Atom.to_string(outcome)}
+    )
+  end
+
+  # Emitted, like the affinity outcome, once per committed dispatch.
+  defp record_quiet_host_outcome(_fleet_name, nil), do: :ok
+
+  defp record_quiet_host_outcome(fleet_name, outcome) do
+    :telemetry.execute(
+      Telemetry.event_name_dispatch_quiet_host(),
       %{count: 1},
       %{fleet: fleet_name, outcome: Atom.to_string(outcome)}
     )
@@ -1718,6 +1746,7 @@ defmodule Tuist.Runners do
           stamp_account_label(namespace, pod_name, account)
 
           record_affinity_outcome(fleet_name, affinity_outcome)
+          record_quiet_host_outcome(fleet_name, Map.get(context, :quiet_host_outcome))
 
           # Open the per-Pod billing session only after dispatch
           # commits — JIT minted, PG marked running, CH state
