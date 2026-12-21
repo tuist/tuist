@@ -1,8 +1,8 @@
 defmodule Tuist.Sandboxes.DeviceFrame do
   @moduledoc """
   The frame drawn around a simulator's stream, shaped like the device it
-  represents: bezels, the screen's corner radius, the camera cutout (Dynamic
-  Island, notch or punch hole), a home button, and the side buttons where
+  represents: bezels, the screen's corner radius, the camera cutout the
+  stream lacks (a notch or punch hole; iOS draws the Dynamic Island itself), a home button, and the side buttons where
   that device has them. The dashboard page (`TuistWeb.SimulatorLive`) and
   `tuist simulator open`, through the view's `frame` (`api/1`), both draw it.
 
@@ -98,23 +98,18 @@ defmodule Tuist.Sandboxes.DeviceFrame do
   defp current_island?(generation, pro_or_air?), do: generation >= 17 or (generation == 16 and pro_or_air?)
 
   defp iphone_with_island(current?, camera_control?) do
-    {screen, bezel, radius, points} =
-      if current?, do: {{1206, 2622}, 0.017, 0.071, {402, 874}}, else: {{1179, 2556}, 0.019, 0.064, {393, 852}}
+    {screen, bezel, radius} =
+      if current?, do: {{1206, 2622}, 0.017, 0.071}, else: {{1179, 2556}, 0.019, 0.064}
 
-    {width_points, height_points} = points
-
+    # No cutout: iOS draws the Dynamic Island into the simulator's
+    # framebuffer itself, so the stream already shows it, and a drawn one
+    # sat a few points off it as a second pill (2026-12-21).
     %{
       kind: "iphone",
       screen: screen,
       bezel_x: bezel,
       bezel_y: bezel,
       radius: radius,
-      cutout: %{
-        kind: "island",
-        width_of_screen_width: 126 / width_points,
-        height: 37 / height_points,
-        top: 11 / height_points
-      },
       buttons: @iphone_left ++ [@iphone_power] ++ if(camera_control?, do: [@camera_control], else: [])
     }
   end
