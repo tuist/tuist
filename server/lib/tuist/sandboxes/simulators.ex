@@ -30,6 +30,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.DeviceFrame
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.ExposedPort
@@ -463,7 +464,8 @@ defmodule Tuist.Sandboxes.Simulators do
          websocket_url: String.replace_prefix(url, "https://", "wss://"),
          access_token: Ports.access_token(exposed, viewer),
          stream_token: view_token(simulator),
-         dashboard_url: dashboard_url(simulator)
+         dashboard_url: dashboard_url(simulator),
+         frame: simulator |> DeviceFrame.for_simulator() |> DeviceFrame.api()
        }}
     end
   end

@@ -789,6 +789,19 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert %{"TUIST_SESSION" => session, "SIMSTREAM_TOKEN" => token} = env
     assert {session, token} == {emulator.id, emulator_view.stream_token}
     assert emulator_view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
+
+    # The CLI's window draws a Pixel 7's frame from the view: its bezels,
+    # punch hole and power key above the volume rocker on the right.
+    assert %{
+             kind: "pixel",
+             screen_width: 1080,
+             screen_height: 2400,
+             bezel_x: 0.026,
+             radius: 0.05,
+             home_button: false,
+             cutout: %{kind: "hole"},
+             buttons: [%{side: "right", start: 25}, %{side: "right", start: 35}]
+           } = emulator_view.frame
   end
 
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do

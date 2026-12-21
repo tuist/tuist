@@ -439,7 +439,8 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:open_simulator_view),
     do:
-      object("SimulatorView", %{
+      "SimulatorView"
+      |> object(%{
         simulator_id: uuid(),
         url: %Schema{type: :string, description: "The view's HTTPS URL on the sandbox-ports domain."},
         websocket_url: %Schema{
@@ -456,8 +457,10 @@ defmodule Tuist.Sandboxes.Schemas do
           type: :string,
           description:
             "The simulator's page on the Tuist dashboard, where an account member signed in to Tuist watches and uses it in the browser. Give this link to a person; it holds no secret."
-        }
+        },
+        frame: device_frame()
       })
+      |> Map.update!(:required, &List.delete(&1, :frame))
 
   def response(:open_sandbox_view),
     do:
@@ -1558,6 +1561,48 @@ defmodule Tuist.Sandboxes.Schemas do
     }
 
   defp uuid, do: %Schema{type: :string, format: "uuid"}
+
+  # `Tuist.Sandboxes.DeviceFrame.api/1`. Lengths are fractions of the screen's
+  # height in its native orientation.
+  defp device_frame do
+    fraction = %Schema{type: :number, minimum: 0}
+
+    %{
+      object("SimulatorDeviceFrame", %{
+        kind: %Schema{
+          type: :string,
+          description: "The device family, such as `iphone`, `ipad`, `pixel` or `android-tablet`."
+        },
+        screen_width: %Schema{type: :integer, description: "The screen's width in pixels in its native orientation."},
+        screen_height: %Schema{type: :integer, description: "The screen's height in pixels in its native orientation."},
+        bezel_x: %{fraction | description: "The bezel beside the screen."},
+        bezel_y: %{fraction | description: "The bezel above and below the screen."},
+        radius: %{fraction | description: "The screen's corner radius."},
+        body_radius: %{fraction | description: "The body's corner radius."},
+        home_button: %Schema{type: :boolean, description: "Whether a home button sits below the screen."},
+        cutout:
+          "SimulatorDeviceFrameCutout"
+          |> object(%{
+            kind: %Schema{type: :string, description: "`island`, `notch` or `hole`."},
+            width: fraction,
+            height: fraction,
+            top: %{fraction | description: "From the screen's top edge."}
+          })
+          |> Map.put(:nullable, true),
+        buttons: %Schema{
+          type: :array,
+          items:
+            object("SimulatorDeviceFrameButton", %{
+              side: %Schema{type: :string, description: "`left`, `right` or `top`."},
+              start: %Schema{type: :number, description: "Where it starts along its side, as a percentage of the frame."},
+              length: %Schema{type: :number, description: "Its length along its side, as a percentage of the frame."}
+            })
+        }
+      })
+      | description:
+          "The device's frame for drawing around the stream: bezels, corner radii, the camera cutout and the side buttons. The one on the top edge, or else the first on the right, is the side (lock) button."
+    }
+  end
 
   defp repository_input,
     do: %Schema{
