@@ -3,6 +3,7 @@ defmodule TuistWeb.SimulatorLiveTest do
   use TuistTestSupport.Cases.LiveCase
   use Mimic
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
 
   alias Tuist.Environment
@@ -11,7 +12,10 @@ defmodule TuistWeb.SimulatorLiveTest do
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
   alias TuistWeb.Errors.NotFoundError
 
@@ -57,12 +61,100 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert {:error, :unauthorized} = Ports.validate(other.id, grant)
   end
 
-  test "explains a simulator that cannot stream yet", %{conn: conn, account: account, simulator: simulator} do
-    simulator |> Ecto.Changeset.change(state: :creating) |> Repo.update!()
+  test "follows a booting simulator and streams it once it is ready", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    # A cold create places the simulator on a host only once one has room.
+    booting = simulator |> Ecto.Changeset.change(state: :creating, sandbox_id: nil) |> Repo.update!()
+
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert_push_event(view, "simulator-status", %{message: "Booting the simulator…"})
+    refute_push_event(view, "simulator-view", %{})
+    assert has_element?(view, "#simulator-delete-button[disabled]")
+
+    booting |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id) |> Repo.update!()
+    send(view.pid, :poll_boot)
     render_async(view)
-    assert_push_event(view, "simulator-failed", %{message: message})
-    assert message =~ "still booting"
+    assert_push_event(view, "simulator-view", %{url: url})
+    assert url =~ "wss://"
+  end
+
+  test "shows why a simulator's boot failed", %{conn: conn, account: account, simulator: simulator} do
+    simulator
+    |> Ecto.Changeset.change(state: :failed, error_message: "No Mac had room for the simulator.")
+    |> Repo.update!()
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert_push_event(view, "simulator-failed", %{message: "No Mac had room for the simulator."})
+  end
+
+  test "deletes the simulator after confirming and returns to the list", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+
+    view |> element("#simulator-delete-button") |> render_click()
+    assert_push_event(view, "open-modal", %{id: "simulator-confirm-delete"})
+    # The modal's body renders through a portal, out of `element/2`'s reach.
+    render_click(view, "delete")
+
+    assert_redirect(view, "/#{account.name}/simulators", 1_000)
+    refute Repo.get(Simulator, simulator.id)
+  end
+
+  test "installs one of the account's previews with a simulator build and launches it", %{
+    conn: conn,
+    user: user,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    other_project = ProjectsFixtures.project_fixture()
+
+    runnable =
+      AppBuildsFixtures.preview_fixture(project: project, display_name: "Runnable", supported_platforms: [:ios_simulator])
+
+    AppBuildsFixtures.preview_fixture(project: project, display_name: "DeviceOnly", supported_platforms: [:ios])
+    AppBuildsFixtures.preview_fixture(project: project, display_name: "AndroidOnly", supported_platforms: [:android])
+
+    AppBuildsFixtures.preview_fixture(
+      project: other_project,
+      display_name: "Foreign",
+      supported_platforms: [:ios_simulator]
+    )
+
+    runnable_id = runnable.id
+    simulator_id = simulator.id
+    user_id = user.id
+
+    expect(Simulators, :install, fn %Simulator{id: ^simulator_id}, {:preview, ^runnable_id}, opts ->
+      assert opts[:launch] == true
+      assert %{id: ^user_id} = opts[:subject]
+      {:ok, %{}}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    view |> element("#simulator-install-button") |> render_click()
+
+    # The modal's body renders through a portal, out of `element/2`'s reach.
+    html = render(view)
+    assert html =~ "Runnable"
+    refute html =~ "DeviceOnly"
+    refute html =~ "AndroidOnly"
+    refute html =~ "Foreign"
+    assert html =~ ~s(id="simulator-install-#{runnable.id}")
+
+    render_click(view, "install_preview", %{"id" => runnable.id})
+    render_async(view)
+    assert render(view) =~ "The preview was installed and launched."
   end
 
   test "an Android emulator's page offers Back and no rotate or shake", %{
@@ -248,5 +340,56 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     {:ok, page, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     assert has_element?(page, "[data-part='back-button'][href='/#{account.name}/simulators']")
+  end
+
+  test "the simulators page creates a simulator of the chosen device and opens its page while it boots", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    user_id = user.id
+    account_id = account.id
+
+    expect(Simulators, :create, fn %{id: ^account_id}, "pixel_9", opts ->
+      assert opts[:platform] == :android
+      assert opts[:wait_ms] == 0
+      assert opts[:created_by_user_id] == user_id
+
+      {:ok,
+       Repo.insert!(%Simulator{
+         account_id: account_id,
+         platform: :android,
+         device_type: "pixel_9",
+         state: :creating,
+         last_active_at: DateTime.utc_now(:second)
+       })}
+    end)
+
+    {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
+    assert has_element?(list, "#create-simulator-button")
+    # The modal's body renders through a portal, out of `form/3`'s reach.
+    assert render(list) =~ ~s(id="create-simulator-device-ios" name="device" value="iPhone 18 Pro")
+
+    render_hook(list, "select_platform", %{"value" => ["android"]})
+    assert render(list) =~ ~s(id="create-simulator-device-android" name="device" value="pixel_7")
+
+    render_submit(list, "create", %{"device" => " pixel_9 "})
+    {path, _flash} = assert_redirect(list, 1_000)
+
+    [created] = Repo.all(from(s in Simulator, where: s.device_type == "pixel_9"))
+    assert path == "/#{account.name}/simulators/#{created.id}"
+  end
+
+  test "the simulators page shows when an idle simulator goes", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    simulator
+    |> Ecto.Changeset.change(last_active_at: DateTime.add(DateTime.utc_now(:second), -270))
+    |> Repo.update!()
+
+    {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
+    assert has_element?(list, "#simulators-table", "In 5 min")
   end
 end

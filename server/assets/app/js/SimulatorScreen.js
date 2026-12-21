@@ -108,6 +108,7 @@ export default {
 
     this.handleEvent("simulator-view", ({ url, token }) => this.connect(url, token));
     this.handleEvent("simulator-failed", ({ message }) => this.setState("failed", message));
+    this.handleEvent("simulator-status", ({ message }) => this.setState("connecting", message));
     this.handleEvent("simulator-logs-select", ({ app, follow }) => {
       if (app && follow) this.followLogs(app);
     });

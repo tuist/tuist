@@ -36,6 +36,19 @@
 #sandboxes,
 #sandbox,
 #sandbox-instances,
+#simulators [data-part="create-simulator-body"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-6);
+  padding: var(--noora-spacing-4) var(--noora-spacing-6);
+
+  & [data-part="create-simulator-field"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+  }
+}
+
 #simulators,
 #prebuilds {
   display: flex;

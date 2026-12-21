@@ -3,14 +3,17 @@ defmodule TuistWeb.SimulatorsLive do
   The account's cloud simulators and emulators, each linking to its live view
   (`TuistWeb.SimulatorLive`). An account holds a handful at a time, and
   `Tuist.Sandboxes.Simulators.reap/0` deletes idle ones, so the page lists
-  them all without search or pages.
+  them all without search or pages. Members who may create sandboxes create
+  one here as the API does, and land on its page while it boots.
   """
   use TuistWeb, :live_view
   use Noora
 
   import TuistWeb.SandboxesLive, only: [flash_alerts: 1, relative_time: 1, time: 1]
 
+  alias Tuist.Authorization
   alias Tuist.FeatureFlags
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Simulators
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
@@ -26,7 +29,12 @@ defmodule TuistWeb.SimulatorsLive do
 
     {:ok,
      socket
-     |> assign(head_title: "#{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist")
+     |> assign(
+       head_title: "#{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
+       can_create: can_create?(user, account),
+       create_platform: "ios",
+       creating: false
+     )
      |> load()}
   end
 
@@ -36,10 +44,72 @@ defmodule TuistWeb.SimulatorsLive do
     {:noreply, load(socket)}
   end
 
+  @impl true
+  def handle_event("select_platform", %{"value" => [platform]}, socket) when platform in ["ios", "android"] do
+    {:noreply, assign(socket, create_platform: platform)}
+  end
+
+  # Authorization and the flag are rechecked, since an open page can
+  # outlive both. The create answers once the row exists (`wait_seconds`
+  # 0), and the simulator's page follows it while it boots.
+  def handle_event(
+        "create",
+        params,
+        %{assigns: %{selected_account: account, current_user: user, creating: false}} = socket
+      ) do
+    if FeatureFlags.cloud_simulators_enabled?(account) and can_create?(user, account) do
+      device = params |> Map.get("device", "") |> String.trim()
+
+      body = %{
+        "platform" => socket.assigns.create_platform,
+        "device" => if(device == "", do: nil, else: device),
+        "wait_seconds" => 0
+      }
+
+      {:noreply,
+       socket
+       |> assign(creating: true)
+       |> start_async(:create, fn ->
+         :create_simulator |> Query.run(account, body, user) |> Query.audit(:create_simulator, account, user, nil)
+       end)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("dismiss_create", _params, socket),
+    do: {:noreply, push_event(socket, "close-modal", %{id: "create-simulator-modal"})}
+
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_async(:create, {:ok, {:ok, simulator}}, %{assigns: %{selected_account: account}} = socket) do
+    {:noreply,
+     socket
+     |> push_event("close-modal", %{id: "create-simulator-modal"})
+     |> push_navigate(to: ~p"/#{account.name}/simulators/#{simulator.id}")}
+  end
+
+  def handle_async(:create, {:ok, {:error, reason}}, socket), do: {:noreply, create_failed(socket, reason)}
+  def handle_async(:create, {:exit, _reason}, socket), do: {:noreply, create_failed(socket, :unknown)}
+
+  defp create_failed(socket, reason) do
+    socket
+    |> assign(creating: false)
+    |> push_event("close-modal", %{id: "create-simulator-modal"})
+    |> put_flash(:error, create_error_message(reason))
+    |> load()
+  end
+
+  defp can_create?(user, account), do: Authorization.authorize(:sandboxes_write, user, account) == :ok
+
   defp load(%{assigns: %{selected_account: account}} = socket) do
     simulators = Enum.map(Simulators.list(account), &{&1, Simulators.creator(&1)})
     assign(socket, simulators: simulators)
   end
+
+  def default_device("android"), do: Simulators.default_device(:android)
+  def default_device(_platform), do: Simulators.default_device(:ios)
 
   def platform(%{platform: :android}), do: dgettext("dashboard_sandboxes", "Android emulator")
   def platform(%{}), do: dgettext("dashboard_sandboxes", "iOS simulator")
@@ -49,4 +119,24 @@ defmodule TuistWeb.SimulatorsLive do
   def status(%{state: :creating}), do: %{label: dgettext("dashboard_sandboxes", "Booting"), color: "information"}
 
   def status(%{state: :failed}), do: %{label: dgettext("dashboard_sandboxes", "Failed"), color: "destructive"}
+
+  @doc """
+  When a ready simulator goes if nothing uses it: `reap/0` deletes it once
+  nothing used it for `Simulators.idle_seconds/0`, so a teammate sees which
+  ones are about to go.
+  """
+  def idle_label(%{state: :ready} = simulator) do
+    case simulator |> Simulators.idle_deletion_at() |> DateTime.diff(DateTime.utc_now(), :second) do
+      seconds when seconds <= 60 -> dgettext("dashboard_sandboxes", "In under a minute")
+      seconds -> dgettext("dashboard_sandboxes", "In %{minutes} min", minutes: div(seconds, 60))
+    end
+  end
+
+  def idle_label(_simulator), do: "—"
+
+  # The API's own message (`Query.error/1`), which says what to change.
+  defp create_error_message(:unknown),
+    do: dgettext("dashboard_sandboxes", "The simulator could not be created. Please retry.")
+
+  defp create_error_message(reason), do: Query.error(reason).message
 end

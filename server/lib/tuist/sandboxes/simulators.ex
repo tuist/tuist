@@ -25,6 +25,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Accounts.UserToken
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
+  alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.FeatureFlags
@@ -398,6 +399,26 @@ defmodule Tuist.Sandboxes.Simulators do
       touch(host, simulator.id)
       Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
     end
+  end
+
+  @doc """
+  The account's newest Previews with a build the simulator runs (a simulator
+  .app on iOS, an APK on Android), for the dashboard's install picker, with
+  their projects. `install/3` still checks each one.
+  """
+  def installable_previews(%Simulator{account_id: account_id, platform: platform}, limit \\ 20) do
+    wanted = if platform == :android, do: :android, else: :ios_simulator
+    mapping = Ecto.Enum.mappings(Preview, :supported_platforms)[wanted]
+
+    Repo.all(
+      from(p in Preview,
+        join: project in assoc(p, :project),
+        where: project.account_id == ^account_id and fragment("? @> ?", p.supported_platforms, ^[mapping]),
+        order_by: [desc: p.inserted_at],
+        limit: ^limit,
+        preload: [project: project]
+      )
+    )
   end
 
   @doc "A presigned URL to PUT a zipped .app to, and the `id` `install/3` takes as `{:upload, id}`."

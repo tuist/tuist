@@ -23,6 +23,32 @@
         size="medium"
       />
     </div>
+    <div :if={@can_manage} data-part="actions">
+      <.button
+        id="simulator-install-button"
+        label={dgettext("dashboard_sandboxes", "Install preview")}
+        variant="secondary"
+        size="medium"
+        phx-click="open_install"
+        disabled={@simulator.state != :ready or not is_nil(@installing)}
+      >
+        <:icon_left><.icon name="download" /></:icon_left>
+      </.button>
+      <.button
+        id="simulator-delete-button"
+        label={
+          if @deleting,
+            do: dgettext("dashboard_sandboxes", "Deleting…"),
+            else: dgettext("dashboard_sandboxes", "Delete")
+        }
+        variant="destructive"
+        size="medium"
+        phx-click="request_delete"
+        disabled={@deleting or @simulator.state == :creating}
+      >
+        <:icon_left><.icon name="trash" /></:icon_left>
+      </.button>
+    </div>
   </div>
 
   <.flash_alerts flash={@flash} />
@@ -205,11 +231,12 @@
               <dt>{dgettext("dashboard_sandboxes", "Device")}</dt>
               <dd>{@simulator.device_type}</dd>
             </div>
-            <div :if={@simulator.runtime}>
+            <div :if={@simulator.runtime not in [nil, ""]}>
               <dt>{dgettext("dashboard_sandboxes", "Runtime")}</dt>
               <dd>{@simulator.runtime}</dd>
             </div>
-            <div>
+            <%!-- A simulator booting cold has no host until one is placed. --%>
+            <div :if={@simulator.sandbox_id}>
               <dt>
                 {if @simulator.platform == :android,
                   do: dgettext("dashboard_sandboxes", "Host"),
@@ -387,4 +414,113 @@
       </.card_section>
     </.card>
   </div>
+
+  <.modal
+    :if={@can_manage}
+    id="simulator-install-modal"
+    title={dgettext("dashboard_sandboxes", "Install a preview")}
+    description={
+      if @simulator.platform == :android,
+        do:
+          dgettext("dashboard_sandboxes", "The account's newest previews with an Android build."),
+        else:
+          dgettext(
+            "dashboard_sandboxes",
+            "The account's newest previews with an iOS simulator build."
+          )
+    }
+    on_dismiss="dismiss_install"
+  >
+    <:trigger><span hidden></span></:trigger>
+    <div data-part="install-previews">
+      <p :if={@previews == []} data-part="install-empty">
+        {dgettext(
+          "dashboard_sandboxes",
+          "No previews to install yet. Share one with tuist share, then install it here."
+        )}
+      </p>
+      <ul :if={@previews not in [nil, []]} data-part="install-list">
+        <li :for={preview <- @previews} data-part="install-item">
+          <div data-part="install-meta">
+            <span data-part="install-name">
+              {preview.display_name || preview.bundle_identifier}
+            </span>
+            <span data-part="install-description">
+              {Enum.join(
+                Enum.reject(
+                  [
+                    preview.project.name,
+                    preview.version,
+                    preview.git_branch,
+                    relative_time(preview.inserted_at)
+                  ],
+                  &(&1 in [nil, ""])
+                ),
+                " · "
+              )}
+            </span>
+          </div>
+          <.button
+            id={"simulator-install-#{preview.id}"}
+            label={
+              if @installing == preview.id,
+                do: dgettext("dashboard_sandboxes", "Installing…"),
+                else: dgettext("dashboard_sandboxes", "Install")
+            }
+            variant="secondary"
+            size="small"
+            phx-click="install_preview"
+            phx-value-id={preview.id}
+            disabled={not is_nil(@installing)}
+          />
+        </li>
+      </ul>
+    </div>
+    <:footer>
+      <.modal_footer>
+        <:action>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Close")}
+            variant="secondary"
+            phx-click="dismiss_install"
+          />
+        </:action>
+      </.modal_footer>
+    </:footer>
+  </.modal>
+
+  <.modal
+    :if={@can_manage}
+    id="simulator-confirm-delete"
+    title={dgettext("dashboard_sandboxes", "Delete simulator")}
+    description={
+      dgettext(
+        "dashboard_sandboxes",
+        "The device and the apps on it are deleted. Anyone watching it loses the live view."
+      )
+    }
+    on_dismiss="cancel_delete"
+  >
+    <:trigger><span hidden></span></:trigger>
+    <.content_divider />
+    <:footer>
+      <.modal_footer>
+        <:action>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Cancel")}
+            variant="secondary"
+            phx-click="cancel_delete"
+          />
+        </:action>
+        <:action>
+          <.button
+            id="simulator-confirm-delete-button"
+            label={dgettext("dashboard_sandboxes", "Delete simulator")}
+            variant="destructive"
+            phx-click="delete"
+          />
+        </:action>
+      </.modal_footer>
+    </:footer>
+  </.modal>
 </div>

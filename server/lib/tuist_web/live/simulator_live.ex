@@ -6,20 +6,26 @@ defmodule TuistWeb.SimulatorLive do
   the viewer's sign-in session (`Simulators.page_view/2`), so a teammate an
   agent sends the link to can use the simulator without any setup. Beside the
   device, the page shows the simulator's details and follows an app's log,
-  which simstream streams over the same socket.
+  which simstream streams over the same socket. A simulator created here
+  (`TuistWeb.SimulatorsLive`) arrives still booting, so the page polls it
+  until it is ready. Members who may create sandboxes also delete the
+  simulator and install a Preview on it from here.
   """
   use TuistWeb, :live_view
   use Noora
 
   import TuistWeb.SandboxesLive, only: [flash_alerts: 1, relative_time: 1, time: 1]
 
+  alias Tuist.Authorization
   alias Tuist.FeatureFlags
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Simulators
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
   alias TuistWeb.SimulatorLive.DeviceFrame
 
   @custom_log_app "__custom__"
+  @boot_poll_ms 2_000
 
   @impl true
   def mount(%{"simulator_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
@@ -44,10 +50,14 @@ defmodule TuistWeb.SimulatorLive do
         selected_log_app: nil,
         log_app_options: log_app_options(simulator, []),
         frame: DeviceFrame.for_simulator(simulator),
+        can_manage: can_manage?(user, account),
+        previews: nil,
+        installing: nil,
+        deleting: false,
         state: :starting
       )
 
-    {:ok, if(connected?(socket), do: open(socket), else: socket)}
+    {:ok, if(connected?(socket), do: open_when_ready(socket), else: socket)}
   end
 
   @impl true
@@ -58,7 +68,7 @@ defmodule TuistWeb.SimulatorLive do
 
   @impl true
   # The hook asks again when its socket drops, for a fresh grant.
-  def handle_event("reopen", _params, %{assigns: %{state: state}} = socket) when state != :starting do
+  def handle_event("reopen", _params, %{assigns: %{state: state}} = socket) when state not in [:starting, :booting] do
     {:noreply, open(socket)}
   end
 
@@ -72,9 +82,101 @@ defmodule TuistWeb.SimulatorLive do
     end
   end
 
+  def handle_event("open_install", _params, %{assigns: %{can_manage: true, simulator: simulator}} = socket) do
+    {:noreply,
+     socket
+     |> assign(previews: Simulators.installable_previews(simulator))
+     |> push_event("open-modal", %{id: "simulator-install-modal"})}
+  end
+
+  def handle_event("dismiss_install", _params, socket),
+    do: {:noreply, push_event(socket, "close-modal", %{id: "simulator-install-modal"})}
+
+  def handle_event("install_preview", %{"id" => id}, %{assigns: %{installing: nil}} = socket) do
+    if allowed?(socket) do
+      simulator = socket.assigns.simulator
+      user = socket.assigns.current_user
+
+      {:noreply,
+       socket
+       |> assign(installing: id)
+       |> start_async(:install, fn ->
+         Simulators.install(simulator, {:preview, id}, launch: true, subject: user)
+       end)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("request_delete", _params, %{assigns: %{can_manage: true}} = socket),
+    do: {:noreply, push_event(socket, "open-modal", %{id: "simulator-confirm-delete"})}
+
+  def handle_event("cancel_delete", _params, socket),
+    do: {:noreply, push_event(socket, "close-modal", %{id: "simulator-confirm-delete"})}
+
+  def handle_event("delete", _params, %{assigns: %{deleting: false}} = socket) do
+    if allowed?(socket) do
+      %{selected_account: account, current_user: user, simulator: simulator} = socket.assigns
+      params = %{"simulator_id" => simulator.id}
+
+      {:noreply,
+       socket
+       |> assign(deleting: true)
+       |> push_event("close-modal", %{id: "simulator-confirm-delete"})
+       |> start_async(:delete, fn ->
+         :delete_simulator |> Query.run(account, params) |> Query.audit(:delete_simulator, account, user, nil)
+       end)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_info(:poll_boot, socket), do: {:noreply, open_when_ready(socket)}
+
+  @impl true
+  def handle_async(:install, {:ok, {:ok, _result}}, socket) do
+    {:noreply,
+     socket
+     |> assign(installing: nil)
+     |> push_event("close-modal", %{id: "simulator-install-modal"})
+     |> put_flash(:info, dgettext("dashboard_sandboxes", "The preview was installed and launched."))
+     |> load_apps()}
+  end
+
+  def handle_async(:install, result, socket) do
+    reason =
+      case result do
+        {:ok, {:error, reason}} -> reason
+        _ -> :unknown
+      end
+
+    {:noreply,
+     socket
+     |> assign(installing: nil)
+     |> push_event("close-modal", %{id: "simulator-install-modal"})
+     |> put_flash(:error, action_error_message(reason))}
+  end
+
+  def handle_async(:delete, {:ok, {:ok, _deleted}}, %{assigns: %{selected_account: account}} = socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, dgettext("dashboard_sandboxes", "Simulator deleted."))
+     |> push_navigate(to: ~p"/#{account.name}/simulators")}
+  end
+
+  def handle_async(:delete, result, socket) do
+    reason =
+      case result do
+        {:ok, {:error, reason}} -> reason
+        _ -> :unknown
+      end
+
+    {:noreply, socket |> assign(deleting: false) |> put_flash(:error, action_error_message(reason))}
+  end
+
   def handle_async(:view, {:ok, {:ok, view}}, socket) do
     {:noreply,
      socket
@@ -112,6 +214,43 @@ defmodule TuistWeb.SimulatorLive do
   defp fail(socket, message) do
     socket |> assign(state: :failed) |> push_event("simulator-failed", %{message: message})
   end
+
+  # A booting simulator has no device to stream yet: the page checks on it
+  # until it is ready, and shows why when its boot failed.
+  defp open_when_ready(%{assigns: %{simulator: %{state: :creating} = simulator, selected_account: account}} = socket) do
+    case Simulators.get(account, simulator.id) do
+      {:ok, %{state: :creating}} ->
+        Process.send_after(self(), :poll_boot, @boot_poll_ms)
+
+        socket
+        |> assign(state: :booting)
+        |> push_event("simulator-status", %{message: dgettext("dashboard_sandboxes", "Booting the simulator…")})
+
+      {:ok, current} ->
+        open_when_ready(assign(socket, simulator: current, frame: DeviceFrame.for_simulator(current)))
+
+      {:error, _} ->
+        socket
+        |> put_flash(:error, dgettext("dashboard_sandboxes", "The simulator could not boot and was removed."))
+        |> push_navigate(to: ~p"/#{account.name}/simulators")
+    end
+  end
+
+  defp open_when_ready(%{assigns: %{simulator: %{state: :failed} = simulator}} = socket) do
+    fail(
+      socket,
+      simulator.error_message || dgettext("dashboard_sandboxes", "The simulator could not boot.")
+    )
+  end
+
+  defp open_when_ready(socket), do: open(socket)
+
+  # Authorization and the flag are rechecked on every action, since an open
+  # page can outlive both.
+  defp allowed?(%{assigns: %{selected_account: account, current_user: user}}),
+    do: FeatureFlags.cloud_simulators_enabled?(account) and can_manage?(user, account)
+
+  defp can_manage?(user, account), do: Authorization.authorize(:sandboxes_write, user, account) == :ok
 
   # Starting simstream on the Mac takes a few seconds, so it runs outside
   # the LiveView process. Access is checked again in `page_view/2`.
@@ -234,6 +373,10 @@ defmodule TuistWeb.SimulatorLive do
   end
 
   defp logs_idle(_simulator), do: dgettext("dashboard_sandboxes", "Pick an app to follow its log live.")
+
+  defp action_error_message(:unknown), do: dgettext("dashboard_sandboxes", "Something went wrong. Please retry.")
+
+  defp action_error_message(reason), do: Query.error(reason).message
 
   defp error_message({:invalid_state, _}),
     do: dgettext("dashboard_sandboxes", "The simulator is still booting. Reload the page in a moment.")

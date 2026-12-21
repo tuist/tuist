@@ -16,6 +16,99 @@
     icon="device_mobile"
     id="simulators-list"
   >
+    <:actions :if={@can_create}>
+      <.modal
+        id="create-simulator-modal"
+        title={dgettext("dashboard_sandboxes", "Create simulator")}
+        description={
+          dgettext(
+            "dashboard_sandboxes",
+            "Boots a device on Tuist's Macs or Android hosts. It's deleted after 10 minutes without use."
+          )
+        }
+      >
+        <:trigger :let={attrs}>
+          <.button
+            id="create-simulator-button"
+            label={dgettext("dashboard_sandboxes", "Create simulator")}
+            variant="primary"
+            size="medium"
+            {attrs}
+          >
+            <:icon_left><.icon name="plus" /></:icon_left>
+          </.button>
+        </:trigger>
+        <.form for={%{}} id="create-simulator-form" phx-submit="create">
+          <div data-part="create-simulator-body">
+            <div data-part="create-simulator-field">
+              <.label label={dgettext("dashboard_sandboxes", "Platform")} />
+              <.select
+                id="create-simulator-platform"
+                name="platform"
+                label={dgettext("dashboard_sandboxes", "Platform")}
+                value={@create_platform}
+                on_value_change="select_platform"
+              >
+                <:item
+                  value="ios"
+                  label={dgettext("dashboard_sandboxes", "iOS simulator")}
+                  icon="brand_apple"
+                />
+                <:item
+                  value="android"
+                  label={dgettext("dashboard_sandboxes", "Android emulator")}
+                  icon="brand_android"
+                />
+              </.select>
+            </div>
+            <.text_input
+              id={"create-simulator-device-#{@create_platform}"}
+              name="device"
+              type="basic"
+              value={default_device(@create_platform)}
+              label={dgettext("dashboard_sandboxes", "Device")}
+              hint={
+                if @create_platform == "android",
+                  do:
+                    dgettext(
+                      "dashboard_sandboxes",
+                      "An Android hardware profile, such as pixel_7."
+                    ),
+                  else:
+                    dgettext("dashboard_sandboxes", "An iOS device type, such as iPhone 18 Pro.")
+              }
+              autocomplete="off"
+            />
+          </div>
+        </.form>
+        <:footer>
+          <.modal_footer>
+            <:action>
+              <.button
+                label={dgettext("dashboard_sandboxes", "Cancel")}
+                variant="secondary"
+                type="button"
+                phx-click="dismiss_create"
+              />
+            </:action>
+            <:action>
+              <.button
+                id="create-simulator-submit"
+                label={
+                  if @creating,
+                    do: dgettext("dashboard_sandboxes", "Creating…"),
+                    else: dgettext("dashboard_sandboxes", "Create")
+                }
+                variant="primary"
+                type="submit"
+                form="create-simulator-form"
+                disabled={@creating}
+              />
+            </:action>
+          </.modal_footer>
+        </:footer>
+      </.modal>
+    </:actions>
     <.card_section data-part="table-section">
       <.table
         id="simulators-table"
@@ -55,6 +148,15 @@
             title={time(simulator.last_active_at)}
           />
         </:col>
+        <:col
+          :let={{simulator, _creator}}
+          label={dgettext("dashboard_sandboxes", "Deleted if unused")}
+        >
+          <.text_cell
+            label={idle_label(simulator)}
+            title={if simulator.state == :ready, do: time(Simulators.idle_deletion_at(simulator))}
+          />
+        </:col>
         <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Created")}>
           <.text_cell
             label={relative_time(simulator.inserted_at)}
@@ -68,7 +170,7 @@
             subtitle={
               dgettext(
                 "dashboard_sandboxes",
-                "Create one with tuist simulator create --device \"iPhone 18 Pro\"."
+                "Create one here or with tuist simulator create --device \"iPhone 18 Pro\"."
               )
             }
           />

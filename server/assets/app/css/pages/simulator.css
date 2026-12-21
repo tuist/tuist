@@ -7,6 +7,74 @@
     align-self: flex-start;
   }
 
+  & > [data-part="header"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--noora-spacing-4);
+
+    & > [data-part="actions"] {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-4);
+    }
+  }
+
+  & [data-part="install-previews"] {
+    display: flex;
+    flex-direction: column;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: var(--noora-spacing-4) var(--noora-spacing-6);
+
+    & > [data-part="install-empty"] {
+      margin: 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+
+    & > [data-part="install-list"] {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    & [data-part="install-item"] {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--noora-spacing-5);
+      padding: var(--noora-spacing-4) 0;
+      border-block-end: 1px solid var(--noora-surface-border-primary);
+
+      &:last-child {
+        border-block-end: none;
+      }
+    }
+
+    & [data-part="install-meta"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-1);
+      min-width: 0;
+    }
+
+    & [data-part="install-name"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      overflow-wrap: anywhere;
+    }
+
+    & [data-part="install-description"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      overflow-wrap: anywhere;
+    }
+  }
+
   & > [data-part="header"] > [data-part="title"] {
     display: flex;
     flex-wrap: wrap;
