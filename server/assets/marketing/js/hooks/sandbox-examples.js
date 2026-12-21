@@ -19,11 +19,31 @@ export const SandboxExamples = {
 
     let stageTop = 0;
     let scrollIndex = -1;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    // One highlight slides to the selected row (see #sandboxes-examples in
+    // cache.css), so moving between use cases reads as one motion.
+    const moveHighlight = () => {
+      const row = this.el.querySelector("input:checked").closest("label");
+      choices.style.setProperty("--highlight-top", `${row.offsetTop}px`);
+      choices.style.setProperty("--highlight-height", `${row.offsetHeight}px`);
+    };
 
     const showCommand = () => {
       const selected = this.el.querySelector("input:checked");
+      moveHighlight();
+      if (command.textContent.trim() === selected.value) return;
       command.textContent = selected.value;
       copy.dataset.clipboardValue = selected.value;
+      if (!motion.matches) {
+        command.animate(
+          [
+            { opacity: 0, transform: "translateY(6px)", filter: "blur(2px)" },
+            { opacity: 1, transform: "none", filter: "none" },
+          ],
+          { duration: 260, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+        );
+      }
     };
 
     // The track's scroll range, and the viewport offset where the pinned
@@ -58,6 +78,7 @@ export const SandboxExamples = {
       stageTop = navbar + inset - (sideBySide ? above : 0);
       this.el.style.setProperty("--stage-top", `${stageTop}px`);
       this.el.toggleAttribute("data-pinned", height <= room);
+      moveHighlight();
       scrollIndex = -1;
       this.onScroll();
     };
@@ -81,6 +102,8 @@ export const SandboxExamples = {
     this.resizeObserver.observe(stage);
     showCommand();
     this.layout();
+    // Place the highlight before it starts sliding, so it never slides in on load.
+    requestAnimationFrame(() => choices.setAttribute("data-ready", ""));
   },
 
   destroyed() {

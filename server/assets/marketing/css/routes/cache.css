@@ -1758,6 +1758,37 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border-top: 1px solid var(--marketing-stroke-default);
 
+  /* The selected row's fill, which the SandboxExamples hook moves to the
+     checked row. */
+  & > [data-part="choices"] {
+    --highlight-top: 0px;
+    --highlight-height: 0px;
+    position: relative;
+
+    &::before {
+      position: absolute;
+      inset-inline: 0;
+      top: 0;
+      transform: translateY(var(--highlight-top));
+      background: var(--noora-surface-background-secondary);
+      height: var(--highlight-height);
+      pointer-events: none;
+      content: "";
+    }
+
+    &[data-ready]::before {
+      transition:
+        transform 320ms cubic-bezier(0.23, 1, 0.32, 1),
+        height 320ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      &[data-ready]::before {
+        transition: none;
+      }
+    }
+  }
+
   & label {
     display: grid;
     position: relative;
@@ -1786,8 +1817,8 @@
     }
 
     /* No hover fill: while scrolling, a resting pointer would make a
-       second row look selected. */
-    &:has(:checked) {
+       second row look selected. Without the hook, the row fills itself. */
+    #sandboxes-examples > [data-part="choices"]:not([data-ready]) > &:has(:checked) {
       background: var(--noora-surface-background-secondary);
     }
 

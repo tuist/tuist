@@ -24,7 +24,7 @@ artwork lands. --%>
       <p data-part="subtitle">
         {dgettext(
           "marketing",
-          "Linux and macOS machines for coding agents that reuse the cache your CI fills and read your team's build and test history, for Xcode, Gradle, Bazel, Rust, and Elixir."
+          "Linux and macOS machines for coding agents that reuse what your team, CI, and other sandboxes already built, and read your team's build and test history."
         )}
       </p>
       <nav data-part="actions">
@@ -120,7 +120,7 @@ artwork lands. --%>
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Start with your repository, dependencies, and build products already in place."
+                "Start next to your team's cache, with your repository, dependencies, and build products already in place."
               )}
             </p>
           </div>
@@ -217,7 +217,7 @@ artwork lands. --%>
                 "marketing",
                 "Give your agent a dedicated machine to edit, build, and test your project."
               ),
-              ~s(amp -ox "Fix the failing tests" --orb-provider tuist)
+              ~s(tuist exec -- claude -p "Fix the failing tests")
             },
             {
               dgettext("marketing", "Give your agent a Mac"),
@@ -368,7 +368,7 @@ artwork lands. --%>
       description={
         dgettext(
           "marketing",
-          "You pay while a sandbox runs. Paused and archived sandboxes are free."
+          "You pay only for what a running sandbox uses, and paused and archived sandboxes are free. A Linux sandbox bursts into idle CPU and memory and is billed for what it uses, never less than its guarantee, which this estimate shows."
         )
       }
     />

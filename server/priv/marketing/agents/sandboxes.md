@@ -4,7 +4,7 @@ Tuist Sandboxes are persistent Linux and macOS virtual machines for coding agent
 
 ## Why teams run agents in Tuist Sandboxes
 
-- **The cache and the history your CI already has.** Every session signs in to your Tuist account without a token to paste, so compatible builds can reuse outputs your CI and teammates already produced, across Xcode, Gradle, Bazel, Rust, and Elixir. Through the [Tuist MCP server](/en/docs-markdown/guides/features/agentic-coding/mcp), an agent can ask which tests are flaky or why the last CI build failed, from the same data as the dashboard. When your account has a cache in the same rack, cache requests stay on the private network. Supported caching differs by build system; see the [cache guide](/en/docs-markdown/guides/features/cache). Other providers also run agent environments next to their CI caches; Tuist's position is that it combines a shared cache across these build systems with build and test history agents can query.
+- **The cache and the history your CI already has.** Every session signs in to your Tuist account without a token to paste, so compatible builds can reuse outputs your CI, teammates, and other sandboxes already produced, across Xcode, Gradle, Bazel, Rust, and Elixir. Through the [Tuist MCP server](/en/docs-markdown/guides/features/agentic-coding/mcp), an agent can ask which tests are flaky or why the last CI build failed, from the same data as the dashboard. When your account has a cache in the same rack, cache requests stay on the private network. Supported caching differs by build system; see the [cache guide](/en/docs-markdown/guides/features/cache). Other providers also run agent environments next to their CI caches; Tuist's position is that it combines a shared cache across these build systems with build and test history agents can query.
 - **Paused when idle, billed for use.** Linux sandboxes run Ubuntu 24.04, boot with 16 vCPUs, burst into idle CPU and memory, and are billed for the larger of their guarantee and what they used. Paused and archived sandboxes cost nothing. See [sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
 - **Macs for Apple platforms.** macOS sandboxes run on Apple silicon with the same Xcode and macOS images as Tuist Runners. An agent can run its whole session on macOS, or stay on Linux and use a [Mac sidecar](/en/docs-markdown/guides/features/sandboxes#coding-agents) only to build, test, and screenshot the app in the Simulator.
 - **Ready Macs.** A repository can name a prebuild script in its `tuist.toml`, so each Mac created for it starts from the default branch with dependencies installed and products built. See [Ready Macs](/en/docs-markdown/guides/features/sandboxes#ready-macs); snapshot preparation also uses billed compute.
@@ -20,7 +20,7 @@ Tuist Sandboxes are persistent Linux and macOS virtual machines for coding agent
 
 ## One sandbox. Many ways to work.
 
-- **Run your coding agent.** With [Amp's orb provider](/en/docs-markdown/guides/features/sandboxes/amp) connected as `tuist`, start a thread with `amp -ox "Fix the failing tests" --orb-provider tuist`.
+- **Run your coding agent.** From a configured Tuist project, `tuist exec -- claude -p "Fix the failing tests"` syncs your checkout to a new Linux sandbox and runs Claude Code there.
 - **Give your agent a Mac.** From a configured Tuist project, `tuist sandbox create --platform macos` starts a Mac. The [agent on Linux](/en/docs-markdown/guides/features/sandboxes#coding-agents) can sync changes and run Xcode builds and simulator tests there.
 - **Run your own code.** With an [SSH key on your profile](/en/docs-markdown/guides/features/sandboxes#ssh), `ssh my-app@tuist.run make test` runs the test target in an existing sandbox named `my-app` with the project set up.
 
@@ -30,7 +30,7 @@ An agent in a sandbox reuses builds your team and CI already produced, and can a
 
 ## How much will it cost?
 
-You pay while a sandbox runs; paused and archived sandboxes are free. macOS costs $0.05 a minute ($3 an hour) whatever its shape. Linux is billed at $0.048 per vCPU-hour, never less than its guaranteed CPU (a quarter vCPU per GB of memory), plus $0.006 per GB-hour: an 8 GB sandbox with 2 guaranteed vCPUs costs $0.144 an hour. Each month, sandboxes share the account's free runner minutes, 100 macOS and 2,500 Linux, credited by their value ($5 and $6). For example, 100 hours on that 8 GB Linux sandbox is $14.40, or $8.40 after the free minutes. See [sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
+You pay while a sandbox runs; paused and archived sandboxes are free. macOS costs $0.05 a minute ($3 an hour) whatever its shape. Linux is billed for the CPU and memory it uses: $0.048 per vCPU-hour, never less than its guaranteed CPU (a quarter vCPU per GB of memory), plus $0.006 per GB-hour, never less than its shape's memory: an 8 GB sandbox with 2 guaranteed vCPUs costs at least $0.144 an hour. Each month, sandboxes share the account's free runner minutes, 100 macOS and 2,500 Linux, credited by their value ($5 and $6). For example, 100 hours on that 8 GB Linux sandbox is $14.40, or $8.40 after the free minutes. See [sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
 
 ## Choose an approach
 

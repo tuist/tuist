@@ -65,7 +65,7 @@ defmodule TuistWeb.Marketing.MarketingProductPagesTest do
     examples = Floki.find(html, "[data-part=use-cases]")
 
     assert [agent, mac, code] = Floki.attribute(examples, "input[type=radio]", "value")
-    assert agent =~ "--orb-provider tuist"
+    assert agent =~ "tuist exec --"
     assert mac =~ "--platform macos"
     assert code =~ "make test"
     assert Floki.attribute(examples, "input[checked]", "value") == [agent]

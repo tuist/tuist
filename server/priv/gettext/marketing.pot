@@ -3204,11 +3204,6 @@ msgstr ""
 msgid "Linux and macOS machines for coding agents that know your build"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:25
-#, elixir-autogen, elixir-format
-msgid "Linux and macOS machines for coding agents that reuse the cache your CI fills and read your team's build and test history, for Xcode, Gradle, Bazel, Rust, and Elixir."
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_controller.ex:1128
 #, elixir-autogen, elixir-format
 msgid "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
@@ -3343,11 +3338,6 @@ msgstr ""
 msgid "Share a build as a URL that teammates can run on their devices, no toolchain needed."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:121
-#, elixir-autogen, elixir-format
-msgid "Start with your repository, dependencies, and build products already in place."
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:314
 #, elixir-autogen, elixir-format
 msgid "This test also failed on the main branch in three of its last ten runs. I'll rerun it in a sandbox using your CI's cached build."
@@ -3378,11 +3368,6 @@ msgstr ""
 msgid "Works with your agent"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:369
-#, elixir-autogen, elixir-format
-msgid "You pay while a sandbox runs. Paused and archived sandboxes are free."
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:434
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:292
 #, elixir-autogen, elixir-format
@@ -3397,4 +3382,19 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "8 vCPU on Apple silicon, same price at any memory size"
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:121
+#, elixir-autogen, elixir-format
+msgid "Start next to your team's cache, with your repository, dependencies, and build products already in place."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:369
+#, elixir-autogen, elixir-format
+msgid "You pay only for what a running sandbox uses, and paused and archived sandboxes are free. A Linux sandbox bursts into idle CPU and memory and is billed for what it uses, never less than its guarantee, which this estimate shows."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:25
+#, elixir-autogen, elixir-format
+msgid "Linux and macOS machines for coding agents that reuse what your team, CI, and other sandboxes already built, and read your team's build and test history."
 msgstr ""
