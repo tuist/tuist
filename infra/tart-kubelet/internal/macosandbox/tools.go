@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-//go:generate sh -c "cd ../../../sandbox-image && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-worker ./cmd/sbx-worker && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/linux/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/linux/sbx-worker ./cmd/sbx-worker"
+//go:generate sh -c "cd ../../../sandbox-image && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-worker ./cmd/sbx-worker && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-executor ./cmd/sbx-executor && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/linux/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/linux/sbx-worker ./cmd/sbx-worker"
 //go:embed bundle/*
 var guestTools embed.FS
 
@@ -175,7 +175,7 @@ func keepProvisioned(ctx context.Context, tools, name string, provision func(con
 
 // guestToolFiles are the embedded tools: the macOS build, and the Linux build
 // for Linux templates (linux.go) in the linux directory.
-var guestToolFiles = []string{"sbx-macos", "sbx-worker", "linux/sbx-macos", "linux/sbx-worker"}
+var guestToolFiles = []string{"sbx-macos", "sbx-worker", "sbx-executor", "linux/sbx-macos", "linux/sbx-worker"}
 
 // installTools never overwrites a shared executable: paused guests retain their
 // original mount path through kubelet upgrades and checkpoint restoration.
