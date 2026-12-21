@@ -187,11 +187,7 @@ func (c *Client) Pull(ctx context.Context, image string) error {
 func (c *Client) PullFrom(ctx context.Context, image string, insecure bool) error {
 	name, args := c.Binary, withInsecure([]string{"pull"}, insecure, image)
 	if IsInBackground(ctx) {
-		args = append(args, "--concurrency", strconv.Itoa(backgroundPullConcurrency))
-		if len(c.BackgroundPull) > 0 {
-			args = append(append(append([]string{}, c.BackgroundPull[1:]...), c.Binary), args...)
-			name = c.BackgroundPull[0]
-		}
+		name, args = c.backgroundPull(args)
 	}
 	timeout := c.PullTimeout
 	if timeout <= 0 && IsInBackground(ctx) {
@@ -207,6 +203,42 @@ func (c *Client) PullFrom(ctx context.Context, image string, insecure bool) erro
 		return fmt.Errorf("pull %s: %w", image, ctx.Err())
 	}
 	return err
+}
+
+// backgroundPull is the command and arguments that run the `tart` arguments
+// args as a background pull: at backgroundPullConcurrency, under
+// BackgroundPull.
+func (c *Client) backgroundPull(args []string) (string, []string) {
+	args = append(args, "--concurrency", strconv.Itoa(backgroundPullConcurrency))
+	if len(c.BackgroundPull) == 0 {
+		return c.Binary, args
+	}
+	return c.BackgroundPull[0], append(append(append([]string{}, c.BackgroundPull[1:]...), c.Binary), args...)
+}
+
+// StartPull starts `tart pull image` as a background pull in a session of
+// its own, so it outlives this process as a VM's `tart run` does (Start):
+// tart-kubelet restarts on every host with each release, and a pull it runs
+// as its child dies with it. A shell around the pull appends its output to
+// dir/output and, once it exits, writes its exit status to dir/status. The
+// shell's process ID, returned, is also its process group's. exited closes
+// when the pull exits while this process lives. The pull has no deadline;
+// the caller kills the group when it runs too long.
+func (c *Client) StartPull(image, dir string) (pid int, exited <-chan struct{}, err error) {
+	name, args := c.backgroundPull([]string{"pull", image})
+	const script = `"$@" >>"$0/output" 2>&1; echo $? >"$0/status.tmp" && mv "$0/status.tmp" "$0/status"`
+	cmd := exec.Command("/bin/sh", append([]string{"-c", script, dir, name}, args...)...)
+	cmd.Env = c.environment()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return 0, nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	return cmd.Process.Pid, done, nil
 }
 
 // backgroundPullConcurrency is the network concurrency of a background pull,

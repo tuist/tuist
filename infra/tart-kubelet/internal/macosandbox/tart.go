@@ -164,10 +164,12 @@ type TartRuntime struct {
 	// the clone exists, and for writing while collectImages deletes cached
 	// images, so it never deletes one a clone is about to read.
 	images sync.RWMutex
-	// archivePulls holds the archived images this process pulls, or pulled,
-	// in the background for restores (PrepareRestore).
+	// ArchivePulls holds a directory per archived image pulled in the
+	// background for restores (PrepareRestore), which outlives tart-kubelet
+	// as the pull does. archivePullsMu orders this process's reads and
+	// writes of it.
+	ArchivePulls   string
 	archivePullsMu sync.Mutex
-	archivePulls   map[string]*archivePull
 }
 
 func (t *TartRuntime) client(r *Record) *tart.Client {

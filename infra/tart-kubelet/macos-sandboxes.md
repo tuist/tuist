@@ -223,7 +223,10 @@ image on another host (the create's `template_tag`; when the template has moved
 to a newer release, the host seeds or pulls that earlier digest of the same
 repository, usually only its runner layer since releases share the base chunks,
 and keeps it for later restores; a pull runs in the background for up to three
-hours, apart from any create, and the host refuses the restore with
+hours, apart from any create and outside tart-kubelet's process group, so a
+tart-kubelet restart neither stops nor forgets it (its state is a directory per
+image under `archive-pulls` in the service root, and the image collector
+deletes nothing while one runs), and the host refuses the restore with
 `macOS archived image downloading` until it is done, which the server shows as
 `archived_image_downloading` and places the next resume of that image on the
 same Mac; a pulled image is kept six hours whatever its base), puts the archived files in place (the archived config

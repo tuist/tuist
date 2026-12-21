@@ -510,7 +510,8 @@ exit 1
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: store}, CIStore: filepath.Join(dir, "ci"), Templates: NewTemplates(map[string]string{"macos-bundle-26-xcode-26-1-1": current})}
+	r := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: store}, CIStore: filepath.Join(dir, "ci"), Templates: NewTemplates(map[string]string{"macos-bundle-26-xcode-26-1-1": current}), ArchivePulls: filepath.Join(dir, "archive-pulls")}
+	t.Cleanup(func() { writeFile(t, filepath.Join(store, "release"), "") })
 	prepare := func() error { return r.PrepareRestore(context.Background(), "macos-bundle-26-xcode-26-1-1", archived) }
 	pulls := func() int {
 		data, _ := os.ReadFile(filepath.Join(store, "pulls"))
@@ -520,8 +521,9 @@ exit 1
 	waitPulled := func() {
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			r.archivePullsMu.Lock()
-			done := r.archivePulls[archived] != nil && r.archivePulls[archived].done
+			pull := r.readArchivePull(archived)
 			r.archivePullsMu.Unlock()
+			done := pull != nil && !pull.running
 			if done {
 				return
 			}
@@ -559,6 +561,67 @@ exit 1
 	}
 	if held := r.heldArchiveImages(); len(held) != 1 || held[0] != archived {
 		t.Fatalf("held %v, want %s", held, archived)
+	}
+
+	// tart-kubelet restarts with every release. The pull outlives it, and the
+	// new process waits on it instead of pulling again; on 2026-12-21 a
+	// restart 39 minutes into a pull made the next resume start it over. A
+	// pull killed without an exit status, as a reboot kills it, is pulled
+	// again at once.
+	restart := func() {
+		r = &TartRuntime{Client: r.Client, CIStore: r.CIStore, Templates: r.Templates, ArchivePulls: r.ArchivePulls}
+	}
+	waitPulls := func(n int) {
+		for deadline := time.Now().Add(10 * time.Second); pulls() < n; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("pulled %d times, want %d", pulls(), n)
+			}
+		}
+	}
+	os.Remove(filepath.Join(store, "pulled"))
+	os.Remove(filepath.Join(store, "release"))
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error = %v, want downloading", err)
+	}
+	waitPulls(3)
+	restart()
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error after a restart = %v, want downloading", err)
+	}
+	if !r.archivePullRunning() {
+		t.Fatal("after a restart, the pull is not seen running, so the collector would delete images under it")
+	}
+	if got := pulls(); got != 3 {
+		t.Fatalf("pulled %d times after a restart, want 3: the running pull only", got)
+	}
+	pid, err := os.ReadFile(filepath.Join(r.archivePullDir(archived), "pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, _ := strconv.Atoi(string(pid))
+	if err := syscall.Kill(-group, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); r.archivePullRunning(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the killed pull still runs")
+		}
+	}
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error after a killed pull = %v, want downloading again", err)
+	}
+	waitPulls(4)
+	restart()
+	touch("release")
+	waitPulled()
+	if err := prepare(); err != nil {
+		t.Fatalf("error once pulled after a restart = %v", err)
+	}
+	if got := pulls(); got != 4 {
+		t.Fatalf("pulled %d times, want 4", got)
+	}
+	if held := r.heldArchiveImages(); len(held) != 1 || held[0] != archived {
+		t.Fatalf("held %v after a restart, want %s", held, archived)
 	}
 }
 

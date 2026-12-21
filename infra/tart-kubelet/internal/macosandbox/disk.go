@@ -461,6 +461,9 @@ func (t *TartRuntime) collectImages(ctx context.Context, keep map[string]bool) e
 		return nil
 	}
 	defer t.images.Unlock()
+	if t.archivePullRunning() {
+		return nil
+	}
 	vms, err := t.Client.List(ctx)
 	if err != nil {
 		return err
