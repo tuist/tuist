@@ -40,10 +40,10 @@ defmodule Tuist.MCP.Components.Tools.ListTestModuleRuns do
               "name" => %{"type" => "string"},
               "status" => %{"type" => "string"},
               "is_flaky" => %{"type" => "boolean"},
-              "duration" => %{"type" => "integer"},
+              "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "test_suite_count" => %{"type" => "integer"},
               "test_case_count" => %{"type" => "integer"},
-              "avg_test_case_duration" => %{"type" => "integer"}
+              "avg_test_case_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."}
             },
             "required" => [
               "name",
@@ -67,9 +67,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestModuleRuns do
   alias Tuist.Tests
 
   @impl EMCP.Tool
-  def description,
-    do:
-      "List test module runs for a specific test run. The test_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/tests/test-runs/{id}."
+  def description, do: "Compare modules in one test run by status, flakiness, test and suite counts and duration (ms)."
 
   def execute(conn, %{"test_run_id" => test_run_id} = args) do
     test_run_id = MCPTool.resource_id(test_run_id)

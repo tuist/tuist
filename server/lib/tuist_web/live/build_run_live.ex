@@ -30,6 +30,7 @@ defmodule TuistWeb.BuildRunLive do
   alias Tuist.Runners.JobSteps
   alias Tuist.Tests
   alias Tuist.Xcode
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.RunnerJobLive
@@ -82,6 +83,7 @@ defmodule TuistWeb.BuildRunLive do
     socket =
       socket
       |> assign(:run, run)
+      |> BuildDependencies.assign_snapshot("xcode", run)
       |> assign(:failure_category, Tuist.BuildMetrics.failure_category(run.project_id, "xcode", run.id))
       |> assign(:timeline, AsyncResult.loading())
       |> assign(:timeline_version, 0)
@@ -254,6 +256,7 @@ defmodule TuistWeb.BuildRunLive do
       {:noreply,
        socket
        |> assign(:run, run)
+       |> BuildDependencies.assign_snapshot("xcode", run)
        |> assign(:failure_category, Tuist.BuildMetrics.failure_category(run.project_id, "xcode", run.id))
        |> assign(:machine_metrics, run.machine_metrics)
        |> assign_build_data(run)
@@ -693,7 +696,7 @@ defmodule TuistWeb.BuildRunLive do
     updated_params =
       filter_id
       |> Filter.Operations.add_filter_to_query(socket)
-      |> maybe_reset_filter_page(filter_id)
+      |> maybe_reset_filter_page([filter_id])
 
     {:noreply,
      socket
@@ -709,7 +712,7 @@ defmodule TuistWeb.BuildRunLive do
     updated_query_params =
       params
       |> Filter.Operations.update_filters_in_query(socket)
-      |> maybe_reset_filter_page(params["payload_filter_id"])
+      |> maybe_reset_filter_page(Filter.Operations.payload_filter_ids(params))
 
     {:noreply,
      socket
@@ -721,8 +724,9 @@ defmodule TuistWeb.BuildRunLive do
      |> push_event("close-popover", %{id: "all", all: true})}
   end
 
-  defp maybe_reset_filter_page(params, "binary_cache_hit"), do: Map.put(params, "binary-cache-page", "1")
-  defp maybe_reset_filter_page(params, _filter_id), do: params
+  defp maybe_reset_filter_page(params, filter_ids) do
+    if "binary_cache_hit" in filter_ids, do: Map.put(params, "binary-cache-page", "1"), else: params
+  end
 
   defp file_breakdown_filters(run, params, available_filters, search) do
     base_filters =
@@ -1193,6 +1197,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :compilation_duration,
         display_name: dgettext("dashboard_builds", "Compilation duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1200,6 +1205,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "file_breakdown_target",
         field: :target,
         display_name: dgettext("dashboard_builds", "Target"),
+        placeholder: dgettext("dashboard_builds", "Enter target"),
         type: :text,
         operator: :=~,
         value: ""
@@ -1208,6 +1214,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "file_breakdown_project",
         field: :project,
         display_name: dgettext("dashboard_builds", "Project"),
+        placeholder: dgettext("dashboard_builds", "Enter project"),
         type: :text,
         operator: :=~,
         value: ""
@@ -1222,6 +1229,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :build_duration,
         display_name: dgettext("dashboard_builds", "Build duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1230,6 +1238,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :compilation_duration,
         display_name: dgettext("dashboard_builds", "Compilation duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1237,6 +1246,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "module_breakdown_name",
         field: :name,
         display_name: dgettext("dashboard_builds", "Name"),
+        placeholder: dgettext("dashboard_builds", "Enter name"),
         type: :text,
         operator: :=~,
         value: ""
@@ -1245,6 +1255,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "module_breakdown_project",
         field: :project,
         display_name: dgettext("dashboard_builds", "Project"),
+        placeholder: dgettext("dashboard_builds", "Enter project"),
         type: :text,
         operator: :=~,
         value: ""
@@ -1253,6 +1264,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_builds", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{
@@ -1381,6 +1393,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "cacheable_task_type",
         field: :type,
         display_name: dgettext("dashboard_builds", "Type"),
+        searchable: false,
         type: :option,
         options: cacheable_task_type_options,
         options_display_names: %{
@@ -1394,6 +1407,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_builds", "Hit"),
+        searchable: false,
         type: :option,
         options: ["hit_local", "hit_remote", "miss"],
         options_display_names: %{
@@ -1415,6 +1429,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "operation",
         field: :operation,
         display_name: dgettext("dashboard_builds", "Status"),
+        searchable: false,
         type: :option,
         options: ["download", "upload"],
         options_display_names: %{
@@ -1439,6 +1454,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :size,
         display_name: dgettext("dashboard_builds", "Size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>,
         value: ""
       },
@@ -1447,6 +1463,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :compressed_size,
         display_name: dgettext("dashboard_builds", "Compressed Size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>,
         value: ""
       }
@@ -1621,6 +1638,7 @@ defmodule TuistWeb.BuildRunLive do
         id: "binary_cache_hit",
         field: :binary_cache_hit,
         display_name: dgettext("dashboard_builds", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{

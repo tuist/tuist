@@ -665,7 +665,7 @@ defmodule Condukt.Tools.SubagentTest do
     refs = Map.new([inference, child, call_supervisor], &{&1, Process.monitor(&1)})
     worker_ref = Process.monitor(:sys.get_state(parent).turn.worker)
 
-    assert :ok = Condukt.abort(parent)
+    assert {:ok, _} = Condukt.abort(parent)
     assert Task.await(task) == {:error, :aborted}
     # The child's inference is still blocked, so only the abort can end it.
     for {pid, ref} <- refs, do: assert_receive({:DOWN, ^ref, :process, ^pid, :shutdown}, 1_000)
@@ -765,7 +765,7 @@ defmodule Condukt.Tools.SubagentTest do
     {BackgroundSubagent, tool_opts} = Enum.find(:sys.get_state(parent).tools, &match?({BackgroundSubagent, _}, &1))
     eventually(fn -> :sys.get_state(tool_opts[:manager]).children["reader"].waiters != %{} end)
 
-    assert :ok = Condukt.abort(parent)
+    assert {:ok, _} = Condukt.abort(parent)
     assert Task.await(task) == {:error, :aborted}
 
     child = background_child(parent)
@@ -1016,7 +1016,7 @@ defmodule Condukt.Tools.SubagentTest do
     on_exit(fn -> Process.exit(inference, :kill) end)
     eventually(fn -> :sys.get_state(parent).turn.reports != [] end)
 
-    assert :ok = Condukt.abort(parent)
+    assert {:ok, _} = Condukt.abort(parent)
     assert Task.await(task) == {:error, :aborted}
 
     await_history(parent, fn history ->

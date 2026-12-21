@@ -34,6 +34,7 @@ defmodule Tuist.Alerts.AlertRule do
     field :scheme, :string, default: ""
     field :bundle_name, :string, default: ""
     field :environment, Ecto.Enum, values: @environments, default: :any
+    field :migrated_automation_id, UUIDv7
 
     belongs_to :project, Project, type: :integer
     has_many :alerts, Alert
@@ -43,36 +44,35 @@ defmodule Tuist.Alerts.AlertRule do
 
   def changeset(alert_rule \\ %__MODULE__{}, attrs) do
     alert_rule
-    |> cast(attrs, [
-      :project_id,
-      :name,
-      :category,
-      :metric,
-      :deviation_percentage,
-      :rolling_window_size,
-      :git_branch,
-      :slack_channel_id,
-      :slack_channel_name,
-      :slack_webhook_url,
-      :scheme,
-      :bundle_name,
-      :environment
-    ])
+    |> cast(attrs, [:project_id, :name, :slack_channel_id, :slack_channel_name, :slack_webhook_url])
+    |> validate_required([:project_id, :name, :slack_channel_id, :slack_channel_name])
+    |> condition_changeset(attrs)
+    |> foreign_key_constraint(:project_id)
+  end
+
+  @condition_fields ~w(metric deviation_percentage rolling_window_size git_branch scheme bundle_name environment)a
+
+  def condition_keys("bundle_size"), do: ~w(metric deviation_percentage git_branch bundle_name)
+  def condition_keys("cache_hit_rate"), do: ~w(metric deviation_percentage rolling_window_size git_branch environment)
+  def condition_keys(_duration), do: ~w(metric deviation_percentage rolling_window_size scheme environment)
+
+  def condition_config(rule) do
+    keys = condition_keys(Atom.to_string(rule.category))
+
+    for field <- @condition_fields, key = Atom.to_string(field), key in keys, value = Map.get(rule, field), into: %{} do
+      {key, if(is_atom(value), do: Atom.to_string(value), else: value)}
+    end
+  end
+
+  def condition_changeset(rule, attrs) do
+    rule
+    |> cast(attrs, [:category | @condition_fields])
     |> update_change(:git_branch, &trim/1)
     |> update_change(:scheme, &trim/1)
     |> update_change(:bundle_name, &trim/1)
-    |> validate_required([
-      :project_id,
-      :name,
-      :category,
-      :metric,
-      :deviation_percentage,
-      :slack_channel_id,
-      :slack_channel_name
-    ])
+    |> validate_required([:category, :metric, :deviation_percentage])
     |> validate_number(:deviation_percentage, greater_than: 0)
     |> validate_category_fields()
-    |> foreign_key_constraint(:project_id)
   end
 
   defp trim(value) when is_binary(value), do: String.trim(value)

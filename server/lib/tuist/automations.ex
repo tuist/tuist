@@ -3,6 +3,7 @@ defmodule Tuist.Automations do
   import Ecto.Query
 
   alias Ecto.Multi
+  alias Tuist.Accounts
   alias Tuist.Automations.ActionExecutor
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Automations.Alerts.BaselineAttempt
@@ -11,12 +12,14 @@ defmodule Tuist.Automations do
   alias Tuist.Automations.Alerts.Revision
   alias Tuist.Automations.Monitors.FlakyTestsMonitor
   alias Tuist.Automations.Monitors.TestDurationMonitor
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.Automations.Workers.AlertEvaluationWorker
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Repo
+  alias Tuist.Signals
   alias Tuist.Tests
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseRun
@@ -151,11 +154,17 @@ defmodule Tuist.Automations do
     Multi.new()
     |> Multi.insert(:alert, Alert.changeset(%Alert{}, attrs))
     |> Multi.run(:revision, fn repo, %{alert: alert} ->
-      insert_alert_revision(repo, nil, alert, "created", opts)
+      insert_alert_revision(repo, nil, alert, opts)
     end)
     |> Repo.transaction()
     |> unwrap_create_alert_transaction()
   end
+
+  @doc """
+  The template a grouped Slack message uses for each test's line when a
+  send_slack action has no `digest_message`.
+  """
+  defdelegate default_digest_message, to: Tuist.Automations.Actions.SendSlackAction
 
   @doc """
   Returns the default alert attrs seeded on every new project so flaky
@@ -177,48 +186,50 @@ defmodule Tuist.Automations do
     }
   end
 
-  def update_alert(%Alert{id: alert_id}, attrs, opts \\ []) do
-    fn ->
-      alert =
-        Repo.one!(
-          from(current in Alert,
-            where: current.id == ^alert_id,
-            lock: "FOR UPDATE"
-          )
-        )
+  def update_alert(%Alert{} = alert, attrs, opts \\ []) do
+    with_singleton(alert, fn current ->
+      with {:ok, updated} <- Repo.update(alert_update_changeset(current, attrs)) do
+        if updated.baseline_generation != current.baseline_generation,
+          do: discard_superseded_baseline_results([updated.id])
 
-      {attrs, reset_baseline?} = prepare_baseline_update(alert, attrs)
-      condition_changed? = condition_changed?(alert, attrs)
-      attrs = maybe_reset_baseline(attrs, reset_baseline?)
-      changeset = Alert.changeset(alert, attrs)
-
-      changeset =
-        if reset_baseline? do
-          generation = alert.baseline_generation + 1
-          event_generation = if condition_changed?, do: generation, else: Alert.event_generation(alert)
-
-          discard_superseded_baseline_results(alert.id, generation)
-
-          changeset
-          |> Ecto.Changeset.put_change(:baseline_generation, generation)
-          |> Ecto.Changeset.put_change(:event_generation, event_generation)
-        else
-          changeset
+        case insert_alert_revision(Repo, current, updated, opts) do
+          {:ok, _revision} -> {:ok, updated}
+          {:error, _reason} -> {:error, :revision}
         end
-
-      updated_alert =
-        case Repo.update(changeset) do
-          {:ok, updated_alert} -> updated_alert
-          {:error, reason} -> Repo.rollback({:alert, reason})
-        end
-
-      case insert_alert_revision(Repo, alert, updated_alert, "updated", opts) do
-        {:ok, _revision} -> updated_alert
-        {:error, reason} -> Repo.rollback({:revision, reason})
       end
+    end)
+  end
+
+  # Re-read under lock: a project form may still hold a standalone alert
+  # after an account administrator has promoted it to a shared definition.
+  defp with_singleton(alert, operation) do
+    Repo.transact(fn ->
+      case Repo.one(from a in Alert, where: a.id == ^alert.id, lock: "FOR UPDATE") do
+        nil -> {:error, :not_found}
+        %{account_rule_id: nil} = current -> operation.(current)
+        _binding -> {:error, :account_managed}
+      end
+    end)
+  end
+
+  defp alert_update_changeset(alert, attrs) do
+    {attrs, generations} = prepare_alert_update(alert, attrs)
+    alert |> Alert.changeset(attrs) |> Ecto.Changeset.change(generations)
+  end
+
+  @doc false
+  def prepare_alert_update(alert, attrs) do
+    {attrs, reset_baseline?} = prepare_baseline_update(alert, attrs)
+    condition_changed? = condition_changed?(alert, attrs)
+    attrs = maybe_reset_baseline(attrs, reset_baseline?)
+
+    if reset_baseline? do
+      generation = alert.baseline_generation + 1
+      event_generation = if condition_changed?, do: generation, else: Alert.event_generation(alert)
+      {attrs, %{baseline_generation: generation, event_generation: event_generation}}
+    else
+      {attrs, %{}}
     end
-    |> Repo.transaction()
-    |> unwrap_update_alert_transaction()
   end
 
   # Generations only advance under the alert's row lock, and a worker rechecks
@@ -227,12 +238,15 @@ defmodule Tuist.Automations do
   # that bump the generation are a supported product flow now (opt-in,
   # cancellation, action edit while pending), so leaving one row per matching
   # test behind on every one of them would grow without bound.
-  defp discard_superseded_baseline_results(alert_id, generation) do
+  @doc false
+  def discard_superseded_baseline_results(alert_ids) do
     Repo.delete_all(
       from(result in BaselineResult,
         join: attempt in BaselineAttempt,
         on: attempt.id == result.attempt_id,
-        where: attempt.alert_id == ^alert_id and attempt.baseline_generation < ^generation
+        join: alert in Alert,
+        on: alert.id == attempt.alert_id,
+        where: alert.id in ^alert_ids and attempt.baseline_generation < alert.baseline_generation
       )
     )
   end
@@ -241,17 +255,20 @@ defmodule Tuist.Automations do
   defp unwrap_create_alert_transaction({:error, :alert, reason, _changes}), do: {:error, reason}
   defp unwrap_create_alert_transaction({:error, :revision, _reason, _changes}), do: {:error, :revision}
 
-  defp unwrap_update_alert_transaction({:ok, alert}), do: {:ok, alert}
-  defp unwrap_update_alert_transaction({:error, {:alert, reason}}), do: {:error, reason}
-  defp unwrap_update_alert_transaction({:error, {:revision, _reason}}), do: {:error, :revision}
+  defp insert_alert_revision(repo, previous_alert, alert, opts) do
+    case alert_revision_attrs(previous_alert, alert, opts) do
+      nil -> {:ok, nil}
+      attrs -> repo.insert(Revision.changeset(%Revision{}, attrs))
+    end
+  end
 
-  defp insert_alert_revision(repo, previous_alert, alert, event, opts) do
+  @doc false
+  def alert_revision_attrs(previous_alert, alert, opts) do
+    event = if previous_alert, do: "updated", else: "created"
     changes = alert_revision_changes(previous_alert, alert)
 
-    if event == "updated" and changes == %{} do
-      {:ok, nil}
-    else
-      attrs = %{
+    if !(event == "updated" and changes == %{}) do
+      %{
         automation_alert_id: alert.id,
         actor_id: alert_revision_actor_id(opts),
         event: event,
@@ -259,10 +276,6 @@ defmodule Tuist.Automations do
         changes: changes,
         snapshot: alert_revision_snapshot(alert)
       }
-
-      %Revision{}
-      |> Revision.changeset(attrs)
-      |> repo.insert()
     end
   end
 
@@ -301,6 +314,34 @@ defmodule Tuist.Automations do
   defp revision_value(_field, value), do: value
 
   def redact_action(action) when is_map(action), do: Map.delete(action, "webhook_url_encrypted")
+
+  def email_recipients(account) do
+    account = Repo.preload(account, [:organization, :user])
+    users = if account.organization, do: Accounts.get_organization_members(account.organization), else: [account.user]
+
+    for %{confirmed_at: confirmed} = user <- users, not is_nil(confirmed), uniq: true do
+      "@" <> if(account.organization, do: user.account.name, else: account.name)
+    end
+  end
+
+  def project_notification_link(project, automation, data) do
+    case data do
+      %{"build_system" => "bazel", "build_id" => id} ->
+        {"#{project.name}/builds/invocations/#{URI.encode_www_form(id)}", "View invocation"}
+
+      %{"build_id" => id} ->
+        {"#{project.name}/builds/build-runs/#{URI.encode_www_form(id)}", "View build"}
+
+      %{"test_run_id" => id} ->
+        {"#{project.name}/tests/test-runs/#{URI.encode_www_form(id)}", "View test run"}
+
+      %{"preview_id" => id} ->
+        {"#{project.name}/previews/#{id}", "View preview"}
+
+      %{"metric" => metric, "previous" => previous, "current" => current, "deviation" => deviation} ->
+        {"automations/rules/#{automation.id}", "#{metric}: #{previous} → #{current} (#{deviation}%)"}
+    end
+  end
 
   defp redact_webhook_url(action) do
     case Map.pop(action, "webhook_url_encrypted") do
@@ -386,7 +427,7 @@ defmodule Tuist.Automations do
   end
 
   def delete_alert(%Alert{} = alert) do
-    Repo.delete(alert)
+    with_singleton(alert, &Repo.delete/1)
   end
 
   @doc """
@@ -1017,6 +1058,10 @@ defmodule Tuist.Automations do
         :ok ->
           publish_alert_baseline_events(attempt, [test_case_id], Alert.event_generation(alert), NaiveDateTime.utc_now())
 
+          ProjectSignals.publish(alert, :triggered, deterministic_baseline_event_id(attempt.id, test_case_id), %{
+            "test_case_id" => test_case_id
+          })
+
         {:error, reason} ->
           Logger.error("Automation #{alert.id} baseline actions failed for #{test_case_id}: #{inspect(reason)}")
       end
@@ -1208,6 +1253,8 @@ defmodule Tuist.Automations do
   """
   def create_alert_event(attrs) do
     now = NaiveDateTime.utc_now()
+    {alert, attrs} = Map.pop(attrs, :alert)
+    {job_id, attrs} = Map.pop(attrs, :job_id)
 
     record =
       attrs
@@ -1215,8 +1262,19 @@ defmodule Tuist.Automations do
       |> Map.put_new(:baseline_generation, 0)
       |> Map.put_new(:inserted_at, now)
 
-    IngestRepo.insert_all(AlertEvent, [record])
-    :ok
+    with :ok <- publish_transition(alert, record, job_id) do
+      IngestRepo.insert_all(AlertEvent, [record])
+      :ok
+    end
+  end
+
+  defp publish_transition(nil, _, _), do: :ok
+
+  defp publish_transition(alert, record, job_id) do
+    # A batch retry after a failed ledger write must reuse the fan-out key.
+    phase = if record.status == "triggered", do: :triggered, else: :recovered
+    source = if job_id, do: "batch:#{job_id}:#{record.test_case_id}", else: record.id
+    ProjectSignals.publish(alert, phase, source, %{"test_case_id" => record.test_case_id})
   end
 
   @doc """
@@ -1249,14 +1307,14 @@ defmodule Tuist.Automations do
   prevents accidental cycles from looping forever.
   """
   def dispatch_test_case_event(event_type, test_case) do
-    with key when not is_nil(key) <- event_to_subscription_key(event_type),
+    with key when not is_nil(key) <- Signals.test_change(event_type),
          depth when depth < @max_dispatch_depth <- Process.get(@dispatch_depth_key, 0) do
       Process.put(@dispatch_depth_key, depth + 1)
 
       try do
         test_case
         |> subscribed_alerts(key)
-        |> Enum.each(fn alert -> run_event_actions(alert, test_case.id) end)
+        |> Enum.each(fn alert -> run_event_actions(alert, test_case.id, key) end)
 
         :ok
       after
@@ -1277,14 +1335,6 @@ defmodule Tuist.Automations do
 
   defp restore_dispatch_depth(0), do: Process.delete(@dispatch_depth_key)
   defp restore_dispatch_depth(depth), do: Process.put(@dispatch_depth_key, depth)
-
-  defp event_to_subscription_key(:marked_flaky), do: "marked_flaky"
-  defp event_to_subscription_key(:unmarked_flaky), do: "unmarked_flaky"
-  defp event_to_subscription_key(:muted), do: "state_changed_to_muted"
-  defp event_to_subscription_key(:skipped), do: "state_changed_to_skipped"
-  defp event_to_subscription_key(:unmuted), do: "state_changed_to_enabled"
-  defp event_to_subscription_key(:unskipped), do: "state_changed_to_enabled"
-  defp event_to_subscription_key(_), do: nil
 
   defp subscribed_alerts(%{project_id: project_id, id: test_case_id}, subscription_key) do
     alerts =
@@ -1335,12 +1385,14 @@ defmodule Tuist.Automations do
     is_list(events) and subscription_key in events
   end
 
-  defp run_event_actions(alert, test_case_id) do
-    entity = %{type: :test_case, id: test_case_id}
+  defp run_event_actions(alert, test_case_id, subscription_key) do
+    # The event lets a grouped Slack message say what happened to the test.
+    entity = %{type: :test_case, id: test_case_id, event: subscription_key}
 
-    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity) do
+    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
       :ok ->
         create_alert_event(%{
+          alert: alert,
           alert_id: alert.id,
           baseline_generation: alert.baseline_generation,
           test_case_id: test_case_id,

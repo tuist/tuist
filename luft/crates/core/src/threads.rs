@@ -808,7 +808,38 @@ fn present_tool_result(message: &mut Value) {
         "preview": preview,
         "raw": formatted,
         "testCases": cases,
+        "checkout": if message["toolName"] == "request_repository" {
+            checkout_receipt(&readable, message["toolStatus"].as_str())
+        } else {
+            Value::Null
+        },
     });
+}
+
+// The host records its own result text, separately from the assistant's reply.
+// Unknown and historical wording must not imply a specific refusal or success.
+fn checkout_receipt(text: &str, status: Option<&str>) -> Value {
+    if status == Some("running") {
+        return json!({"state": "running"});
+    }
+    let state = match text.strip_prefix("Tool failed: ") {
+        Some(reason) if reason.starts_with("The thread's owner has no linked GitHub identity.") => "missing_identity",
+        Some(reason) if reason.starts_with("GitHub reports that the thread's owner's linked GitHub account cannot read this repository.") => "access_denied",
+        Some(reason) if reason.starts_with("The thread owner's GitHub repository permission could not be verified.") => "access_unavailable",
+        Some(reason) if reason.contains(" is bound to this thread, but checkout did not finish.") => "attached",
+        Some(_) => "blocked",
+        None => {
+            if let Some((name, branch)) = text
+                .strip_prefix("Checked out ")
+                .and_then(|text| text.split_once(") at /workspace/repository on "))
+                .and_then(|(target, _)| target.split_once(" ("))
+            {
+                return json!({"state": "succeeded", "repository": name, "branch": branch});
+            }
+            "unknown"
+        }
+    };
+    json!({"state": state})
 }
 
 fn readable_tool_result(text: &str, depth: usize) -> String {

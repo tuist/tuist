@@ -3,15 +3,13 @@ defmodule Atlas.Slack.URLContent do
 
   use Condukt.Tool
 
-  alias Atlas.HTTP
+  alias Atlas.Moodboard.SafeHTTP
   alias Atlas.URL, as: AtlasURL
 
-  @accept_header [
-    {"accept",
-     "text/html, text/plain;q=0.9, text/markdown;q=0.9, application/json;q=0.8, application/xml;q=0.7, text/xml;q=0.7"}
-  ]
-  @max_redirects 3
   @max_content_chars 12_000
+  # The page is read whole before its text is cut to @max_content_chars, and
+  # script-heavy HTML runs well past SafeHTTP's 2 MB preview default.
+  @max_body_bytes 10_000_000
   @request_timeout 10_000
 
   @impl true
@@ -42,124 +40,88 @@ defmodule Atlas.Slack.URLContent do
     fetch(url)
   end
 
+  # Fetch through SafeHTTP, which resolves the host, rejects any private or
+  # reserved answer, and connects to the address it checked, on every redirect.
+  # Checking the URL string alone let a public-looking name (or a redirect to
+  # one) reach in-cluster services. SafeHTTP speaks HTTPS only, so http:// links
+  # are upgraded rather than read in plain text.
   def fetch(url) when is_binary(url) do
     with {:ok, uri} <- AtlasURL.validate_public(url),
-         {:ok, final_uri, response, redirect_count} <- request(uri, @max_redirects) do
-      normalize_response(final_uri, response, redirect_count)
+         {:ok, response} <- request(URI.to_string(upgrade_to_https(uri)), uri.scheme == "http") do
+      normalize_response(response)
     end
   end
 
   def fetch(_url), do: {:error, "Provide a valid http or https URL."}
 
-  defp request(uri, redirects_left) do
-    req =
-      HTTP.req_default_options()
-      |> Keyword.merge(
-        url: URI.to_string(uri),
-        headers: @accept_header,
-        receive_timeout: @request_timeout,
-        max_redirects: 0,
-        redirect: false,
-        retry: false
-      )
-      |> Req.new()
+  defp upgrade_to_https(%URI{scheme: "http"} = uri), do: %{uri | scheme: "https", port: 443}
+  defp upgrade_to_https(uri), do: uri
 
-    case Req.run(req) do
-      {final_req, %Req.Response{} = response} ->
-        follow_response(final_req.url, response, redirects_left)
+  defp request(url, upgraded?) do
+    case SafeHTTP.fetch(url, timeout: @request_timeout, max_bytes: @max_body_bytes) do
+      {:ok, response} ->
+        {:ok, response}
 
-      {_req, exception} ->
-        {:error, format_request_error(exception)}
+      {:error, :unsafe_url} ->
+        {:error,
+         "Atlas will not fetch this URL: it, or a page it redirects to, is not a well-formed public HTTPS address on a public network host."}
+
+      {:error, :fetch_failed} when upgraded? ->
+        {:error, "Atlas reads pages over HTTPS only, and #{url} could not be fetched."}
+
+      {:error, :redirect_rejected} ->
+        {:error, "Too many redirects, or a redirect without a location, while fetching #{url}."}
+
+      {:error, :dns_unavailable} ->
+        {:error, "Could not resolve the host of #{url}."}
+
+      {:error, reason} ->
+        {:error, "Could not fetch the URL: #{inspect(reason)}."}
     end
   end
 
-  defp follow_response(url, %Req.Response{status: status} = response, redirects_left)
-       when status in [301, 302, 303, 307, 308] do
-    if redirects_left <= 0 do
-      {:error, "Too many redirects while fetching #{URI.to_string(url)}."}
-    else
-      with [location | _] <- Req.Response.get_header(response, "location"),
-           next_url = URI.merge(url, location),
-           {:ok, next_uri} <- AtlasURL.validate_public(URI.to_string(next_url)) do
-        request(next_uri, redirects_left - 1)
-      else
-        [] ->
-          {:error, "The URL redirected without a location header."}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end
-  end
-
-  defp follow_response(url, %Req.Response{} = response, redirects_left) do
-    {:ok, url, response, @max_redirects - redirects_left}
-  end
-
-  defp normalize_response(final_uri, %Req.Response{status: status} = response, redirect_count)
-       when status >= 200 and status < 300 do
+  defp normalize_response(%{status: status} = response) when status >= 200 and status < 300 do
     content_type = normalized_content_type(response)
 
-    with {:ok, title, content} <- extract_content(response, content_type) do
+    with {:ok, title, content} <- extract_content(String.replace_invalid(response.body), content_type) do
       {content, truncated?} = truncate_content(content)
 
       {:ok,
        %{
-         final_url: URI.to_string(final_uri),
+         final_url: response.url,
          content_type: content_type || "unknown",
          title: blank_to_nil(title),
          content: content,
          truncated: truncated?,
-         redirects_followed: redirect_count
+         redirects_followed: response.redirects
        }}
     end
   end
 
-  defp normalize_response(final_uri, %Req.Response{status: status}, _redirect_count) do
-    {:error, "Received HTTP #{status} while fetching #{URI.to_string(final_uri)}."}
+  defp normalize_response(%{status: status, url: url}) do
+    {:error, "Received HTTP #{status} while fetching #{url}."}
   end
 
-  defp extract_content(%Req.Response{body: body}, content_type) when content_type in [nil, "text/plain"] do
-    content =
-      case body do
-        binary when is_binary(binary) -> normalize_plain_text(binary)
-        other -> other |> inspect(pretty: true) |> normalize_plain_text()
-      end
-
-    readable_result(nil, content)
+  defp extract_content(body, content_type)
+       when content_type in [nil, "text/plain", "text/markdown", "text/x-markdown", "application/xml", "text/xml"] do
+    readable_result(nil, normalize_plain_text(body))
   end
 
-  defp extract_content(%Req.Response{body: body}, content_type)
-       when content_type in ["text/markdown", "text/x-markdown", "application/xml", "text/xml"] do
-    content =
-      case body do
-        binary when is_binary(binary) -> normalize_plain_text(binary)
-        other -> other |> inspect(pretty: true) |> normalize_plain_text()
-      end
-
-    readable_result(nil, content)
-  end
-
-  defp extract_content(%Req.Response{body: body}, content_type)
-       when content_type in ["text/html", "application/xhtml+xml"] do
-    html =
-      case body do
-        binary when is_binary(binary) -> binary
-        other -> to_string(other)
-      end
-
-    {title, content} = extract_html(html)
+  defp extract_content(body, content_type) when content_type in ["text/html", "application/xhtml+xml"] do
+    {title, content} = extract_html(body)
     readable_result(title, content)
   end
 
-  defp extract_content(%Req.Response{body: body}, "application/json") do
+  defp extract_content(body, "application/json") do
     content =
-      case Jason.encode(body, pretty: true) do
-        {:ok, json} -> normalize_plain_text(json)
-        {:error, _reason} -> body |> inspect(pretty: true) |> normalize_plain_text()
+      with {:ok, decoded} <- Jason.decode(body),
+           {:ok, json} <- Jason.encode(decoded, pretty: true) do
+        json
+      else
+        _ -> body
       end
 
-    readable_result(nil, content)
+    readable_result(nil, normalize_plain_text(content))
   end
 
   defp extract_content(_response, nil) do
@@ -216,13 +178,10 @@ defmodule Atlas.Slack.URLContent do
     {String.slice(content, 0, @max_content_chars), truncated?}
   end
 
-  defp normalized_content_type(response) do
-    response
-    |> Req.Response.get_header("content-type")
-    |> List.first()
-    |> case do
+  defp normalized_content_type(%{headers: headers}) do
+    case List.keyfind(headers, "content-type", 0) do
       nil -> nil
-      value -> value |> String.downcase() |> String.split(";", parts: 2) |> List.first() |> String.trim()
+      {_, value} -> value |> String.downcase() |> String.split(";", parts: 2) |> List.first() |> String.trim()
     end
   end
 
@@ -285,21 +244,5 @@ defmodule Atlas.Slack.URLContent do
       "" -> nil
       trimmed -> trimmed
     end
-  end
-
-  defp format_request_error(%Req.TransportError{reason: reason}) do
-    "Could not fetch the URL: #{inspect(reason)}."
-  end
-
-  defp format_request_error(%Req.HTTPError{} = exception) do
-    "Could not fetch the URL: #{Exception.message(exception)}."
-  end
-
-  defp format_request_error(exception) when is_struct(exception) do
-    "Could not fetch the URL: #{Exception.message(exception)}."
-  end
-
-  defp format_request_error(reason) do
-    "Could not fetch the URL: #{inspect(reason)}."
   end
 end

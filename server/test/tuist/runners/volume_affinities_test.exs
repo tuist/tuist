@@ -345,13 +345,16 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       }
     end
 
-    # The fleet's Nodes, each advertising the masters of `volumes` it holds.
-    defp stub_fleet(fleet, holdings) do
+    # The fleet's Nodes, each advertising the masters of `volumes` it holds,
+    # selected by `label` as the pool's `fleetSelector`.
+    defp stub_fleet(fleet, holdings, label \\ "tuist.dev/fleet", selector \\ nil) do
       nodes = Map.new(holdings, fn {name, volumes} -> {name, node_labels(volumes, 500)} end)
+      selector = selector || fleet
+      node_selector = "#{label}=#{selector}"
 
-      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => fleet}}} end)
+      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => selector}}} end)
 
-      stub(K8sClient, :list_nodes, fn "tuist.dev/fleet=" <> ^fleet ->
+      stub(K8sClient, :list_nodes, fn ^node_selector ->
         {:ok, %{"items" => for({name, labels} <- nodes, do: %{"metadata" => %{"name" => name, "labels" => labels}})}}
       end)
 
@@ -365,6 +368,21 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       VolumeAffinities.note_idle(fleet, "mac-02")
 
       assert VolumeAffinities.select_candidate([build], "mac-01", tolerance_seconds: 30, fleet_name: fleet) == nil
+    end
+
+    test "finds a Linux pool's Nodes by their node pool", %{volumes: volumes, build: build} do
+      fleet = "linux-#{System.unique_integer([:positive])}"
+
+      stub_fleet(
+        fleet,
+        %{"linux-01" => [], "linux-02" => [volumes.xcode, volumes.module]},
+        "node.cluster.x-k8s.io/pool",
+        "runners-linux"
+      )
+
+      VolumeAffinities.note_idle(fleet, "linux-02")
+
+      assert VolumeAffinities.select_candidate([build], "linux-01", tolerance_seconds: 30, fleet_name: fleet) == nil
     end
 
     test "hands the job to the holder itself", %{fleet: fleet, build: build} do

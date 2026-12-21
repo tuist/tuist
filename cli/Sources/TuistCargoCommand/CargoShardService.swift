@@ -16,6 +16,8 @@ struct CargoShardService {
         /// The plan's coverage-based selection: its impact run, and the tests the run leaves out.
         var testImpactRunID: String?
         var skippedTests: [SkippedTest] = []
+        /// The coverage scope the plan's impact run chose from the project's branch rules.
+        var coverageScope: String?
     }
 
     let runner: CommandRunning
@@ -193,7 +195,8 @@ struct CargoShardService {
             else { throw CargoReportError(message: "The local Cargo shard archive is missing.") }
             return Shard(
                 id: shard.shard_plan_id, modules: shard.modules, archive: archive,
-                testImpactRunID: shard.test_impact_run_id, skippedTests: Self.skippedTests(shard)
+                testImpactRunID: shard.test_impact_run_id, skippedTests: Self.skippedTests(shard),
+                coverageScope: shard.coverage_scope
             )
         }
         guard shard.download_urls.count == 1, let url = URL(string: shard.download_urls[0]),
@@ -205,7 +208,8 @@ struct CargoShardService {
         try await Self.downloadArchive(from: url, to: archive)
         return Shard(
             id: shard.shard_plan_id, modules: shard.modules, archive: archive,
-            testImpactRunID: shard.test_impact_run_id, skippedTests: Self.skippedTests(shard)
+            testImpactRunID: shard.test_impact_run_id, skippedTests: Self.skippedTests(shard),
+            coverageScope: shard.coverage_scope
         )
     }
 

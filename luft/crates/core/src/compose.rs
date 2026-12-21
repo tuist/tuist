@@ -14,6 +14,23 @@ const SUGGESTIONS: usize = 6;
 
 /// See `compose` in the crate README for the contract.
 pub fn compose(input: &Value) -> Value {
+    // Prepare a send without the client's network lock. Edges show this message
+    // immediately and keep these exact arguments for delivery and retries.
+    if let Some(submission) = input.get("submission").filter(|args| args.is_object()) {
+        let mut args = submission.clone();
+        if args["request_id"].is_null() {
+            args["request_id"] = json!(crate::request::new_request_id());
+        }
+        return json!({
+            "args": args,
+            "message": {
+                "id": args["request_id"], "request_id": args["request_id"],
+                "role": "user", "content": args["content"], "body": args["content"],
+                "mine": true, "position": 0, "send_state": "sending",
+                "attachments": args["attachments"],
+            },
+        });
+    }
     let context = input["context"].as_str().unwrap_or("direct");
     let mut content = input["content"].as_str().unwrap_or_default().to_string();
     let people: Vec<&Value> = input["people"]
@@ -203,6 +220,25 @@ fn byte_at(text: &str, offset: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submission_keeps_the_payload_and_retry_identity_separate_from_the_next_draft() {
+        let args = json!({"id":"conversation", "content":"Fix café 🦀", "attachments":[
+            {"name":"trace.txt", "mime_type":"text/plain", "data_base64":"dHJhY2U="}
+        ]});
+        let pending = compose(&json!({"submission":args}));
+        assert!(crate::request::is_uuid(
+            pending["args"]["request_id"].as_str().unwrap()
+        ));
+        assert_eq!(pending["args"]["id"], "conversation");
+        assert_eq!(pending["message"]["content"], "Fix café 🦀");
+        assert_eq!(pending["message"]["body"], "Fix café 🦀");
+        assert_eq!(pending["message"]["attachments"], args["attachments"]);
+        assert_eq!(pending["message"]["send_state"], "sending");
+        assert_eq!(compose(&json!({"submission":pending["args"]})), pending);
+        let next = compose(&json!({"submission":args}));
+        assert_ne!(next["args"]["request_id"], pending["args"]["request_id"]);
+    }
 
     fn people() -> Value {
         json!([

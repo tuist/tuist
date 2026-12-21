@@ -72,7 +72,7 @@ final class SnoozeChoices {
 }
 
 /// The buttons Snooze shows in a menu or dialog: the core's options, a custom
-/// time, and Wake now for a thread that's snoozed.
+/// time, and Wake Now for a thread that's snoozed.
 struct SnoozeButtons: View {
     let choices: SnoozeChoices
     let working: Bool
@@ -94,9 +94,9 @@ struct SnoozeButtons: View {
                 }
             }
         }
-        Button("Pick a time…") { custom() }
+        Button("Pick a Time…") { custom() }
         if snoozed {
-            Button("Wake now", systemImage: "sun.max") { snooze(nil) }
+            Button("Wake Now", systemImage: "sun.max") { snooze(nil) }
         }
     }
 }
@@ -108,36 +108,47 @@ struct CustomSnoozeView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                DatePicker(
-                    "Remind me",
-                    selection: $date,
-                    in: Date.now.addingTimeInterval(60) ... Date.now.addingTimeInterval(30 * 86400)
-                )
-                #if os(iOS)
-                .datePickerStyle(.graphical)
-                #endif
-            }
-            .navigationTitle("Snooze until")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Snooze") {
-                            snooze(ISO8601DateFormatter().string(from: date))
-                            dismiss()
-                        }
-                    }
-                }
-        }
         #if os(macOS)
-        .frame(width: 360, height: 220)
+            // A macOS sheet has no title bar: the title leads the content, buttons sit bottom trailing.
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Snooze Until")
+                    .font(.headline)
+                picker
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Snooze", action: confirm)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(20)
+            .frame(width: 360)
         #else
-        .presentationDetents([.medium, .large])
+            NavigationStack {
+                Form { picker.datePickerStyle(.graphical) }
+                    .navigationTitle("Snooze Until")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                        ToolbarItem(placement: .confirmationAction) { Button("Snooze", action: confirm) }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         #endif
+    }
+
+    private var picker: some View {
+        DatePicker(
+            "Remind me",
+            selection: $date,
+            in: Date.now.addingTimeInterval(60) ... Date.now.addingTimeInterval(30 * 86400)
+        )
+    }
+
+    private func confirm() {
+        snooze(ISO8601DateFormatter().string(from: date))
+        dismiss()
     }
 }
 

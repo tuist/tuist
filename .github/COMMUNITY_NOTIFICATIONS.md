@@ -1,11 +1,25 @@
 # Community notifications
 
-`workflows/community-notifications.yml` posts newly opened issues and pull
-requests in `tuist/tuist` to `#support` in the Tuist Company Slack workspace
-through the existing GitHub Notifications app's incoming webhook.
+`workflows/community-notifications.yml` posts newly opened pull requests in
+`tuist/tuist` to `#support` in the Tuist Company Slack workspace through the
+existing GitHub Notifications app's incoming webhook. Newly opened issues go only
+to the Amp Support Space (below).
 Draft PRs are included. Edits, pushes, comments, reopening, and marking a PR ready
 do not send another notification. This is an intake feed; GitHub remains the
 place to assign, review, and close work. It does not backfill existing items.
+
+## Amp Support Space intake
+
+The workflow also sends each community issue (not PRs) to the Amp community
+issue listener, `.amp/plugins/github-community-issues.ts`, which runs in the
+[Community issue intake](https://ampcode.com/threads/T-01a283e6-ac1c-754a-a23f-a3de18e3b6a5)
+thread. That thread starts one support thread per issue, or reuses an existing
+one, in the Support Space. The request is a GitHub-format `issues` event signed
+with `X-Hub-Signature-256`; the URL and secret are read from 1Password
+(`cache` vault, `AMP_SUPPORT_WEBHOOK_URL` and `AMP_SUPPORT_WEBHOOK_SECRET`) with
+`CACHE_OP_SERVICE_ACCOUNT_TOKEN`. The listener remembers each issue number, so
+rerunning the workflow does not start a second investigation. Archiving the
+listener thread stops intake.
 
 ## Author filtering
 

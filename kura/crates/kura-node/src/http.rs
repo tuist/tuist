@@ -297,6 +297,10 @@ fn internal_routes() -> Router<SharedState> {
             post(retire_public_connections),
         )
         .route(
+            "/_internal/connections/retire-demoted",
+            post(retire_demoted_connections),
+        )
+        .route(
             "/_internal/migration/prepare",
             post(crate::migration::prepare),
         )
@@ -1305,6 +1309,10 @@ async fn reject_draining_public_requests(
     }
 
     let mutation = is_write_method(req.method());
+    let retirement = req
+        .extensions()
+        .get::<crate::runtime::ConnectionRetirement>()
+        .cloned();
     let mut response = next.run(req).await;
     if mutation
         && response.status().is_success()
@@ -1313,7 +1321,11 @@ async fn reject_draining_public_requests(
         return draining_response(version);
     }
 
-    if (state.runtime.is_draining() || state.runtime.retiring_connections()) && is_http1(version) {
+    if (state.runtime.is_draining()
+        || state.runtime.retiring_connections()
+        || retirement.is_some_and(|retirement| retirement.retired()))
+        && is_http1(version)
+    {
         response.headers_mut().insert(
             axum::http::header::CONNECTION,
             HeaderValue::from_static("close"),
@@ -1921,6 +1933,34 @@ async fn retire_public_connections(
     .into_response()
 }
 
+#[derive(serde::Deserialize)]
+struct RetireDemotedConnectionsRequest {
+    incarnation: String,
+    demotion: String,
+}
+
+// Internal mTLS surface only. The kura-controller calls it on a primary it
+// moved the client Services off, so clients that connected before the move
+// reconnect to the new primary instead of reading this replica until their
+// connection ages out.
+async fn retire_demoted_connections(
+    State(state): State<SharedState>,
+    Json(request): Json<RetireDemotedConnectionsRequest>,
+) -> Response {
+    if request.incarnation != state.runtime.connection_incarnation() {
+        return error_response(StatusCode::CONFLICT, "runtime incarnation changed");
+    }
+    if request.demotion.is_empty() || request.demotion.len() > 128 {
+        return error_response(StatusCode::BAD_REQUEST, "invalid demotion");
+    }
+    Json(serde_json::json!({
+        "incarnation": state.runtime.connection_incarnation(),
+        "demotion": request.demotion,
+        "remaining_connections": state.runtime.retire_demoted_connections(&request.demotion),
+    }))
+    .into_response()
+}
+
 async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
     let status = state.rollout_status_report().await;
     // `backfill_initial_cycle` is the catch-up gate contract consumers
@@ -1951,6 +1991,9 @@ async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
         // it set, so the kura-controller switches the gateway's gRPC on it.
         "gateway_grpc_port": state.config.gateway_grpc_port,
         "connection_incarnation": state.runtime.connection_incarnation(),
+        // The kura-controller retires a demoted primary's connections only on
+        // a release that serves /_internal/connections/retire-demoted.
+        "demoted_connection_retirement": true,
     }))
 }
 
@@ -6065,6 +6108,66 @@ mod tests {
         assert_eq!(body["remaining_connections"], 1);
         assert!(!runtime.is_draining());
         drop(connection);
+    }
+
+    #[tokio::test]
+    async fn a_demoted_primary_closes_only_the_connections_open_at_its_demotion() {
+        let context = test_context(|_| {}).await;
+        let runtime = &context.state.runtime;
+        let retire = |demotion: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/_internal/connections/retire-demoted")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"incarnation": runtime.connection_incarnation(), "demotion": demotion})
+                        .to_string(),
+                ))
+                .unwrap()
+        };
+        let response = public_router(context.state.clone())
+            .oneshot(retire("first"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let before = runtime.public_connection();
+        let response = internal_router(context.state.clone())
+            .oneshot(retire("first"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["demotion"], "first");
+        assert_eq!(body["remaining_connections"], 1);
+        let after = runtime.public_connection();
+
+        // HTTP/1 closes the retired connection after its response and keeps
+        // later ones alive; the status advertises the endpoint.
+        for (lease, close) in [(&before, true), (&after, false)] {
+            let mut request = Request::builder()
+                .uri("/status/rollout")
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(crate::runtime::ConnectionRetirement(lease.retirement()));
+            let response = public_router(context.state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(
+                response
+                    .headers()
+                    .get(axum::http::header::CONNECTION)
+                    .is_some(),
+                close
+            );
+            let body: Value = serde_json::from_str(&response_text(response).await).unwrap();
+            assert_eq!(body["demoted_connection_retirement"], true);
+        }
+        assert!(!runtime.retiring_connections());
     }
 
     #[tokio::test]

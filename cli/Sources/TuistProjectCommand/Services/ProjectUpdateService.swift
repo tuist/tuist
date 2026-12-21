@@ -48,7 +48,8 @@ struct ProjectUpdateService {
         fullHandle: String?,
         defaultBranch: String?,
         visibility: ServerProject.Visibility?,
-        path: String?
+        path: String?,
+        sandboxPrebuildIntervalHours: Int? = nil
     ) async throws {
         let path = try await Environment.current.pathRelativeToWorkingDirectory(path)
 
@@ -63,7 +64,8 @@ struct ProjectUpdateService {
             fullHandle: fullHandle,
             serverURL: serverURL,
             defaultBranch: defaultBranch,
-            visibility: visibility
+            visibility: visibility,
+            sandboxPrebuildIntervalHours: sandboxPrebuildIntervalHours
         )
 
         AlertController.current.success(

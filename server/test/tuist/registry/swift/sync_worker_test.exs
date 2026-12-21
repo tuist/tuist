@@ -52,8 +52,9 @@ defmodule Tuist.Registry.Swift.SyncWorkerTest do
     expect(Metadata, :get_package, fn "apple", "swift-argument-parser" -> {:error, :not_found} end)
     expect(Metadata, :put_package, fn "apple", "swift-argument-parser", _metadata -> :ok end)
 
-    expect(TuistCommon.GitHub, :list_tags, fn "apple/swift-argument-parser", "token", _ ->
-      {:ok, ["v1.2.3"]}
+    expect(TuistCommon.GitHub, :list_tags, fn "apple/swift-argument-parser", "token", opts ->
+      assert opts[:with_commit]
+      {:ok, [{"v1.2.3", "abc"}]}
     end)
 
     assert :ok = SyncWorker.perform(%Oban.Job{args: %{}})
@@ -66,6 +67,11 @@ defmodule Tuist.Registry.Swift.SyncWorkerTest do
         "repository_full_handle" => "apple/swift-argument-parser",
         "tag" => "v1.2.3"
       }
+    )
+
+    assert_enqueued(
+      worker: Tuist.ReleaseIndex.SyncWorker,
+      args: %{"name" => "apple/swift-argument-parser", "versions" => ["1.2.3"], "pins" => [["1.2.3", "abc"]]}
     )
 
     # A catalog pass enqueues only versions the catalog is missing, so it never

@@ -414,7 +414,6 @@ defmodule TuistWeb.SandboxesLiveTest do
 
       {:ok, lv, _html} = live(conn, "/#{account.name}/sandboxes/instances?#{filter}")
 
-      assert has_element?(lv, "[data-part='pagination']", "Page 1 of 2")
       assert has_element?(lv, "#sandbox-#{Enum.at(paused, 2).id}")
       refute has_element?(lv, "#sandbox-#{second_oldest.id}")
       refute has_element?(lv, "#sandbox-#{running.id}")
@@ -425,10 +424,12 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert has_element?(lv, "#sandbox-#{oldest.id}")
       assert has_element?(lv, "#sandbox-#{second_oldest.id}")
       refute has_element?(lv, "#sandbox-#{Enum.at(paused, 2).id}")
+      assert has_element?(lv, "[data-part='pagination'] a", "Prev")
+      refute has_element?(lv, "[data-part='pagination'] a", "Next")
 
       render_patch(lv, ~p"/#{account.name}/sandboxes/instances")
       assert has_element?(lv, "#sandbox-#{running.id}")
-      assert has_element?(lv, "[data-part='pagination']", "Page 1 of 2")
+      assert has_element?(lv, "[data-part='pagination'] a", "Next")
     end
   end
 
@@ -443,6 +444,17 @@ defmodule TuistWeb.SandboxesLiveTest do
       refute has_element?(lv, "#sandbox-amp-managed")
       assert has_element?(lv, ~s([data-part="back-button"][href="/#{account.name}/sandboxes/instances"]), "Instances")
       assert has_element?(lv, ~s(#sidebar-sandboxes a[href="/#{account.name}/sandboxes/instances"] [data-selected]))
+    end
+
+    test "shows a named sandbox by its name, with its labels", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, name: "thread-42", labels: %{"team" => "ios", "app" => "main"})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
+      assert has_element?(lv, "h1", "thread-42")
+      assert has_element?(lv, ~s([data-part="metadata"]), "app=main, team=ios")
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances?search=thread-4")
+      assert has_element?(lv, "#sandbox-#{sandbox.id}", "thread-42")
     end
 
     test "does not show another account's sandbox", %{conn: conn, account: account} do

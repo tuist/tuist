@@ -5,8 +5,10 @@ import TuistCore
 import TuistLoader
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct LocalPackageCoverageTargetsValidatorTests {
     private let packageInfoLoader = MockPackageInfoLoading()
     private let subject: LocalPackageCoverageTargetsValidator

@@ -26,10 +26,13 @@ defmodule Tuist.Application do
   alias Tuist.Gradle.Build.Buffer
   alias Tuist.Gradle.ConfigurationOperation
   alias Tuist.Kura
+  alias Tuist.Marketing.Attribution.AgentRead, as: MarketingAgentRead
+  alias Tuist.Marketing.Attribution.Conversion, as: MarketingConversion
   alias Tuist.Marketing.Attribution.Landing, as: MarketingLanding
   alias Tuist.Marketing.Attribution.Pageview, as: MarketingPageview
   alias Tuist.RemoteExecution.Action, as: RemoteExecutionAction
   alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
+  alias Tuist.Sandboxes.Commands, as: SandboxCommands
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent, as: SandboxUsageEvent
   alias Tuist.Telemetry.QueryErrorContext
@@ -38,7 +41,6 @@ defmodule Tuist.Application do
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseEvent
   alias Tuist.Tests.TestCaseFailure
-  alias Tuist.Tests.TestCaseRun
   alias Tuist.Tests.TestCaseRunArgument
   alias Tuist.Tests.TestCaseRunAttachment
   alias Tuist.Tests.TestCaseRunRepetition
@@ -77,7 +79,7 @@ defmodule Tuist.Application do
 
   @impl true
   def prep_stop(state) do
-    TuistWeb.Draining.start()
+    Tuist.Draining.start()
     EndpointDrainer.drain(TuistWeb.Endpoint)
     state
   end
@@ -93,6 +95,7 @@ defmodule Tuist.Application do
     TuistCommon.ObanTelemetry.attach()
     TransportLogger.attach(:tuist)
     QueryErrorContext.attach()
+    SandboxCommands.attach_query_timing()
     Tuist.Repo.PromExPlugin.attach()
     Tuist.ClickHouseRepo.PromExPlugin.attach()
 
@@ -362,7 +365,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(TestRunDestination.Buffer, id: TestRunDestination.Buffer),
           Supervisor.child_spec(TestRunError.Buffer, id: TestRunError.Buffer),
           Supervisor.child_spec(TestRunStressCandidate.Buffer, id: TestRunStressCandidate.Buffer),
-          Supervisor.child_spec(TestCaseRun.Buffer, id: TestCaseRun.Buffer),
+          RuntimeChildren.test_case_run_buffer(Environment.tuist_hosted?()),
           Supervisor.child_spec(TestModuleRun.Buffer, id: TestModuleRun.Buffer),
           Supervisor.child_spec(TestSuiteRun.Buffer, id: TestSuiteRun.Buffer),
           Supervisor.child_spec(TestCase.Buffer, id: TestCase.Buffer),
@@ -378,9 +381,13 @@ defmodule Tuist.Application do
           Supervisor.child_spec(RemoteExecutionUsageEvent.Buffer, id: RemoteExecutionUsageEvent.Buffer),
           Supervisor.child_spec(RemoteExecutionAction.Buffer, id: RemoteExecutionAction.Buffer),
           Supervisor.child_spec(DeliveryAttempt.Buffer, id: DeliveryAttempt.Buffer),
+          Supervisor.child_spec(Tuist.MCP.Analytics.Event.Buffer, id: Tuist.MCP.Analytics.Event.Buffer),
           Supervisor.child_spec(MarketingLanding.Buffer, id: MarketingLanding.Buffer),
           Supervisor.child_spec(MarketingPageview.Buffer, id: MarketingPageview.Buffer),
+          Supervisor.child_spec(MarketingConversion.Buffer, id: MarketingConversion.Buffer),
+          Supervisor.child_spec(MarketingAgentRead.Buffer, id: MarketingAgentRead.Buffer),
           Tuist.Vault,
+          {Task.Supervisor, name: Tuist.MCP.Analytics.Supervisor, max_children: 32},
           {Task.Supervisor, name: Tuist.MCP.Events.VerificationSupervisor, max_children: 100},
           {Task.Supervisor, name: Tuist.MCP.Events.DeliverySupervisor, max_children: 20},
           {Finch, name: Tuist.Finch, pools: finch_pools()},
@@ -401,8 +408,9 @@ defmodule Tuist.Application do
           # Subscribe only after PubSub is running, not while dependencies boot.
           FunWithFlags.Supervisor,
           Tuist.Sandboxes.NodePresence,
-          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
-          {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          # Cloud simulators' helper connections, one per simulator in the
+          # cluster, registered with :global.
+          {DynamicSupervisor, name: Tuist.Sandboxes.SimulatorHelper.Supervisor, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
           {Tuist.API.Pipeline, []},
@@ -418,13 +426,26 @@ defmodule Tuist.Application do
         dev_content_children() ++
         redis_children() ++
         [
-          TuistWeb.Draining,
+          Tuist.Draining,
           TuistWeb.TrustedProxies,
+          TuistWeb.LargeBodyLimiter,
           TuistWeb.Endpoint,
-          {Oban, Application.fetch_env!(:tuist, Oban)}
+          {Oban, Application.fetch_env!(:tuist, Oban)},
+          # After Oban, so they stop before it: their work enqueues jobs.
+          # prep_stop/1 has already drained requests, so a rollout still
+          # waits for the work those requests left (`Sandboxes.Commands`).
+          # Tasks start before the schedulers so they stop after them: a
+          # scheduler stopping mid-rollout still starts and awaits its tasks.
+          {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
+          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one}
         ] ++
         once_events_grpc_children() ++
-        RuntimeChildren.readiness_server(Environment.mode())
+        RuntimeChildren.readiness_server(Environment.mode()) ++
+        if(Environment.test?(),
+          do: [],
+          else: RuntimeChildren.xcresult_temp_dirs(Environment.mode(), Environment.delegate_process_xcresult?())
+        )
 
     children
     |> Kernel.++(
@@ -455,6 +476,7 @@ defmodule Tuist.Application do
     )
     |> Kernel.++(kura_children())
     |> Kernel.++(sandboxes_children())
+    |> Kernel.++(shard_storage_children())
     # Marketing.Stats polls ClickHouse on init. Skip it in test (tables
     # may not exist) and dev (noisy debug logs every 5 s), and outside web
     # mode — see `RuntimeChildren.marketing_stats/1`.
@@ -564,7 +586,16 @@ defmodule Tuist.Application do
   # Tests drive the poller and manager directly.
   defp sandboxes_children do
     if Environment.web?() and not Environment.test?() do
-      [Tuist.Sandboxes.Anthropic.Supervisor]
+      [Tuist.Sandboxes.Anthropic.Supervisor, Tuist.Sandboxes.Gemini.Supervisor]
+    else
+      []
+    end
+  end
+
+  # Probes the shard stores' in-cluster TLS endpoints; see Tuist.Shards.PrivateTLS.
+  defp shard_storage_children do
+    if Environment.web?() and not Environment.test?() do
+      [Tuist.Shards.PrivateTLS]
     else
       []
     end
@@ -725,11 +756,22 @@ defmodule Tuist.Application do
         do: [:inet6, {:keepalive, true}],
         else: [{:keepalive, true}]
 
+    # `rediss://` connects over TLS. Redix verifies the peer and its hostname
+    # by default; a private CA replaces its CAStore bundle.
+    tls? = parsed_url.scheme == "rediss"
+
+    socket_opts =
+      case {tls?, Environment.redis_ca_cert_file()} do
+        {true, ca_cert_file} when is_binary(ca_cert_file) -> socket_opts ++ [cacertfile: ca_cert_file]
+        _ -> socket_opts
+      end
+
     opts = [
       name: Environment.redis_conn_name(),
       host: parsed_url.host,
       port: parsed_url.port,
       sync_connect: false,
+      ssl: tls?,
       socket_opts: socket_opts
     ]
 

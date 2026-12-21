@@ -405,23 +405,6 @@ defmodule TuistWeb.Marketing.MarketingIcons do
   attr :size, :integer, default: @default_icon_size
   attr :class, :string, default: ""
 
-  def icon_peertube(assigns) do
-    ~H"""
-    <svg
-      viewBox="0 0 24 24"
-      width={@size}
-      height={@size}
-      class={@class}
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path fill="currentColor" d="m3 0v12l9-6zm0 12v12l9-6zm9-6v12l9-6z" />
-    </svg>
-    """
-  end
-
-  attr :size, :integer, default: @default_icon_size
-  attr :class, :string, default: ""
-
   def icon_linkedin(assigns) do
     ~H"""
     <svg

@@ -87,7 +87,10 @@ defmodule Tuist.Runners.Billing do
   alias Tuist.Repo
   alias Tuist.Runners.Analytics
   alias Tuist.Runners.Catalog
+  alias Tuist.Runners.JobReports
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.RunnerSessions
+  alias Tuist.Runners.WorkflowJob
 
   require Logger
 
@@ -253,23 +256,41 @@ defmodule Tuist.Runners.Billing do
   billed here; they exist so a spend cap can see work in flight. Without
   them a free account could start as many jobs as its concurrency allows
   and run past its allowance before any of them counted. A session is in
-  flight while it is open and its job window is not recorded yet.
+  flight while it is open and its job window is not recorded yet, or,
+  on a lane whose job reports its own finish, while its VM outlives
+  that report by more than the teardown allowance.
   """
   def in_flight_units_by_platform(account_id, %DateTime{} = from, %DateTime{} = now) when is_integer(account_id) do
+    teardown = RunnerSessions.reported_teardown_seconds()
+
+    # A job-reported lane's finish report is sent from inside the VM, so a
+    # recorded window there does not mean the VM stopped. What runs past
+    # the report and the teardown allowance is billed when the Pod stops
+    # (`RunnerSessions.close_by_pod_name/2`), so it is in flight until then.
     from(s in RunnerSession,
-      where: s.account_id == ^account_id and is_nil(s.ended_at) and is_nil(s.job_ended_at),
+      left_join: j in WorkflowJob,
+      on: j.workflow_job_id == coalesce(s.executed_workflow_job_id, s.workflow_job_id),
+      where: s.account_id == ^account_id and is_nil(s.ended_at),
+      where: is_nil(s.job_ended_at) or j.provider in ^JobReports.reported_providers(),
       select: %{
         fleet_name: s.fleet_name,
         platform: s.platform,
         vcpus: s.vcpus,
         memory_gb: s.memory_gb,
         billing_multiplier: s.billing_multiplier,
-        started_at: s.started_at
+        started_at: s.started_at,
+        job_ended_at: s.job_ended_at
       }
     )
     |> Repo.all()
     |> Enum.reduce(%{}, fn session, acc ->
-      started_at = if DateTime.before?(session.started_at, from), do: from, else: session.started_at
+      counted_from =
+        case session.job_ended_at do
+          nil -> session.started_at
+          %DateTime{} = job_ended_at -> DateTime.add(job_ended_at, teardown, :second)
+        end
+
+      started_at = if DateTime.before?(counted_from, from), do: from, else: counted_from
       total_ms = max(DateTime.diff(now, started_at, :millisecond), 0)
 
       case resources_for_session(session) do

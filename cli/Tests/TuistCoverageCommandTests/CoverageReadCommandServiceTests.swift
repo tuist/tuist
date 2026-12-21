@@ -9,8 +9,10 @@ import TuistNooraTesting
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCoverageCommand
 
+@Suite(.coverageAttribution)
 struct CoverageReadCommandServiceTests {
     private let coverageService = MockCoverageServicing()
     private let serverEnvironmentService = MockServerEnvironmentServicing()
@@ -60,6 +62,103 @@ struct CoverageReadCommandServiceTests {
         #expect(ui().contains("Branch: main"))
         #expect(ui().contains("Coverage: 82.5% (165 of 200 lines)"))
         #expect(ui().contains("App: 82.5% (165 of 200 lines)"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func showsCarriedReportedCoverageForWholeSkippedCommit() async throws {
+        try await givenProject()
+        given(coverageService).getCommitCoverage(
+            fullHandle: .value("acme/app"),
+            serverURL: .value(serverURL),
+            commitSHA: .value("abc123")
+        )
+        .willReturn(try decode(
+            """
+            {"git_commit_sha":"abc123","coverage":0.0,"covered_lines":0,"executable_lines":0,
+             "measured_files_count":0,"unmeasured_files_count":12,"complete":true,"completeness":"signal","partial":false,
+             "partial_schemes":[],"schemes":[],"test_run_ids":[],"measured_at":"2026-10-19T10:00:00Z",
+             "reported":{"kind":"reported","coverage":82.5,"covered_lines":165,"executable_lines":200,
+                         "skipped_tests_count":10,"carried_tests_count":10,"gap_files_count":0,
+                         "carried_from":["prev999"],"gap_reasons":[]},
+             "targets":[{"name":"App","files_count":12,"covered_lines":165,"executable_lines":200,"coverage":82.5}]}
+            """
+        ))
+        let subject = CoverageShowCommandService(
+            coverageService: coverageService,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader
+        )
+
+        try await subject.run(path: nil, fullHandle: nil, branch: nil, commit: "abc123", json: false)
+
+        #expect(ui().contains("Coverage: 82.5% (165 of 200 lines)"))
+        #expect(ui().contains("Complete: Yes"))
+        #expect(ui().contains("Carried From: prev999"))
+        #expect(ui().contains("App: 82.5% (165 of 200 lines)"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func showsIncompleteStatusAndGapReasonsForPartialCommit() async throws {
+        try await givenProject()
+        given(coverageService).getCommitCoverage(
+            fullHandle: .value("acme/app"),
+            serverURL: .value(serverURL),
+            commitSHA: .value("abc123")
+        )
+        .willReturn(try decode(
+            """
+            {"git_commit_sha":"abc123","coverage":0.0,"covered_lines":0,"executable_lines":0,
+             "measured_files_count":0,"unmeasured_files_count":12,"complete":true,"completeness":"signal","partial":false,
+             "partial_schemes":[],"schemes":[],"test_run_ids":[],"measured_at":"2026-10-19T10:00:00Z",
+             "reported":{"kind":"partial","coverage":0.0,"covered_lines":0,"executable_lines":0,
+                         "skipped_tests_count":0,"carried_tests_count":0,"gap_files_count":12,
+                         "carried_from":[],"gap_reasons":["uninstrumented_code"]},
+             "targets":[]}
+            """
+        ))
+        let subject = CoverageShowCommandService(
+            coverageService: coverageService,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader
+        )
+
+        try await subject.run(path: nil, fullHandle: nil, branch: nil, commit: "abc123", json: false)
+
+        #expect(ui().contains("Complete: Incomplete"))
+        #expect(ui().contains("Gap Reasons: uninstrumented_code"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func showsCarriedReportedCoverageForBranchLatestCommit() async throws {
+        try await givenProject()
+        given(coverageService).getBranchCoverage(
+            fullHandle: .value("acme/app"),
+            serverURL: .value(serverURL),
+            branch: .value("main")
+        )
+        .willReturn(try decode(
+            """
+            {"branch":"main","git_commit_sha":"abc123","coverage":0.0,"covered_lines":0,"executable_lines":0,
+             "measured_files_count":0,"unmeasured_files_count":12,"complete":true,"completeness":"signal","partial":false,
+             "partial_schemes":[],"schemes":[],"test_run_ids":[],"measured_at":"2026-10-19T10:00:00Z",
+             "reported":{"kind":"reported","coverage":82.5,"covered_lines":165,"executable_lines":200,
+                         "skipped_tests_count":10,"carried_tests_count":10,"gap_files_count":0,
+                         "carried_from":["prev999"],"gap_reasons":[]},
+             "targets":[{"name":"App","files_count":12,"covered_lines":165,"executable_lines":200,"coverage":82.5}]}
+            """
+        ))
+        let subject = CoverageShowCommandService(
+            coverageService: coverageService,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader
+        )
+
+        try await subject.run(path: nil, fullHandle: nil, branch: "main", commit: nil, json: false)
+
+        #expect(ui().contains("Branch: main"))
+        #expect(ui().contains("Coverage: 82.5% (165 of 200 lines)"))
+        #expect(ui().contains("Complete: Yes"))
+        #expect(ui().contains("Carried From: prev999"))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

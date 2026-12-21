@@ -1,6 +1,24 @@
 defmodule Tuist.MCP.Events.Payload do
   @moduledoc false
 
+  alias Tuist.MCP.Events.Catalog
+
+  def data("automation." <> _phase, %{"automation_id" => id} = args, {account, project}) do
+    fields = %{"automation_id" => id}
+
+    fields =
+      case Map.to_list(Map.take(args, Catalog.automation_resource_ids())) do
+        [{key, value}] when is_binary(value) -> Map.put(fields, key, value)
+        _ -> fields
+      end
+
+    Map.merge(fields, %{
+      "account_handle" => account,
+      "project_handle" => project,
+      "url" => "#{Tuist.Environment.app_url()}/#{account}/automations/rules/#{id}"
+    })
+  end
+
   def data("test_case.marked_flaky", %{"test_case_id" => id}, {account, project}) do
     project_data(account, project, %{"test_case_id" => id}, "tests/test-cases/#{id}")
   end
@@ -12,6 +30,11 @@ defmodule Tuist.MCP.Events.Payload do
 
   def data("test_run.failed", %{"test_run_id" => id} = args, {account, project}) do
     project_data(account, project, failure_context(args, %{"test_run_id" => id}), "tests/test-runs/#{id}")
+  end
+
+  def data("dependency.vulnerability_reported", %{"build_id" => id, "finding_id" => finding}, {account, project}) do
+    fields = %{"build_system" => "once", "build_id" => id, "finding_id" => finding}
+    project_data(account, project, fields, "once/runs/#{URI.encode(id, &URI.char_unreserved?/1)}/dependencies")
   end
 
   def data("ci_job.failed", %{"workflow_job_id" => id, "workflow_run_id" => run_id}, account) do

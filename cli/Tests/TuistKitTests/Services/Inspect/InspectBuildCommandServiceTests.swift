@@ -17,9 +17,11 @@ import TuistXcodeBuildProducts
 import TuistXcodeProjectOrWorkspacePathLocator
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistInspectCommand
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct InspectBuildCommandServiceTests {
     private let subject: InspectBuildCommandService
     private let environment: MockEnvironment

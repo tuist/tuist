@@ -2,11 +2,14 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import XCResultParser
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CoverageExportServiceTests {
     private let lcov = """
     SF:/repo/Sources/Lib/Calculator.swift
@@ -69,7 +72,7 @@ struct CoverageExportServiceTests {
         let mapping = CoverageMapping(
             files: [record.path],
             functions: [CoverageMapping.Function(
-                reference: CoverageObserverOutput.nameReference("add"),
+                reference: ProfileData.nameReference("add"),
                 hash: 1,
                 expressions: [],
                 regions: [

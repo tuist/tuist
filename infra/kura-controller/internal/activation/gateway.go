@@ -178,7 +178,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	waited := false
 	for {
-		target, status := g.resolve(ctx, server, host, authorization)
+		target, status := g.resolve(ctx, server, host, authorization, cacheWrite(r))
 		if status != http.StatusAccepted && status != http.StatusOK {
 			g.Refusals.Record(server, host, authorization, status)
 			unforwardedFailure(w, r, status)
@@ -205,7 +205,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (g *Gateway) resolve(ctx context.Context, server, host, authorization string) (*url.URL, int) {
+// Cache writes are PUT/POST over HTTP and the REAPI methods that store. Only a
+// write cancels a drain of an instance that never stored anything; the control
+// plane answers reads during it 404, a cache miss.
+var cacheWriteGRPCPaths = map[string]bool{
+	"/google.bytestream.ByteStream/Write":                                         true,
+	"/build.bazel.remote.execution.v2.ActionCache/UpdateActionResult":             true,
+	"/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs": true,
+	"/build.bazel.remote.execution.v2.ContentAddressableStorage/SpliceBlob":       true,
+}
+
+func cacheWrite(r *http.Request) bool {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+		return cacheWriteGRPCPaths[r.URL.Path]
+	}
+	return r.Method == http.MethodPut || r.Method == http.MethodPost
+}
+
+func (g *Gateway) resolve(ctx context.Context, server, host, authorization string, write bool) (*url.URL, int) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+"/_internal/kura/activate?host="+url.QueryEscape(host), nil)
 	if err != nil {
 		return nil, http.StatusServiceUnavailable
@@ -213,6 +230,9 @@ func (g *Gateway) resolve(ctx context.Context, server, host, authorization strin
 	req.Header.Set("Authorization", authorization)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Tuist-Cache-Activation-Billing", "1")
+	if write {
+		req.Header.Set("X-Tuist-Cache-Activation-Write", "1")
+	}
 	resp, err := g.Control.Do(req)
 	if err != nil {
 		return nil, http.StatusServiceUnavailable

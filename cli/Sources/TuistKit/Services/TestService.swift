@@ -479,7 +479,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
         }
         let testImpactOutcome = await testImpactSelector?.outcome
         await RunMetadataStorage.current.update(testImpactRunId: testImpactOutcome?.runID)
-        let testImpactSkipList = testImpactOutcome?.skipList
+        await RunMetadataStorage.current.update(testImpactCoverageScope: testImpactOutcome?.coverageScope)
+        Self.logAnsweredCoverageScope(testImpactOutcome?.coverageScope, config: config)
+        var testImpactSkipList = testImpactOutcome?.skipList
         if !isSharding {
             await RunMetadataStorage.current.update(testImpactSkip: testImpactSkipList?.identifiers)
         }
@@ -534,6 +536,17 @@ public struct TestService { // swiftlint:disable:this type_body_length
             )
         }
 
+        // Without a bundle, the build-only run left its selection next to the `.xctestrun` it wrote.
+        if action == .testWithoutBuilding,
+           let buildProductsPath = try await buildProductsWithRunMetadata(
+               derivedDataPath: derivedDataPath,
+               passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
+           )
+        {
+            await RunMetadataStorage.current.restoreMetadata(from: buildProductsPath)
+            testImpactSkipList = await RunMetadataStorage.current.testImpactSkip.map { TestImpactSkipList(identifiers: $0) }
+        }
+
         let passedResultBundlePath = resultBundlePath
 
         let runResultBundlePath =
@@ -555,7 +568,13 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     mapperEnvironment.initialGraph.map(GraphTraverser.init)?.schemes()
                         ?? graphTraverser.schemes()
                 if let scheme = schemes.first(where: { $0.name == schemeName }) {
-                    logTestImpactOutcome(testImpactOutcome)
+                    Self.logTestImpactOutcome(
+                        testImpactOutcome, recordsEvidence: TestCoverageEvidenceService.records(
+                            config: TestCoverageEvidenceService.config(
+                                config, answeredScope: testImpactOutcome?.coverageScope
+                            )
+                        )
+                    )
                     Logger.current.log(
                         level: .info,
                         "The scheme \(schemeName)'s test action has no tests to run, finishing early."
@@ -674,7 +693,12 @@ public struct TestService { // swiftlint:disable:this type_body_length
             action: action,
             requestedTestTargets: testTargets,
             passthroughXcodeBuildArguments: passthroughXcodeBuildArguments,
-            testImpactOutcome: testImpactOutcome
+            testImpactOutcome: testImpactOutcome,
+            recordsEvidence: TestCoverageEvidenceService.records(
+                config: TestCoverageEvidenceService.config(
+                    config, answeredScope: testImpactOutcome?.coverageScope
+                )
+            )
         ) {
             try await finishSkippedTests(
                 schemes: schemes,
@@ -825,13 +849,21 @@ public struct TestService { // swiftlint:disable:this type_body_length
             // that cache raw xctestrun output (rather than an `.xctestproducts` bundle) can then
             // hand it to a later `tuist test --without-building -- -xctestrun <path>` invocation,
             // which reuses the graph and skips project generation entirely.
-            for xctestrunDirectory in try await xctestrunOutputDirectories(derivedDataPath: derivedDataPath)
+            // The run metadata goes there too, so a later `--without-building` run that only shares the
+            // derived data reports the coverage-based selection this build made.
+            for xctestrunDirectory in try await xctestrunOutputDirectories(
+                derivedDataPath: try await buildDerivedDataPath(
+                    derivedDataPath,
+                    passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
+                )
+            )
                 where !writtenGraphDirectories.contains(xctestrunDirectory)
             {
                 try await fileSystem.writeAsJSON(
                     selectiveTestingGraph,
                     at: xctestrunDirectory.appending(component: SelectiveTestingGraph.fileName)
                 )
+                await RunMetadataStorage.current.writeMetadata(to: xctestrunDirectory)
                 writtenGraphDirectories.insert(xctestrunDirectory)
             }
         }
@@ -852,11 +884,49 @@ public struct TestService { // swiftlint:disable:this type_body_length
         return hasXctestrun ? [buildProductsPath] : []
     }
 
+    /// The derived data a build writes into: `--derived-data-path`, else `-derivedDataPath` after `--`.
+    private func buildDerivedDataPath(
+        _ derivedDataPath: AbsolutePath?,
+        passthroughXcodeBuildArguments: [String]
+    ) async throws -> AbsolutePath? {
+        if let derivedDataPath { return derivedDataPath }
+        guard let passed = passedValue(for: "-derivedDataPath", arguments: passthroughXcodeBuildArguments) else { return nil }
+        return try AbsolutePath(validating: passed, relativeTo: try await Environment.current.currentWorkingDirectory())
+    }
+
+    /// The `Build/Products` directory holding the run metadata a build-only run wrote next to its
+    /// `.xctestrun` files, nil when there is none or when an `.xctestrun` there is newer than it:
+    /// another build, made without Tuist, replaced the products since.
+    private func buildProductsWithRunMetadata(
+        derivedDataPath: AbsolutePath?,
+        passthroughXcodeBuildArguments: [String]
+    ) async throws -> AbsolutePath? {
+        guard let buildProductsPath = try await xctestrunOutputDirectories(
+            derivedDataPath: try await buildDerivedDataPath(
+                derivedDataPath,
+                passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
+            )
+        ).first,
+            let metadata = try? await fileSystem.fileMetadata(at: buildProductsPath.appending(component: RunMetadata.fileName))
+        else { return nil }
+        let xctestruns = try await fileSystem.glob(directory: buildProductsPath, include: ["*.xctestrun"]).collect()
+        for xctestrun in xctestruns {
+            if let xctestrunMetadata = try? await fileSystem.fileMetadata(at: xctestrun),
+               xctestrunMetadata.lastModificationDate > metadata.lastModificationDate
+            {
+                return nil
+            }
+        }
+        return buildProductsPath
+    }
+
     // MARK: - Coverage-based test selection
 
     /// The selector that applies coverage-based test selection while the project is generated, nil
-    /// when the run doesn't select: selective testing is off, the project has no Tuist account, or
-    /// the run only executes tests built earlier, which read the selection from the build.
+    /// when the run doesn't select: selective testing is off, the run is local and local selection isn't on
+    /// (`selectsHere`), the project has no Tuist account, or the run only executes tests built earlier,
+    /// which read the selection from the build. A run that uploads no coverage still selects, from the
+    /// evidence other runs recorded. A run its caller narrowed selects among the tests it names.
     private func testImpactSelector(
         config: Tuist,
         path: AbsolutePath,
@@ -869,6 +939,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         destinationSimulator: SimulatorDeviceAndRuntime?
     ) throws -> TestImpactSelector? {
         guard Self.selectsTestsByCoverage(config: config),
+              Self.selectsHere(config: config, isCI: Environment.current.isCI, environment: Environment.current.variables),
               !ignoreSelectiveTesting,
               action != .testWithoutBuilding,
               let fullHandle = config.fullHandle
@@ -886,7 +957,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 platform: platform.flatMap { try? XcodeGraph.Platform.from(commandLineValue: $0) }
                     ?? resolvedDestination.flatMap(XcodeGraph.Platform.init(xcodebuildDestination:)),
                 coverage: UploadResultBundleService.uploadsCoverage(config: config),
-                trackedFiles: config.testInsights.selectiveTesting?.trackedFiles ?? []
+                trackedFiles: config.testInsights.selectiveTesting?.trackedFiles ?? [],
+                coveragePaths: config.testInsights.coverage.paths
             ),
             gitController: gitController,
             resolveBaselineService: resolveTestImpactBaselineService,
@@ -900,7 +972,20 @@ public struct TestService { // swiftlint:disable:this type_body_length
         config.testInsights.selectiveTesting?.strategy == .coverage
     }
 
-    private func logTestImpactOutcome(_ outcome: TestImpactOutcome?) {
+    /// Whether coverage selects where the run runs: always on CI, and locally only with `.coverage(local: true)` or
+    /// `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1`; `0` turns local selection off whatever the manifest says.
+    static func selectsHere(config: Tuist, isCI: Bool, environment: [String: String]) -> Bool {
+        if isCI { return true }
+        switch environment["TUIST_TEST_SELECTIVE_TESTING_LOCAL"]?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "1", "true", "yes": return true
+        case "0", "false", "no": return false
+        default: return config.testInsights.selectiveTesting?.local ?? false
+        }
+    }
+
+    /// `recordsEvidence` says whether the run records evidence (`TestCoverageEvidenceService.records(config:)`): a
+    /// selection that doesn't is told it refreshes nothing, as on the other clients.
+    static func logTestImpactOutcome(_ outcome: TestImpactOutcome?, recordsEvidence: Bool = true) {
         switch outcome {
         case nil:
             return
@@ -918,12 +1003,41 @@ public struct TestService { // swiftlint:disable:this type_body_length
             ].compactMap { $0 }.joined(separator: ", ")
             let skipped = skippedModules.isEmpty ? "" : " No test selected in: \(skippedModules.joined(separator: ", "))."
             Logger.current.notice("Coverage-based test selection: \(counts.isEmpty ? "tests selected" : counts).\(skipped)")
-        case let .fallback(_, reason, matchedPath):
+            if !recordsEvidence {
+                Logger.current.notice(
+                    "This run records no evidence (it needs coverage upload scoped to tests), so the tests it passes are selected again until a run that records evidence passes them."
+                )
+            }
+        case .fallback where outcome?.runsEveryTest == true:
+            Logger.current.notice("Every test runs, as the project's branch rules decide for this branch.")
+        case let .fallback(_, reason, matchedPath, dirtyPaths, _):
+            // A completion warning, not a notice mid-run: a dirty checkout that turns selection off is
+            // easy to miss otherwise. The server reports most dirty checkouts as the tracked file they
+            // changed, so the dirty files show whenever there are any.
             let path = matchedPath.map { " (\($0))" } ?? ""
-            Logger.current.notice(
-                "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path). Every test of the targets selective testing left runs."
-            )
+            let dirty = dirtyPaths == [matchedPath].compactMap { $0 } ? nil : Self.dirtyDetail(dirtyPaths)
+            AlertController.current.warning(.alert(
+                "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path). Every test of the targets selective testing left ran.\(dirty.map { " Uncommitted changes in the checkout: \($0)." } ?? "")"
+            ))
         }
+    }
+
+    /// Says which coverage scope the run follows when the project's branch rules chose it
+    /// (`TestCoverageEvidenceService.answeredScope(_:config:)`) and the run collects coverage.
+    static func logAnsweredCoverageScope(_ answered: String?, config: Tuist) {
+        guard UploadResultBundleService.uploadsCoverage(config: config),
+              let scope = TestCoverageEvidenceService.answeredScope(answered, config: config)
+        else { return }
+        let level = scope == .test ? "records what each test executed" : "reports run-level coverage"
+        Logger.current.notice("The run \(level), as the project's branch rules decide.")
+    }
+
+    /// Up to five of the files that made the checkout dirty, so a CI log shows the cause.
+    static func dirtyDetail(_ paths: [String]) -> String? {
+        guard !paths.isEmpty else { return nil }
+        let shown = paths.sorted().prefix(5)
+        let rest = paths.count - shown.count
+        return shown.joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "")
     }
 
     // MARK: - Quarantine
@@ -1057,6 +1171,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
         )
 
         await RunMetadataStorage.current.restoreMetadata(from: shard.testProductsPath)
+        if let coverageScope = shard.coverageScope {
+            await RunMetadataStorage.current.update(testImpactCoverageScope: coverageScope)
+        }
 
         // A shard run is restricted from four directions, and all four would otherwise go out as
         // `-only-testing`, which xcodebuild runs the union of: a shard scoped to a whole module
@@ -1166,14 +1283,14 @@ public struct TestService { // swiftlint:disable:this type_body_length
         if let selectiveTestingGraph = shard.selectiveTestingGraph {
             // A target the plan split across shards is stored only once every shard holding part of it
             // passed its part. One this shard holds whole is stored once it passed, unless the request
-            // narrowed it.
+            // narrowed it. Tests coverage-based selection skipped count as verified at this hash, so a
+            // target whose other tests passed is stored, and so is one coverage skipped whole once the
+            // shard passed.
             let requestedTestIdentifiers = ShardTestSelection.onlyTestIdentifiers(requestRestrictions)
             let storable = { (names: Set<String>) in
-                (
-                    requestedTestIdentifiers.isEmpty
-                        ? names
-                        : names.intersection(Self.fullyRunTestTargetNames(requestedTestIdentifiers))
-                ).subtracting(testImpactSkipList.narrowedModules)
+                requestedTestIdentifiers.isEmpty
+                    ? names
+                    : names.intersection(Self.fullyRunTestTargetNames(requestedTestIdentifiers))
             }
             let moduleOutcomes = await moduleOutcomes(resultBundlePath: resultBundlePath)
             let passingNames = passingTargetNames(
@@ -1194,7 +1311,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 try await storeSuccessfulTestHashesFromGraph(
                     selectiveTestingGraph: selectiveTestingGraph,
                     passingTargetNames: storable(passingNames)
-                        .filter { shardIndicesBySplitTarget[$0] == nil },
+                        .filter { shardIndicesBySplitTarget[$0] == nil }
+                        .union(storable(testError == nil ? Set(testImpactSkipList.modules) : [])),
                     cacheStorage: hashUploadStorage
                 )
                 try await storeSplitTestTargetHashes(
@@ -1280,7 +1398,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
             .update(testPlatform: destination.flatMap(XcodeGraph.Platform.init(xcodebuildDestination:)))
         let session = await testCoverageEvidenceService.prepare(
             platform: destination.flatMap(TestCoverageEvidencePlatform.init(destination:)),
-            config: config
+            config: TestCoverageEvidenceService.config(
+                config, answeredScope: await RunMetadataStorage.current.testImpactCoverageScope
+            )
         )
         let runStartedAt = Date()
         var runError: Error?
@@ -1560,13 +1680,15 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 : [],
             withholding: stressResult
         )
+        // The modules coverage skipped whole were pruned when the products were built, so they're
+        // stored once the run passed, as the ones whose other tests passed are.
+        let coverageSkippedNames = testError == nil ? await Self.testImpactSkippedTargetNames() : []
+        let storableNames = passingNames.union(coverageSkippedNames)
         try await storeSuccessfulTestHashesFromGraph(
             selectiveTestingGraph: selectiveTestingGraph,
-            passingTargetNames: (
-                onlyTestIdentifiers.isEmpty
-                    ? passingNames
-                    : passingNames.intersection(Self.fullyRunTestTargetNames(onlyTestIdentifiers))
-            ).subtracting(await Self.testImpactNarrowedTargetNames()),
+            passingTargetNames: onlyTestIdentifiers.isEmpty
+                ? storableNames
+                : storableNames.intersection(Self.fullyRunTestTargetNames(onlyTestIdentifiers)),
             cacheStorage: hashUploadStorage
         )
 
@@ -2201,7 +2323,23 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     testPlanConfiguration: testPlanConfiguration,
                     action: action,
                     passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
-                ).subtracting(await Self.testImpactNarrowedTargetNames())
+                )
+                // Coverage-based selection pruned the modules it skipped whole from the generated
+                // scheme, so they come from the initial graph, within what the run asked for.
+                let selections = testSchemeRun.testTargets.map(\.description)
+                    + XcodeBuildTestCommandService.testIdentifiers(for: "-only-testing", in: passthroughXcodeBuildArguments)
+                let skippedByCoverage = await Self.testImpactSkippedTargetNames()
+                let coverageSkippedNames = (
+                    selections.isEmpty
+                        ? skippedByCoverage
+                        : skippedByCoverage.intersection(Self.fullyRunTestTargetNames(selections))
+                ).subtracting(passthroughSkippedTestTargetNames(passthroughXcodeBuildArguments))
+                let coverageSkippedTargets = initialTestTargets(
+                    mapperEnvironment: mapperEnvironment,
+                    schemes: [testScheme],
+                    testPlanConfiguration: testPlanConfiguration,
+                    action: action
+                ).filter { coverageSkippedNames.contains($0.target.name) }
 
                 do {
                     try await self.testScheme(
@@ -2262,6 +2400,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                         for: [testScheme], testPlanConfiguration: testPlanConfiguration, graph: graph, action: action
                     )
                     .filter { fullyRunTargetNames.contains($0.target.name) }
+                    passingTestTargets += coverageSkippedTargets
                 }
             }
         } catch {
@@ -2465,7 +2604,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
         action: XcodeBuildTestAction,
         requestedTestTargets: [TestIdentifier] = [],
         passthroughXcodeBuildArguments: [String] = [],
-        testImpactOutcome: TestImpactOutcome? = nil
+        testImpactOutcome: TestImpactOutcome? = nil,
+        recordsEvidence: Bool = true
     ) -> Bool {
         let testActionTargets = testActionTargets(
             for: schemes,
@@ -2487,7 +2627,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
             mapperEnvironment: mapperEnvironment,
             action: action,
             requestedTestTargets: requestedTestTargets,
-            testImpactOutcome: testImpactOutcome
+            testImpactOutcome: testImpactOutcome,
+            recordsEvidence: recordsEvidence
         )
 
         let passthroughSkippedTargetNames = passthroughSkippedTestTargetNames(passthroughXcodeBuildArguments)
@@ -2520,7 +2661,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
         mapperEnvironment: MapperEnvironment,
         action: XcodeBuildTestAction,
         requestedTestTargets: [TestIdentifier],
-        testImpactOutcome: TestImpactOutcome?
+        testImpactOutcome: TestImpactOutcome?,
+        recordsEvidence: Bool
     ) {
         let requestedTargetNames = Set(requestedTestTargets.map(\.target))
         let skippedByCoverage = Set(testImpactOutcome?.skippedModules ?? [])
@@ -2546,7 +2688,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     "The following targets have not changed since the last successful run and will be skipped: \(skippedBySelectiveTesting.map(\.target.name).sorted().joined(separator: ", "))"
                 )
         }
-        logTestImpactOutcome(testImpactOutcome)
+        Self.logTestImpactOutcome(testImpactOutcome, recordsEvidence: recordsEvidence)
     }
 
     /// The scheme's test targets a run executes every test of. Only these can have their selective-testing
@@ -2969,8 +3111,12 @@ public struct TestService { // swiftlint:disable:this type_body_length
         // soon as the run ends, before a stress pass runs tests over the same derived data and
         // replaces the profile both read.
         await RunMetadataStorage.current.update(testPlatform: testPlatform)
-        let evidenceSession = action == .build ? nil : await testCoverageEvidenceService
-            .prepare(platform: evidencePlatform, config: config)
+        let evidenceSession = action == .build ? nil : await testCoverageEvidenceService.prepare(
+            platform: evidencePlatform,
+            config: TestCoverageEvidenceService.config(
+                config, answeredScope: await RunMetadataStorage.current.testImpactCoverageScope
+            )
+        )
         let runStartedAt = Date()
         let recordCoverageEvidence = {
             if let evidenceSession {
@@ -3154,11 +3300,11 @@ public struct TestService { // swiftlint:disable:this type_body_length
         testIdentifier.split(separator: "/", maxSplits: 1).first.map(String.init) ?? testIdentifier
     }
 
-    /// The targets coverage-based test selection ran only some tests of, through the skip file, in
-    /// an unsharded run. Shards read theirs from the shard.
-    private static func testImpactNarrowedTargetNames() async -> Set<String> {
+    /// The targets coverage-based test selection skipped whole in an unsharded run, which the generated
+    /// project left out. Shards read theirs from the shard.
+    private static func testImpactSkippedTargetNames() async -> Set<String> {
         guard let identifiers = await RunMetadataStorage.current.testImpactSkip else { return [] }
-        return TestImpactSkipList(identifiers: identifiers).narrowedModules
+        return Set(TestImpactSkipList(identifiers: identifiers).modules)
     }
 
     /// The targets `-only-testing` selects whole, without another identifier narrowing them.
@@ -3456,6 +3602,15 @@ public struct TestService { // swiftlint:disable:this type_body_length
         }
     }
 
+    /// The coverage a run that skipped every test reports: none, unless coverage-based selection
+    /// decided it and the run collects coverage. Then it measured nothing on purpose, and an empty
+    /// partial block says so, so the server folds its commit with every skipped test carried, as
+    /// for Gradle, Mix and Cargo. A run that executed tests and lost its coverage sends none.
+    static func skippedRunCoverage(coverageEnabled: Bool?, testImpactRunId: String?) -> TestRunCoverage? {
+        guard coverageEnabled == true, testImpactRunId != nil else { return nil }
+        return TestRunCoverage(tool: "xccov", partial: true, files: [])
+    }
+
     private func uploadSkippedTestSummary(
         schemeName: String?,
         config: Tuist,
@@ -3495,7 +3650,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         let gitInfo = try await gitController.gitInfo(workingDirectory: gitInfoDirectory)
         let ciInfo = ciController.ciInfo()
         let buildRunId = await RunMetadataStorage.current.buildRunId
-        let gitHistory = await gitHistoryService.publish(
+        let gitHistory = await gitHistoryService.sync(
             gitInfo: gitInfo,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,
@@ -3503,6 +3658,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
             coverage: UploadResultBundleService.uploadsCoverage(config: config)
         )
 
+        let testImpactRunId = await RunMetadataStorage.current.testImpactRunId
         let test = try await createTestService.createTest(
             fullHandle: fullHandle,
             serverURL: serverURL,
@@ -3529,13 +3685,13 @@ public struct TestService { // swiftlint:disable:this type_body_length
             skipTestIdentifiers: [],
             stressNewTests: nil,
             gitHistory: gitHistory?.payload,
-            coverage: nil,
+            coverage: Self.skippedRunCoverage(coverageEnabled: coverageEnabled, testImpactRunId: testImpactRunId),
             coverageEnabled: coverageEnabled,
-            testImpactRunId: await RunMetadataStorage.current.testImpactRunId
+            testImpactRunId: testImpactRunId
         )
 
         await RunMetadataStorage.current.update(testRunId: test.id)
-        await gitHistoryService.upload(
+        await gitHistoryService.uploadFiles(
             gitHistory,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,

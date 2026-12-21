@@ -9,13 +9,16 @@ defmodule Tuist.Alerts.Workers.AlertWorker do
 
   alias Tuist.Alerts
   alias Tuist.Alerts.Alert
+  alias Tuist.Alerts.Cutover
   alias Tuist.Repo
   alias Tuist.Slack
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"alert_rule_id" => alert_rule_id}} = job) do
-    {:ok, alert_rule} = Alerts.get_alert_rule(alert_rule_id)
-    check_and_notify(alert_rule, last_attempt?(job))
+    case Alerts.get_alert_rule(alert_rule_id) do
+      {:ok, alert_rule} -> check_and_notify(alert_rule, last_attempt?(job))
+      {:error, :not_found} -> :ok
+    end
   end
 
   def perform(_job) do
@@ -32,22 +35,29 @@ defmodule Tuist.Alerts.Workers.AlertWorker do
 
   defp check_and_notify(alert_rule, last_attempt?) do
     alert_rule = Repo.preload(alert_rule, project: [account: :slack_installation])
+    latest = Alerts.get_latest_alert(alert_rule.id)
+    now = DateTime.utc_now(:second)
 
-    cond do
-      not Alerts.cooldown_elapsed?(alert_rule) ->
-        :ok
+    {decision, sample} =
+      cond do
+        not Alerts.cooldown_elapsed?(latest, now) ->
+          {:cooldown, :skipped}
 
-      not slack_configured?(alert_rule) ->
-        :ok
+        not slack_configured?(alert_rule) ->
+          {:slack_unavailable, :skipped}
 
-      true ->
-        case Alerts.evaluate(alert_rule) do
-          {:triggered, result} ->
-            notify(alert_rule, result, last_attempt?)
+        true ->
+          case Alerts.measure(alert_rule) do
+            :no_data -> {:no_data, :no_data}
+            {status, _} = sample -> {status, sample}
+          end
+      end
 
-          :ok ->
-            :ok
-        end
+    Cutover.shadow(alert_rule, latest, now, decision, sample)
+
+    case sample do
+      {:triggered, result} -> notify(alert_rule, result, last_attempt?)
+      _ -> :ok
     end
   end
 

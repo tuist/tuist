@@ -196,8 +196,8 @@ func TestCheckoutColdHostRestoresTheHeadAndBuildsFromTheExport(t *testing.T) {
 	if slots, _ := store.Snapshot(); len(slots) != 0 {
 		t.Fatalf("a cold checkout admitted a branch that cannot exist: %+v", slots)
 	}
-	if len(*reports) != 1 || (*reports)[0]["state"] != "deleted" || (*reports)[0]["id"] != checkoutTestUse {
-		t.Fatalf("the cold use was not ended: %v", *reports)
+	if len(*reports) != 1 || (*reports)[0]["state"] != "deleted" || (*reports)[0]["id"] != checkoutTestUse || (*reports)[0]["cold_reason"] != cachevolumes.ColdNotOnHost {
+		t.Fatalf("the cold use was not ended as not on this host: %v", *reports)
 	}
 
 	// The job's export is taken out of the share once the pod is gone.
@@ -366,6 +366,9 @@ func TestCheckoutHostDeniesALineageItRefusedToStart(t *testing.T) {
 	}
 	if len(*reports) != 2 || (*reports)[1]["state"] != "deleted" || (*reports)[1]["id"] != checkoutTestUse {
 		t.Fatalf("the denied use was not ended: %v", *reports)
+	}
+	if (*reports)[0]["cold_reason"] != cachevolumes.ColdNoSavedCopy || (*reports)[1]["cold_reason"] != cachevolumes.ColdRefused {
+		t.Fatalf("the ended uses do not say why they got no checkout: %v", *reports)
 	}
 }
 

@@ -3,7 +3,6 @@ defmodule Tuist.RunnersTest do
 
   import Mimic
   import TuistTestSupport.Fixtures.AccountsFixtures
-  import TuistTestSupport.Fixtures.SandboxesFixtures, only: [sandbox_fixture: 1]
 
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
@@ -27,17 +26,21 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.PodDispatch
   alias Tuist.Runners.Profile
+  alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Runners.VolumeHeads
   alias Tuist.Runners.VolumeMasterOrphans
   alias Tuist.Runners.Workers.AbortVolumeMasterUploadWorker
+  alias Tuist.Runners.Workers.ConcurrencySizingWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterOrphanWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Sandboxes.SandboxEvent.Buffer
   alias Tuist.VCS
+  alias TuistTestSupport.Fixtures.SandboxesFixtures
 
   setup :verify_on_exit!
 
@@ -113,6 +116,55 @@ defmodule Tuist.RunnersTest do
       assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
+    # The controller reports a Pod stopped and then deletes it, while the
+    # guest keeps polling until it halts. A job claimed in that window
+    # waited out PodReconciliationWorker's 15 minutes on 2026-12-04.
+    test "refuses a Pod the controller is deleting before attempting a claim" do
+      pod =
+        "pod-1"
+        |> pod_with_image("ghcr.io/tuist/tuist-runner@sha256:current")
+        |> put_in(["metadata", "deletionTimestamp"], "2026-12-04T21:55:31Z")
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "an image pool's Pod looks only for jobs of the image it runs, read from the Pod" do
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", fleet)}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", image)} end)
+      # Its Pods never run the pool's spec.image, so they are never stale.
+      reject(&K8sClient.get_runner_pool/2)
+      reject(&Jobs.pick_queued_top_k/5)
+      expect(Jobs, :pick_queued_top_k, fn ^fleet, _, _, _, _, [runner_image: ^image] -> {:error, :empty} end)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "refuses a Pod that is already gone before attempting a claim" do
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:error, :not_found} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "returns :drain when Pod is stale and the controller marked it drain-eligible" do
       old_image = "ghcr.io/tuist/tuist-runner@sha256:old"
       new_image = "ghcr.io/tuist/tuist-runner@sha256:new"
@@ -128,6 +180,36 @@ defmodule Tuist.RunnersTest do
       expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
         {:ok, pod_with_image("pod-1", old_image, drain_eligible: true)}
       end)
+
+      assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    # On 15 Dec six idle runners still ran a broken image three minutes after
+    # the fix reached their pool, at the controller's 5% roll pace.
+    test "drains a stale Pod at once when the post-promotion check withdrew its image" do
+      old_image = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("d", 64)
+      new_image = "ghcr.io/tuist/tuist-runner@sha256:new"
+
+      {:ok, rollout} =
+        Tuist.Runners.ImageRollouts.start_rollout("0.88.3", [
+          %{
+            line: "bundle-27.stacked",
+            candidate_pool: "fleet-a-candidate",
+            baseline_image: new_image,
+            target_image: old_image
+          }
+        ])
+
+      Tuist.Runners.ImageRolloutLine
+      |> Ecto.Query.where([l], l.runner_image_rollout_id == ^rollout.id)
+      |> Repo.update_all(set: [watch_status: :reverted])
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:ok, pool_with_image(new_image)} end)
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", old_image)} end)
 
       assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
@@ -341,7 +423,7 @@ defmodule Tuist.RunnersTest do
       stub_dispatch_path(account, candidate_with_label(account, "tuist-default"), self(), record_running_raises: true)
       test_pid = self()
 
-      stub(Claims, :release, fn workflow_job_id, _claimed_at ->
+      stub(Claims, :release, fn workflow_job_id, _claimed_at, _reason ->
         send(test_pid, {:released, workflow_job_id})
         :ok
       end)
@@ -357,7 +439,7 @@ defmodule Tuist.RunnersTest do
 
       stub(Claims, :record_dispatch, fn "pod-1", _account_id, 90_001 -> {:error, :pod_dispatch_not_recorded} end)
 
-      stub(Claims, :release, fn workflow_job_id, _claimed_at ->
+      stub(Claims, :release, fn workflow_job_id, _claimed_at, _reason ->
         send(test_pid, {:released, workflow_job_id})
         :ok
       end)
@@ -545,7 +627,7 @@ defmodule Tuist.RunnersTest do
         mint_error
       end)
 
-      expect(Claims, :release, fn workflow_job_id, ^first_claimed_at ->
+      expect(Claims, :release, fn workflow_job_id, ^first_claimed_at, _reason ->
         assert workflow_job_id == failed_candidate.workflow_job_id
         :ok
       end)
@@ -752,6 +834,17 @@ defmodule Tuist.RunnersTest do
 
       assert {:ok, %{cache_signing_grant: "signed-grant-token"}} =
                Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "records the image the Pod ran on its billing session" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      stub_dispatch_path(account, candidate, self())
+
+      assert {:ok, _} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert %RunnerSession{image: "ghcr.io/tuist/tuist-runner@sha256:current"} =
+               Repo.get_by!(RunnerSession, pod_name: "pod-1")
     end
 
     test "treats a job as untrusted (cold) when the workflow-run lookup fails, fail-closed" do
@@ -1101,6 +1194,7 @@ defmodule Tuist.RunnersTest do
 
       assert_receive {:jit_labels, labels}
       assert "shape-linux-4vcpu-16gb" in labels
+      assert "tuist-env-test" in labels
     end
 
     test "tries the next queued job after losing a claim race" do
@@ -1233,12 +1327,11 @@ defmodule Tuist.RunnersTest do
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-2")
     end
 
-    # On 26 Nov a job from a personal account's repository, whose runner
-    # GitHub refuses with a 403, kept the macOS 26.5 pool without a ready runner
-    # for most of a day: every failed mint left its Pod stamped busy, the
-    # orphaned-stamp sweep deleted it, and the still-queued job kept the pool
-    # scaled to replace it.
-    test "parks a job whose GitHub App permission prevents minting, counts it as refused and leaves the Pod idle" do
+    # On 26 Nov a job whose runner could not be minted kept the macOS 26.5 pool
+    # without a ready runner for most of a day: every failed mint left its Pod
+    # stamped busy, the orphaned-stamp sweep deleted it, and the still-queued
+    # job kept the pool scaled to replace it.
+    test "parks a job whose account's GitHub App is not installed, counts it as refused and leaves the Pod idle" do
       failed_account = account_fixture()
       eligible_account = account_fixture()
       failed_candidate = candidate_with_label(failed_account, "tuist-default", workflow_job_id: 90_131)
@@ -1262,7 +1355,7 @@ defmodule Tuist.RunnersTest do
         failed_candidate,
         eligible_account,
         eligible_candidate,
-        {:error, {:repository_administration_permission_required, 403, %{"message" => "Forbidden"}}},
+        {:error, :not_installed},
         :account
       )
 
@@ -1290,6 +1383,46 @@ defmodule Tuist.RunnersTest do
       assert Jobs.queued_count_by_fleet("fleet-a") == 0
     end
 
+    # A repository a personal GitHub account owns can never get a runner: the
+    # App lacks `administration: write`. Parked, the job was retried every 30
+    # minutes until GitHub cancelled it a day later.
+    test "finishes a job whose repository is not owned by a GitHub organization as refused instead of parking it" do
+      failed_account = account_fixture()
+      eligible_account = account_fixture()
+      failed_candidate = candidate_with_label(failed_account, "tuist-default", workflow_job_id: 90_141)
+      eligible_candidate = candidate_with_label(eligible_account, "tuist-default", workflow_job_id: 90_142)
+      :ok = WorkflowJobs.upsert_queued(failed_candidate)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      stub_mint_failure_then_success(
+        failed_account,
+        failed_candidate,
+        eligible_account,
+        eligible_candidate,
+        {:error, {:repository_administration_permission_required, 403, %{"message" => "Forbidden"}}},
+        :account
+      )
+
+      assert {:ok, %{workflow_job_id: 90_142}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "repository_not_org_owned"}}
+      refute_received {:refused, _, %{reason: "account_mint_failed"}}
+
+      assert %WorkflowJob{status: "completed", conclusion: "refused", dispatch_held_until: nil} =
+               Repo.get!(WorkflowJob, 90_141)
+    end
+
     test "does not claim a job for an account whose free allowance ran out after it was queued" do
       # The allowance is also checked when a job is queued, but a free account
       # can queue far more than it may run while its minutes are unspent.
@@ -1309,13 +1442,51 @@ defmodule Tuist.RunnersTest do
 
       stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
 
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
-
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", excluded_account_ids, [], [], _k ->
-        assert excluded_account_ids == [exhausted_account_id]
-        {:error, :empty}
+      stub(Jobs, :pick_queued_top_k, fn
+        "fleet-a", [], [], [], _k -> {:ok, [candidate]}
+        "fleet-a", [^exhausted_account_id], [], [], _k -> {:error, :empty}
       end)
 
+      reject(&Claims.attempt/6)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      # Every idle runner polls the same queued job; it is one refused job.
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "allowance_exhausted"}}
+      refute_received {:refused, _, _}
+    end
+
+    test "leaves a queued job for the next poll when its allowance cannot be checked" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default", workflow_job_id: 90_122)
+
+      stub(Tuist.Accounts, :get_account_by_id, fn _id ->
+        raise DBConnection.ConnectionError, message: "connection not available", reason: :queue_timeout
+      end)
+
+      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      stub(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
       reject(&Claims.attempt/6)
 
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
@@ -1406,6 +1577,11 @@ defmodule Tuist.RunnersTest do
       end)
 
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", pod_name)
+
+      assert_enqueued(
+        worker: ConcurrencySizingWorker,
+        args: %{"account_id" => capped_account.id, "platform" => "linux"}
+      )
     end
 
     test "skips a busy account without consuming the lost-race retry budget" do
@@ -1541,6 +1717,46 @@ defmodule Tuist.RunnersTest do
 
       assert {:ok, %{runner_name: runner_name}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
       assert String.starts_with?(runner_name, "pod-1-")
+    end
+
+    test "returns the job to the queue when the Pod is deleted between its read and the owner-label stamp" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      claimed_at = DateTime.utc_now()
+      test_pid = self()
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
+
+      expect(Claims, :attempt, fn 90_001, _account_id, "fleet-a", "pod-1", _resources, nil ->
+        {:ok, %{claimed_at: claimed_at}}
+      end)
+
+      expect(Jobs, :record_claimed, fn ^candidate, "pod-1", ^claimed_at -> :ok end)
+
+      expect(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
+        {:ok, %{dispatch_label: "shape-linux-4vcpu-16gb", runner_labels: ["self-hosted", "Linux", "X64"]}}
+      end)
+
+      stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", _patch -> {:error, :not_found} end)
+      reject(&GitHubClient.generate_jit_config/3)
+
+      expect(Claims, :release, fn 90_001, ^claimed_at, _reason ->
+        send(test_pid, :released)
+        :ok
+      end)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert_received :released
+      refute Repo.get(PodDispatch, "pod-1")
     end
   end
 
@@ -2082,7 +2298,7 @@ defmodule Tuist.RunnersTest do
   end
 
   describe "scaling_signals_for_fleet/1" do
-    defp queue_job(account, workflow_job_id, fleet_name, resources) do
+    defp queue_job(account, workflow_job_id, fleet_name, resources, label \\ "") do
       :ok =
         Jobs.enqueue(%{
           workflow_job_id: workflow_job_id,
@@ -2098,8 +2314,64 @@ defmodule Tuist.RunnersTest do
           job_name: "build",
           head_branch: "main",
           head_sha: "deadbeef",
-          requested_dispatch_label: ""
+          requested_dispatch_label: label
         })
+    end
+
+    test "a Linux line pool counts the jobs routed to its candidate, which asks only for its probe" do
+      account = account_fixture()
+      line = "tuist-runner-pool-linux-4vcpu-16gb"
+      candidate = line <> "-candidate"
+      resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+
+      stub(Catalog, :candidate_pool_name, fn
+        ^line -> candidate
+        _pool -> nil
+      end)
+
+      # A customer job routed to the candidate through its profile is the
+      # line's demand, since the line's runners take it.
+      queue_job(account, 92_001, candidate, resources, Profile.prefix() <> "linux")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+
+      assert %{queued: 0, withheld: 0, p95_concurrent_last_hour: 0, learned_warm_floor: 0} =
+               Runners.scaling_signals_for_fleet(candidate)
+
+      # The line probe names the candidate's own label, so only the candidate
+      # runs it, and the line does not count it. A waiting customer job keeps
+      # the seat for itself (the peak guard).
+      queue_job(account, 92_002, candidate, resources, "shape-linux-4vcpu-16gb-candidate")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
+
+      # Once no customer job waits, the candidate asks for the probe.
+      assert {:ok, _} = Jobs.complete(92_001, "success")
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(candidate)
+
+      # A customer job queued on the line itself holds the probe too.
+      queue_job(account, 92_003, line, resources, Profile.prefix() <> "linux")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
+    end
+
+    # 2026-12-16: the `tuist` account's own CI held its Linux headroom, the
+    # candidate reported nothing, and preemption retired the probe's runner.
+    test "a Linux candidate reports a probe its account has no headroom for as withheld" do
+      account = account_fixture()
+      candidate = "tuist-runner-pool-linux-4vcpu-16gb-candidate"
+      resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+      headroom = Concurrency.headroom_jobs(account.id, resources)
+
+      for i <- 0..headroom do
+        queue_job(account, 93_000 + i, candidate, resources, "shape-linux-4vcpu-16gb-candidate")
+      end
+
+      assert %{queued: ^headroom, withheld: 1} = Runners.scaling_signals_for_fleet(candidate)
+
+      # A customer job waiting on the line still holds every probe back.
+      queue_job(account, 93_900, "tuist-runner-pool-linux-4vcpu-16gb", resources, Profile.prefix() <> "linux")
+      assert %{queued: 0, withheld: 0} = Runners.scaling_signals_for_fleet(candidate)
     end
 
     test "reports full queue depth while the account has headroom" do
@@ -2167,6 +2439,45 @@ defmodule Tuist.RunnersTest do
       end
 
       assert %{queued: ^headroom, withheld: 2} = Runners.scaling_signals_for_fleet(fleet)
+    end
+
+    test "reports an image pool's queued jobs per image, oldest image first" do
+      account = account_fixture()
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
+
+      stub(Catalog, :shapes, fn
+        :linux -> [%{vcpus: 4, memory_gb: 16, key: "4vcpu-16gb", default?: true, pool_dispatch_label: ""}]
+        :macos -> []
+      end)
+
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      assert Catalog.image_pool?(fleet)
+      start = DateTime.add(DateTime.utc_now(), -600, :second)
+
+      for {image, i} <- Enum.with_index(["img-b", "img-a", "img-b"]) do
+        :ok =
+          Jobs.enqueue(%{
+            workflow_job_id: 93_000 + i,
+            account_id: account.id,
+            fleet_name: fleet,
+            platform: "linux",
+            vcpus: 4,
+            memory_gb: 16,
+            repository: "acme/cli",
+            workflow_run_id: 930_000 + i,
+            run_attempt: 1,
+            workflow_name: "CI",
+            job_name: "build",
+            head_branch: "main",
+            head_sha: "deadbeef",
+            requested_dispatch_label: "",
+            runner_image: image,
+            enqueued_at: DateTime.add(start, i, :second)
+          })
+      end
+
+      assert %{queued: 3, images: [%{image: "img-b", queued: 2}, %{image: "img-a", queued: 1}]} =
+               Runners.scaling_signals_for_fleet(fleet)
     end
 
     # Warm runners past what the pool's accounts can claim hold seats that
@@ -2264,42 +2575,210 @@ defmodule Tuist.RunnersTest do
       assert %{queued: 1, withheld: 0} = Runners.scaling_signals_for_fleet(fleet)
     end
 
-    # A warm sandbox pool runs no job, so without its shape's creates it
-    # reported no use and the controller gave its slot to idle CI runners.
-    test "reports a warm macOS sandbox pool's use from the creates of its shape" do
-      account = account_fixture()
+    # A warm sandbox pool runs no job, so its use is the template boots of its
+    # image and shape, which `sandbox_events` keeps after the sandbox is
+    # deleted. Each test shape is unique: the events table is shared.
+    test "learns a warm macOS sandbox pool's floor from the boots of its image and shape" do
+      gb = 1_000 + System.unique_integer([:positive])
+      bundle = "bundle-t#{System.unique_integer([:positive])}"
+      pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb"
+      bundle_pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{bundle}-#{gb}gb"
       now = DateTime.utc_now()
+      burst_ago = 5_400 + now.minute * 60 + now.second
 
-      created = fn platform, memory_mb, minutes_ago ->
-        sandbox_fixture(
-          account: account,
-          platform: platform,
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+      stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+        [
+          %{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"], flagged: false},
+          %{name: bundle, os_version: "macos-27", xcode_versions: ["27.2"], flagged: false}
+        ]
+      end)
+
+      started = fn template, boot_source, gb, seconds_ago ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: 1,
+          sandbox_id: Ecto.UUID.generate(),
+          event: "started",
+          source: "api",
           vcpus: 8,
-          memory_mb: memory_mb,
-          inserted_at: DateTime.add(now, -minutes_ago, :minute)
-        )
+          memory_mb: gb * 1024,
+          workspace_gb: 30,
+          boot_source: boot_source,
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: 0,
+          error_message: "",
+          node_name: "",
+          template: template,
+          platform: "darwin",
+          repository: "",
+          inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()
+        }
       end
 
-      created.(:darwin, 8192, 10)
-      created.(:darwin, 8192, 3 * 60)
-      created.(:darwin, 16_384, 2 * 60)
-      # Linux has an 8 x 16384 shape too, and must not count.
-      created.(:linux, 16_384, 5)
-      created.(:darwin, 24_576, 2 * 24 * 60)
+      Buffer.insert_all([
+        # The default image: a burst of three about 2 h ago, 50 s apart
+        # (`macos`, the default Xcode's bundle, and an event from before
+        # templates were recorded), ending half past an hour so it stays in
+        # one, then a warm claim 10 minutes ago.
+        started.("macos", "template", gb, burst_ago + 100),
+        started.("macos-bundle-26-xcode-26-6", "template", gb, burst_ago + 50),
+        started.("", "template", gb, burst_ago),
+        started.("macos", "warm", gb, 600),
+        # Another image's boot counts only toward its own pool.
+        started.("macos-#{bundle}-xcode-27-2", "template", gb, 3 * 3_600),
+        # Snapshot boots never claim a warm VM, and Linux is not a Mac.
+        started.("macos", "disk_snapshot", gb, 300),
+        %{started.("macos", "template", gb, 300) | platform: "linux"},
+        # The last boot of this shape is older than a day.
+        started.("macos", "template", gb + 1, 2 * 86_400)
+      ])
 
-      assert %{hours_with_jobs: 2, cold_jobs: 2, p95_concurrent_last_hour: 1, queued: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm")
+      # Bursts of 1, 2, 3 and 1: the 90th percentile is 3.
+      assert %{learned_warm_floor: 3, hours_with_jobs: 2, cold_jobs: 4, p95_concurrent_last_hour: 1, queued: 0} =
+               Runners.scaling_signals_for_fleet(pool)
 
-      assert %{hours_with_jobs: 1, cold_jobs: 1, p95_concurrent_last_hour: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-16gb")
+      assert %{learned_warm_floor: 1, hours_with_jobs: 1, cold_jobs: 1, p95_concurrent_last_hour: 0} =
+               Runners.scaling_signals_for_fleet(bundle_pool)
 
-      # Its last create is older than a day, so it is not in use at all.
-      assert %{hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-24gb")
+      assert %{learned_warm_floor: 0, hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
+               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb + 1}gb")
+    end
+
+    # A repository's Macs boot its disk snapshot, so its warm VMs must too:
+    # the server keeps a pool per repository in use, on its newest snapshot
+    # of the template its Macs ask for.
+    test "keeps a warm pool on the snapshot of each repository in use and learns its floor" do
+      gb = 2_000 + System.unique_integer([:positive])
+      account = account_fixture()
+      repository = "acme/app-#{System.unique_integer([:positive])}"
+      image = "ghcr.io/tuist/tuist-runner@sha256:#{gb}"
+      now = DateTime.utc_now()
+
+      snapshot =
+        SandboxesFixtures.disk_snapshot_fixture(
+          account: account,
+          repository: repository,
+          platform: :darwin,
+          template: "macos-xcode-27.2",
+          template_tag: image
+        )
+
+      # A newer snapshot of another template, which no Mac of the repository asked for.
+      newer =
+        SandboxesFixtures.disk_snapshot_fixture(
+          account: account,
+          repository: repository,
+          platform: :darwin,
+          template: "macos",
+          template_tag: image
+        )
+
+      Repo.update_all(from(s in Tuist.Sandboxes.DiskSnapshot, where: s.id == ^newer.id),
+        set: [inserted_at: DateTime.add(now, 3600, :second)]
+      )
+
+      started = fn repository, boot_source, gb, seconds_ago ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          sandbox_id: Ecto.UUID.generate(),
+          event: "started",
+          source: "api",
+          vcpus: 8,
+          memory_mb: gb * 1024,
+          workspace_gb: 60,
+          boot_source: boot_source,
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: 0,
+          error_message: "",
+          node_name: "",
+          template: if(repository == "", do: "macos", else: "macos-xcode-27.2"),
+          platform: "darwin",
+          repository: repository,
+          inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()
+        }
+      end
+
+      Buffer.insert_all([
+        # Two Macs of the repository within 30 s, from its snapshot.
+        started.(repository, "disk_snapshot", gb, 310),
+        started.(repository, "warm", gb, 300),
+        # A plain Mac of the same shape counts only toward the template pools.
+        started.("", "template", gb, 300),
+        # No chart pool runs this shape, so it gets no pool.
+        started.(repository, "disk_snapshot", gb + 1, 300)
+      ])
+
+      helm_labels = %{
+        "tuist.dev/macos-sandbox-warm" => "true",
+        "tuist.dev/managed-by" => "helm",
+        "tuist.dev/xcode-bundle" => "bundle-27"
+      }
+
+      template_pool = %{
+        "metadata" => %{"name" => "tuist-tuist-runner-pool-macos-sandbox-warm-bundle-27-#{gb}gb", "labels" => helm_labels},
+        "spec" => %{
+          "image" => image,
+          "podMemoryMB" => gb * 1024,
+          "replicas" => 2,
+          "dispatchLabel" => "warm",
+          "autoscaling" => %{"maxReplicas" => 2}
+        }
+      }
+
+      stale = "macos-warm-#{Ecto.UUID.generate()}"
+
+      stale_pool = %{
+        "metadata" => %{"name" => stale, "labels" => %{"tuist.dev/macos-sandbox-repository-pool" => "true"}},
+        "spec" => %{}
+      }
+
+      stub(K8sClient, :list_runner_pools, fn _namespace -> {:ok, [template_pool, stale_pool]} end)
+      test_pid = self()
+
+      stub(K8sClient, :apply, fn manifest ->
+        send(test_pid, {:applied, manifest})
+        {:ok, manifest}
+      end)
+
+      stub(K8sClient, :delete, fn path ->
+        send(test_pid, {:deleted, path})
+        :ok
+      end)
+
+      assert :ok = Tuist.Runners.MacosSandboxWarmPools.sync()
+
+      name = "macos-warm-#{snapshot.id}-#{gb}gb"
+
+      assert_received {:applied,
+                       %{
+                         "metadata" => %{"name" => ^name, "labels" => labels, "annotations" => annotations},
+                         "spec" => spec
+                       }}
+
+      refute_received {:applied, _another}
+      assert annotations == %{"tuist.dev/macos-sandbox-snapshot" => snapshot.id}
+      assert labels["tuist.dev/macos-sandbox-warm"] == "true"
+      # An image rollout moves pools by these labels; this one stays on its snapshot's image.
+      refute Map.has_key?(labels, "tuist.dev/xcode-bundle")
+      assert %{"image" => ^image, "dispatchLabel" => ^name, "autoscaling" => %{"maxReplicas" => 2}} = spec
+      refute Map.has_key?(spec, "replicas")
+      assert_received {:deleted, path}
+      assert String.ends_with?(path, "/runnerpools/#{stale}")
+
+      assert %{learned_warm_floor: 2, cold_jobs: 2, p95_concurrent_last_hour: 1} =
+               Runners.scaling_signals_for_fleet(name)
+
+      assert %{learned_warm_floor: 1, cold_jobs: 1} =
+               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb")
     end
 
     # A custom volume an earlier `CI / build` job of acme/cli attached.
-    defp used_volume(account) do
+    defp used_volume(account, opts \\ []) do
       stub(KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
 
       volume =
@@ -2319,7 +2798,7 @@ defmodule Tuist.RunnersTest do
         workflow_job_id: workflow_job_id,
         workflow_run_id: 1,
         account_id: account.id,
-        fleet_name: "test",
+        fleet_name: Keyword.get(opts, :fleet, "test"),
         status: "completed",
         repository: "acme/cli",
         workflow_name: "CI",
@@ -2334,7 +2813,7 @@ defmodule Tuist.RunnersTest do
         workflow_run_id: 1,
         pod_name: "pod",
         pod_uid: "pod-#{workflow_job_id}",
-        node_name: "mac-01",
+        node_name: Keyword.get(opts, :node, "mac-01"),
         can_publish: true,
         inserted_at: DateTime.utc_now(:second)
       })
@@ -2364,6 +2843,35 @@ defmodule Tuist.RunnersTest do
       queue_job(account, 91_701, fleet, resources)
 
       assert %{preferred_nodes: ["mac-01"]} = Runners.scaling_signals_for_fleet(fleet)
+    end
+
+    test "places warm spares from recent served demand, but never alongside queued preferences" do
+      fleet = "macos-signal-recent-volumes"
+      account = account_fixture()
+      recent = used_volume(account, fleet: fleet)
+      queued_account = account_fixture()
+      queued_volume = used_volume(queued_account, node: "mac-02")
+      label = fn volume -> "tuist.dev/cache-volume-" <> String.slice(CacheVolumes.scope(volume), 0, 48) end
+
+      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => "rack"}}} end)
+
+      stub(K8sClient, :list_nodes, fn "tuist.dev/fleet=rack" ->
+        {:ok,
+         %{
+           "items" => [
+             %{"metadata" => %{"name" => "mac-01", "labels" => %{label.(recent) => "true"}}},
+             %{"metadata" => %{"name" => "mac-02", "labels" => %{label.(queued_volume) => "true"}}}
+           ]
+         }}
+      end)
+
+      assert %{queued: 0, preferred_nodes: [], recent_preferred_nodes: ["mac-01"]} =
+               Runners.scaling_signals_for_fleet(fleet)
+
+      {:ok, resources} = Catalog.resources_for_fleet(fleet)
+      queue_job(queued_account, 91_703, fleet, resources)
+
+      assert %{preferred_nodes: ["mac-02"], recent_preferred_nodes: []} = Runners.scaling_signals_for_fleet(fleet)
     end
 
     test "prefers no Node for a Linux fleet, whose Pods are placed ahead of demand" do
@@ -2534,7 +3042,7 @@ defmodule Tuist.RunnersTest do
       stub_api_dispatch(account, candidate)
       stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
       stub(Jobs, :record_running, fn _job_id, _runner_name -> raise "ClickHouse unavailable" end)
-      stub(Claims, :release, fn _job_id, _claimed_at -> :ok end)
+      stub(Claims, :release, fn _job_id, _claimed_at, _reason -> :ok end)
       reject(&APIJobs.purge_payload/1)
 
       assert {:error, _} = Runners.dispatch_for_sa("tuist-runners", "pod-1")

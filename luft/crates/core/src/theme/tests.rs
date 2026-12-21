@@ -33,7 +33,24 @@ fn edges_receive_every_theme_and_token() {
     let tokyo = catalog.iter().find(|t| t["id"] == "tokyo-night").unwrap();
     assert_eq!(tokyo["name"], "Tokyo Night");
     assert_eq!(tokyo["appearance"], "dark");
-    assert_eq!(tokyo["light"]["surface-background-primary"], "#1a1b26");
+    assert_eq!(tokyo["dark"]["surface-background-primary"], "#1a1b26");
+    // A dark-only theme gets Noora's light palette for the light appearance;
+    // Tokyo Night's pale accent is under 3:1 on it, so Noora's accent stays.
+    assert_eq!(tokyo["light"]["surface-background-primary"], "#fdfdfd");
+    assert_eq!(tokyo["light"]["button-primary-background"], "#7339ff");
+    // Increase Contrast strengthens text and borders, not surfaces.
+    assert_eq!(
+        catalog[0]["contrast"]["light"]["surface-background-primary"],
+        "#fdfdfd"
+    );
+    assert_eq!(
+        catalog[0]["contrast"]["light"]["surface-label-secondary"],
+        "#2e2f31"
+    );
+    assert_eq!(
+        catalog[0]["contrast"]["dark"]["surface-label-tertiary"],
+        "#b1b1b1"
+    );
     let latte = catalog
         .iter()
         .find(|t| t["id"] == "catppuccin-latte")
@@ -51,7 +68,7 @@ fn edges_receive_every_theme_and_token() {
         "#191a1b"
     );
     assert_eq!(
-        tokyo["card"]["light"]["cssVars"]["theme"]["primary"],
+        tokyo["card"]["dark"]["cssVars"]["theme"]["primary"],
         "#7aa2f7"
     );
     // Spot-check the conversion against Noora's purple-500 and neutral-light-50.
@@ -179,4 +196,21 @@ fn every_token_says_what_it_colors() {
     for (name, _, _) in TOKENS {
         assert!(!role(name).is_empty(), "{name} needs a role in theme::role");
     }
+}
+
+#[test]
+fn companion_keeps_an_accent_only_where_it_stays_legible() {
+    let dark = Palette::from_omarchy(DARK, false).unwrap();
+    let light = dark.companion();
+    assert!(!light.dark);
+    assert_eq!(light.color("button-primary-background"), Some(0x7339ff));
+    let deep = Palette::from_omarchy(&DARK.replace("#7aa2f7", "#1d4ed8"), false).unwrap();
+    assert_eq!(
+        deep.companion().color("button-primary-background"),
+        Some(0x1d4ed8)
+    );
+    assert_eq!(
+        deep.companion().color("button-primary-label"),
+        deep.color("button-primary-label")
+    );
 }

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Command handling does not need the desktop session. Start it as runner at
+  system boot; keep clipboard/display integration in the GUI LaunchAgent.
+  Never run RPC commands as root.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.tuist.guest-rpc-agent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/tuist/tart-guest-agent</string>
+        <string>--run-rpc</string>
+        <string>--exec-wrapper</string>
+        <string>/opt/tuist/guest-rpc-exec.sh</string>
+    </array>
+    <key>UserName</key>
+    <string>runner</string>
+    <key>GroupName</key>
+    <string>staff</string>
+    <key>SessionCreate</key>
+    <true/>
+    <key>WorkingDirectory</key>
+    <string>/Users/runner</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>/Users/runner</string>
+        <key>PATH</key>
+        <string>/bin:/usr/bin:/usr/sbin:/usr/local/bin:/opt/homebrew/bin</string>
+        <key>TERM</key>
+        <string>xterm-256color</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/tmp/tart-guest-rpc-agent.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/tart-guest-rpc-agent.log</string>
+</dict>
+</plist>

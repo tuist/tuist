@@ -27,7 +27,8 @@ defmodule AtlasWeb.SocialPerformanceLive do
      socket
      |> assign(:period, period)
      |> assign(:posts, posts)
-     |> assign(:summary, SocialPosts.summarize(posts))}
+     |> assign(:summary, SocialPosts.summarize(posts))
+     |> assign(:personal_linkedin, SocialPosts.list_daily_totals(days: @periods[period]))}
   end
 
   def handle_event("disconnect", %{"id" => id}, socket) do
@@ -98,6 +99,13 @@ defmodule AtlasWeb.SocialPerformanceLive do
               variant="secondary"
               size="medium"
             />
+            <.button
+              id="social-connect-linkedin-personal"
+              href={~p"/commercial/gtm/social/accounts/connect/personal?platform=linkedin"}
+              label={gettext("Connect my LinkedIn profile")}
+              variant="secondary"
+              size="medium"
+            />
           </:actions>
           <.card_section data-part="ideas-table-section">
             <.table id="social-accounts" rows={@accounts} row_key={& &1.id}>
@@ -149,6 +157,40 @@ defmodule AtlasWeb.SocialPerformanceLive do
                   subtitle={
                     gettext(
                       "Someone with GTM write access signs in to X as the account, or to LinkedIn as a page admin, and connects it here. The grant stays with Atlas, not with them."
+                    )
+                  }
+                />
+              </:empty_state>
+            </.table>
+          </.card_section>
+        </.card>
+
+        <.card title={gettext("Personal LinkedIn")} icon="users" data-part="ideas-card">
+          <.card_section data-part="ideas-table-section">
+            <.table id="social-personal-linkedin" rows={@personal_linkedin} row_key={& &1.account}>
+              <:col :let={row} label={gettext("Account")}><.text_cell label={row.account} /></:col>
+              <:col :let={row} label={gettext("Impressions")}>
+                <.text_cell label={format_number(row.impressions)} />
+              </:col>
+              <:col :let={row} label={gettext("Reactions")}>
+                <.text_cell label={format_number(row.reactions)} />
+              </:col>
+              <:col :let={row} label={gettext("Comments")}>
+                <.text_cell label={format_number(row.comments)} />
+              </:col>
+              <:col :let={row} label={gettext("Reposts")}>
+                <.text_cell label={format_number(row.reposts)} />
+              </:col>
+              <:col :let={row} label={gettext("Rate")}>
+                <.text_cell label={format_rate(row.engagement_rate)} />
+              </:col>
+              <:empty_state>
+                <.table_empty_state
+                  icon="users"
+                  title={gettext("No personal LinkedIn accounts yet")}
+                  subtitle={
+                    gettext(
+                      "Connect your own LinkedIn profile above. LinkedIn shares only totals across a person's posts, not the posts themselves, so they appear here instead of in the tables below."
                     )
                   }
                 />

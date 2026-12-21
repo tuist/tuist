@@ -20,6 +20,43 @@ class GradleCoverageTest {
     @TempDir
     lateinit var tempDir: File
 
+    @Test
+    fun `coverage paths add included builds and projects outside the root project only with an include, then become repository-relative`() {
+        val root = File(tempDir, "repo/android")
+        val includedBuilds = listOf(File(tempDir, "repo/shared"), File(root, "libs/inner"), File(tempDir, "elsewhere"))
+        val modules = listOf("", "app", "../outside")
+
+        val patterns = CoveragePaths.of(listOf(" ** ", "!build/**", "", "!"), root, includedBuilds, modules)
+        assertEquals(listOf("**", "!build/**", "../shared/**", "libs/inner/**", "../../elsewhere/**", "../outside/**"), patterns)
+        // A pattern leaving the repository can't match its files, so it's dropped.
+        assertEquals(
+            listOf("android/**", "!android/build/**", "shared/**", "android/libs/inner/**", "outside/**"),
+            CoveragePaths.repositoryRelative(patterns, "android")
+        )
+
+        // Only exclusions keep everything else, so nothing is added; no patterns, the whole repository.
+        assertEquals(listOf("!build/**"), CoveragePaths.of(listOf("!build/**"), root, includedBuilds, modules))
+        assertEquals(emptyList(), CoveragePaths.of(emptyList(), root, includedBuilds, modules))
+    }
+
+    @Test
+    fun `coverage paths keep the files they include and record themselves, an exclusion winning, with the server's glob rules`() {
+        val coverage = CoveragePayload(
+            tool = "jacoco",
+            toolVersion = "0.8",
+            partial = false,
+            files = listOf("core/a/A.kt", "core/gen/B.kt", "docs/x.md", "docs/sub/y.md", "app/C.kt", "lib/a.kt", "lib/c.kt", "x/test/T.kt")
+                .map { CoverageFilePayload(it, null, emptyList(), false, 0, 0, emptyList(), emptyList(), emptyList()) }
+        )
+        fun kept(paths: List<String>) = CoveragePaths.within(coverage, paths).files!!.map { it.path }
+
+        val paths = listOf("core/**", "docs/*.md", "lib/[ab].kt", "**/test/**", "!core/gen/**")
+        assertEquals(listOf("core/a/A.kt", "docs/x.md", "lib/a.kt", "x/test/T.kt"), kept(paths))
+        assertEquals(paths, CoveragePaths.within(coverage, paths).paths)
+        assertEquals(listOf("core/a/A.kt", "core/gen/B.kt", "docs/x.md", "docs/sub/y.md", "lib/a.kt", "lib/c.kt", "x/test/T.kt"), kept(listOf("!app/**")))
+        assertEquals(coverage, CoveragePaths.within(coverage, emptyList()))
+    }
+
     private fun record(path: String, module: String, filters: List<String> = emptyList(), failFast: Boolean = false) =
         CoverageTaskRecord(
             taskPath = path,

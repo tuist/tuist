@@ -38,8 +38,9 @@ enum SandboxPortForwardError: LocalizedError, Equatable {
 }
 
 /// Forwards connections to a port on this machine's loopback to a port on a sandbox's own loopback. Each accepted
-/// connection opens one WebSocket to `GET .../sandboxes/:id/ports/:port/connect`, whose binary frames carry its bytes
-/// (`TuistWeb.SandboxPortWebSock`). A WebSocket has no half close, so either side's end of stream closes both.
+/// connection is a stream of a shared `SandboxPortTunnel` or, on servers without tunnels, opens one WebSocket to
+/// `GET .../sandboxes/:id/ports/:port/connect`, whose binary frames carry its bytes (`TuistWeb.SandboxPortWebSock`).
+/// A WebSocket has no half close, so either side's end of stream closes both.
 /// `serveReverse` forwards the other way, from a port the sandbox listens on to a target this machine reaches.
 struct SandboxPortForward {
     /// The local and sandbox ports of `PORT` or `LOCAL:SANDBOX`.
@@ -94,6 +95,10 @@ struct SandboxPortForward {
         )
     }
 
+    static func tunnelURL(serverURL: URL, accountHandle: String, sandboxID: String, port: Int) -> URL {
+        portURL(serverURL: serverURL, accountHandle: accountHandle, sandboxID: sandboxID, port: port, action: "tunnel")
+    }
+
     static func listenURL(serverURL: URL, accountHandle: String, sandboxID: String, port: Int) -> URL {
         portURL(serverURL: serverURL, accountHandle: accountHandle, sandboxID: sandboxID, port: port, action: "listen")
     }
@@ -119,6 +124,23 @@ struct SandboxPortForward {
     let token: @Sendable () async throws -> String
     var urlSession: URLSession = .shared
     var onNote: @Sendable (String) -> Void = { _ in }
+    /// Carries connections as streams of one WebSocket; without it, or on a server without tunnels, each connection
+    /// opens its own.
+    var tunnel: SandboxPortTunnel?
+
+    /// A tunnel through the WebSocket at `url` (`tunnelURL`), opened with this forward's token and session.
+    func makeTunnel(_ url: URL) -> SandboxPortTunnel {
+        let token = token
+        let urlSession = urlSession
+        return SandboxPortTunnel {
+            let opened = try await SandboxWebSocket.open(
+                url,
+                authorization: "Bearer \(try await token())",
+                urlSession: urlSession
+            )
+            return (opened.status, opened.socket, opened.headers["x-tuist-tunnel-features"]?.contains("early-data") == true)
+        }
+    }
 
     /// Binds 127.0.0.1:`port`, or a free port for 0, and returns the socket and the port it got.
     static func listen(port: Int) throws -> (socket: Int32, port: Int) {
@@ -153,6 +175,9 @@ struct SandboxPortForward {
     func serve(listener: Int32) async throws {
         // Writing to a connection the local client closed must not end the process.
         signal(SIGPIPE, SIG_IGN)
+        // The first connection then costs about as much as later ones: from Sydney it took 3.8 s, most of it opening
+        // the tunnel's WebSocket (2026-12-08).
+        if let tunnel { Task { await tunnel.warm() } }
         while true {
             // errno is per thread, so it is read where accept ran.
             let (connection, error) = await Self.blocking { (accept(listener, nil, nil), errno) }
@@ -167,8 +192,8 @@ struct SandboxPortForward {
     /// A reverse forward, like `ssh -R`: `url` is the sandbox port's listen URL, whose binary frames carry
     /// newline-delimited JSON (`TuistWeb.API.SandboxesController.listen_port`). Each connection a process in the
     /// sandbox makes is connected to `host`:`port` from this machine and claimed through `connectURL(id)`. The
-    /// server ends a listen after an hour, and a deploy can drop it, so it listens again; it stops when listening
-    /// fails before it ever started, or five times in a row.
+    /// server ends a listen after an hour, and a deploy can drop it, so it listens again for up to `resumeWindow`;
+    /// it stops when listening fails before it ever started.
     func serveReverse(
         connectURL: @escaping @Sendable (String) -> URL,
         host: String,
@@ -177,7 +202,7 @@ struct SandboxPortForward {
     ) async throws {
         signal(SIGPIPE, SIG_IGN)
         var listened = false
-        var failures = 0
+        var droppedAt: Date?
         while true {
             let outcome = await listenOnce(connectURL: connectURL, host: host, port: port) {
                 if !listened { onListening() }
@@ -185,15 +210,21 @@ struct SandboxPortForward {
             }
             switch outcome {
             case let .refused(reason):
-                throw SandboxPortForwardError.reverseRefused(reason)
+                // After a drop, as on a server deploy, the server can answer 502 for a moment, and the sandbox keeps
+                // the port for the old listen until it notices that listen ended.
+                guard let since = droppedAt, Date().timeIntervalSince(since) < Self.resumeWindow else {
+                    throw SandboxPortForwardError.reverseRefused(reason)
+                }
             case let .ended(reachedListening):
-                failures = reachedListening ? 0 : failures + 1
-                if !listened || failures >= 5 {
+                guard listened else { throw SandboxPortForwardError.reverseRefused("the server closed the forward") }
+                if reachedListening || droppedAt == nil {
+                    onNote("The reverse forward was interrupted; listening again.")
+                    droppedAt = Date()
+                } else if let since = droppedAt, Date().timeIntervalSince(since) >= Self.resumeWindow {
                     throw SandboxPortForwardError.reverseRefused("the server closed the forward")
                 }
-                onNote("The reverse forward was interrupted; listening again.")
-                try await Task.sleep(nanoseconds: UInt64(min(failures + 1, 5)) * 1_000_000_000)
             }
+            try await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
 
@@ -214,19 +245,22 @@ struct SandboxPortForward {
         port: Int,
         onListening: () -> Void
     ) async -> ListenOutcome {
-        let task: URLSessionWebSocketTask
+        let opened: SandboxWebSocket.Opened
         do {
-            task = try await webSocketTask(url)
+            opened = try await open(url)
         } catch {
             return .refused(error.localizedDescription)
         }
-        task.resume()
-        defer { task.cancel(with: .normalClosure, reason: nil) }
+        guard let socket = opened.socket else {
+            guard let status = opened.status else { return .ended(listening: false) }
+            return .refused("HTTP \(status). Run `tuist sandbox show` to check the sandbox.")
+        }
+        defer { socket.close() }
         var buffer = Data()
         var listening = false
         do {
             while true {
-                guard case let .data(data) = try await task.receive() else { continue }
+                let data = try await socket.receive()
                 buffer.append(data)
                 while let newline = buffer.firstIndex(of: 0x0A) {
                     let line = buffer[buffer.startIndex ..< newline]
@@ -248,9 +282,6 @@ struct SandboxPortForward {
                 }
             }
         } catch {
-            if !listening, let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101 {
-                return .refused("HTTP \(status). Run `tuist sandbox show` to check the sandbox.")
-            }
             return .ended(listening: listening)
         }
     }
@@ -263,10 +294,7 @@ struct SandboxPortForward {
             target = try await Self.blocking { Result { try Self.dial(host: host, port: port) } }.get()
         } catch {
             onNote("Could not forward a connection from the sandbox: \(error.localizedDescription)")
-            if let task = try? await webSocketTask(claim) {
-                task.resume()
-                task.cancel(with: .normalClosure, reason: nil)
-            }
+            (try? await open(claim))?.socket?.close()
             return
         }
         await forward(target, through: claim)
@@ -301,10 +329,8 @@ struct SandboxPortForward {
         throw SandboxPortForwardError.dialFailed(host, port, String(cString: strerror(lastError)))
     }
 
-    private func webSocketTask(_ url: URL) async throws -> URLSessionWebSocketTask {
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
-        return urlSession.webSocketTask(with: request)
+    private func open(_ url: URL) async throws -> SandboxWebSocket.Opened {
+        try await SandboxWebSocket.open(url, authorization: "Bearer \(try await token())", urlSession: urlSession)
     }
 
     /// The next bytes the local client sent, nil at its end of stream or an error.
@@ -330,10 +356,13 @@ struct SandboxPortForward {
         }
     }
 
-    /// Runs a blocking system call off the cooperative thread pool.
+    /// Runs a blocking system call off the cooperative thread pool. Each call gets its own serial queue, which
+    /// libdispatch runs on its overcommit pool: that pool starts a thread whenever none is free. The global queue, and
+    /// a private concurrent queue, share one worker per core with Swift's executor on Linux, so on a one-core machine a
+    /// blocked `accept` held up the tasks that carry each connection (2026-12-10).
     private static func blocking<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { continuation.resume(returning: body()) }
+            DispatchQueue(label: "dev.tuist.sandbox-port-forward.blocking").async { continuation.resume(returning: body()) }
         }
     }
 }
@@ -343,6 +372,11 @@ extension SandboxPortForward {
     /// How long a forward keeps trying to carry its connection on a new WebSocket after one dropped; the host keeps
     /// the session about a minute.
     static let resumeWindow: TimeInterval = 55
+
+    /// Local bytes go out in records of at most `sendChunk`, at most `sendWindow` ahead of what the sandbox
+    /// acknowledged.
+    static let sendChunk = SandboxForwardRecord.maxPayload
+    static let sendWindow = SandboxForwardSession.bufferLimit
 
     /// Forwards `connection` through the WebSocket at `url`. It asks for a resumable session: when the host has one
     /// (the 101's `x-tuist-port-session`), the WebSocket carries records and one that drops, as on a server deploy, is
@@ -362,7 +396,7 @@ extension SandboxPortForward {
         var droppedAt: Date?
         attaching: while true {
             switch await attach(target, connection: connection, session: session, resuming: sessionID) {
-            case .ended:
+            case .ended, .reopen:
                 break attaching
             case let .refused(status):
                 guard let since = droppedAt else {
@@ -400,6 +434,8 @@ extension SandboxPortForward {
         case dropped(session: String?, opened: Bool)
         /// The WebSocket did not open, with its HTTP status when there was one.
         case refused(Int?)
+        /// An early stream never reached the host (its tunnel expired, or the host has no sessions): open it again.
+        case reopen
     }
 
     /// `url` with `session` in its query, keeping a reverse forward's `connection`.
@@ -417,45 +453,66 @@ extension SandboxPortForward {
         session: SandboxForwardSession,
         resuming: String?
     ) async -> Attachment {
-        let task: URLSessionWebSocketTask
-        do {
-            task = try await webSocketTask(url)
-        } catch {
-            onNote("Could not forward a connection: \(error.localizedDescription)")
-            return .ended
+        var channel: (task: SandboxForwardChannel, session: String?, early: SandboxPortTunnelAnswer?)?
+        if let tunnel {
+            // A new session's first bytes go out with its open, before the server answered.
+            switch await tunnel.open(url, early: resuming == nil) {
+            case let .stream(stream, session):
+                channel = (stream, session, nil)
+            case let .early(stream, answer):
+                channel = (stream, nil, answer)
+            case let .refused(status):
+                return .refused(status)
+            case let .failed(error):
+                onNote("Could not forward a connection: \(error.localizedDescription)")
+                return .ended
+            case .unsupported:
+                break
+            }
         }
-        task.resume()
-        defer { task.cancel(with: .normalClosure, reason: nil) }
-        // The 101 names the session; a ping's pong comes once the WebSocket is open.
-        let opened: Bool = await withCheckedContinuation { continuation in
-            task.sendPing { continuation.resume(returning: $0 == nil) }
+        if channel == nil {
+            let opened: SandboxWebSocket.Opened
+            do {
+                opened = try await open(url)
+            } catch {
+                onNote("Could not forward a connection: \(error.localizedDescription)")
+                return .ended
+            }
+            guard let socket = opened.socket else { return .refused(opened.status) }
+            // The 101 names the session.
+            channel = (socket, opened.headers["x-tuist-port-session"], nil)
         }
-        let status = (task.response as? HTTPURLResponse)?.statusCode
-        guard opened, status == nil || status == 101 else { return .refused(status == 101 ? nil : status) }
-        let sessionID = (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-tuist-port-session")
-        guard let sessionID else {
+        guard let (task, hostSession, early) = channel else { return .ended }
+        let outcome: Attachment
+        if hostSession != nil || early != nil {
+            outcome = await carry(task, connection: connection, session: session, sessionID: hostSession, early: early)
+        } else {
             // A host or server without sessions.
-            return resuming == nil ? await raw(task, connection: connection, session: session) : .ended
+            outcome = resuming == nil ? await raw(task, connection: connection, session: session) : .ended
         }
-        return await carry(task, connection: connection, session: session, sessionID: sessionID)
+        task.close()
+        if case .reopen = outcome {
+            return await attach(url, connection: connection, session: session, resuming: resuming)
+        }
+        return outcome
     }
 
     /// A forward without a session: raw bytes both ways, as before sessions.
-    private func raw(_ task: URLSessionWebSocketTask, connection: Int32, session: SandboxForwardSession) async -> Attachment {
+    private func raw(_ task: SandboxForwardChannel, connection: Int32, session: SandboxForwardSession) async -> Attachment {
         let stopped = SandboxForwardFlag()
         let upload = Task {
             var offset: UInt64 = 0
             while let next = await session.next(from: offset, limit: 65536, stop: { stopped.isSet }) {
                 if !next.data.isEmpty {
-                    do { try await task.send(.data(next.data)) } catch { break }
+                    do { try await task.send(next.data) } catch { break }
                     offset = next.offset + UInt64(next.data.count)
                     session.acknowledge(offset)
                 }
                 if next.ended { break }
             }
-            task.cancel(with: .normalClosure, reason: nil)
+            task.close()
         }
-        while case let .data(data)? = try? await task.receive() {
+        while let data = try? await task.receive() {
             guard Self.writeAll(data, to: connection) else { break }
         }
         stopped.set()
@@ -464,65 +521,78 @@ extension SandboxPortForward {
         return .ended
     }
 
-    /// A session's records over one WebSocket.
+    /// A session's records over one WebSocket. With `early`, the stream opened without waiting for the server, and
+    /// the local bytes follow the resume record at once instead of after the sandbox's: a new session's bytes start
+    /// from 0 on both sides, so the request reaches the sandbox one round trip sooner.
     private func carry(
-        _ task: URLSessionWebSocketTask,
+        _ task: SandboxForwardChannel,
         connection: Int32,
         session: SandboxForwardSession,
-        sessionID: String
+        sessionID: String?,
+        early: SandboxPortTunnelAnswer? = nil
     ) async -> Attachment {
         typealias Record = SandboxForwardRecord
-        do {
-            try await task.send(.data(Record.encode(Record.resume, count: session.receivedCount)))
-        } catch {
-            return .dropped(session: sessionID, opened: true)
-        }
         let stopped = SandboxForwardFlag()
-        // Set once the local stream's end went out: the host ends the session on it.
-        let finished = SandboxForwardFlag()
-        var upload: Task<Void, Never>?
+        func upload(from offset: UInt64) -> Task<Void, Never> {
+            Task {
+                var offset = offset
+                while let next = await session.next(
+                    from: offset,
+                    limit: Self.sendChunk,
+                    window: Self.sendWindow,
+                    stop: { stopped.isSet }
+                ) {
+                    do {
+                        if !next.data.isEmpty { try await task.send(Record.encode(Record.data, next.data)) }
+                        if next.ended {
+                            try await task.send(Record.encode(Record.fin))
+                            return
+                        }
+                    } catch {
+                        // A send that failed may have left part of a record on the WebSocket; the session resumes on
+                        // another.
+                        task.close()
+                        return
+                    }
+                    offset = next.offset + UInt64(next.data.count)
+                }
+            }
+        }
+        var uploading: Task<Void, Never>?
+        var outcome: Attachment?
         var parser = Record.Parser()
-        var outcome = Attachment.dropped(session: sessionID, opened: true)
-        receiving: while true {
-            guard let message = try? await task.receive() else { break }
-            guard case let .data(data) = message else { continue }
+        var resumed = true
+        do {
+            try await task.send(Record.encode(Record.resume, count: session.receivedCount))
+            if early != nil { uploading = upload(from: 0) }
+        } catch {
+            task.close()
+            resumed = false
+        }
+        receiving: while resumed {
+            guard let data = try? await task.receive() else { break }
             parser.append(data)
             do {
                 while let (kind, payload) = try parser.next() {
                     switch kind {
                     case Record.resume:
                         // The sandbox received the local bytes before this offset.
-                        guard upload == nil, let offset = Record.count(payload) else { continue }
+                        guard uploading == nil, let offset = Record.count(payload) else { continue }
                         session.acknowledge(offset)
-                        upload = Task {
-                            var offset = offset
-                            while let next = await session.next(
-                                from: offset,
-                                limit: Record.maxPayload,
-                                stop: { stopped.isSet }
-                            ) {
-                                do {
-                                    if !next.data.isEmpty { try await task.send(.data(Record.encode(Record.data, next.data))) }
-                                    if next.ended {
-                                        try await task.send(.data(Record.encode(Record.fin)))
-                                        finished.set()
-                                        return
-                                    }
-                                } catch {
-                                    return
-                                }
-                                offset = next.offset + UInt64(next.data.count)
-                            }
-                        }
+                        uploading = upload(from: offset)
                     case Record.data:
                         guard Self.writeAll(payload, to: connection) else {
                             // The local client went away: ending the sandbox's side ends the connection.
-                            try? await task.send(.data(Record.encode(Record.fin)))
+                            try? await task.send(Record.encode(Record.fin))
                             outcome = .ended
                             break receiving
                         }
                         session.didReceive(payload.count)
-                        try? await task.send(.data(Record.encode(Record.ack, count: session.receivedCount)))
+                        do {
+                            try await task.send(Record.encode(Record.ack, count: session.receivedCount))
+                        } catch {
+                            break receiving
+                        }
                     case Record.ack:
                         if let offset = Record.count(payload) { session.acknowledge(offset) }
                     case Record.fin:
@@ -540,8 +610,30 @@ extension SandboxPortForward {
         }
         stopped.set()
         session.poke()
-        await upload?.value
-        return finished.isSet ? .ended : outcome
+        await uploading?.value
+        var sessionID = sessionID
+        if let early {
+            // The stream ended, so the answer came, or the tunnel or the stream ended without one.
+            task.close()
+            switch await early.value {
+            case let .opened(session):
+                sessionID = session
+            case let .refused(_, code) where code == "sessions_unsupported":
+                // The server dropped the early bytes; the session still holds them all.
+                await tunnel?.refuseEarlyData()
+                return .reopen
+            case let .refused(status, _):
+                return .refused(status)
+            case .expired:
+                return .reopen
+            case .dropped:
+                // The bytes may have reached the sandbox, and without the session's ID nothing can resume it.
+                return .ended
+            }
+        }
+        // The connection is over only once the sandbox's stream ended: after the local stream's end, the sandbox's
+        // bytes still come, and a dropped WebSocket resumes for them.
+        return outcome ?? .dropped(session: sessionID, opened: true)
     }
 }
 

@@ -109,6 +109,7 @@ jobs:
         with:
           install_args: "rust bazel tuist"
           working_directory: kura
+          cache: "false"
 
       - name: Install C/C++ toolchain for -sys crates (rocksdb/aws-lc bindgen)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake pkg-config

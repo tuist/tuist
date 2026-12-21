@@ -25,6 +25,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/tuist/tuist/infra/sandboxd/internal/diskusage"
+	"golang.org/x/sys/unix"
 	bs "google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -95,6 +96,10 @@ type entry struct {
 	elem  *list.Element // in lru once ready
 	// hits counts the requests that found or waited for it; see Image.
 	hits int
+	// dir marks a blob a guest listed as a Directory of its input tree.
+	dir bool
+	// touched is when its file's time last moved to a read; see noteRead.
+	touched time.Time
 }
 
 type Metrics struct {
@@ -106,7 +111,7 @@ type Metrics struct {
 func NewMetrics(registry prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		Requests: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "sandboxd_blob_cache_requests_total", Help: "Guest blob reads by outcome: hit, miss (downloaded or waited for a download), full (no room in the budget or on disk; the guest reads the CAS) or error.",
+			Name: "sandboxd_blob_cache_requests_total", Help: "Guest blob reads by outcome: hit, miss (downloaded or waited for a download), full (no room in the budget or on disk; the guest reads the CAS), error, or want (an input a guest listed after reading it in a batch, downloaded in the background).",
 		}, []string{"result"}),
 		FetchedBytes: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "sandboxd_blob_cache_fetched_bytes_total", Help: "Bytes the blob cache downloaded from CAS endpoints.",
@@ -132,6 +137,9 @@ type Cache struct {
 	// replace it.
 	Filesystem func(path string) (total, available uint64, err error)
 	stall      time.Duration // stallTimeout; tests shorten it
+	// earlyRebuild is how many bytes of hot blobs the host serves past a
+	// scope's image before it rebuilds early; see Image. Tests shorten it.
+	earlyRebuild int64
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -145,6 +153,8 @@ type Cache struct {
 	Mkfs func(ctx context.Context, image, root string) error
 	// restored closes once restore indexed what a previous daemon left.
 	restored chan struct{}
+	// wantSlots bounds the downloads wants run at once; see Want.
+	wantSlots chan struct{}
 }
 
 // New returns a cache bounded to budget bytes in dir, and restores the blobs a
@@ -163,7 +173,7 @@ func New(dir string, budget int64, log *slog.Logger, metrics *Metrics) (*Cache, 
 	if err != nil {
 		return nil, err
 	}
-	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{})}
+	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, earlyRebuild: earlyRebuildBytes, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{}), wantSlots: make(chan struct{}, wantConcurrency)}
 	go c.restore(found)
 	return c, nil
 }
@@ -174,7 +184,8 @@ type leftBlob struct {
 	modified        time.Time
 }
 
-// leftBlobs lists the blobs a previous daemon kept, newest first, and removes
+// leftBlobs lists the blobs a previous daemon kept, most recently read first
+// (a file's time follows its reads; see noteRead), and removes
 // everything else: downloads it did not finish (a blob takes its name only
 // once its digest matched), inputs images and their staging trees, and files
 // whose size differs from their name.
@@ -240,7 +251,7 @@ func (c *Cache) restore(found []leftBlob) {
 			os.Remove(b.path)
 			dropped++
 		default:
-			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{})}
+			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{}), dir: markedDir(b.path), touched: b.modified}
 			close(e.ready)
 			if ns, _, _ := strings.Cut(b.key, "/"); hotBytes[ns]+b.size <= maxImageBlobBytes {
 				hotBytes[ns] += b.size
@@ -256,6 +267,23 @@ func (c *Cache) restore(found []leftBlob) {
 		c.mu.Unlock()
 	}
 	c.log.Info("restored blob cache", "blobs", restored, "bytes", bytes, "dropped", dropped, "duration", time.Since(start))
+}
+
+// dirXattr marks a cached blob a guest listed as a Directory of its input
+// tree, so a restarted daemon builds that directory's tree again without
+// waiting for actions to list it. The guest never links a Directory message
+// into an action root, so actions never see it.
+const dirXattr = "user.sbx.dir"
+
+// markDir records the directory flag on a blob's file. A filesystem without
+// user attributes keeps the flag in memory only, as before.
+func markDir(path string) {
+	_ = unix.Setxattr(path, dirXattr, []byte("1"), 0)
+}
+
+func markedDir(path string) bool {
+	n, err := unix.Getxattr(path, dirXattr, make([]byte, 1))
+	return err == nil && n == 1
 }
 
 func fileHashes(path, hash string) bool {
@@ -330,8 +358,13 @@ func (c *Cache) Open(ctx context.Context, s Scope, hash string, size int64) (*os
 		}
 		c.lru.MoveToBack(e.elem)
 		e.hits++
+		touch := c.noteRead(ns, e)
 		f, err := os.Open(e.path)
 		c.mu.Unlock()
+		if touch {
+			now := time.Now()
+			os.Chtimes(e.path, now, now)
+		}
 		if err != nil {
 			c.count("error")
 			return nil, err
@@ -398,9 +431,17 @@ func (c *Cache) gauge() {
 func (c *Cache) fill(e *entry, s Scope, hash string) {
 	ctx, cancel := context.WithTimeout(context.Background(), fillTimeout)
 	defer cancel()
-	err := c.download(ctx, e, s, hash)
+	c.finish(e, c.download(ctx, e, s, hash))
+}
+
+// finish ends a download: the blob is ready, or the entry is forgotten so the
+// next request downloads it again.
+func (c *Cache) finish(e *entry, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err == nil && e.dir {
+		markDir(e.path)
+	}
 	c.pending -= e.size
 	if err != nil {
 		// Forget it so the next request downloads again.
@@ -478,7 +519,7 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 			return err
 		}
 		defer decoder.Close()
-		reader = decoder
+		reader = recoveringDecoder{decoder}
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(reader, e.size+1))
@@ -500,6 +541,21 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 		return err
 	}
 	return os.Rename(tmp, e.path)
+}
+
+// recoveringDecoder fails the fill when the decoder panics on a malformed
+// frame (GHSA-fpmh-frq8-7rj8 was one) instead of crashing the daemon and
+// every VM on the node. With concurrency 1 the decoder runs on the calling
+// goroutine, so the panic reaches this recover.
+type recoveringDecoder struct{ d *zstd.Decoder }
+
+func (r recoveringDecoder) Read(p []byte) (n int, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			n, err = 0, fmt.Errorf("zstd decoder panicked: %v", v)
+		}
+	}()
+	return r.d.Read(p)
 }
 
 // blobReader resets the stall timer on wire progress, not decoded output:

@@ -92,20 +92,25 @@ final class SandboxForwardSession: @unchecked Sendable {
     }
 
     /// Local bytes from `offset` (at most `limit` of them), and whether the local stream ends after them. Waits until
-    /// there is something to send or `stop` returns true. An offset before what the sandbox acknowledged starts from
-    /// there.
-    func next(from offset: UInt64, limit: Int, stop: @escaping @Sendable () -> Bool) async
-        -> (offset: UInt64, data: Data, ended: Bool)?
-    {
+    /// there is something to send, with fewer than `window` bytes sent but not acknowledged, or `stop` returns true.
+    /// An offset before what the sandbox acknowledged starts from there.
+    func next(
+        from offset: UInt64,
+        limit: Int,
+        window: Int = .max,
+        stop: @escaping @Sendable () -> Bool
+    ) async -> (offset: UInt64, data: Data, ended: Bool)? {
         await wait { session in
-            stop() || session.closed || session.localEnded
-                || max(offset, session.pendingBase) < session.pendingBase + UInt64(session.pending.count)
+            let from = max(offset, session.pendingBase)
+            let unsent = from < session.pendingBase + UInt64(session.pending.count)
+            return stop() || session.closed
+                || (unsent ? from - session.pendingBase < UInt64(window) : session.localEnded)
         }
         return lock.withLock {
             if stop() || closed { return nil }
             let from = max(offset, pendingBase)
             let start = Int(from - pendingBase)
-            let data = Data(pending.dropFirst(start).prefix(limit))
+            let data = Data(pending.dropFirst(start).prefix(min(limit, max(0, window - start))))
             let ended = localEnded && start + data.count == pending.count
             return (from, data, ended)
         }

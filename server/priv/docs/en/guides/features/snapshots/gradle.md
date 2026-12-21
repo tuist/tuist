@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Requirements**
 >
-> - Snapshots enabled for your account. They are currently invite-only: [reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access.
+> - Snapshots enabled for your account. They are currently invite-only: [reach out](mailto:contact@tuist.dev) or ping us in the [community Discord](https://discord.gg/VDX5Tq8x99) to request access.
 > - The <.localized_link href="/guides/install-gradle-plugin">Tuist Gradle plugin</.localized_link>.
 > - [Paparazzi](https://github.com/cashapp/paparazzi) or [Roborazzi](https://github.com/takahirom/roborazzi) in the modules you snapshot.
 

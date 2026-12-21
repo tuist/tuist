@@ -58,6 +58,26 @@ The exact payload schema for each event type is documented in the [Tuist API ref
 
 A `test_case.updated` payload, for example, also carries an `events` array listing the canonical transitions that caused the write (`marked_flaky`, `muted`, `unskipped`, …), plus `actor_id` and `alert_id` so receivers can distinguish manual edits from automation-driven changes.
 
+Test case snapshots include `account_handle`, `project_handle`, and a `url` to the test case in the dashboard.
+
+### Project events {#project-events}
+
+Subscribe directly to these events to receive notifications for all projects in the account, without creating an automation. Each `object` includes `project_id`.
+
+- `build.failed` includes `build_system`, `build_id` (the invocation ID for Bazel), `is_ci`, and `git_branch`.
+- `test_run.failed` includes `test_run_id`, `is_ci`, and `git_branch`.
+- `preview.published` includes `preview_id`. Unlike `preview.created`, which fires when Tuist creates the preview record, this event waits for the upload to finish. Private uploads from remote builds don't send it.
+
+Build and test failures reported without credentials through network trust don't send webhooks. An unknown branch is an empty string.
+
+### Automation events {#automation-events}
+
+To receive events from a specific rule, subscribe to `automation.triggered` or `automation.recovered`. In <.localized_link href="/guides/features/automations">Automations</.localized_link>, check the projects under **Where** and add **Send webhook** under **What** or **Recovery**, respectively. Only endpoints in the account subscribed to the matching event appear. One-time events such as **Preview published** have no recovery action.
+
+The `automation` field contains the automation's `id`, `name`, and `monitor_type`. The `object` contains the test case snapshot, the project event fields listed above, or the monitored metric's `project_id`, `category`, `current`, `previous`, `deviation`, and condition settings. <.localized_link href="/guides/integrations/amp">Amp</.localized_link> uses these events to wake a thread when a test becomes flaky.
+
+For **Spend**, select `automation.triggered`. The rule covers the organization and has no project or recovery action. Its `object` includes `account_name`, `product`, `measure` (`actual` or `projected`), `amount_cents`, `threshold_cents`, `currency` (USD), `period_start` and `period_end`.
+
 Each request also carries these HTTP headers:
 
 | Header              | Description                                                                                   |
@@ -67,6 +87,7 @@ Each request also carries these HTTP headers:
 | `Tuist-Event-Id`    | Same UUID as `id` in the body — convenient if you log headers before parsing the payload.     |
 | `Tuist-Event-Type`  | Same string as `type` in the body.                                                            |
 | `Tuist-Signature`   | The HMAC-SHA256 signature, formatted as `t={timestamp},v1={hex_digest}` — see below.          |
+| `Idempotency-Key`   | Same UUID as `id`. Receivers that queue requests can use it to recognize a retry.             |
 
 ## Responding to a webhook {#responding}
 
@@ -136,6 +157,8 @@ Tuist retries any delivery that returns a non-`2xx` status, times out, or fails 
 | 5       | 2 hours             |
 | 6       | 8 hours             |
 | 7       | 24 hours            |
+
+When your endpoint answers `429 Too Many Requests` with a `Retry-After` header in seconds, Tuist waits that long (up to 10 minutes, or 1 minute without the header) before trying again, and the wait doesn't count as one of the seven attempts. After 30 such waits, `429` responses follow the schedule above.
 
 After the seventh attempt fails, the delivery is permanently marked as failed. Because every attempt is signed with the timestamp at which it was sent, your replay-protection window still applies on retries — you don't have to widen it.
 

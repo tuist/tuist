@@ -49,4 +49,25 @@ KEYS
 /bin/chmod 700 "$HOME_DIR/.ssh"
 /bin/chmod 600 "$HOME_DIR/.ssh/authorized_keys"
 
+# Passwordless sudo for the service account: the same file and line the
+# operator SSH bootstrap's EnablePasswordlessSudo writes, which then skips
+# its own. With the enroller's per-enrollment password the account's
+# password is a throwaway nobody knows, and the bootstrap needs root to
+# set the fleet password (ensureUserPassword). sudo skips files whose
+# names contain a dot, so the staged copy is never read half-written.
+SUDOERS="/etc/sudoers.d/${SVC_ACCOUNT}-nopasswd"
+if [ ! -f "$SUDOERS" ]; then
+  STAGED=$(/usr/bin/mktemp /etc/sudoers.d/.tuist-bootstrap.XXXXXX)
+  printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$SVC_ACCOUNT" >"$STAGED"
+  /usr/sbin/chown root:wheel "$STAGED"
+  /bin/chmod 440 "$STAGED"
+  if /usr/sbin/visudo -cf "$STAGED" >/dev/null; then
+    /bin/mv "$STAGED" "$SUDOERS"
+  else
+    /bin/rm -f "$STAGED"
+    echo "sudoers entry for $SVC_ACCOUNT failed visudo" >&2
+    exit 1
+  fi
+fi
+
 exit 0

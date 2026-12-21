@@ -402,7 +402,9 @@ mod tests {
         assert_eq!(theme["dark"]["button-primary-background"], "#ff0066");
         // Tokens left out keep the base theme's dark color, not its light one.
         assert_eq!(theme["dark"]["surface-background-primary"], "#0e0e0e");
-        assert_eq!(theme["light"], theme["dark"]);
+        // The light appearance gets a companion palette, so the theme follows the system.
+        assert_eq!(theme["light"]["surface-background-primary"], "#fdfdfd");
+        assert!(theme["contrast"]["dark"].is_object());
         // Cards in the conversation follow the custom theme too.
         assert_eq!(
             theme["card"]["dark"]["cssVars"]["theme"]["primary"],

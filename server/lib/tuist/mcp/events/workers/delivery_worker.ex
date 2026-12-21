@@ -44,7 +44,16 @@ defmodule Tuist.MCP.Events.Workers.DeliveryWorker do
     end
   end
 
-  defp deliver(subscription, event_id, body) do
+  defp deliver(%{automation_id: id, event_name: name} = subscription, event_id, body) when not is_nil(id) do
+    case body do
+      %{"name" => ^name, "data" => %{"automation_id" => ^id}} -> post(subscription, event_id, body)
+      _ -> {:discard, :invalid_target}
+    end
+  end
+
+  defp deliver(subscription, event_id, body), do: post(subscription, event_id, body)
+
+  defp post(subscription, event_id, body) do
     encoded = JSON.encode!(body)
 
     if byte_size(encoded) > 262_144 do

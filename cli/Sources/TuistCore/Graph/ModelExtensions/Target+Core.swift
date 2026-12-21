@@ -87,23 +87,19 @@ extension Target {
         for source in sources {
             let sourcePath = try AbsolutePath(validating: source.glob)
 
-            // Paths that should be excluded from sources
+            // Excluded directories (`dir/**`) are pruned from the walk; other excluded paths are expanded and subtracted.
+            let excludes = try source.excluding.map { String(try AbsolutePath(validating: $0).pathString.dropFirst()) }
+            let (prunedExcludes, otherExcludes) = ManifestLookupExcludes.walkPrunable(excludes)
             var excluded: [AbsolutePath] = []
-            for path in source.excluding {
-                let path = try AbsolutePath(validating: path)
-                let globs = try await fileSystem.manifestGlob(
-                    directory: .root,
-                    include: [String(path.pathString.dropFirst())]
-                )
-                .collect()
-                excluded.append(contentsOf: globs)
+            for exclude in otherExcludes {
+                excluded.append(contentsOf: try await fileSystem.manifestGlob(directory: .root, include: [exclude]).collect())
             }
 
             let paths: [AbsolutePath]
 
             do {
                 paths = try await fileSystem
-                    .throwingGlob(directory: .root, include: [String(sourcePath.pathString.dropFirst())])
+                    .throwingGlob(directory: .root, include: [String(sourcePath.pathString.dropFirst())], exclude: prunedExcludes)
                     .collect()
                     .filter { !$0.isInOpaqueDirectory }
             } catch let GlobError.nonExistentDirectory(invalidGlob) {

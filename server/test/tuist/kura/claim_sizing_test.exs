@@ -327,6 +327,52 @@ defmodule Tuist.Kura.ClaimSizingTest do
                evaluate(context(rollups: [quiet.(earlier), busy.(later)]))
     end
 
+    test "a day cycling two rings under 24.5 hours grows on its own when idle days hide its neighbours" do
+      # An instance's first busy weekday: the day before it was idle, the
+      # account had no telemetry before that, and today has evicted nothing
+      # yet. No multi-day window can form, so the volume carries the reading.
+      ring_bytes = 13 * @gibibyte
+
+      busy = fn turnover ->
+        1
+        |> churn_at(Date.add(@today, -1), 17 * 3_600, 18 * 3_600)
+        |> Enum.map(
+          &Map.merge(&1, %{evicted_bytes: round(turnover * ring_bytes), snapshot_count: 96, max_occupancy_percent: 93})
+        )
+      end
+
+      live = rollup(@today, snapshot_count: 30, max_occupancy_percent: 93, last_ring_budget_bytes: ring_bytes)
+      rollups = fn turnover -> idle_days(1, Date.add(@today, -2)) ++ busy.(turnover) ++ [live] end
+
+      assert {:grow, "32Gi", evidence} = evaluate(context(rollups: rollups.(2.2)))
+      assert evidence["window_days"] == 1
+      assert evidence["qualifying_threshold_seconds"] == 88_128
+
+      assert evaluate(context(rollups: rollups.(1.5))) == :none
+    end
+
+    test "today's live row with nothing evicted yet does not make yesterday's quiet day idle" do
+      # Just after midnight today has written nothing. Read as a blank day it
+      # would pass over yesterday's light shedding as a weekend's edge and
+      # leave the day before it without a partner.
+      ring_bytes = 13 * @gibibyte
+      full = %{snapshot_count: 96, max_occupancy_percent: 98}
+
+      [busy] =
+        1
+        |> churn_at(Date.add(@today, -2), 17 * 3_600, 18 * 3_600)
+        |> Enum.map(&Map.merge(&1, Map.put(full, :evicted_bytes, round(1.9 * ring_bytes))))
+
+      [quiet] =
+        1
+        |> churn_at(Date.add(@today, -1), 30 * 3_600, 31 * 3_600)
+        |> Enum.map(&Map.merge(&1, Map.merge(full, %{eviction_count: 5, evicted_bytes: round(0.2 * ring_bytes)})))
+
+      live = rollup(@today, snapshot_count: 4, max_occupancy_percent: 98, last_ring_budget_bytes: ring_bytes)
+
+      assert {:grow, _claim, %{"window_days" => 2}} = evaluate(context(rollups: [busy, quiet, live]))
+    end
+
     test "an account that stops building keeps its streak only as long as the longest window" do
       # Idle days are passed over, but no more of them than the longest window
       # is long, so an account that stopped building does not keep growing

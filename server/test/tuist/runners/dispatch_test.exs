@@ -11,6 +11,9 @@ defmodule Tuist.Runners.DispatchTest do
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
+  alias Tuist.Runners.ImageRollout
+  alias Tuist.Runners.ImageRolloutLine
+  alias Tuist.Runners.ImageRolloutWaveAssignment
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
@@ -263,6 +266,61 @@ defmodule Tuist.Runners.DispatchTest do
                Dispatch.handle_webhook(queued_payload(owner: account.name), 1)
     end
 
+    test "refuses a github.com job whose repository a personal account owns instead of queueing it" do
+      account = enabled_account()
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Tuist.Runners.Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      # GitHub never lets the App register a runner for it, so a queued row
+      # would only claim runners that fail to mint until GitHub cancels it.
+      reject(&Jobs.enqueue_if_missing/1)
+
+      payload = put_in(queued_payload(owner: account.name)["repository"]["owner"], %{"type" => "User"})
+
+      assert {:ignored, :repository_not_org_owned} = Dispatch.handle_webhook(payload, 1)
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "repository_not_org_owned"}}
+    end
+
+    test "queues a github.com job whose repository an organization owns" do
+      account = enabled_account()
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      payload = put_in(queued_payload(owner: account.name)["repository"]["owner"], %{"type" => "Organization"})
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1)
+    end
+
+    test "leaves a GHES job whose repository a user owns to dispatch, whose App may be allowed to mint it" do
+      account = enabled_account()
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      payload = put_in(queued_payload(owner: account.name)["repository"]["owner"], %{"type" => "User"})
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1, account.id)
+    end
+
     test "returns {:ignored, :no_matching_pool} when none of the pools' dispatchLabels match" do
       account = enabled_account()
 
@@ -295,6 +353,33 @@ defmodule Tuist.Runners.DispatchTest do
 
       counts = Jobs.status_counts(account.id)
       assert Map.get(counts, "queued", 0) == 1
+    end
+
+    test "stores when GitHub created the job, apart from when its webhook arrived" do
+      account = enabled_account()
+
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      workflow_job_id = System.unique_integer([:positive])
+
+      payload =
+        [owner: account.name, id: workflow_job_id, run_id: 7]
+        |> queued_payload()
+        |> put_in(["workflow_job", "created_at"], "2026-12-10T17:02:11Z")
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1)
+      :ok = perform_job(FlushJobTransitionEventsWorker, %{})
+
+      assert {:ok, job} = Jobs.get_for_account(account.id, workflow_job_id)
+      assert job.github_created_at == ~U[2026-12-10 17:02:11.000000Z]
+      assert DateTime.after?(job.enqueued_at, job.github_created_at)
+
+      assert [replicated] = Jobs.list_for_workflow_run(account.id, "#{account.name}/repo", 7)
+      assert replicated.github_created_at == ~U[2026-12-10 17:02:11.000000Z]
     end
 
     test "returns an enqueue failure so the webhook worker retries it" do
@@ -945,6 +1030,22 @@ defmodule Tuist.Runners.DispatchTest do
                Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-default"])
     end
 
+    test "routes an account-image profile to the shape's image pool with its source", %{account: account} do
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      source = "ghcr.io/acme/ci@sha256:#{String.duplicate("d4", 32)}"
+      {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: source})
+      image |> Ecto.Changeset.change(state: "converted") |> Repo.update!()
+
+      {:ok, _} =
+        Profiles.create(account, %{"name" => "custom", "vcpus" => 4, "memory_gb" => 16, "account_image_id" => image.id})
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-4vcpu-16gb-images", runner_image: ^source}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-custom"])
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-4vcpu-16gb", runner_image: nil}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-default"])
+    end
+
     test "routes each OS version to its own pool", %{account: account} do
       {:ok, _} =
         Profiles.create(account, %{"name" => "jammy", "vcpus" => 4, "memory_gb" => 16, "os_version" => "ubuntu-22.04"})
@@ -1145,6 +1246,121 @@ defmodule Tuist.Runners.DispatchTest do
       # A line with no candidate pool keeps its own pool, even for a flagged account.
       assert {:ok, %{pool_name: own}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
       assert own == "#{prefix}-ber1-26-6"
+    end
+
+    test "a runner image rollout that owns the candidate pool routes it by wave instead of the flag", %{
+      account: account,
+      prefix: prefix
+    } do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      candidate = "#{prefix}-ber1-bundle-26-candidate"
+
+      for owner <- [account, other] do
+        Repo.insert!(%Profile{
+          account_id: owner.id,
+          name: "bundled",
+          platform: :macos,
+          xcode_version: "26.4.1",
+          vcpus: Catalog.default_shape(:macos).vcpus,
+          memory_gb: Catalog.default_shape(:macos).memory_gb
+        })
+      end
+
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.4.1"]}]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-bundle-26" => %{site: "ber1", platform: :macos},
+          candidate => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      # The flag names `account` alone; the rollout puts it in wave 0 and `other` in wave 1.
+      stub(FunWithFlags, :enabled?, fn
+        :runner_image_candidate_rollout, [for: %{id: id}] -> id == account.id
+        _, _ -> false
+      end)
+
+      rollout = Repo.insert!(%ImageRollout{release: "0.84.0", mode: :progressive})
+
+      Repo.insert!(%ImageRolloutLine{
+        runner_image_rollout_id: rollout.id,
+        line: "bundle-26.stacked",
+        candidate_pool: candidate,
+        target_image: "ghcr.io/tuist/runner@sha256:" <> String.duplicate("a", 64)
+      })
+
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: account.id, wave: 0})
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: other.id, wave: 1})
+
+      pool_of = fn owner ->
+        {:ok, %{pool_name: pool}} = Dispatch.resolve_dispatch_target(owner, ["tuist-bundled"])
+        pool
+      end
+
+      # Lines still staging: not even the flagged account takes the candidate.
+      assert pool_of.(account) == "#{prefix}-ber1-bundle-26"
+
+      rollout =
+        rollout
+        |> Ecto.Changeset.change(wave_started_at: DateTime.truncate(DateTime.utc_now(), :second))
+        |> Repo.update!()
+
+      assert pool_of.(account) == candidate
+      assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
+
+      rollout = rollout |> Ecto.Changeset.change(current_wave: 1) |> Repo.update!()
+      assert pool_of.(other) == candidate
+
+      # Aborted: the candidate takes nobody's jobs, not even the flagged account's.
+      rollout |> Ecto.Changeset.change(status: :aborted) |> Repo.update!()
+      assert pool_of.(account) == "#{prefix}-ber1-bundle-26"
+      assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
+    end
+
+    test "a Linux runner image rollout routes its started waves to the shape's open candidate pool", %{account: account} do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      {:ok, _} = Profiles.create(account, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+      {:ok, _} = Profiles.create(other, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+
+      pool_of = fn owner ->
+        {:ok, %{pool_name: pool}} = Dispatch.resolve_dispatch_target(owner, ["tuist-linux-rollout"])
+        pool
+      end
+
+      line = pool_of.(account)
+      candidate = line <> "-candidate"
+
+      rollout =
+        Repo.insert!(%ImageRollout{
+          release: "0.84.0",
+          mode: :progressive,
+          platform: :linux,
+          wave_started_at: DateTime.truncate(DateTime.utc_now(), :second)
+        })
+
+      line_row =
+        Repo.insert!(%ImageRolloutLine{
+          runner_image_rollout_id: rollout.id,
+          line: "linux.2vcpu-8gb",
+          candidate_pool: candidate,
+          target_image: "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("a", 64)
+        })
+
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: account.id, wave: 0})
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: other.id, wave: 1})
+
+      # Not opened yet: no candidate pool exists to route to.
+      assert pool_of.(account) == line
+
+      line_row
+      |> Ecto.Changeset.change(candidate_opened_at: DateTime.truncate(DateTime.utc_now(), :second))
+      |> Repo.update!()
+
+      assert pool_of.(account) == candidate
+      assert pool_of.(other) == line
     end
 
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do

@@ -37,13 +37,16 @@ struct SandboxRemote {
     var onWait: @Sendable (String) -> Void = { _ in }
 
     /// Starts `command` detached. While the host is held it keeps trying for up to `hostWait`, or until `deadline`,
-    /// after which it sends no new attempt and throws the last refusal; nothing has started then.
+    /// after which it sends no new attempt and throws the last refusal; nothing has started then. With `waitSeconds`,
+    /// the answer also carries the command's output once it ended within them (`complete`), so a short command needs
+    /// no log stream; a server without it answers at once, without output.
     func start(
         _ command: String,
         cwd: String? = nil,
         environment: [String: String] = [:],
         stdin: Bool = false,
         timeoutMs: Int? = nil,
+        waitSeconds: Int? = nil,
         until deadline: Date? = nil
     ) async throws -> ServerSandboxCommand {
         let id = UUID().uuidString.lowercased()
@@ -57,7 +60,8 @@ struct SandboxRemote {
                 cwd: cwd,
                 environment: environment,
                 stdin: stdin,
-                timeoutMs: timeoutMs
+                timeoutMs: timeoutMs,
+                waitSeconds: waitSeconds
             )
         }
     }
@@ -283,9 +287,13 @@ struct SandboxRemote {
         }
     }
 
-    /// 503 codes (`Tuist.Sandboxes.Query.error/1`) that no wait resolves: the sandbox's Mac was replaced, or its archive
-    /// or snapshot can't be reached.
-    static let finalUnavailableCodes: Set<String> = ["host_replaced", "archive_unavailable", "snapshot_not_saved"]
+    /// 503 codes (`Tuist.Sandboxes.Query.error/1`) that this command's wait doesn't resolve: the sandbox's Mac was
+    /// replaced, its archive or snapshot can't be reached, or the macOS image it was archived on is still downloading
+    /// (10 to 60 minutes) or has no Mac with room for it. The server's message asks the caller not to retry those in
+    /// a loop.
+    static let finalUnavailableCodes: Set<String> = [
+        "host_replaced", "archive_unavailable", "snapshot_not_saved", "archived_image_downloading", "archived_image_no_room",
+    ]
 
     /// A dropped connection, an undecodable chunk or a server-side 5xx. A refusal, such as a 404 for a command that is
     /// gone, is final.

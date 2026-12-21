@@ -1,0 +1,64 @@
+name: smolagents Sandbox
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - smolagents-sandbox/**
+      - .github/workflows/smolagents-sandbox*.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - smolagents-sandbox/**
+      - .github/workflows/smolagents-sandbox*.yml
+  merge_group: {}
+  workflow_call:
+    inputs:
+      source-sha:
+        description: "Immutable source selected by the release workflow"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smolagents-sandbox-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    name: Lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: smolagents-sandbox
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "uv"
+          working-directory: smolagents-sandbox
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      # The live tests skip without TUIST_TOKEN; the rest run the sandbox-side
+      # kernel with this runner's Python.
+      - run: uv run pytest -q
+      # Installs the published wheel into a clean environment and imports it,
+      # so a missing file or dependency fails here rather than on PyPI.
+      - name: Build and import
+        run: |
+          set -euo pipefail
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          uv run --isolated --no-project --with "$RUNNER_TEMP"/dist/tuist_smolagents-*.whl \
+            python -c "from tuist_smolagents import TuistExecutor"

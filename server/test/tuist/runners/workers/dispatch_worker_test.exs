@@ -24,16 +24,25 @@ defmodule Tuist.Runners.Workers.DispatchWorkerTest do
   end
 
   describe "new/2" do
-    test "suppresses duplicate deliveries for two hours" do
-      unique = DispatchWorker.new(args()).changes.unique
+    test "inserts every delivery without a uniqueness check" do
+      assert {:ok, %Oban.Job{id: first, conflict?: false}} = args() |> DispatchWorker.new() |> Oban.insert()
+      assert {:ok, %Oban.Job{id: second, conflict?: false}} = args() |> DispatchWorker.new() |> Oban.insert()
 
-      assert unique.period == 2 * 60 * 60
-      assert unique.keys == [:delivery_guid]
+      assert first != second
     end
   end
 
   describe "perform/1" do
-    test "returns :ok and forwards payload + installation_id when Dispatch reports success" do
+    test "reads the payload from the job's meta" do
+      payload = %{"action" => "queued", "workflow_job" => %{"id" => 2}}
+      args = Map.delete(args(), "payload")
+
+      expect(Dispatch, :handle_webhook, fn ^payload, 42, nil -> {:ok, :queued} end)
+
+      assert :ok = DispatchWorker.perform(%Oban.Job{args: args, meta: %{"payload" => payload}})
+    end
+
+    test "falls back to a payload in args for jobs enqueued before it moved to meta" do
       args = args()
       payload = args["payload"]
 

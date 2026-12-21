@@ -14,6 +14,7 @@ defmodule Tuist.Runners.CacheVolumes do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
+  alias Tuist.Images.Image
   alias Tuist.Repo
   alias Tuist.Runners
   alias Tuist.Runners.CacheGrant
@@ -37,7 +38,8 @@ defmodule Tuist.Runners.CacheVolumes do
   @unreported_retirement_seconds 24 * 60 * 60
   @checkout_key "checkout"
   @docker_key "docker"
-  @reserved_keys [@checkout_key, @docker_key]
+  @buildkit_key "buildkit"
+  @reserved_keys [@checkout_key, @docker_key, @buildkit_key]
   @max_volume_paths 16
   @max_volume_path_bytes 256
   @history_retention_days 90
@@ -63,6 +65,13 @@ defmodule Tuist.Runners.CacheVolumes do
   # make room only from lineages left off their list, so a longer list costs one
   # download per new lineage per Node.
   @recent_limit 64
+  # A Linux host's custom volume lists add up to at most this many bytes of
+  # saved heads. Its 350 GB cache keeps 60 GB free for spare downloads, and on
+  # 2026-12-11 checkout copies, Docker caches and running jobs held about 150 GB
+  # of the rest. Lists of 204 GB, with 61 of 65 lineages placed on all 18 hosts,
+  # left every host about 60 GB free and refused about 4,000 spare downloads a
+  # day. A host evicts what its list leaves out to make room for what it lists.
+  @linux_listed_bytes 140_000_000_000
   @checkout_limit 16
   @checkout_reserved_bytes 8_000_000_000
   @docker_growth_reserved_bytes 20_000_000_000
@@ -84,7 +93,9 @@ defmodule Tuist.Runners.CacheVolumes do
     "tuist-xcode" => 30_000_000_000,
     "tuist-module" => 20_000_000_000,
     # The room a job had on the ephemeral Docker data root a docker volume replaces.
-    "docker" => 100_000_000_000
+    "docker" => 100_000_000_000,
+    # Within the 32 GiB of ephemeral storage the Dockerfile build Job has.
+    "buildkit" => 30_000_000_000
   }
   # The largest volume a host that does not advertise its maximum accepts.
   @legacy_max_volume_bytes 32_000_000_000
@@ -104,7 +115,7 @@ defmodule Tuist.Runners.CacheVolumes do
          true <- is_integer(user_id) and user_id >= 0 and user_id <= 2_147_483_647,
          true <- is_binary(uid) and Regex.match?(~r/^[a-zA-Z0-9-]{1,128}$/, uid),
          {:ok, job, platform} <- executing_job(pod, node),
-         {:ok, format} <- volume_format(params["format"], platform),
+         {:ok, format} <- custom_volume_format(params, platform),
          {:ok, identity} <- Identity.resolve(job) do
       allocate_for_job(job, identity, %{
         format: format,
@@ -133,6 +144,14 @@ defmodule Tuist.Runners.CacheVolumes do
   defp volume_format(nil, _platform), do: {:ok, "sparse"}
   defp volume_format("asif", platform) when platform in [:macos, "macos"], do: {:ok, "asif"}
   defp volume_format(_format, _platform), do: {:error, :unavailable}
+
+  # A Linux custom volume's guest chooses whether its VM loop-mounts the image
+  # (writing it at the block level) or the host kernel mounts it. A use the host
+  # mounts gets a `host` lineage of its own, so the host kernel never mounts an
+  # image a guest wrote. Existing `sparse` rows stay the guest-mounted lineage,
+  # since guest-mounted uses already published into them.
+  defp custom_volume_format(%{"mount" => "host"}, platform) when platform in [:linux, "linux"], do: {:ok, "host"}
+  defp custom_volume_format(params, platform), do: volume_format(params["format"], platform)
 
   def valid_key?(key), do: is_binary(key) and Regex.match?(~r/^[a-zA-Z0-9][a-zA-Z0-9_.\/-]{0,199}$/, key)
 
@@ -413,9 +432,9 @@ defmodule Tuist.Runners.CacheVolumes do
   job for. The guest mounts it as dockerd's data root, so it holds every image the
   repository's jobs pulled: a fork's job never gets one, and a repository gets one
   only once a job was seen using Docker (`mark_docker_seen/1`), so jobs that never
-  use Docker never restart their daemon. Publication follows the job's runner
-  profile like any volume. Returns `{:error, :unseen}` for a repository not yet
-  seen using Docker.
+  use Docker never restart their daemon. Only default-branch jobs (`trusted`) whose
+  runner profile saves publish it; every other job reads it. Returns
+  `{:error, :unseen}` for a repository not yet seen using Docker.
   """
   def allocate_docker(%{"pod_name" => pod, "pod_uid" => uid, "node_name" => node} = params) do
     with {:ok, job, attrs} <- docker_job(params, &executing_job/2),
@@ -451,6 +470,67 @@ defmodule Tuist.Runners.CacheVolumes do
       _ -> {:error, :unavailable}
     end
   end
+
+  @doc """
+  Allocates the BuildKit state of the account whose Dockerfile build the Pod
+  runs (`Tuist.Images.Builds`' source Job, `source-<build_id>-<suffix>`). One
+  volume per account, which every build of the account reads and, once it
+  succeeded, publishes (`build_outcome/2`): builds have no forks, and every one
+  comes from a member or an account token. The build's VM mounts the image
+  (runner-cache's `MountGuest`) as root BuildKit's state directory.
+  """
+  def allocate_image_build(
+        %{"pod_name" => pod, "pod_uid" => uid, "node_name" => node, "architecture" => "amd64", "uid" => 0} = params
+      ) do
+    with true <- Environment.runner_cache_volumes_enabled?(:linux),
+         true <- is_binary(uid) and Regex.match?(~r/^[a-zA-Z0-9-]{1,128}$/, uid),
+         {:ok, build_id} <- image_build_id(pod),
+         %Image{account_id: account_id} <-
+           Repo.one(
+             from(i in Image,
+               where: i.build_id == ^build_id and i.state == "building" and not is_nil(i.dockerfile) and is_nil(i.source)
+             )
+           ),
+         true <- FeatureFlags.account_images_enabled?(%Account{id: account_id}) do
+      build = %{account_id: account_id, workflow_job_id: nil, workflow_run_id: nil, repository: "account-images"}
+
+      identity = %{
+        provider: "tuist",
+        provider_instance: "account-images",
+        scope_id: to_string(account_id),
+        repository_id: nil,
+        trusted: true,
+        same_repository: true
+      }
+
+      allocate_for_job(build, identity, %{
+        pod_name: pod,
+        pod_uid: uid,
+        node_name: node,
+        key: @buildkit_key,
+        architecture: "amd64",
+        platform: "linux",
+        uid: 0,
+        max_volume_bytes: params["max_volume_bytes"]
+      })
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def allocate_image_build(_), do: {:error, :unavailable}
+
+  @doc "The reserved name of an account's BuildKit state, which no job can request."
+  def buildkit_key, do: @buildkit_key
+
+  defp image_build_id(pod) when is_binary(pod) do
+    case Regex.run(~r/\Asource-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-[a-z0-9]{5}\z/, pod) do
+      [_, build_id] -> {:ok, build_id}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp image_build_id(_pod), do: {:error, :unavailable}
 
   defp docker_job(
          %{"pod_name" => pod, "pod_uid" => uid, "node_name" => node, "architecture" => arch, "uid" => user_id},
@@ -561,7 +641,7 @@ defmodule Tuist.Runners.CacheVolumes do
         left_join: j in WorkflowJob,
         on:
           j.workflow_job_id == s.executed_workflow_job_id and j.account_id == s.account_id and
-            j.provider in ["github", "buildkite", "gitlab"],
+            j.provider in ["github", "buildkite", "gitlab", "bitrise", "api"],
         where: s.pod_name == ^pod and s.node_name == ^node and is_nil(s.ended_at) and s.platform in [:linux, :macos],
         order_by: [desc: s.started_at],
         limit: 1,
@@ -592,11 +672,11 @@ defmodule Tuist.Runners.CacheVolumes do
       # Lock the profile before the volume, in the same order as policy changes,
       # so their revocation sees every use granted under the previous policy.
       # A job's own checkout branch never publishes: the host publishes the master
-      # it builds from verified exports instead (`image/3`).
-      grant =
-        if attrs.key == @checkout_key,
-          do: :denied,
-          else: writer_grant(identity, writer_profile(job))
+      # it builds from verified exports instead (`image/3`). A Docker data root
+      # publishes only from the default branch whatever the profile allows: the job
+      # is root over the daemon that writes it, so any job that saves one can
+      # rewrite an image's layers under unchanged digests for every later job.
+      grant = publish_grant(attrs.key, identity, job)
 
       ensure_job_capacity!(job, identity, attrs)
       now = DateTime.utc_now()
@@ -657,6 +737,7 @@ defmodule Tuist.Runners.CacheVolumes do
         image_digest: usage.image_digest,
         content_digest: usage.content_digest,
         can_publish: usage.can_publish,
+        read_only_reason: read_only_reason(attrs.key, usage, identity),
         uid: volume.uid,
         format: if(volume.format == "asif", do: "asif"),
         volume_bytes: usage.volume_bytes || volume_bytes,
@@ -664,6 +745,12 @@ defmodule Tuist.Runners.CacheVolumes do
       }
     end)
   end
+
+  defp publish_grant(@checkout_key, _identity, _job), do: :denied
+  defp publish_grant(@docker_key, %{trusted: false}, _job), do: :denied
+  # Any build of the account saves its BuildKit state once it succeeded.
+  defp publish_grant(@buildkit_key, _identity, _job), do: {:ok, nil}
+  defp publish_grant(_key, identity, job), do: writer_grant(identity, writer_profile(job))
 
   # The volume row of the job's identity, created on first use.
   defp insert_volume!(job, identity, attrs) do
@@ -789,6 +876,17 @@ defmodule Tuist.Runners.CacheVolumes do
       can_publish: grant != :denied
     }
   end
+
+  # Why a use cannot save, for the job log: the provider's reason when the job
+  # has no writer branch (only Buildkite records one), otherwise the runner
+  # profile's policy. A checkout never saves a job's branch, so it has none.
+  defp read_only_reason(@checkout_key, _usage, _identity), do: nil
+  defp read_only_reason(_key, %Usage{can_publish: true}, _identity), do: nil
+
+  defp read_only_reason(_key, %Usage{writer_branch: nil}, identity),
+    do: Map.get(identity, :read_only_reason) || "no_writer_branch"
+
+  defp read_only_reason(_key, _usage, _identity), do: "runner_profile"
 
   defp writer_profile(job), do: Profiles.lock_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label))
 
@@ -1006,6 +1104,12 @@ defmodule Tuist.Runners.CacheVolumes do
   def cold_reason_description(%Usage{cold_reason: "downloading"}),
     do: "The job started empty because its runner host was still downloading the saved copy."
 
+  def cold_reason_description(%Usage{cold_reason: "no_saved_copy"}),
+    do: "The job started empty because the volume had no saved copy yet."
+
+  def cold_reason_description(%Usage{cold_reason: "refused"}),
+    do: "The job got no cached checkout because its runner host refuses to build one from this repository's checkouts."
+
   def cold_reason_description(%Usage{cold_reason: "not_on_host"}),
     do: "The job started empty because its runner host had no copy of the volume."
 
@@ -1045,9 +1149,9 @@ defmodule Tuist.Runners.CacheVolumes do
 
   def report(_, _, _), do: {:error, :not_found}
 
-  defp report_locked(volume, usage, %{"state" => "deleted"}) do
+  defp report_locked(volume, usage, %{"state" => "deleted"} = params) do
     now = DateTime.utc_now()
-    mark_deleted!(usage, now, last_reported_at: now)
+    mark_deleted!(usage, now, [last_reported_at: now] ++ unattached_cold_reason(usage, params))
     if volume.head_id == usage.id, do: update_saved_head(volume, [head_id: nil], now)
     %{action: "forget"}
   end
@@ -1089,19 +1193,41 @@ defmodule Tuist.Runners.CacheVolumes do
 
   defp mounted_generation(_usage, _params), do: nil
 
-  # Why a host had no copy of a warm use's volume, from runner-cache's Cold*
-  # reasons. Only a known reason on a cold report is kept; anything else is
-  # ignored rather than failing an otherwise valid report.
+  # Why a use started empty. A use without a saved head had nothing to start
+  # from (`no_saved_copy`); otherwise the host says why it had no copy, from
+  # runner-cache's Cold* reasons. Only a known reason on a cold report is kept;
+  # anything else is ignored rather than failing an otherwise valid report.
   @cold_reasons ~w(downloading not_on_host) ++
                   Enum.map(
                     ~w(idle in_use speculative superseded unlisted expired no_metadata head_conflict),
                     &("evicted_" <> &1)
                   )
 
-  defp cold_reason(%Usage{base_generation: base}, %{"warm" => false, "cold_reason" => reason})
-       when is_integer(base) and base > 0 and reason in @cold_reasons, do: reason
+  defp cold_reason(%Usage{base_generation: base}, %{"warm" => false} = params) do
+    cond do
+      not (is_integer(base) and base > 0) -> "no_saved_copy"
+      params["cold_reason"] in @cold_reasons -> params["cold_reason"]
+      true -> nil
+    end
+  end
 
   defp cold_reason(_usage, _params), do: nil
+
+  # A use the host ended without a branch (a checkout it could not give the
+  # job) keeps the reason the host gave, so it is not counted as unexplained.
+  # Only an explicit reason counts: hosts also end uses they served this way.
+  defp unattached_cold_reason(%Usage{attached_at: nil, cold_reason: nil}, %{"cold_reason" => "refused"}),
+    do: [cold_reason: "refused"]
+
+  defp unattached_cold_reason(%Usage{attached_at: nil, cold_reason: nil} = usage, %{"cold_reason" => reason} = params)
+       when reason in ["no_saved_copy" | @cold_reasons] do
+    case cold_reason(usage, Map.put(params, "warm", false)) do
+      nil -> []
+      reason -> [cold_reason: reason]
+    end
+  end
+
+  defp unattached_cold_reason(_usage, _params), do: []
 
   defp valid_metric?(nil), do: true
   defp valid_metric?(value), do: is_integer(value) and value >= 0 and value <= 9_000_000_000_000_000
@@ -1201,26 +1327,74 @@ defmodule Tuist.Runners.CacheVolumes do
   end
 
   defp completion_action(volume, usage, state, now) do
-    completion = Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id)
+    outcome = build_outcome(volume, usage)
 
     cond do
-      is_nil(completion) and DateTime.diff(now, usage.inserted_at) < 24 * 60 * 60 ->
+      outcome == :pending and DateTime.diff(now, usage.inserted_at) < 24 * 60 * 60 ->
         %{action: "wait"}
 
-      is_nil(completion) or completion.conclusion != "success" ->
+      outcome != :success ->
         discard(usage, now)
 
-      state == "active" and cold_publish?(volume, usage) ->
-        %{action: "seal", cold_publish: true}
-
       state == "active" ->
-        %{action: "seal"}
+        seal_action(volume, usage, now)
 
       state == "sealed" ->
         # Publication is committed only after the immutable image was uploaded.
         discard(usage, now)
     end
   end
+
+  # Whether what wrote the use succeeded: the job, or for an account's BuildKit
+  # state the Dockerfile build its Pod ran, which succeeded once it pushed the
+  # image it built (`Tuist.Images.Builds`), whatever the conversion after it does.
+  # A retried or deleted build no longer carries the use's build id.
+  defp build_outcome(%Volume{key: @buildkit_key} = volume, usage) do
+    with {:ok, build_id} <- image_build_id(usage.pod_name),
+         %Image{} = image <-
+           Repo.one(from(i in Image, where: i.account_id == ^volume.account_id and i.build_id == ^build_id)) do
+      cond do
+        is_binary(image.source) -> :success
+        image.state in ["queued", "building"] -> :pending
+        true -> :failure
+      end
+    else
+      _ -> :failure
+    end
+  end
+
+  defp build_outcome(volume, usage) do
+    case Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id) do
+      nil -> :pending
+      %JobCompletion{conclusion: "success"} -> :success
+      _ -> :failure
+    end
+  end
+
+  defp seal_action(volume, usage, now) do
+    cond do
+      superseded?(volume, usage) -> discard(usage, now)
+      built_on_older_copy?(volume, usage) -> discard(usage, now)
+      cold_publish?(volume, usage) -> %{action: "seal", cold_publish: true}
+      true -> %{action: "seal"}
+    end
+  end
+
+  # Another use already moved the HEAD past this use's base, so its upload could
+  # only conflict: spare the host the verification and compression. A Docker
+  # branch merges with the newer head instead (`rebase`).
+  defp superseded?(%Volume{key: @docker_key}, _usage), do: false
+
+  defp superseded?(volume, usage),
+    do: not Runners.fast_forward_viable?(volume.account_id, storage_name(volume), usage.base_generation)
+
+  # A use that mounted an older saved generation than its base would replace the
+  # head with content built on that older copy, which drops what the generations
+  # between them added. Docker merges with the head instead, and a checkout use
+  # publishes the host's master.
+  defp built_on_older_copy?(%Volume{key: key}, _usage) when key in [@checkout_key, @docker_key], do: false
+
+  defp built_on_older_copy?(_volume, usage), do: older_copy?(usage)
 
   # A host withholds a use that started empty although its lineage had a saved
   # head (`warm: false` with a base), so a cold start cannot replace a good head
@@ -1278,59 +1452,74 @@ defmodule Tuist.Runners.CacheVolumes do
   defp saved_volume_bytes(key, saved_head), do: (saved_head && saved_head.volume_bytes) || default_volume_bytes(key)
 
   @doc """
-  The custom volumes that jobs of `repository` attached since `since`, keyed by
-  the `{workflow_name, job_name}` of the job. A job attaches its volumes at
-  runtime, so this history is how dispatch predicts the volumes a queued job
-  will attach. Each is `%{id, scope, generation, reserved_bytes}`: the volume,
-  its lineage scope, the generation of its saved HEAD (`nil` when it has none),
-  and the cache disk room a host reserves when a job attaches it. A job of the
-  repository that completed since `since` without attaching any is keyed to
-  `[]`, so dispatch can tell it from a job it has no history of.
+  The IDs of the custom volumes that jobs of `repository` attached since
+  `since`, keyed by the `{workflow_name, job_name}` of the job. A job attaches
+  its volumes at runtime, so this history is how dispatch predicts the volumes
+  a queued job will attach. A job of the repository that completed since
+  `since` without attaching any is keyed to `[]`, so dispatch can tell it from
+  a job it has no history of. A week of history joins every use to its job
+  (about 0.3 s for the busiest repository), so callers cache it far longer
+  than `volume_predictions/1`.
   """
-  def recent_job_volumes(account_id, repository, %DateTime{} = since)
+  def recent_job_volume_ids(account_id, repository, %DateTime{} = since)
       when is_integer(account_id) and is_binary(repository) do
-    from(j in WorkflowJob,
-      where:
-        j.account_id == ^account_id and j.repository == ^repository and j.status == "completed" and
-          j.enqueued_at >= ^since,
-      distinct: true,
-      select: {{j.workflow_name, j.job_name}, []}
-    )
-    |> Repo.all()
-    |> Map.new()
-    |> Map.merge(attached_job_volumes(account_id, repository, since))
+    completed =
+      from(j in WorkflowJob,
+        where:
+          j.account_id == ^account_id and j.repository == ^repository and j.status == "completed" and
+            j.enqueued_at >= ^since,
+        distinct: true,
+        select: {{j.workflow_name, j.job_name}, []}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    attached =
+      from(v in Volume,
+        join: u in Usage,
+        on: u.volume_id == v.id,
+        join: j in WorkflowJob,
+        on: j.workflow_job_id == u.workflow_job_id and j.account_id == v.account_id,
+        where:
+          v.account_id == ^account_id and v.repository == ^repository and is_nil(v.deleted_at) and
+            u.inserted_at >= ^since,
+        distinct: true,
+        select: {j.workflow_name, j.job_name, v.id}
+      )
+      |> Repo.all()
+      |> Enum.group_by(fn {workflow_name, job_name, _id} -> {workflow_name, job_name} end, &elem(&1, 2))
+
+    Map.merge(completed, attached)
   end
 
-  def recent_job_volumes(_account_id, _repository, _since), do: %{}
+  def recent_job_volume_ids(_account_id, _repository, _since), do: %{}
 
-  defp attached_job_volumes(account_id, repository, since) do
+  @doc """
+  What dispatch predicts for each live volume of `volume_ids`, keyed by ID:
+  `%{id, scope, generation, reserved_bytes}`, the volume, its lineage scope,
+  the generation of its saved HEAD (`nil` when it has none), and the cache
+  disk room a host reserves when a job attaches it. A deleted volume is left
+  out.
+  """
+  def volume_predictions([]), do: %{}
+
+  def volume_predictions(volume_ids) when is_list(volume_ids) do
     from(v in Volume,
-      join: u in Usage,
-      on: u.volume_id == v.id,
-      join: j in WorkflowJob,
-      on: j.workflow_job_id == u.workflow_job_id and j.account_id == v.account_id,
       left_join: head in Usage,
       on: head.id == v.head_id,
-      where:
-        v.account_id == ^account_id and v.repository == ^repository and is_nil(v.deleted_at) and
-          u.inserted_at >= ^since,
-      distinct: true,
-      select: {j.workflow_name, j.job_name, v, head.volume_bytes, head.size_bytes, head.published_generation}
+      where: v.id in ^volume_ids and is_nil(v.deleted_at),
+      select: {v, head.volume_bytes, head.size_bytes, head.published_generation}
     )
     |> Repo.all()
-    |> Enum.group_by(
-      fn {workflow_name, job_name, _volume, _head_volume_bytes, _head_size_bytes, _head_generation} ->
-        {workflow_name, job_name}
-      end,
-      fn {_workflow_name, _job_name, volume, head_volume_bytes, head_size_bytes, head_generation} ->
-        %{
-          id: volume.id,
-          scope: scope(volume),
-          generation: head_generation,
-          reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
-        }
-      end
-    )
+    |> Map.new(fn {volume, head_volume_bytes, head_size_bytes, head_generation} ->
+      {volume.id,
+       %{
+         id: volume.id,
+         scope: scope(volume),
+         generation: head_generation,
+         reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
+       }}
+    end)
   end
 
   @doc """
@@ -1431,8 +1620,12 @@ defmodule Tuist.Runners.CacheVolumes do
   the same Nodes, and the caps apply to that Node's lists. A repository is held
   by half again as many Nodes as its jobs ran on at once over the week
   (`VolumePlacement.replicas/2`), chosen by `weights` (Node name to weight,
-  equal when absent). An account with no job on `node_names` for four days
-  keeps its repositories on the minimum of Nodes.
+  equal when absent), and on Linux by at most half the Nodes. An account with no
+  job on `node_names` for four days keeps its repositories on the minimum of
+  Nodes.
+
+  On Linux, the custom volume lists together hold at most 140 GB of saved
+  heads, in list order.
   """
   def prefetch_heads(platform, node_names, %DateTime{} = now, opts \\ []) when platform in ["macos", "linux"] do
     now = DateTime.truncate(now, :second)
@@ -1447,7 +1640,7 @@ defmodule Tuist.Runners.CacheVolumes do
           on: v.id == u.volume_id,
           where:
             u.node_name in ^node_names and u.inserted_at >= ^since and u.inserted_at <= ^now and v.platform == ^platform and
-              is_nil(v.deleted_at),
+              is_nil(v.deleted_at) and v.key != @buildkit_key,
           group_by: v.id,
           select: %{
             volume: v,
@@ -1463,7 +1656,7 @@ defmodule Tuist.Runners.CacheVolumes do
           weights = Keyword.get_lazy(opts, :weights, fn -> Map.new(node_names, &{&1, 1}) end)
           peaks = peak_concurrency(platform, node_names, since, now)
           active = active_accounts(candidates, DateTime.add(now, -@idle_account_seconds, :second))
-          placed_on(candidates, node, weights, peaks, active)
+          placed_on(candidates, node, weights, peaks, active, max_holders(platform, map_size(weights)))
 
         :error ->
           candidates
@@ -1473,8 +1666,10 @@ defmodule Tuist.Runners.CacheVolumes do
     {prewarm, recent} = prefetch_reasons(custom, idle_since, recent_since)
     {checkout_prewarm, checkout_recent} = prefetch_reasons(checkouts, idle_since, recent_since)
 
-    listed_heads(prewarm, "prewarm", @prewarm_limit) ++
-      listed_heads(recent, "recent", @recent_limit) ++
+    within_listed_bytes(
+      platform,
+      listed_heads(prewarm, "prewarm", @prewarm_limit) ++ listed_heads(recent, "recent", @recent_limit)
+    ) ++
       Enum.take(
         listed_heads(checkout_prewarm, "prewarm", @checkout_limit) ++
           listed_heads(checkout_recent, "recent", @checkout_limit),
@@ -1482,14 +1677,36 @@ defmodule Tuist.Runners.CacheVolumes do
       )
   end
 
-  defp placed_on(candidates, node, weights, peaks, active) do
+  defp placed_on(candidates, node, weights, peaks, active, max_holders) do
     Enum.filter(candidates, fn %{volume: volume} ->
       group = {volume.account_id, volume.repository}
       peak = if MapSet.member?(active, volume.account_id), do: Map.get(peaks, group, 0), else: 0
-      count = VolumePlacement.replicas(peak, map_size(weights))
+      count = peak |> VolumePlacement.replicas(map_size(weights)) |> min(max_holders)
       node in VolumePlacement.holders(placement_key(group), weights, count)
     end)
   end
+
+  # A Linux repository goes to at most half the fleet: placed on every host, the
+  # busiest repositories' copies filled every host's cache alike. macOS keeps
+  # half again its peak.
+  defp max_holders("linux", peer_count), do: max(div(peer_count + 1, 2), 2)
+  defp max_holders(_platform, peer_count), do: peer_count
+
+  # Keeps a Linux host's custom heads, in list order, within @linux_listed_bytes,
+  # skipping a head that does not fit for later ones that do. A head of unknown
+  # size counts at its volume's capacity.
+  defp within_listed_bytes("linux", heads) do
+    heads
+    |> Enum.reduce({[], 0}, fn head, {kept, total} ->
+      bytes = head.head_size_bytes || head.volume_bytes
+
+      if total + bytes <= @linux_listed_bytes, do: {[head | kept], total + bytes}, else: {kept, total}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  defp within_listed_bytes(_platform, heads), do: heads
 
   defp active_accounts(candidates, active_since) do
     for %{volume: volume, last_used_at: last_used_at} <- candidates,
@@ -1503,12 +1720,18 @@ defmodule Tuist.Runners.CacheVolumes do
 
   # The most jobs of each account's repository that held a volume use on
   # `node_names` at the same time over the week: a sweep over every job's span,
-  # from its first use's allocation to its last use's end.
+  # from its first use's allocation to the later of its last use's end and the
+  # job's completion. A host that cannot give a job its cached checkout ends
+  # that use at once, so without the completion a job that ran cold counted as
+  # no time at all: on 2026-12-16 a new account's repository measured a macOS
+  # peak of 2 where its jobs ran 4 at a time, so placement gave it 3 of 38 hosts.
   defp peak_concurrency(platform, node_names, since, now) do
     jobs =
       from(u in Usage,
         join: v in Volume,
         on: v.id == u.volume_id,
+        left_join: j in WorkflowJob,
+        on: j.workflow_job_id == u.workflow_job_id and j.account_id == v.account_id,
         where:
           u.node_name in ^node_names and u.inserted_at >= ^since and u.inserted_at <= ^now and v.platform == ^platform and
             is_nil(v.deleted_at),
@@ -1519,11 +1742,15 @@ defmodule Tuist.Runners.CacheVolumes do
           started_at: type(min(u.inserted_at), :utc_datetime),
           ended_at:
             type(
-              max(
-                coalesce(
-                  u.finished_at,
-                  coalesce(u.deleted_at, coalesce(u.last_reported_at, type(u.inserted_at, :utc_datetime_usec)))
-                )
+              fragment(
+                "greatest(?, ?)",
+                max(
+                  coalesce(
+                    u.finished_at,
+                    coalesce(u.deleted_at, coalesce(u.last_reported_at, type(u.inserted_at, :utc_datetime_usec)))
+                  )
+                ),
+                max(j.completed_at)
               ),
               :utc_datetime_usec
             )
@@ -1796,8 +2023,7 @@ defmodule Tuist.Runners.CacheVolumes do
         Repo.rollback(:conflict)
 
       true ->
-        completion = Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id)
-        if is_nil(completion) or completion.conclusion != "success", do: Repo.rollback(:conflict)
+        if build_outcome(volume, usage) != :success, do: Repo.rollback(:conflict)
         image_publish(volume, usage, operation, digest, content, params)
     end
   end
@@ -1805,10 +2031,8 @@ defmodule Tuist.Runners.CacheVolumes do
   defp image_action(_, _, _), do: Repo.rollback(:invalid_request)
 
   defp rebase_viable?(volume, usage, generation) do
-    completion = Repo.get_by(JobCompletion, workflow_job_id: usage.workflow_job_id, account_id: volume.account_id)
-
     not retired_image?(volume, usage) and usage.can_publish and usage.status not in ["published", "discarded"] and
-      generation > usage.base_generation and not is_nil(completion) and completion.conclusion == "success"
+      generation > usage.base_generation and build_outcome(volume, usage) == :success
   end
 
   # The host builds a checkout master from exports it verified itself, so the job's

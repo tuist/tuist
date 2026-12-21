@@ -52,6 +52,27 @@ tuist coverage complete
 
 The command reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend. The <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project#commit-status">generated project guide</.localized_link> describes each status.
 
+### Coverage paths {#coverage-paths}
+
+By default, Tuist measures every file of your repository that your tests run. When the repository holds other projects too, as a monorepo does, limit coverage and <.localized_link href="/guides/features/selective-testing/generated-xcode-project#monorepos">coverage-based test selection</.localized_link> to the files that belong to your project with `paths`:
+
+```swift
+let tuist = Tuist(
+    testInsights: .testInsights(
+        coverage: .coverage(upload: true, paths: ["**", "../Shared/**", "!Sources/Generated/**"])
+    ),
+    project: .xcode()
+)
+```
+
+- **Patterns.** Globs relative to the directory of your `Tuist.swift`, so `**` is the whole project and `../Shared/**` reaches a sibling directory. `*` and `?` stay within a directory, and `**` matches any number of directories.
+- **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
+- **Local Swift packages.** In a project Tuist generates, when `paths` has at least one pattern that isn't an exclusion, the directories of the local Swift packages the project builds from inside the repository are added for you: `.package(path:)` dependencies in `Tuist/Package.swift` and `.local(path:)` packages of your projects.
+
+Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. Selection drops a changed file outside `paths` before it checks tracked files, so Tuist's default tracked files only match inside your paths (see <.localized_link href="/guides/features/selective-testing/generated-xcode-project#monorepos">Monorepos</.localized_link>). When you leave `paths` out, nothing is filtered.
+
+Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
+
 ## Skipped tests {#skipped-tests}
 
 When a run skips tests with `-skip-testing`, it measures less than the commit's tests cover, and Tuist can't carry those tests forward from an earlier run. The commit's coverage is **Incomplete**, unless another run at the commit ran them. To keep a commit complete, run every test in at least one run per commit.

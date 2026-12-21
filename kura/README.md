@@ -15,6 +15,8 @@ Kura is licensed under the GNU Affero General Public License, version 3 only. Se
 
 Contributions to Kura require signing the Kura Contributor License Agreement (CLA). Please see [CLA.md](./CLA.md) before submitting pull requests that modify Kura components.
 
+See [Kura laws](laws/README.md) for the Lean checks on production policies and transfer arithmetic.
+
 ## Summary ✨
 
 - ⚡ Hot reads come from local disk
@@ -287,6 +289,7 @@ When `Optional` is `Yes`, the `Default` column shows what Kura uses today. `auto
 | `KURA_NODE_URL` | Canonical internal URL other peers use to reach this node. | No | `—` |
 | `KURA_PEER_GATEWAY_URL` | Optional regional gateway URL advertised to peers discovered through global discovery. Use this when remote regions must replicate through a stable region-level endpoint rather than pod-local DNS. | Yes | `KURA_NODE_URL` |
 | `KURA_PEER_TOPOLOGY` | Optional JSON requiring all of `provider`, `private_network` and `private_url` when enabled; provider-only configuration is rejected. Requires peer mTLS. Same-domain peers use private transport only. Different same-provider domains require reciprocal `canonical_networks` allowlists of exact remote IDs to use canonical mTLS; failed private routes never fall back publicly. Unknown legacy peers retain HTTPS compatibility. See [private replication rollout](../infra/kura-controller/private-replication.md). | Yes | disabled |
+| `KURA_PEER_DIAL_POLICY` | Optional `audit` or `enforce`, set by kura-controller on managed pods. Peer connections may reach a non-public address only through a host this node was configured with (`KURA_NODE_URL`, `KURA_PEER_GATEWAY_URL`, `KURA_PEERS`, the discovery names, the topology `private_url`) or a name in those hosts' `<namespace>.svc.cluster.local` domain; every other peer name must resolve to public addresses only. `audit` connects anyway and counts `kura_peer_dial_refusals_total`; `enforce` refuses. Leave unset on self-hosted nodes. | Yes | disabled |
 | `KURA_PEERS` | Static seed peer list. Immutable for the process lifetime, so it should carry only platform-stable peers (enrollment seeds it with the managed regions' public peer gateways); volatile self-hosted membership flows through the mesh heartbeat instead. | Yes | empty |
 | `KURA_MESH_PEERS_SYNC` | When `true` on a non-enrolled (managed) node, fetches the account's dynamic peer list from `{KURA_CONTROL_PLANE_URL}/_internal/kura/mesh/peers` at boot and on cadence, using the control-plane client credentials. Serving is gated on the first successful fetch, so a pod booting blind never accepts writes without enqueuing replication for peers it cannot see. | Yes | `false` |
 | `KURA_DISCOVERY_DNS_NAME` | DNS name to probe for automatic peer discovery. | Yes | disabled |
@@ -297,7 +300,7 @@ When `Optional` is `Yes`, the `Default` column shows what Kura uses today. `auto
 | `KURA_RELAXED_DURABILITY_SYNC_INTERVAL_MS` | Opt-in relaxed durability for client uploads. Unset or `0` fsyncs every write before acknowledging it. A positive value (at most `60000`) acknowledges client uploads once they reach the page cache and fsyncs the active segment, then the metadata WAL, on this interval and at shutdown; replicated applies, deletes and handover records stay fully synced. A process crash or OOM kill loses nothing. A kernel crash or power loss can lose up to one interval of acknowledged uploads, and can leave a manifest whose bytes never reached disk: the blob then reads as present but fails (or returns zeros) when fetched. Dirty segment bytes stay capped at 64 MiB. Failed periodic syncs count on `kura_relaxed_durability_sync_failures_total`. | Yes | unset |
 | `KURA_SEGMENT_HANDLE_CACHE_SIZE` | Maximum number of pinned segment read handles; must stay below the FD pool size. | Yes | auto |
 | `KURA_ACCELERATED_FILE_SERVING_ENABLED` | Enables the same-port Linux file serving accelerator for eligible plaintext HTTP/1 public artifact downloads. Non-Linux builds, HTTPS, HTTP/2, non-GET requests, inline artifacts, unsupported routes, and denied requests use the normal Axum/Hyper path. | Yes | `true` |
-| `KURA_ACCELERATED_FILE_SERVING_MODE` | Linux kernel transfer primitive used by the accelerator: `splice` or `sendfile`. | Yes | `splice` |
+| `KURA_ACCELERATED_FILE_SERVING_MODE` | Linux kernel transfer primitive used by the accelerator: `sendfile` or `splice`. | Yes | `sendfile` |
 | `KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT` | Maximum number of concurrent accelerated transfers per node. Requests above the limit fall back to the normal Axum/Hyper path before any request bytes are consumed. | Yes | `32` |
 | `KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES` | Maximum per-syscall transfer size used by accelerated `splice`/`sendfile` loops. | Yes | `1048576` |
 | `KURA_REAPI_SPLICE_VERIFICATION_CONCURRENCY` | Maximum number of `SpliceBlob` verifications that stream chunks at once per node. Further splices queue (up to four per slot) for at most 30 seconds before they are refused with retryable `RESOURCE_EXHAUSTED` carrying `google.rpc.RetryInfo`. | Yes | CPU count, clamped to 4–16 |
@@ -401,7 +404,7 @@ Auto-derived defaults currently follow these rules:
 - `KURA_METADATA_STORE_WRITE_BUFFER_POOL_BYTES` follows the same `memory_limit_bytes / 32` rule as the metadata-store read cache.
 - `KURA_METADATA_STORE_WRITE_BUFFER_BYTES` is `KURA_METADATA_STORE_WRITE_BUFFER_POOL_BYTES / 4`, rounded down to MiB boundaries and clamped to `[4 MiB, 32 MiB]`.
 - `KURA_METADATA_STORE_MAX_WRITE_BUFFERS` is `KURA_METADATA_STORE_WRITE_BUFFER_POOL_BYTES / KURA_METADATA_STORE_WRITE_BUFFER_BYTES`, clamped to `[2, 8]`.
-- `KURA_MAX_KEYVALUE_BYTES` defaults to `1048576`, `KURA_FILE_DESCRIPTOR_ACQUIRE_TIMEOUT_MS` defaults to `5000`, `KURA_DRAIN_COMPLETION_TIMEOUT_MS` defaults to `240000`, `KURA_ACCELERATED_FILE_SERVING_ENABLED` defaults to `true`, `KURA_ACCELERATED_FILE_SERVING_MODE` defaults to `splice`, `KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT` defaults to `32`, `KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES` defaults to `1048576`, `KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED` defaults to `true`, `KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED` defaults to `true`, `KURA_REPLICATION_BANDWIDTH_LIMIT_BYTES_PER_SECOND` defaults to `536870912`, and `KURA_REPLICATION_PUBLIC_LATENCY_TARGET_MS` defaults to `100`.
+- `KURA_MAX_KEYVALUE_BYTES` defaults to `1048576`, `KURA_FILE_DESCRIPTOR_ACQUIRE_TIMEOUT_MS` defaults to `5000`, `KURA_DRAIN_COMPLETION_TIMEOUT_MS` defaults to `240000`, `KURA_ACCELERATED_FILE_SERVING_ENABLED` defaults to `true`, `KURA_ACCELERATED_FILE_SERVING_MODE` defaults to `sendfile`, `KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT` defaults to `32`, `KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES` defaults to `1048576`, `KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED` defaults to `true`, `KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED` defaults to `true`, `KURA_REPLICATION_BANDWIDTH_LIMIT_BYTES_PER_SECOND` defaults to `536870912`, and `KURA_REPLICATION_PUBLIC_LATENCY_TARGET_MS` defaults to `100`.
 
 A minimal direct-binary deployment still looks like:
 
@@ -423,6 +426,8 @@ Set `KURA_SENTRY_DSN` to also forward panics and `tracing::error!` events to Sen
 `KURA_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` accepts either an OTLP HTTP signal path such as `http://otel-collector:4318/v1/traces` or an OTLP gRPC root endpoint such as `http://otel-collector:4317`.
 
 Set `KURA_SENTRY_PULSE_DSN` beside `KURA_SENTRY_DSN` to send a copy of every Sentry envelope to Tuist Pulse as well, for comparing the two backends. The DSN in `KURA_SENTRY_DSN` stays primary: the copy has its own queue, which drops envelopes when full, Sentry flushes (including on a panic) wait only for the primary, and shutdown gives the copy only the time the primary left. An invalid `KURA_SENTRY_PULSE_DSN` is logged and ignored. Managed installs set it through the Tuist chart's `sentryPulse.services.kura`.
+
+Set `KURA_SENTRY_PULSE_CA_CERT_PEM` to a PEM CA bundle to send the copy over TLS: an `http://` Pulse DSN moves to `https://` on the same port, and Pulse's certificate is verified against that bundle only, never the native store (rustls on aws-lc-rs, which negotiates `X25519MLKEM768`). A bundle that holds no usable certificate is logged and the copy is dropped; it is never sent with other trust. `KURA_SENTRY_PULSE_TLS_OVERRIDE=off` ignores the bundle, so the copy goes back to the DSN as given. Managed installs set the bundle through the Tuist chart's `pulseTLS.kura` and the override through the controller's `kura-overrides` ConfigMap.
 
 ### Upload admission and sizing
 

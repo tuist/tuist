@@ -1,14 +1,8 @@
 defmodule Tuist.OnceEvents.CacheAnalyticsTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
-  import Ecto.Query
-
   alias Tuist.OnceEvents
-  alias Tuist.OnceEvents.Action
   alias Tuist.OnceEvents.CacheAnalytics
-  alias Tuist.OnceEvents.CacheEvent
-  alias Tuist.OnceEvents.Run
-  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup do
@@ -48,15 +42,12 @@ defmodule Tuist.OnceEvents.CacheAnalyticsTest do
                upload_throughput_bytes_per_second: 2923,
                throughput_bytes_per_second: 9137
              } = CacheAnalytics.summary(project.id)
-
-      assert CacheAnalytics.summary(project.id) == row_level_summary(project.id, [])
     end
 
     test "the environment narrows the transfers, as it did before", %{project: project} do
       summary = CacheAnalytics.summary(project.id, is_ci: true)
 
       assert %{download_bytes: 1000, upload_bytes: 500, read_latency_ms: 9, write_latency_ms: 57} = summary
-      assert summary == row_level_summary(project.id, is_ci: true)
     end
 
     test "is all zeros for a project without runs" do
@@ -99,43 +90,12 @@ defmodule Tuist.OnceEvents.CacheAnalyticsTest do
 
       assert %{cached_action_ms_total: 25, executed_action_ms_total: 151, cache_event_count: 3} =
                reload(ci_run)
-
-      assert ci_run |> reload() |> Map.take(rollup_fields()) == row_sums(ci_run)
     end
 
-    test "a run finalizing recounts them from its rows", %{local_run: local_run} do
-      # A run that was already streaming when the roll-ups were introduced has
-      # some events projected without them.
-      Repo.update_all(from(r in Run, where: r.id == ^local_run.id),
-        set: [cached_action_ms_total: 0, executed_action_ms_total: 0, cache_event_count: 0]
-      )
-
+    test "finalization preserves the confirmed totals", %{local_run: local_run} do
       {:ok, finalized} = OnceEvents.finalize_run(reload(local_run), %{finalization: "finalized", exit_status: 0})
 
       assert %{cached_action_ms_total: 1, executed_action_ms_total: 20, cache_event_count: 1} = finalized
-      assert local_run |> reload() |> Map.take(rollup_fields()) == row_sums(local_run)
-    end
-
-    test "the sweep recounts runs that finished recently, such as ones an older pod finalized", %{
-      ci_run: ci_run,
-      local_run: local_run
-    } do
-      zeroed = [cached_action_ms_total: 0, executed_action_ms_total: 0, cache_event_count: 0]
-      long_ago = DateTime.add(DateTime.utc_now(), -2 * 86_400, :second)
-
-      # Finalized without the recount, the way the previous release does.
-      Repo.update_all(from(r in Run, where: r.id == ^ci_run.id),
-        set: zeroed ++ [finalization: "finalized", finalized_at: DateTime.utc_now()]
-      )
-
-      Repo.update_all(from(r in Run, where: r.id == ^local_run.id),
-        set: zeroed ++ [finalization: "finalized", finalized_at: long_ago]
-      )
-
-      assert {:ok, 1} = OnceEvents.recount_recent_cache_rollups()
-
-      assert ci_run |> reload() |> Map.take(rollup_fields()) == row_sums(ci_run)
-      assert %{cached_action_ms_total: 0, cache_event_count: 0} = reload(local_run)
     end
   end
 
@@ -187,81 +147,4 @@ defmodule Tuist.OnceEvents.CacheAnalyticsTest do
   end
 
   defp reload(run), do: OnceEvents.get_run(run.project_id, run.run_id)
-
-  defp rollup_fields, do: [:cached_action_ms_total, :executed_action_ms_total, :cache_event_count]
-
-  defp row_sums(run) do
-    ms = fn cached ->
-      Repo.one(
-        from(a in Action,
-          where: a.once_run_id == ^run.id and a.was_cached == ^cached and a.capability != "_phase",
-          select: coalesce(sum(a.duration_ms), 0)
-        )
-      )
-    end
-
-    %{
-      cached_action_ms_total: Decimal.to_integer(Decimal.new(ms.(true))),
-      executed_action_ms_total: Decimal.to_integer(Decimal.new(ms.(false))),
-      cache_event_count: Repo.aggregate(from(e in CacheEvent, where: e.once_run_id == ^run.id), :count)
-    }
-  end
-
-  # The row-level queries `summary/2` ran before it read the run roll-ups,
-  # kept here as the reference the new implementation must agree with.
-  defp row_level_summary(project_id, opts) do
-    end_dt = DateTime.utc_now()
-    start_dt = DateTime.add(end_dt, -30 * 86_400, :second)
-
-    action_stats =
-      Action
-      |> where([a], a.project_id == ^project_id and a.capability != "_phase")
-      |> join(:inner, [a], r in Run, on: r.id == a.once_run_id)
-      |> where([_, r], r.started_at >= ^start_dt and r.started_at < ^end_dt)
-      |> select([a, _], %{
-        read_ms: fragment("coalesce(avg(case when ? then ? end), 0)", a.was_cached, a.duration_ms),
-        write_ms: fragment("coalesce(avg(case when not ? then ? end), 0)", a.was_cached, a.duration_ms),
-        avg_ms: fragment("coalesce(avg(?), 0)", a.duration_ms),
-        read_ms_total: fragment("coalesce(sum(case when ? then ? end), 0)", a.was_cached, a.duration_ms),
-        write_ms_total: fragment("coalesce(sum(case when not ? then ? end), 0)", a.was_cached, a.duration_ms)
-      })
-      |> Repo.one()
-
-    transfers =
-      CacheEvent
-      |> where([e], e.project_id == ^project_id)
-      |> join(:inner, [e], r in Run, on: r.id == e.once_run_id)
-      |> where([_, r], r.started_at >= ^start_dt and r.started_at < ^end_dt)
-      |> then(fn query ->
-        case Keyword.get(opts, :is_ci) do
-          nil -> query
-          is_ci -> where(query, [_, r], r.is_ci == ^is_ci)
-        end
-      end)
-      |> select([e, _], %{
-        download_bytes: fragment("coalesce(sum(case when ? = 'download' then ? end), 0)", e.kind, e.bytes_transferred),
-        upload_bytes: fragment("coalesce(sum(case when ? = 'upload' then ? end), 0)", e.kind, e.bytes_transferred)
-      })
-      |> Repo.one()
-
-    int = fn value -> value |> Decimal.new() |> Decimal.round(0) |> Decimal.to_integer() end
-    throughput = fn bytes, ms -> if ms > 0, do: div(bytes * 1000, ms), else: 0 end
-
-    download = int.(transfers.download_bytes)
-    upload = int.(transfers.upload_bytes)
-    read_total = int.(action_stats.read_ms_total)
-    write_total = int.(action_stats.write_ms_total)
-
-    %{
-      transfer_bytes: download + upload,
-      download_bytes: download,
-      upload_bytes: upload,
-      latency_ms: int.(action_stats.avg_ms),
-      read_latency_ms: int.(action_stats.read_ms),
-      write_latency_ms: int.(action_stats.write_ms),
-      throughput_bytes_per_second: throughput.(download + upload, read_total + write_total),
-      download_throughput_bytes_per_second: throughput.(download, read_total),
-      upload_throughput_bytes_per_second: throughput.(upload, write_total)
-    }
-  end
 end

@@ -5,8 +5,8 @@ defmodule Tuist.Billing.Workers.AirUsageNotificationWorker do
   """
   use Oban.Worker, queue: :default, max_attempts: 5
 
-  alias Tuist.Accounts
   alias Tuist.Accounts.UserNotifier
+  alias Tuist.Authorization.Access
   alias Tuist.Billing
   alias Tuist.Billing.AirUsageNotification
   alias Tuist.Billing.AirUsageNotifications
@@ -56,7 +56,7 @@ defmodule Tuist.Billing.Workers.AirUsageNotificationWorker do
     period_start = AirUsageNotifications.period_start(account, DateTime.utc_now(), notification.metric)
 
     Billing.effective_plan(account) == :air &&
-      Accounts.owns_account_or_is_admin_to_account_organization?(notification.user, account) &&
+      Access.manage_billing?(Access.for(notification.user, account)) &&
       DateTime.compare(notification.period_start, period_start) == :eq &&
       AirUsageNotifications.eligible?(account, notification.metric)
   end

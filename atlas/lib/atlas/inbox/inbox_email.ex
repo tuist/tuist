@@ -10,6 +10,8 @@ defmodule Atlas.Inbox.InboxEmail do
 
   import Ecto.Changeset
 
+  alias Atlas.Users.User
+
   @statuses ~w(pending processed ignored failed)
 
   schema "inbox_emails" do
@@ -21,6 +23,9 @@ defmodule Atlas.Inbox.InboxEmail do
     field :processed_at, :utc_datetime
     field :outcome, :map
     field :last_error, :string
+    field :sender_accepted_at, :utc_datetime
+
+    belongs_to :sender_accepted_by, User
 
     timestamps()
   end
@@ -35,5 +40,19 @@ defmodule Atlas.Inbox.InboxEmail do
     inbox_email
     |> cast(attrs, [:status, :processed_at, :outcome, :last_error])
     |> validate_inclusion(:status, @statuses)
+  end
+
+  @doc """
+  Marks the email as vouched for by `user` and resets it for processing.
+  """
+  def accept_sender_changeset(inbox_email, user_id) do
+    change(inbox_email,
+      sender_accepted_at: DateTime.utc_now() |> DateTime.truncate(:second),
+      sender_accepted_by_id: user_id,
+      status: "pending",
+      processed_at: nil,
+      outcome: nil,
+      last_error: nil
+    )
   end
 end

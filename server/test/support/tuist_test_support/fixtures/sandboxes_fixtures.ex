@@ -85,9 +85,16 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       platform: Keyword.get(opts, :platform, :linux),
       amp_orb_id: Keyword.get(opts, :amp_orb_id),
       amp_integration_id: Keyword.get(opts, :amp_integration_id),
+      devin_integration_id: Keyword.get(opts, :devin_integration_id),
+      devin_session_id: Keyword.get(opts, :devin_session_id),
       amp_base_snapshot_id: Keyword.get(opts, :amp_base_snapshot_id),
       amp_snapshot_lineage_id: Keyword.get(opts, :amp_snapshot_lineage_id),
       repository: Keyword.get(opts, :repository),
+      name: Keyword.get(opts, :name),
+      labels: Keyword.get(opts, :labels),
+      egress: Keyword.get(opts, :egress),
+      simulator_host: Keyword.get(opts, :simulator_host, false),
+      created_by_user_id: Keyword.get(opts, :created_by_user_id),
       template: Keyword.get(opts, :template, "default"),
       template_tag: Keyword.get(opts, :template_tag, "sha-abc"),
       vcpus: Keyword.get(opts, :vcpus, 2),
@@ -126,13 +133,20 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
     account = Keyword.get_lazy(opts, :account, fn -> AccountsFixtures.account_fixture() end)
 
     agent_environment_id = Keyword.get(opts, :agent_environment_id)
+    # A user snapshot (`Tuist.Sandboxes.snapshot/2`) has an expiry and no Amp id.
+    expires_at = opts |> Keyword.get(:expires_at) |> truncate()
 
     Repo.insert!(%DiskSnapshot{
       account_id: account.id,
       amp_snapshot_id:
         Keyword.get_lazy(opts, :amp_snapshot_id, fn ->
-          if is_nil(agent_environment_id), do: "snapshot-#{TuistTestSupport.Utilities.unique_integer()}"
+          if is_nil(agent_environment_id) and is_nil(expires_at),
+            do: "snapshot-#{TuistTestSupport.Utilities.unique_integer()}"
         end),
+      expires_at: expires_at,
+      name: Keyword.get(opts, :name),
+      guest_grant: Keyword.get(opts, :guest_grant),
+      created_by_user_id: Keyword.get(opts, :created_by_user_id),
       lineage_id: Keyword.get(opts, :lineage_id),
       agent_environment_id: agent_environment_id,
       repository: Keyword.get(opts, :repository),
@@ -152,6 +166,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       archive_upload_id: Keyword.get(opts, :archive_upload_id),
       archive_bytes: Keyword.get(opts, :archive_bytes),
       archive_sha256: Keyword.get(opts, :archive_sha256),
+      archive_tail: Keyword.get(opts, :archive_tail),
       archived_at: opts |> Keyword.get(:archived_at) |> truncate(),
       archive_attempted_at: opts |> Keyword.get(:archive_attempted_at) |> truncate()
     })

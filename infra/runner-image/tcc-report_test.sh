@@ -180,6 +180,31 @@ test_check_reports_missing_database() {
   grep -q 'TCC.db missing' "$work/output" || fail 'missing database not named'
   [ ! -e "$RUNNER_TCC_DB" ] || fail 'created a database tccd does not own'
 }
+screen_capture() {
+  TUIST_SYSTEM_TCC_DB="$RUNNER_TCC_DB" TUIST_SCREEN_CAPTURE_APPROVALS="$work/replayd/ScreenCaptureApprovals.plist" \
+    /bin/bash "$ROOT/tcc-approvals.sh" "$@"
+}
+test_screen_capture_grant_is_silent_and_checked() {
+  access_schema
+  mkdir -p "$work/replayd"
+  /usr/bin/python3 -c 'import plistlib,sys; plistlib.dump({"/opt/tuist/tart-guest-agent": {"kScreenCaptureAlertableUsageCount": 2}}, open(sys.argv[1], "wb"))' \
+    "$work/replayd/ScreenCaptureApprovals.plist"
+  ! screen_capture screen-capture-check > "$work/output" || fail 'check accepted a missing grant'
+  grep -q 'screen-capture:/Users/runner/actions-runner/bin/Runner.Listener' "$work/output" || fail 'missing row not named'
+  grep -q 'screen-capture-alert:/bin/bash' "$work/output" || fail 'missing alert record not named'
+  screen_capture screen-capture > "$work/output" || fail "grant failed: $(cat "$work/output")"
+  screen_capture screen-capture >> "$work/output" || fail 'second grant failed'
+  grep -q 'Screen Recording granted' "$work/output" || fail 'grant did not confirm'
+  eq $'/Users/runner/actions-runner/bin/Runner.Listener|2\n/bin/bash|2' \
+    "$(/usr/bin/sqlite3 "$RUNNER_TCC_DB" "SELECT client, auth_value FROM access WHERE service = 'kTCCServiceScreenCapture' ORDER BY client;")"
+  /usr/bin/python3 -c 'import plistlib,sys; d=plistlib.load(open(sys.argv[1],"rb")); assert "/opt/tuist/tart-guest-agent" in d, d; assert d["/bin/bash"]["kScreenCapturePrivacyHintDate"].year == 2100, d' \
+    "$work/replayd/ScreenCaptureApprovals.plist" || fail 'approvals not merged with a future alert date'
+}
+test_screen_capture_needs_replayd_container() {
+  access_schema
+  ! screen_capture screen-capture > "$work/output" || fail 'granted without a replayd container'
+  grep -q 'capture the screen once first' "$work/output" || fail 'missing container not named'
+}
 if [ "${1:-}" = --case ]; then
   work="$3"
   fixture

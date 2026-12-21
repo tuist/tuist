@@ -19,7 +19,7 @@ defmodule Tuist.Tests.CoverageCommit do
   branch's coverage is a range over its positions and outlives the graph's
   window. `git_branch`, `pull_request_number`, `base_branch` and `ran_at` are
   what the commit's runs reported. Every fold rewrites the row and bumps
-  `version`; a run from a dirty checkout never contributes.
+  `version`.
   """
   use Ecto.Schema
 
@@ -54,6 +54,11 @@ defmodule Tuist.Tests.CoverageCommit do
     field :gap_reasons, :integer, default: 0
     field :carried_from, {:array, :string}, default: []
     field :version, :integer, default: 1
+    # Where the commit's file deltas and targets were written, once every
+    # ClickHouse replica confirmed them (`Tuist.Tests.Coverage.Deltas`).
+    field :deltas_version, :integer
+    field :deltas_ref_id, :integer
+    field :deltas_position, :integer
     timestamps(type: :utc_datetime)
   end
 end

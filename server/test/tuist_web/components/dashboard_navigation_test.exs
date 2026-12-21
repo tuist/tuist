@@ -28,6 +28,7 @@ defmodule TuistWeb.DashboardNavigationTest do
     assert settings.title == "Account Settings"
     assert settings.description == "Account: #{owner.account.name}"
     assert "/#{owner.account.name}/settings/authentication" in owner_paths
+    assert "/#{owner.account.name}/automations/rules" in owner_paths
     assert "/#{owner.account.name}/billing" in owner_paths
   end
 
@@ -60,7 +61,7 @@ defmodule TuistWeb.DashboardNavigationTest do
       assert integrations.hierarchy == "Settings"
       refute Enum.any?(pages, &(String.downcase(&1.title) == String.downcase(&1.description)))
       assert (root <> "/notifications") in paths == (system == :xcode)
-      assert (root <> "/automations") in paths == system in [:xcode, :bazel, :mix, :cargo]
+      refute (root <> "/automations") in paths
       assert "/#{user.account.name}/#{project.name}/remote-execution" in paths == system in [:bazel, :once]
     end
   end

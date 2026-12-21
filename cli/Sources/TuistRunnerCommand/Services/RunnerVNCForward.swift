@@ -22,12 +22,14 @@ actor RunnerVNCSocketStream: RunnerVNCByteStream {
     }
 
     func read(_ count: Int) async throws -> Data {
-        while buffer.count < count {
+        var received = buffer
+        buffer = Data()
+        while received.count < count {
             guard let chunk = await nextChunk() else { throw RunnerVNCError.closed }
-            buffer.append(chunk)
+            received.append(chunk)
         }
-        let result = buffer.prefix(count)
-        buffer = Data(buffer.dropFirst(count))
+        let result = received.prefix(count)
+        buffer = Data(received.dropFirst(count))
         return Data(result)
     }
 
@@ -77,12 +79,14 @@ actor RunnerVNCWebSocketStream: RunnerVNCByteStream {
     }
 
     func read(_ count: Int) async throws -> Data {
-        while buffer.count < count {
+        var received = buffer
+        buffer = Data()
+        while received.count < count {
             guard let chunk = try await nextChunk() else { throw RunnerVNCError.closed }
-            buffer.append(chunk)
+            received.append(chunk)
         }
-        let result = buffer.prefix(count)
-        buffer = Data(buffer.dropFirst(count))
+        let result = received.prefix(count)
+        buffer = Data(received.dropFirst(count))
         return Data(result)
     }
 

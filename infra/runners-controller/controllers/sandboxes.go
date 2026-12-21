@@ -42,6 +42,7 @@ const (
 	executionDaemonLabel    = "tuist.dev/remote-execution-daemon"
 	executionDaemonSuffix   = ".remote-execution"
 	sandboxdContainer       = "sandboxd"
+	vmmContainer            = "vmm"
 	preemptedForSandboxes   = "sandboxes"
 	podResizePendingType    = corev1.PodConditionType("PodResizePending")
 	podResizeDeferredReason = "Deferred"
@@ -72,9 +73,16 @@ type sandboxDaemon struct {
 	native bool
 	// memory is the largest of the request, allocated resources and applied
 	// container resources, so an incomplete shrink never frees memory early.
-	memory      int64
-	cpuMilli    int64
-	terminating bool
+	memory   int64
+	cpuMilli int64
+	// floorMemory and floorCPUMilli are what the daemon still holds once
+	// the server has paused every sandbox on its host, as it does for a
+	// reservation's reclaim: its resized container back at its chart floor
+	// (MEMORY_FLOOR_GIB, CPU_FLOOR_MILLI). A daemon whose floor is unknown,
+	// or a native macOS execution, holds all of memory and cpuMilli.
+	floorMemory   int64
+	floorCPUMilli int64
+	terminating   bool
 	// deferred is how many more bytes a growth the kubelet deferred is
 	// waiting for on the node.
 	deferred int64
@@ -140,13 +148,24 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		}
 		daemon := sandboxDaemon{native: native, name: pod.Name, node: pod.Spec.NodeName, memory: max(asked, allocated)}
 		daemon.execution = pod.Labels[executionDaemonLabel] == "true"
+		var config map[string]string
+		if !native {
+			config = daemonConfig(ctx, reader, pod, configs)
+		}
 		if daemon.execution {
-			config := daemonConfig(ctx, reader, pod, configs)
 			daemon.floorBytes, daemon.ceilingBytes = configGiB(pod, config, "MEMORY_FLOOR_GIB"), configGiB(pod, config, "MEMORY_CEILING_GIB")
 		}
 		daemon.terminating = !pod.DeletionTimestamp.IsZero()
 		footprint := podFootprint(pod)
 		daemon.cpuMilli = footprint.Cpu().MilliValue()
+		cpuAsked, cpuAllocated := daemonCPU(pod)
+		if !native {
+			daemon.cpuMilli = max(daemon.cpuMilli, cpuAsked, cpuAllocated)
+		}
+		daemon.floorMemory, daemon.floorCPUMilli = daemon.memory, daemon.cpuMilli
+		if !native && !daemon.terminating {
+			daemon.floorMemory, daemon.floorCPUMilli = daemonFloor(pod, config, daemon.memory, daemon.cpuMilli)
+		}
 		if native && pod.Status.Phase != corev1.PodRunning {
 			daemon.deferred = asked
 		}
@@ -154,12 +173,53 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		if pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && asked > allocated {
 			daemon.deferred = asked - allocated
 		}
-		if cpuAsked, cpuAllocated := daemonCPU(pod); !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
+		if !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
 			daemon.deferredCPU = cpuAsked - cpuAllocated
 		}
 		daemons = append(daemons, daemon)
 	}
 	return daemons, nil
+}
+
+// daemonFloor is what a daemon Pod holds once the server has paused every
+// sandbox on its host: the container the server resizes (vmm when the Pod has
+// one, else sandboxd) back at its chart floor, the other containers at their
+// requests. Without a known floor, or above what the Pod holds now, it is
+// what the Pod holds now.
+func daemonFloor(pod *corev1.Pod, config map[string]string, memory, cpuMilli int64) (int64, int64) {
+	floorMemory := configGiB(pod, config, "MEMORY_FLOOR_GIB")
+	floorCPU := configInt(pod, config, "CPU_FLOOR_MILLI")
+	if floorMemory == 0 || floorCPU == 0 {
+		return memory, cpuMilli
+	}
+	resized := sandboxdContainer
+	for _, c := range pod.Spec.Containers {
+		if c.Name == vmmContainer {
+			resized = vmmContainer
+		}
+	}
+	for _, c := range pod.Spec.Containers {
+		if c.Name == resized {
+			continue
+		}
+		floorMemory += c.Resources.Requests.Memory().Value()
+		floorCPU += c.Resources.Requests.Cpu().MilliValue()
+	}
+	return min(floorMemory, memory), min(floorCPU, cpuMilli)
+}
+
+// nodeAfterSandboxReclaim is nodeWithoutSandboxes with each daemon at its
+// floor (daemonFloor): what a reservation can expect of the host, since a
+// reserved host's grant asks the server to pause its idle sandboxes, move
+// them off and shrink the daemons. Sandboxes in a turn stay until it ends,
+// which the reservation waits out like a running job.
+func nodeAfterSandboxReclaim(node *corev1.Node, daemons []sandboxDaemon) *corev1.Node {
+	reclaimed := make([]sandboxDaemon, len(daemons))
+	for i, d := range daemons {
+		d.memory, d.cpuMilli = d.floorMemory, d.floorCPUMilli
+		reclaimed[i] = d
+	}
+	return nodeWithoutSandboxes(node, reclaimed)
 }
 
 // nodeWithoutSandboxes is a calculation-only copy. Runner occupancy is still
@@ -235,17 +295,6 @@ func resizeDeferred(pod *corev1.Pod) bool {
 		}
 	}
 	return false
-}
-
-// sandboxMemoryOnNodes sums the daemons' memory on the given nodes.
-func sandboxMemoryOnNodes(daemons []sandboxDaemon, nodes map[string]bool) int64 {
-	var total int64
-	for _, d := range daemons {
-		if nodes[d.node] {
-			total += d.memory
-		}
-	}
-	return total
 }
 
 // sandboxCandidate is an idle warm runner that could make room on a node.

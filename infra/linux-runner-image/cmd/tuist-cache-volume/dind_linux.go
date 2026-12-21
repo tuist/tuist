@@ -179,7 +179,7 @@ func kernelLog() string {
 }
 
 var (
-	oomKilledProcess      = regexp.MustCompile(`Killed process \d+ \((.*)\) total-vm:\d+kB, anon-rss:(\d+)kB`)
+	oomKilledProcess      = regexp.MustCompile(`(Memory cgroup out of memory: )?Killed process \d+ \((.*)\) total-vm:\d+kB, anon-rss:(\d+)kB`)
 	dockerContainerCgroup = regexp.MustCompile(`^0::/docker/([0-9a-f]{64})$`)
 	unsafeName            = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 	unsafeContainer       = regexp.MustCompile(`[^A-Za-z0-9._/:@-]`)
@@ -189,6 +189,11 @@ var (
 type oomKill struct {
 	name   string
 	anonKB int64
+	// limit is a kill by the victim's memory cgroup: its container reached
+	// the memory limit the job set, the VM did not run out. limitKills
+	// counts those kills in the whole log, which /proc/vmstat counts too.
+	limit      bool
+	limitKills int
 }
 
 // latestOOMKill finds the last process the kernel log reports killed for
@@ -198,18 +203,24 @@ func latestOOMKill(log string) (oomKill, bool) {
 	if len(matches) == 0 {
 		return oomKill{}, false
 	}
+	limitKills := 0
+	for _, match := range matches {
+		if match[1] != "" {
+			limitKills++
+		}
+	}
 	last := matches[len(matches)-1]
-	anonKB, _ := strconv.ParseInt(last[2], 10, 64)
-	return oomKill{name: last[1], anonKB: anonKB}, true
+	anonKB, _ := strconv.ParseInt(last[3], 10, 64)
+	return oomKill{name: last[2], anonKB: anonKB, limit: last[1] != "", limitKills: limitKills}, true
 }
 
 // fields renders the kill as vitals fields. The job names its own processes
 // and containers, so every value keeps only characters safe in a vitals line,
 // a GitHub annotation and the sampler's JSON. describe names a container by ID.
 //
-// The kernel cannot name the victim's container: Docker's cgroups here have no
-// memory controller of their own, so its log gives the dind sidecar's cgroup,
-// and a PID from a namespace this sidecar cannot see. The victim is instead
+// The kernel log does not name the victim's container in a form this sidecar
+// can use: it gives a PID from a namespace this sidecar cannot see, and a
+// VM-wide OOM names no container cgroup at all. The victim is instead
 // the process with its name that a sweep before the kill saw and a sweep after
 // it no longer does; of several, the largest, as the kernel kills the largest.
 // Memory alone cannot pick it: a runaway process grows by gigabytes in the
@@ -221,6 +232,12 @@ func (k oomKill) fields(before, after []jobProcess, describe func(id string) str
 		name = "unknown"
 	}
 	line := "oom.victim=" + name + " oom.victim.anon.kb=" + strconv.FormatInt(k.anonKB, 10)
+	if k.limit {
+		line += " oom.victim.limit=1"
+	}
+	if k.limitKills > 0 {
+		line += " oom.limit.kills=" + strconv.Itoa(k.limitKills)
+	}
 	alive := map[string]bool{}
 	for _, process := range after {
 		alive[process.pid+" "+process.name] = true

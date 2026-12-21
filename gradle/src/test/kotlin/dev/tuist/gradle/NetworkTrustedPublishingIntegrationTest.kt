@@ -66,7 +66,9 @@ class NetworkTrustedPublishingIntegrationTest {
             git.init(directory)
             git.commit(directory, "unsigned CI fixture")
             git.git(directory, "remote", "add", "origin", "https://example.invalid/unsigned.git")
-            val environment = System.getenv().filterKeys { it !in setOf("TUIST_TOKEN", "TUIST_URL", "TUIST_CACHE_ENDPOINT", "TUIST_NETWORK_TRUSTED_PUBLISHING") } + git.environment + mapOf(
+            val environment = System.getenv().filterKeys {
+                it !in setOf("TUIST_TOKEN", "TUIST_URL", "TUIST_CACHE_ENDPOINT", "TUIST_NETWORK_TRUSTED_PUBLISHING") && it !in WORKLOAD_IDENTITY_VARIABLES
+            } + git.environment + mapOf(
                 "TUIST_XDG_CONFIG_HOME" to File(directory, "config").path,
                 "XDG_STATE_HOME" to File(directory, "state").path, "TUIST_ACTOR_ID" to "employee-123", "CI" to "true",
                 "TUIST_GIT_UPLOAD_ENABLED" to "true"
@@ -134,7 +136,8 @@ class NetworkTrustedPublishingIntegrationTest {
             git.commit(directory, "unsigned build fixture")
             git.git(directory, "remote", "add", "origin", "https://private-user:private-password@example.invalid/project.git")
             val environment = System.getenv().filterKeys {
-                it !in setOf("TUIST_TOKEN", "TUIST_URL", "TUIST_CACHE_ENDPOINT", "TUIST_ACTOR_ID", "TUIST_NETWORK_TRUSTED_PUBLISHING")
+                it !in setOf("TUIST_TOKEN", "TUIST_URL", "TUIST_CACHE_ENDPOINT", "TUIST_ACTOR_ID", "TUIST_NETWORK_TRUSTED_PUBLISHING") &&
+                    it !in WORKLOAD_IDENTITY_VARIABLES
             } + git.environment + mapOf(
                 "TUIST_XDG_CONFIG_HOME" to File(directory, "config").path,
                 "XDG_STATE_HOME" to File(directory, "state").path,

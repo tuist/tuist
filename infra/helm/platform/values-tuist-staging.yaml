@@ -1,6 +1,13 @@
 # Staging workload-cluster overlay. Loaded by k8s:install-platform when
 # CLUSTER_NAME=tuist-staging.
 
+# Sandbox HTTPS ports (*.ports.staging.tuist.run). Its _acme-challenge record
+# in tuist.run is a manual CNAME to
+# _acme-challenge.ports-staging-tuist-run.tuist.dev, so the tuist.dev DNS token
+# issues the wildcard without access to tuist.run.
+clusterIssuer:
+  delegatedChallengeZones: [ports.staging.tuist.run]
+
 disableMultipathTCP:
   enabled: true
 
@@ -151,6 +158,19 @@ ipv4OptionsTcpDrop:
 # requests are dropped by the per-instance NetworkPolicy and answer 504.
 kuraGatewayNetworkPolicy:
   enabled: true
+
+# kura-spec98 runs the spec98 release's own controller and Kura pods; leaving
+# it out of `namespaces` would leave those pods unfenced.
+kuraEgressFence:
+  enabled: true
+  namespaces:
+    - kura
+    - kura-spec98
+  serverNamespace: tuist-staging
+  # After canary's soak; production follows after a weekday soak on canary.
+  # Staging's NodePort peer path (31992) sits inside the allowed range.
+  nodeAddresses:
+    restrict: true
 
 clusterPortsHostPolicy:
   enabled: true

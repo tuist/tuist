@@ -275,6 +275,22 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            {{- with .Values.xcresultProcessor.tailscale.version }}
+            # Switches the VM's tailscaled to this release at boot; see
+            # tailscale-up.sh. An image that predates the switch ignores it.
+            - name: TAILSCALE_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            # The no-deploy switch over TAILSCALE_VERSION: `version` in this
+            # ConfigMap, which no chart renders, so an operator can move or
+            # roll back the VMs with kubectl and a Pod roll, and a deploy
+            # keeps the choice. Absent by default.
+            - name: TAILSCALE_VERSION_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "tuist.componentName" (dict "root" . "component" "xcresult-processor-tailscale") }}
+                  key: version
+                  optional: true
             {{- end }}
             {{- include "tuist.clickhousePoolEnv" . | nindent 12 }}
             # The tailnet variant of the in-cluster ClickHouse URL, because this

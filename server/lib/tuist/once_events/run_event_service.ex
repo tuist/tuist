@@ -17,15 +17,18 @@ defmodule Tuist.OnceEvents.RunEventService do
   alias Once.Events.V1.AckDisposition
   alias Once.Events.V1.ArgvHashKey
   alias Once.Events.V1.BatchAck
+  alias Once.Events.V1.RunCompleted
   alias Once.Events.V1.RunEventAck
   alias Once.Events.V1.RunFinalization
   alias Once.Events.V1.ServerCapabilities
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authentication
   alias Tuist.Authentication.SubjectCache
   alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.OnceEvents
+  alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.Projector
   alias Tuist.Projects
   alias Tuist.Projects.Project
@@ -60,6 +63,7 @@ defmodule Tuist.OnceEvents.RunEventService do
       max_unacked_events: @max_unacked_events,
       max_log_chunk_bytes: @max_log_chunk_bytes,
       required_features: [],
+      supported_features: ["dependency_inventory.v1", "dependency_inventory.declared_license.v1"],
       log_ingestion_available: false,
       raw_event_retention_available: false,
       finalization_grace_ms: @finalization_grace_ms,
@@ -130,15 +134,34 @@ defmodule Tuist.OnceEvents.RunEventService do
     # below lands on that sequence and lets the client retire the lost
     # range. Either way the ack never regresses below what we already
     # hold, which the client treats as a fatal protocol violation.
-    stored_seq = OnceEvents.acked_seq(project.id, batch.run_id)
+    {stored_seq, expired?} = OnceEvents.admit_batch(project.id, batch.run_id)
     batch_last_seq = batch.seq_from + length(batch.events) - 1
 
-    case project_events(batch, project, account_id) do
+    if expired? do
+      # A lost acknowledgement can be replayed after details expire. Never
+      # recreate the rows or advance the mark past what was actually stored.
+      disposition = if batch_last_seq > stored_seq, do: :ACK_DISPOSITION_REJECTED_STALE, else: :ACK_DISPOSITION_ACCEPTED
+      ack(batch, project, disposition, stored_seq)
+    else
+      project_live_batch(batch, project, account_id, stored_seq, batch_last_seq)
+    end
+  end
+
+  defp project_live_batch(batch, project, account_id, stored_seq, batch_last_seq) do
+    loss? =
+      batch.gap_advances != [] or batch.producer_dropped_events > 0 or batch.seq_from > stored_seq + 1 or
+        Enum.any?(Enum.with_index(batch.events, batch.seq_from), &event_loss?/1)
+
+    case project_events(batch, project, account_id, loss?) do
       :ok ->
         {:ok, committed_seq} =
           OnceEvents.observe_acked_seq(project.id, batch.run_id, max(stored_seq, batch_last_seq))
 
         if committed_seq >= batch_last_seq do
+          if loss? or Enum.any?(batch.events, &Projector.inventory_event?/1) do
+            OnceEvents.notify_inventory_updated(project.id, batch.run_id)
+          end
+
           ack(batch, project, :ACK_DISPOSITION_ACCEPTED, committed_seq)
         else
           # Nothing was stored, so there is no run row holding the mark.
@@ -162,6 +185,12 @@ defmodule Tuist.OnceEvents.RunEventService do
     end
   end
 
+  defp event_loss?({%{seq: event_seq}, seq}) when event_seq != seq, do: true
+
+  defp event_loss?({%{payload: {:run_completed, %RunCompleted{producer_dropped_events: dropped}}}, _seq}), do: dropped > 0
+
+  defp event_loss?(_event), do: false
+
   defp ack(batch, project, disposition, acked_seq) do
     %BatchAck{
       run_id: batch.run_id,
@@ -177,8 +206,8 @@ defmodule Tuist.OnceEvents.RunEventService do
     }
   end
 
-  defp project_events(batch, project, account_id) do
-    case project_batch(batch.events, project.id, batch.run_id, account_id) do
+  defp project_events(batch, project, account_id, loss?) do
+    case project_batch(batch, project.id, account_id, loss?) do
       :ok ->
         :ok
 
@@ -197,8 +226,11 @@ defmodule Tuist.OnceEvents.RunEventService do
   # tuple. This is the transport boundary, so an unexpected crash is turned
   # into a retryable ack instead of taking the stream (and the run) down.
   # Events projected before the crash replay idempotently.
-  defp project_batch(events, project_id, run_id, account_id) do
-    Projector.project_all(events, project_id, run_id, account_id)
+  defp project_batch(batch, project_id, account_id, loss?) do
+    if loss?, do: DependencyInventory.mark_lost(project_id, batch.run_id)
+    Projector.project_all(batch.events, project_id, batch.run_id, account_id)
+    # The run may have been created in this batch. Persist loss before acknowledging it.
+    if loss?, do: DependencyInventory.mark_lost(project_id, batch.run_id)
     :ok
   rescue
     error -> {:error, error}
@@ -292,7 +324,10 @@ defmodule Tuist.OnceEvents.RunEventService do
       end
 
     with token when is_binary(token) <- extract_bearer(headers),
-         {:ok, snapshot} when not is_nil(snapshot) <- SubjectCache.fetch(token) do
+         {:ok, snapshot} when not is_nil(snapshot) <- SubjectCache.fetch(token),
+         # A token bound to one HTTP resource, such as the MCP endpoint, is no
+         # credential here.
+         true <- Authentication.resource_allowed?(snapshot.subject, nil) do
       subject = snapshot.subject
 
       case project_for(subject, present(hint_project_id) || present(header_value(headers, @project_header))) do

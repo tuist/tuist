@@ -7,6 +7,7 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -60,41 +61,42 @@ func TestRFC5869Vector(t *testing.T) {
 	}
 }
 
-func TestSealingKeyMatchesServerDerivation(t *testing.T) {
-	ephemeralShared := bytes.Repeat([]byte{7}, 32)
-	staticShared := bytes.Repeat([]byte{8}, 32)
-	ephemeral := bytes.Repeat([]byte{1}, 32)
-	client := bytes.Repeat([]byte{2}, 32)
-	static := bytes.Repeat([]byte{3}, 32)
-	got, err := SealingKey(ephemeralShared, staticShared, ephemeral, client, static)
+// The server (Tuist.Kura.VolumeKeysTest) and sandboxd's nodekey pin the same
+// vector; the expected key was computed with Python's hmac, independently of
+// all three. A reordered or dropped input, or another info string, fails it.
+func TestSealingKeyMatchesTheSharedVector(t *testing.T) {
+	fill := func(b byte, n int) []byte { return bytes.Repeat([]byte{b}, n) }
+	got, err := SealingKey(Secrets{
+		MLKEMShared: fill(1, 32), EphemeralShared: fill(2, 32), StaticShared: fill(3, 32),
+		ServerEphemeral: fill(4, 32), ClientPublic: fill(5, 32), ServerStatic: fill(6, 32),
+		MLKEMPublic: fill(7, mlkem.EncapsulationKeySize768), MLKEMCiphertext: fill(8, mlkem.CiphertextSize768),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rfc5869(concat(ephemeralShared, staticShared), concat(ephemeral, client, static), []byte(TransportInfo), 32)
-	if !bytes.Equal(got, want) {
-		t.Fatalf("sealing key mismatch")
+	if want := "0b0609895a55bfea7455172b8e4757449c757273eba04a28024053978988b847"; hex.EncodeToString(got) != want {
+		t.Fatalf("sealing key = %x, want %s", got, want)
 	}
-}
-
-func concat(parts ...[]byte) []byte {
-	var out []byte
-	for _, part := range parts {
-		out = append(out, part...)
+	audience := Audience(fill(5, 32), fill(7, mlkem.EncapsulationKeySize768))
+	if want := AudiencePrefix + "65042b84b3b9f27bc4ac7a4d386f1becffbadbb9d3d5e293859f60ba1f399b89"; audience != want {
+		t.Fatalf("audience = %s, want %s", audience, want)
 	}
-	return out
 }
 
 // sealed mirrors the server with an independent HKDF: it seals key to the
 // client public key with the static key and AAD = volume id and key version.
+// classical seals with the X25519-only derivation and no ML-KEM ciphertext,
+// as a downgrading terminator would answer.
 type sealed struct {
 	static     *ecdh.PrivateKey
 	volumeID   string
 	keyVersion int
+	classical  bool
 }
 
-func (s sealed) seal(t *testing.T, clientPublicB64 string, key []byte) response {
+func (s sealed) seal(t *testing.T, req request, key []byte) response {
 	t.Helper()
-	clientPublicBytes, err := base64.StdEncoding.DecodeString(clientPublicB64)
+	clientPublicBytes, err := base64.StdEncoding.DecodeString(req.PublicKey)
 	if err != nil {
 		t.Fatalf("decode client public key: %v", err)
 	}
@@ -109,7 +111,23 @@ func (s sealed) seal(t *testing.T, clientPublicB64 string, key []byte) response 
 	ephemeralShared, _ := ephemeral.ECDH(clientPublic)
 	staticShared, _ := s.static.ECDH(clientPublic)
 	ephemeralPublic := ephemeral.PublicKey().Bytes()
-	sealingKey := rfc5869(concat(ephemeralShared, staticShared), concat(ephemeralPublic, clientPublicBytes, s.static.PublicKey().Bytes()), []byte(TransportInfo), 32)
+	var sealingKey []byte
+	var mlkemCiphertext string
+	if s.classical {
+		sealingKey = rfc5869(concat(ephemeralShared, staticShared), concat(ephemeralPublic, clientPublicBytes, s.static.PublicKey().Bytes()), []byte("kura-volume-key-transport/v2"), 32)
+	} else {
+		mlkemPublic, _ := base64.StdEncoding.DecodeString(req.MLKEMPublicKey)
+		encapsulationKey, err := mlkem.NewEncapsulationKey768(mlkemPublic)
+		if err != nil {
+			t.Fatalf("mlkem_public_key: %v", err)
+		}
+		mlkemShared, ciphertext := encapsulationKey.Encapsulate()
+		mlkemCiphertext = base64.StdEncoding.EncodeToString(ciphertext)
+		sealingKey = rfc5869(
+			concat(mlkemShared, ephemeralShared, staticShared),
+			concat(ephemeralPublic, clientPublicBytes, s.static.PublicKey().Bytes(), mlkemPublic, ciphertext),
+			[]byte("kura-volume-key-transport/v3"), 32)
+	}
 	block, _ := aes.NewCipher(sealingKey)
 	gcm, _ := cipher.NewGCM(block)
 	nonce := make([]byte, 12)
@@ -119,6 +137,7 @@ func (s sealed) seal(t *testing.T, clientPublicB64 string, key []byte) response 
 		EphemeralPublicKey: base64.StdEncoding.EncodeToString(ephemeralPublic),
 		Nonce:              base64.StdEncoding.EncodeToString(nonce),
 		Ciphertext:         base64.StdEncoding.EncodeToString(gcm.Seal(nil, nonce, key, []byte(s.volumeID+"\x00"+strconv.Itoa(s.keyVersion)))),
+		MLKEMCiphertext:    mlkemCiphertext,
 	}
 }
 
@@ -162,7 +181,7 @@ func TestFetch(t *testing.T) {
 		{
 			name: "opens the sealed key",
 			handler: func(t *testing.T, w http.ResponseWriter, req request) {
-				_ = json.NewEncoder(w).Encode(sealed{static, req.VolumeID, 3}.seal(t, req.PublicKey, key))
+				_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: req.VolumeID, keyVersion: 3}.seal(t, req, key))
 			},
 			wantCode: codes.OK,
 			wantKey:  key,
@@ -171,7 +190,7 @@ func TestFetch(t *testing.T) {
 		{
 			name: "rejects a key sealed for another volume",
 			handler: func(t *testing.T, w http.ResponseWriter, req request) {
-				_ = json.NewEncoder(w).Encode(sealed{static, "pvc-00000000-0000-0000-0000-000000000000", 3}.seal(t, req.PublicKey, key))
+				_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: "pvc-00000000-0000-0000-0000-000000000000", keyVersion: 3}.seal(t, req, key))
 			},
 			wantCode: codes.Internal,
 			wantHits: 1,
@@ -179,7 +198,7 @@ func TestFetch(t *testing.T) {
 		{
 			name: "rejects a response forged without the pinned static key",
 			handler: func(t *testing.T, w http.ResponseWriter, req request) {
-				_ = json.NewEncoder(w).Encode(sealed{newStatic(t), req.VolumeID, 3}.seal(t, req.PublicKey, key))
+				_ = json.NewEncoder(w).Encode(sealed{static: newStatic(t), volumeID: req.VolumeID, keyVersion: 3}.seal(t, req, key))
 			},
 			wantCode: codes.Internal,
 			wantHits: 1,
@@ -187,8 +206,26 @@ func TestFetch(t *testing.T) {
 		{
 			name: "rejects a rewritten key version",
 			handler: func(t *testing.T, w http.ResponseWriter, req request) {
-				response := sealed{static, req.VolumeID, 3}.seal(t, req.PublicKey, key)
+				response := sealed{static: static, volumeID: req.VolumeID, keyVersion: 3}.seal(t, req, key)
 				response.KeyVersion = 4
+				_ = json.NewEncoder(w).Encode(response)
+			},
+			wantCode: codes.Internal,
+			wantHits: 1,
+		},
+		{
+			name: "refuses a classical response instead of downgrading",
+			handler: func(t *testing.T, w http.ResponseWriter, req request) {
+				_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: req.VolumeID, keyVersion: 3, classical: true}.seal(t, req, key))
+			},
+			wantCode: codes.Internal,
+			wantHits: 1,
+		},
+		{
+			name: "refuses a hybrid response whose ML-KEM ciphertext was stripped",
+			handler: func(t *testing.T, w http.ResponseWriter, req request) {
+				response := sealed{static: static, volumeID: req.VolumeID, keyVersion: 3}.seal(t, req, key)
+				response.MLKEMCiphertext = ""
 				_ = json.NewEncoder(w).Encode(response)
 			},
 			wantCode: codes.Internal,
@@ -197,7 +234,7 @@ func TestFetch(t *testing.T) {
 		{
 			name: "rejects a key of the wrong length",
 			handler: func(t *testing.T, w http.ResponseWriter, req request) {
-				_ = json.NewEncoder(w).Encode(sealed{static, req.VolumeID, 3}.seal(t, req.PublicKey, key[:16]))
+				_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: req.VolumeID, keyVersion: 3}.seal(t, req, key[:16]))
 			},
 			wantCode: codes.Internal,
 			wantHits: 1,
@@ -254,7 +291,11 @@ func TestFetch(t *testing.T) {
 				if err != nil || len(clientPublic) != 32 {
 					t.Errorf("public_key = %q is not 32 raw bytes in base64", req.PublicKey)
 				}
-				if got, want := r.Header.Get("Authorization"), "Bearer token-for:"+Audience(clientPublic); got != want {
+				mlkemPublic, err := base64.StdEncoding.DecodeString(req.MLKEMPublicKey)
+				if err != nil || len(mlkemPublic) != mlkem.EncapsulationKeySize768 {
+					t.Errorf("mlkem_public_key is not an ML-KEM-768 encapsulation key in base64")
+				}
+				if got, want := r.Header.Get("Authorization"), "Bearer token-for:"+Audience(clientPublic, mlkemPublic); got != want {
 					t.Errorf("Authorization = %q, want %q", got, want)
 				}
 				if req.ServerPublicKey != base64.StdEncoding.EncodeToString(static.PublicKey().Bytes()) {
@@ -285,11 +326,11 @@ func TestFetch(t *testing.T) {
 
 func TestFetchMintsATokenPerRequestKey(t *testing.T) {
 	static := newStatic(t)
-	var publicKeys []string
+	var requests []request
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req request
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		publicKeys = append(publicKeys, req.PublicKey)
+		requests = append(requests, req)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer server.Close()
@@ -297,13 +338,14 @@ func TestFetchMintsATokenPerRequestKey(t *testing.T) {
 	tokens := &fakeTokens{}
 	client := New(server.URL, static.PublicKey(), tokens, WithHTTPClient(server.Client()), WithRetry(2, time.Millisecond))
 	_, _, _ = client.Fetch(context.Background(), testVolumeID, 0)
-	if len(publicKeys) != 2 || publicKeys[0] == publicKeys[1] {
-		t.Fatalf("public keys = %v, want two distinct", publicKeys)
+	if len(requests) != 2 || requests[0].PublicKey == requests[1].PublicKey || requests[0].MLKEMPublicKey == requests[1].MLKEMPublicKey {
+		t.Fatalf("requests = %v, want two with distinct keys", requests)
 	}
-	for i, encoded := range publicKeys {
-		raw, _ := base64.StdEncoding.DecodeString(encoded)
-		if tokens.audiences[i] != Audience(raw) {
-			t.Fatalf("audience %d = %q, want %q", i, tokens.audiences[i], Audience(raw))
+	for i, req := range requests {
+		raw, _ := base64.StdEncoding.DecodeString(req.PublicKey)
+		mlkemPublic, _ := base64.StdEncoding.DecodeString(req.MLKEMPublicKey)
+		if want := Audience(raw, mlkemPublic); tokens.audiences[i] != want {
+			t.Fatalf("audience %d = %q, want %q", i, tokens.audiences[i], want)
 		}
 	}
 }
@@ -343,7 +385,7 @@ func TestFetchRecoversAfterTransientFailure(t *testing.T) {
 		}
 		var req request
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		_ = json.NewEncoder(w).Encode(sealed{static, req.VolumeID, 3}.seal(t, req.PublicKey, key))
+		_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: req.VolumeID, keyVersion: 3}.seal(t, req, key))
 	}))
 	defer server.Close()
 
@@ -389,7 +431,7 @@ func TestFetchKeyVersion(t *testing.T) {
 				if tt.wantSent != nil && sent != tt.wantSent {
 					t.Errorf("key_version = %v, want %v", sent, tt.wantSent)
 				}
-				_ = json.NewEncoder(w).Encode(sealed{static, testVolumeID, tt.served}.seal(t, raw["public_key"].(string), key))
+				_ = json.NewEncoder(w).Encode(sealed{static: static, volumeID: testVolumeID, keyVersion: tt.served}.seal(t, request{PublicKey: raw["public_key"].(string), MLKEMPublicKey: raw["mlkem_public_key"].(string)}, key))
 			}))
 			defer server.Close()
 

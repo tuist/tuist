@@ -14,11 +14,14 @@ defmodule Tuist.Projects do
   alias Tuist.Automations
   alias Tuist.Base64
   alias Tuist.CommandEvents
+  alias Tuist.JobClaims
   alias Tuist.Kura.Workers.SeedProjectCacheDemandWorker
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects.Project
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -410,6 +413,8 @@ defmodule Tuist.Projects do
     Repo.preload(project, preload)
   end
 
+  # This alert stays standalone. The bind_project_automations trigger adds
+  # account-wide rules atomically with the project insert or ownership change.
   defp seed_default_alert(%Project{id: project_id}) do
     Automations.create_alert(Automations.default_alert_attrs(project_id), source: "system")
   end
@@ -426,7 +431,11 @@ defmodule Tuist.Projects do
   # its first cache request. Anything that raises here is schema drift or a
   # dead connection rather than a cache decision, so it is left to surface.
   defp seed_kura_cache_demand(%Project{account_id: account_id}, origin) do
-    case %{account_id: account_id, origin: origin} |> SeedProjectCacheDemandWorker.new() |> Oban.insert() do
+    # One seed per account in five minutes (`Tuist.JobClaims`): an account
+    # creating several projects needs one instance.
+    case %{account_id: account_id, origin: origin}
+         |> SeedProjectCacheDemandWorker.new()
+         |> JobClaims.insert("kura_seed_project_cache_demand:#{account_id}", 300) do
       {:ok, _job} ->
         :ok
 
@@ -444,7 +453,11 @@ defmodule Tuist.Projects do
         CommandEvents.delete_project_events(project.id)
         {:ok, :deleted}
       end)
+      |> Ecto.Multi.run(:delete_remote_build_sources, fn _repo, _changes ->
+        {:ok, RemoteBuilds.delete_project_sources(project.id)}
+      end)
       |> Ecto.Multi.delete(:delete_project, project)
+      |> Oban.insert(:delete_once_details, DeleteDetailsWorker.new(%{project_ids: [project.id]}))
       |> Repo.transaction()
   end
 

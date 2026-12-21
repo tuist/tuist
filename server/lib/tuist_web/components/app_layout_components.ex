@@ -151,7 +151,7 @@ defmodule TuistWeb.AppLayoutComponents do
           }
         />
         <.sidebar_item
-          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_account, @selected_project)}
+          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_project)}
           label={dgettext("dashboard", "Test Selection")}
           icon="filter"
           navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"}
@@ -422,7 +422,7 @@ defmodule TuistWeb.AppLayoutComponents do
           }
         />
         <.sidebar_item
-          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_account, @selected_project)}
+          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_project)}
           label={dgettext("dashboard", "Test Selection")}
           icon="filter"
           navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"}
@@ -601,6 +601,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <% tokens_path = ~p"/#{@selected_account.name}/settings/tokens" %>
       <% integrations_path = ~p"/#{@selected_account.name}/settings/integrations" %>
       <% authentication_path = ~p"/#{@selected_account.name}/settings/authentication" %>
+      <% sandboxes_path = ~p"/#{@selected_account.name}/settings/sandboxes" %>
       <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
       <.tab_menu_horizontal_item
         label={dgettext("dashboard", "General")}
@@ -614,21 +615,33 @@ defmodule TuistWeb.AppLayoutComponents do
         navigate={tokens_path}
       />
       <.tab_menu_horizontal_item
-        :if={Authorization.authorize(:account_update, @current_user, @selected_account) == :ok}
+        :if={
+          Authorization.authorize(:account_integrations_update, @current_user, @selected_account) ==
+            :ok
+        }
         label={dgettext("dashboard", "Integrations")}
         selected={String.starts_with?(@current_path, integrations_path)}
         navigate={integrations_path}
       />
       <.tab_menu_horizontal_item
-        :if={Authorization.authorize(:account_update, @current_user, @selected_account) == :ok}
+        :if={
+          Authorization.authorize(:account_authentication_update, @current_user, @selected_account) ==
+            :ok
+        }
         label={dgettext("dashboard", "Authentication")}
         selected={String.starts_with?(@current_path, authentication_path)}
         navigate={authentication_path}
       />
       <.tab_menu_horizontal_item
+        :if={TuistWeb.SandboxSettingsLive.available?(@current_user, @selected_account)}
+        label={dgettext("dashboard", "Sandboxes")}
+        selected={String.starts_with?(@current_path, sandboxes_path)}
+        navigate={sandboxes_path}
+      />
+      <.tab_menu_horizontal_item
         :if={
           not is_nil(@selected_account.organization_id) and
-            Authorization.authorize(:account_update, @current_user, @selected_account) == :ok and
+            Authorization.authorize(:account_ai_update, @current_user, @selected_account) == :ok and
             FeatureFlags.organization_luft_enabled?(@selected_account)
         }
         label={dgettext("dashboard", "AI")}

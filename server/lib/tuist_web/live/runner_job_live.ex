@@ -20,6 +20,7 @@ defmodule TuistWeb.RunnerJobLive do
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.LogFormatter
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Errors.NotFoundError
@@ -56,6 +57,14 @@ defmodule TuistWeb.RunnerJobLive do
 
     workflow_run_id = parse_id(workflow_run_id_param)
     workflow_job_id = parse_id(workflow_job_id_param)
+
+    if not RemoteBuilds.job_readable?(current_user, selected_account, workflow_job_id) do
+      raise NotFoundError,
+            dgettext(
+              "dashboard_runners",
+              "The page you are looking for doesn't exist or has been moved."
+            )
+    end
 
     case Jobs.get_for_account(selected_account.id, workflow_job_id) do
       # Mirrors GitHub's 404 on `/actions/runs/<run>/job/<job>` when

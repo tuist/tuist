@@ -6,8 +6,10 @@ import TuistLoggerTesting
 import TuistLogging
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct DumpServiceConfigTests {
     @Test(.inTemporaryDirectory, .withMockedDependencies(), .withMockedLogger())
     func printsTheConfigManifest() async throws {
@@ -135,6 +137,9 @@ struct DumpServiceConfigTests {
           },
           "testInsights": {
             "coverage": {
+              "paths": [
+
+              ],
               "upload": false
             }
           },

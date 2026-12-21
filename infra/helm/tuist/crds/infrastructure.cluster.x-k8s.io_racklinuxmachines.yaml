@@ -331,6 +331,25 @@ spec:
                       items:
                         type: string
                       type: array
+                    rings:
+                      description: |-
+                        Rings raises the receive and transmit rings of every interface a
+                        driver binds to at least Size descriptors, every apply. A ring already
+                        that large is left alone, since resizing one resets the interface.
+                      items:
+                        description: RackNodeRing is the ring size the interfaces of one driver run.
+                        properties:
+                          driver:
+                            type: string
+                          size:
+                            format: int32
+                            minimum: 1
+                            type: integer
+                        required:
+                          - driver
+                          - size
+                        type: object
+                      type: array
                     sysctl:
                       description: Sysctl files are applied once the files are written.
                       items:
@@ -346,6 +365,19 @@ spec:
                           - path
                         type: object
                       type: array
+                    tailscale:
+                      description: |-
+                        Tailscale, when set, is the exact Tailscale release the node runs,
+                        installed from the apt source the install's tailnet join added, upgraded
+                        or downgraded to it, and held. Unset leaves the package as it is.
+                      properties:
+                        version:
+                          description: Version is the release, such as 1.106.4.
+                          pattern: ^[0-9]+\.[0-9]+\.[0-9]+$
+                          type: string
+                      required:
+                        - version
+                      type: object
                   required:
                     - containerd
                     - hash

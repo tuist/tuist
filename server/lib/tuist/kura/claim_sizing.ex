@@ -64,7 +64,8 @@ defmodule Tuist.Kura.ClaimSizing do
     # unread through that much writing, not time since it was last used.
     retention_floor_days: 1.5,
     ceiling: %{air: "64Gi", pro: "256Gi", enterprise: "256Gi"},
-    # Ordered shortest window first; the first rung a reading satisfies wins.
+    # Ordered shortest window first, but for the last rung; the first rung a
+    # reading satisfies wins.
     # The absolute arm does not move when the floor is recalibrated, and the
     # middle tier sits at 0.68 of the 1.5-day floor (24.5 hours) so a sub-day
     # reading still confirms within five days, before the one-day retention
@@ -79,7 +80,12 @@ defmodule Tuist.Kura.ClaimSizing do
       %{shed_age_under: {:floor_fraction, 0.1}, window_days: 2},
       %{shed_age_under: {:floor_fraction, 0.68}, window_days: 2, min_ring_turnover: 2.0},
       %{shed_age_under: {:floor_fraction, 0.68}, window_days: 5},
-      %{shed_age_under: {:floor_fraction, 1.0}, window_days: 14}
+      %{shed_age_under: {:floor_fraction, 1.0}, window_days: 14},
+      # The last resort for a sub-day reading the ladder cannot confirm across
+      # days, as when the days around it sit next to an idle weekend: two rings
+      # in one day are the same volume the two-day rung asks for. It comes last
+      # so a reading any longer window confirms keeps that window's larger step.
+      %{shed_age_under: {:floor_fraction, 0.68}, window_days: 1, min_ring_turnover: 2.0}
     ],
     grow_headroom_factor: 1.25,
     shrink_window_days: 30,
@@ -257,7 +263,7 @@ defmodule Tuist.Kura.ClaimSizing do
   end
 
   defp grow_verdict(by_date, floor_seconds, claim_bytes, context, policy) do
-    idle_dates = idle_dates(by_date, policy)
+    idle_dates = idle_dates(by_date, context.today, policy)
 
     rung_verdict(policy.grow_windows, by_date, idle_dates, floor_seconds, claim_bytes, context, policy) ||
       capped_resize_verdict(by_date, idle_dates, floor_seconds, claim_bytes, context, policy)
@@ -457,7 +463,7 @@ defmodule Tuist.Kura.ClaimSizing do
 
   defp retention_correction_verdict(by_date, floor_seconds, claim_bytes, context, policy) do
     threshold_seconds = round(floor_seconds * policy.retention_correction_floor_multiple)
-    idle_dates = idle_dates(by_date, policy)
+    idle_dates = idle_dates(by_date, context.today, policy)
     adjusted = Map.new(by_date, fn {date, row} -> {date, discount_idle_time(row, idle_dates)} end)
 
     standing = fn row ->
@@ -591,9 +597,12 @@ defmodule Tuist.Kura.ClaimSizing do
   # already holds the retention floor sheds about one ring per floor on an
   # ordinary day, so without that anchor every day of a right-sized ring would
   # read as idle instead of saying the claim fits. A ring under the shrink
-  # line that evicted nothing is the claim fitting.
-  defp idle_dates(by_date, policy) do
-    blank_dates = for {date, rollup} <- by_date, blank_day?(rollup, policy), into: MapSet.new(), do: date
+  # line that evicted nothing is the claim fitting. Today's live row is never
+  # blank: just after midnight it has written nothing yet, and reading that as
+  # idle would pass over yesterday's quiet day as a weekend's edge.
+  defp idle_dates(by_date, today, policy) do
+    blank_dates =
+      for {date, rollup} <- by_date, date != today, blank_day?(rollup, policy), into: MapSet.new(), do: date
 
     for {date, rollup} <- by_date,
         quiet_day?(rollup, policy),

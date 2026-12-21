@@ -38,7 +38,7 @@ defmodule Tuist.Kura.Workers.AwaitActivationWorker do
   ## Why an orphaned run is recovered rather than waited out
 
   A run killed anyway — a `SIGKILL` past the grace period, a node lost — leaves
-  its row `:executing`, and `Oban.Plugins.Lifeline` only rescues it after 30
+  its row `:executing`, and `Oban.Lifeline` only rescues it after 30
   minutes (`config/runtime.exs`). Uniqueness is what makes that bite: every
   later enqueue for the server conflicts with the orphan, so the fast path is
   off for that server for half an hour and nothing says so.

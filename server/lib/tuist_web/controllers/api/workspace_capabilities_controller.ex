@@ -98,14 +98,14 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
     end
   end
 
-  defp dispatch(account, _user, "exec", %{"sandbox_id" => id, "argv" => argv} = p) do
+  defp dispatch(account, user, "exec", %{"sandbox_id" => id, "argv" => argv} = p) do
     with true <- Enum.all?(Map.keys(p), &(&1 in ~w(operation sandbox_id argv cwd env timeout_ms))),
          true <- is_list(argv) and length(argv) in 1..256 and Enum.all?(argv, &bounded_string?(&1, 131_072)),
          true <- bounded_string?(p["cwd"] || "/workspace", 4096),
          true <- environment?(p["env"] || %{}),
          timeout = p["timeout_ms"] || 60_000,
          true <- is_integer(timeout) and timeout in 1..600_000,
-         {:ok, sandbox} <- Workspaces.fetch(account, id) do
+         {:ok, sandbox} <- guest(account, user, id, "exec") do
       Sandboxes.exec(sandbox, argv, cwd: p["cwd"] || "/workspace", env: p["env"] || %{}, timeout_ms: timeout)
     else
       false -> {:error, :invalid_request}
@@ -113,7 +113,7 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
     end
   end
 
-  defp dispatch(account, _user, op, %{"sandbox_id" => id, "command_id" => command_id} = p)
+  defp dispatch(account, user, op, %{"sandbox_id" => id, "command_id" => command_id} = p)
        when op in [
               "command_start",
               "command_read",
@@ -125,7 +125,7 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
             ] do
     with true <- command_payload?(op, p),
          {:ok, _} <- Ecto.UUID.cast(command_id),
-         {:ok, sandbox} <- Workspaces.fetch(account, id) do
+         {:ok, sandbox} <- guest(account, user, id, op) do
       command(account, sandbox, op, command_id, p)
     else
       _ -> {:error, :invalid_request}
@@ -144,7 +144,7 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
           with {:ok, id} <- Ecto.UUID.cast(p["request_id"]), do: Publications.reconcile(account, user, id)
 
         _ ->
-          repository(account, repository, op, p)
+          repository(account, user, repository, op, p)
       end
     end
   end
@@ -153,22 +153,37 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
   # read capability. Publication goes exclusively through the durable ledger.
   defp dispatch(_, _, _, _), do: {:error, :unsupported_operation}
 
-  defp repository(_account, repository, "repository_authorize", p) when map_size(p) == 2, do: {:ok, repository}
+  # Every operation that reaches inside a workspace's guest: refused unless
+  # creator-only access allows `user`, and logged with them as the actor,
+  # since the route itself is not logged and `command_forget` drops the
+  # command's row.
+  defp guest(account, user, id, kind) do
+    with {:ok, sandbox} <- Workspaces.fetch(account, id) do
+      if Sandboxes.creator_access?(user, sandbox) do
+        Sandboxes.log_guest_action(sandbox, "luft #{kind}", user)
+        {:ok, sandbox}
+      else
+        {:error, :forbidden}
+      end
+    end
+  end
 
-  defp repository(_account, repository, "repository_authorize", %{"level" => level} = p)
+  defp repository(_account, _user, repository, "repository_authorize", p) when map_size(p) == 2, do: {:ok, repository}
+
+  defp repository(_account, _user, repository, "repository_authorize", %{"level" => level} = p)
        when map_size(p) == 3 and level in ["read", "write"], do: {:ok, repository}
 
-  defp repository(account, repository, "repository_head", %{"branch" => branch} = p) when map_size(p) == 3 do
+  defp repository(account, _user, repository, "repository_head", %{"branch" => branch} = p) when map_size(p) == 3 do
     if branch?(branch),
       do: RepositoryBroker.branch_head(account, repository.name, branch),
       else: {:error, :invalid_request}
   end
 
-  defp repository(account, repository, "repository_checkout", %{"sandbox_id" => id, "base_sha" => sha} = p)
+  defp repository(account, user, repository, "repository_checkout", %{"sandbox_id" => id, "base_sha" => sha} = p)
        when map_size(p) == 4 do
     with true <- sha?(sha),
          :ok <- RepositoryCheckout.fits(repository),
-         {:ok, sandbox} <- Workspaces.fetch(account, id) do
+         {:ok, sandbox} <- guest(account, user, id, "repository_checkout") do
       RepositoryCheckout.stage(account, sandbox, repository.name, sha)
     else
       false -> {:error, :invalid_request}
@@ -176,18 +191,18 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
     end
   end
 
-  defp repository(account, repository, "repository_review", %{"snapshot" => raw, "objects" => objects} = p)
+  defp repository(account, _user, repository, "repository_review", %{"snapshot" => raw, "objects" => objects} = p)
        when map_size(p) == 4 do
     with {:ok, snapshot} <- snapshot(raw, repository.name), do: RepositoryBroker.review(account, snapshot, objects)
   end
 
-  defp repository(account, repository, "repository_reconcile", %{"snapshot" => raw} = p) when map_size(p) == 3 do
+  defp repository(account, _user, repository, "repository_reconcile", %{"snapshot" => raw} = p) when map_size(p) == 3 do
     with {:ok, snapshot} <- snapshot(raw, repository.name),
          :ok <- RepositoryBroker.reconcile(account, snapshot),
          do: {:ok, %{head_sha: snapshot.head_sha}}
   end
 
-  defp repository(_, _, _, _), do: {:error, :invalid_request}
+  defp repository(_, _, _, _, _), do: {:error, :invalid_request}
 
   defp publication(
          account,

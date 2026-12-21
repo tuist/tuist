@@ -550,10 +550,15 @@ public protocol PreviewsUploadServicing {
                 let executablePath = isMacOSBundle
                     ? path.appending(components: "Contents", "MacOS", name)
                     : path.appending(component: name)
-                guard let uuids = try? precompiledMetadataProvider.uuids(binaryPath: executablePath),
+                // Debug builds put the code in `<executable>.debug.dylib` behind a stub executable whose
+                // UUID stays the same when the code changes.
+                let debugDylibPath = executablePath.parentDirectory.appending(component: "\(name).debug.dylib")
+                let binaryPath = FileManager.default.fileExists(atPath: debugDylibPath.pathString)
+                    ? debugDylibPath : executablePath
+                guard let uuids = try? precompiledMetadataProvider.uuids(binaryPath: binaryPath),
                       let uuid = uuids.first
                 else {
-                    throw PreviewsUploadServiceError.binaryIdNotFound(executablePath)
+                    throw PreviewsUploadServiceError.binaryIdNotFound(binaryPath)
                 }
                 return uuid.uuidString
             }

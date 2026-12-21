@@ -1,0 +1,336 @@
+<div id="simulator">
+  <.button
+    navigate={~p"/#{@selected_account.name}/sandboxes/instances"}
+    variant="secondary"
+    size="medium"
+    label={dgettext("dashboard_sandboxes", "Instances")}
+    data-part="back-button"
+  >
+    <:icon_left><.arrow_left /></:icon_left>
+  </.button>
+
+  <div data-part="header">
+    <div data-part="title">
+      <h1>{@simulator.device_type}</h1>
+      <.badge
+        label={
+          if @simulator.platform == :android,
+            do: dgettext("dashboard_sandboxes", "Android emulator"),
+            else: dgettext("dashboard_sandboxes", "iOS simulator")
+        }
+        color="neutral"
+        style="light-fill"
+        size="medium"
+      />
+    </div>
+  </div>
+
+  <.flash_alerts flash={@flash} />
+
+  <div data-part="workspace">
+    <.card
+      id="simulator-card"
+      title={dgettext("dashboard_sandboxes", "Live view")}
+      icon="device_mobile"
+      data-part="device-card"
+    >
+      <:actions>
+        <%!-- The hook writes the connection state here, so LiveView leaves it alone. --%>
+        <span
+          id="simulator-connection"
+          phx-update="ignore"
+          data-part="connection"
+          data-state="connecting"
+        >
+          <span data-part="dot"></span>
+          <span data-part="connection-label">{dgettext("dashboard_sandboxes", "Connecting")}</span>
+        </span>
+        <.button
+          :if={@simulator.platform == :android}
+          id="simulator-back"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Back")}
+          title={dgettext("dashboard_sandboxes", "Back")}
+          data-simulator-button="back"
+        >
+          <.icon name="arrow_left" />
+        </.button>
+        <.button
+          id="simulator-home"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Home")}
+          title={dgettext("dashboard_sandboxes", "Home (⇧⌘H)")}
+          data-simulator-button="home"
+        >
+          <.icon name="smart_home" />
+        </.button>
+        <.button
+          id="simulator-lock"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Lock")}
+          title={dgettext("dashboard_sandboxes", "Lock (⌘L)")}
+          data-simulator-button="lock"
+        >
+          <.icon name="lock" />
+        </.button>
+        <.button
+          id="simulator-screenshot"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Save screenshot")}
+          title={dgettext("dashboard_sandboxes", "Save screenshot")}
+          data-simulator-screenshot
+        >
+          <.icon name="photo" />
+        </.button>
+        <.button
+          id="simulator-fullscreen-button"
+          phx-hook="RunnerVNCFullscreen"
+          variant="secondary"
+          size="medium"
+          label={dgettext("dashboard_sandboxes", "Full screen")}
+          aria-label={dgettext("dashboard_sandboxes", "Full screen")}
+          data-fullscreen-toggle
+          data-fullscreen-target="#simulator-card"
+          data-fullscreen-enter-label={dgettext("dashboard_sandboxes", "Full screen")}
+          data-fullscreen-exit-label={dgettext("dashboard_sandboxes", "Exit full screen")}
+        >
+          <:icon_left><.icon name="maximize" /></:icon_left>
+        </.button>
+      </:actions>
+      <.card_section data-part="stage-section">
+        <div data-part="stage">
+          <%!-- LiveView still patches an ignored element's own attributes, which
+          would drop the state the hook sets on it, so the hook sits inside. --%>
+          <div id="simulator-device-container" phx-update="ignore">
+            <%!-- Holds the space the device takes once turned, which the hook sets. --%>
+            <div data-part="frame">
+              <div
+                id="simulator-device"
+                data-part="device"
+                data-frame={@frame.kind}
+                style={DeviceFrame.style(@frame)}
+                phx-hook="SimulatorScreen"
+                data-status-connecting={dgettext("dashboard_sandboxes", "Starting the stream…")}
+                data-status-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting…")}
+                data-status-unsupported={
+                  dgettext(
+                    "dashboard_sandboxes",
+                    "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+                  )
+                }
+                data-label-connecting={dgettext("dashboard_sandboxes", "Connecting")}
+                data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
+                data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
+                data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
+                data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
+                tabindex="0"
+              >
+                <canvas data-part="screen"></canvas>
+                <span
+                  :for={button <- @frame.buttons}
+                  data-part="side-button"
+                  data-side={button.side}
+                  style={DeviceFrame.button_style(button)}
+                ></span>
+                <span :if={@frame[:cutout]} data-part="cutout" data-kind={@frame.cutout.kind}></span>
+                <span :if={@frame[:home_button]} data-part="home-button"></span>
+                <div data-part="status">
+                  <span data-part="spinner"></span>
+                  <span data-part="label">{dgettext("dashboard_sandboxes", "Starting the stream…")}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div data-part="device-actions">
+          <.button
+            :if={@simulator.platform != :android}
+            id="simulator-rotate-left"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "Rotate left")}
+            title={dgettext("dashboard_sandboxes", "Rotate left (⌘←)")}
+            data-simulator-action="rotate"
+            data-direction="left"
+          />
+          <.button
+            :if={@simulator.platform != :android}
+            id="simulator-rotate-right"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "Rotate right")}
+            title={dgettext("dashboard_sandboxes", "Rotate right (⌘→)")}
+            data-simulator-action="rotate"
+            data-direction="right"
+          />
+          <.button
+            :if={@simulator.platform != :android}
+            id="simulator-shake"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "Shake")}
+            title={dgettext("dashboard_sandboxes", "Shake (⌃⌘Z)")}
+            data-simulator-action="shake"
+          />
+          <.button
+            id="simulator-app-switcher"
+            variant="secondary"
+            size="small"
+            label={dgettext("dashboard_sandboxes", "App switcher")}
+            title={dgettext("dashboard_sandboxes", "App switcher (⌃⇧⌘H)")}
+            data-simulator-action="appswitcher"
+          />
+        </div>
+        <div data-part="shortcuts">
+          <span><.shortcut_key size="small">Click</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Tap")}</span>
+          <span><.shortcut_key size="small">Drag</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Swipe")}</span>
+          <span>
+            <.shortcut_key size="small">⌥</.shortcut_key>
+            {dgettext("dashboard_sandboxes", "Two fingers")}
+          </span>
+          <span><.shortcut_key size="small">⌘V</.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Paste")}</span>
+          <span :if={@simulator.platform != :android}><.shortcut_key size="small">
+            ⌘← ⌘→
+          </.shortcut_key>
+          {dgettext("dashboard_sandboxes", "Rotate")}</span>
+        </div>
+      </.card_section>
+    </.card>
+
+    <div data-part="panel">
+      <.card title={dgettext("dashboard_sandboxes", "Details")} icon="info_circle">
+        <.card_section>
+          <dl data-part="details">
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Simulator ID")}</dt>
+              <dd title={@simulator.id}>{@simulator.id}</dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Created by")}</dt>
+              <dd id="simulator-creator">
+                <.badge
+                  label={@creator.name || dgettext("dashboard", "Unknown")}
+                  color={if @creator.kind == :user, do: "primary", else: "neutral"}
+                  style="light-fill"
+                  size="small"
+                >
+                  <:icon :if={@creator.kind == :user}><.icon name="user" /></:icon>
+                </.badge>
+              </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Device")}</dt>
+              <dd>{@simulator.device_type}</dd>
+            </div>
+            <div :if={@simulator.runtime}>
+              <dt>{dgettext("dashboard_sandboxes", "Runtime")}</dt>
+              <dd>{@simulator.runtime}</dd>
+            </div>
+            <div>
+              <dt>
+                {if @simulator.platform == :android,
+                  do: dgettext("dashboard_sandboxes", "Host"),
+                  else: dgettext("dashboard_sandboxes", "Mac")}
+              </dt>
+              <dd>
+                <.link navigate={
+                  ~p"/#{@selected_account.name}/sandboxes/#{@simulator.sandbox_id}"
+                }>
+                  {short_id(@simulator.sandbox_id)}
+                </.link>
+              </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Created")}</dt>
+              <dd title={time(@simulator.inserted_at)}>
+                {relative_time(@simulator.inserted_at)}
+              </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Last active")}</dt>
+              <dd title={time(@simulator.last_active_at)}>
+                {relative_time(@simulator.last_active_at)}
+              </dd>
+            </div>
+            <div>
+              <dt>{dgettext("dashboard_sandboxes", "Deleted if unused")}</dt>
+              <dd>{time(Simulators.idle_deletion_at(@simulator))}</dd>
+            </div>
+          </dl>
+        </.card_section>
+      </.card>
+
+      <.card
+        title={dgettext("dashboard_sandboxes", "App log")}
+        icon="file_text"
+        data-part="logs-card"
+      >
+        <.card_section>
+          <%!-- The SimulatorScreen hook asks simstream for the app's log over the
+          stream's socket and fills this in, so LiveView leaves it alone. --%>
+          <div
+            id="simulator-logs"
+            phx-update="ignore"
+            data-simulator-logs
+            data-state="idle"
+            data-label-follow={dgettext("dashboard_sandboxes", "Follow")}
+            data-label-stop={dgettext("dashboard_sandboxes", "Stop")}
+            data-status-idle={@logs_idle}
+            data-status-following={
+              dgettext("dashboard_sandboxes", "Following the log of %{app}.", app: "{app}")
+            }
+            data-status-waiting={
+              dgettext(
+                "dashboard_sandboxes",
+                "Waiting for the live view before following the log."
+              )
+            }
+            data-status-ended={
+              dgettext("dashboard_sandboxes", "The log stopped. Follow it again to resume.")
+            }
+            data-status-missing={
+              if @simulator.platform == :android,
+                do: dgettext("dashboard_sandboxes", "Enter the app's package name."),
+                else: dgettext("dashboard_sandboxes", "Enter the app's bundle ID.")
+            }
+          >
+            <form data-part="logs-form">
+              <.text_input
+                id="simulator-logs-app-id"
+                name="app_id"
+                value=""
+                placeholder="dev.tuist.app"
+                autocomplete="off"
+                aria-label={
+                  if @simulator.platform == :android,
+                    do: dgettext("dashboard_sandboxes", "Package name"),
+                    else: dgettext("dashboard_sandboxes", "Bundle ID")
+                }
+              />
+              <.button
+                type="submit"
+                variant="secondary"
+                size="medium"
+                label={dgettext("dashboard_sandboxes", "Follow")}
+                data-part="logs-toggle"
+              />
+            </form>
+            <p data-part="logs-status">{@logs_idle}</p>
+            <pre data-part="logs" hidden></pre>
+          </div>
+        </.card_section>
+      </.card>
+    </div>
+  </div>
+</div>

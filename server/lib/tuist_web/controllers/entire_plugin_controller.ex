@@ -9,12 +9,13 @@ defmodule TuistWeb.EntirePluginController do
   alias Tuist.Entire.Client
   alias Tuist.EntireTrails
   alias Tuist.Environment
+  alias TuistWeb.IntegrationInstallationController
 
   plug :require_authenticated_user
 
   def start(conn, %{"account_handle" => handle}) do
     with account when not is_nil(account) <- Accounts.get_account_by_handle(handle),
-         :ok <- Authorization.authorize(:account_update, conn.assigns.current_user, account),
+         :ok <- Authorization.authorize(:account_integrations_update, conn.assigns.current_user, account),
          true <- EntireTrails.enabled?(account),
          {:ok, state} <- Entire.begin_install(account) do
       callback = Environment.app_url(path: ~p"/integrations/entire/callback")
@@ -27,13 +28,19 @@ defmodule TuistWeb.EntirePluginController do
     end
   end
 
-  def start(conn, _params), do: conn |> put_status(:bad_request) |> json(%{error: "Missing account_handle"})
+  # Entire opens this URL without an account when the install starts on entire.com.
+  def start(conn, _params) do
+    case IntegrationInstallationController.eligible_accounts(conn.assigns.current_user, :entire) do
+      [account] -> start(conn, %{"account_handle" => account.name})
+      _ -> IntegrationInstallationController.select(conn, :entire, nil)
+    end
+  end
 
   def callback(conn, %{"receipt" => receipt, "state" => state}) do
     with %{state: expected, account_id: account_id} <- get_session(conn, :entire_install),
          true <- is_binary(state) and Plug.Crypto.secure_compare(state, expected),
          {:ok, account} <- Accounts.get_account_by_id(account_id),
-         :ok <- Authorization.authorize(:account_update, conn.assigns.current_user, account),
+         :ok <- Authorization.authorize(:account_integrations_update, conn.assigns.current_user, account),
          true <- EntireTrails.enabled?(account),
          {:ok, _installation} <- Entire.finish_install(account, state, receipt) do
       conn

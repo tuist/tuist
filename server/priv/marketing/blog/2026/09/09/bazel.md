@@ -13,7 +13,7 @@ I went back and forth a few times on how to approach this blog post. An agent co
 
 If you'd rather watch than read, here's the video version:
 
-<iframe title="Bazel remote caching and insights in Tuist" width="560" height="315" src="https://videos.tuist.dev/videos/embed/3Nkg6AjttaDqdFrJEHBwHZ" allow="fullscreen" sandbox="allow-same-origin allow-scripts allow-popups allow-forms" style="border: 0px;"></iframe>
+<iframe title="Bazel remote caching and insights in Tuist" width="560" height="315" src="https://www.youtube-nocookie.com/embed/FCAaK1YSgNY" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 ## See it for yourself
 

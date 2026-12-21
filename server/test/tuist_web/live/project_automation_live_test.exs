@@ -11,13 +11,32 @@ defmodule TuistWeb.ProjectAutomationLiveTest do
   alias Tuist.Projects
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AutomationsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Errors.NotFoundError
 
-  defp open(conn, organization, project, automation) do
+  defp open(conn, organization, automation) do
     live(
       conn,
-      ~p"/#{organization.account.name}/#{project.name}/settings/automations/#{automation.id}"
+      ~p"/#{organization.account.name}/automations/rules/#{automation.id}"
     )
+  end
+
+  test "redirects a project history link only for the original project", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    alert = AutomationsFixtures.automation_alert_fixture(project: project)
+    target = ~p"/#{organization.account.name}/automations/rules/#{alert.id}"
+
+    assert {:error, {:redirect, %{to: ^target}}} =
+             live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/automations/#{alert.id}")
+
+    other = ProjectsFixtures.project_fixture(account: organization.account)
+
+    assert_raise NotFoundError, fn ->
+      live(conn, ~p"/#{organization.account.name}/#{other.name}/settings/automations/#{alert.id}")
+    end
   end
 
   test "keeps restricted automation fields out of public-project image URLs", %{
@@ -27,7 +46,7 @@ defmodule TuistWeb.ProjectAutomationLiveTest do
   } do
     {:ok, project} = Projects.update_project(project, %{visibility: :public})
     automation = AutomationsFixtures.automation_alert_fixture(project: project, name: "Internal quarantine policy")
-    path = ~p"/#{organization.account.name}/#{project.name}/settings/automations/#{automation.id}"
+    path = ~p"/#{organization.account.name}/automations/rules/#{automation.id}"
     html = conn |> get(path) |> html_response(:ok)
     document = Floki.parse_document!(html)
 
@@ -89,7 +108,7 @@ defmodule TuistWeb.ProjectAutomationLiveTest do
       set: [inserted_at: DateTime.add(oldest, -1, :second)]
     )
 
-    {:ok, live_view, html} = open(conn, organization, project, automation)
+    {:ok, live_view, html} = open(conn, organization, automation)
 
     assert has_element?(live_view, "#project-automation")
     assert html =~ "Auto-quarantine flaky tests"
@@ -120,31 +139,29 @@ defmodule TuistWeb.ProjectAutomationLiveTest do
         trigger_config: Map.put(automation.trigger_config, "apply_actions_to_existing_matches", true)
       })
 
-    {:ok, live_view, _html} = open(conn, organization, project, automation)
+    {:ok, live_view, _html} = open(conn, organization, automation)
     refute has_element?(live_view, "[data-part='configuration-card']", "Requested actions for existing matches")
     assert has_element?(live_view, "[data-part='history-card']", "Requested actions for existing matches")
   end
 
-  test "raises not found when the automation does not belong to the project", %{
+  test "raises not found when the automation does not belong to the account", %{
     conn: conn,
-    organization: organization,
-    project: project
+    organization: organization
   } do
-    other_project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture()
+    other_project = ProjectsFixtures.project_fixture()
     automation = AutomationsFixtures.automation_alert_fixture(project: other_project)
 
     assert_raise NotFoundError, fn ->
-      open(conn, organization, project, automation)
+      open(conn, organization, automation)
     end
   end
 
   test "raises not found when the automation identifier is malformed", %{
     conn: conn,
-    organization: organization,
-    project: project
+    organization: organization
   } do
     assert_raise NotFoundError, fn ->
-      live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/automations/not-a-uuid")
+      live(conn, ~p"/#{organization.account.name}/automations/rules/not-a-uuid")
     end
   end
 end

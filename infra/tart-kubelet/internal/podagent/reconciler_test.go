@@ -690,23 +690,26 @@ func TestPodStatusDatesFinishFromTheGuestReportNotTheReconcile(t *testing.T) {
 	}
 }
 
-// A lasting 403 backs off to the usual 30 s instead of retrying every 2 s,
-// and a Pod that got its grant starts again at 2 s.
+// A lasting 403 backs off to the usual 30 s instead of retrying every
+// 250 ms, and a Pod that got its grant starts again at 250 ms.
 func TestNodeAccessRetryBacksOff(t *testing.T) {
 	r := &Reconciler{}
 	var got []time.Duration
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 9; i++ {
 		got = append(got, r.nodeAccessRetry("a"))
 	}
-	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	want := []time.Duration{
+		250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second,
+		8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second,
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("retries = %v, want %v", got, want)
 	}
-	if other := r.nodeAccessRetry("b"); other != 2*time.Second {
+	if other := r.nodeAccessRetry("b"); other != 250*time.Millisecond {
 		t.Fatalf("another Pod's first retry = %v", other)
 	}
 	r.nodeAccessGranted("a")
-	if again := r.nodeAccessRetry("a"); again != 2*time.Second {
+	if again := r.nodeAccessRetry("a"); again != 250*time.Millisecond {
 		t.Fatalf("retry after the grant landed = %v", again)
 	}
 }

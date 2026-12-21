@@ -481,7 +481,7 @@ defmodule Tuist.Runners.Claims do
   Returns `:ok` on success, `{:error, :stale_claim}` if the row
   is gone or its `claimed_at` has moved on.
   """
-  def release(workflow_job_id, %DateTime{} = claimed_at) when is_integer(workflow_job_id) do
+  def release(workflow_job_id, %DateTime{} = claimed_at, reason \\ "unspecified") when is_integer(workflow_job_id) do
     {:ok, outcome} =
       Repo.transaction(fn ->
         {count, _} =
@@ -500,7 +500,7 @@ defmodule Tuist.Runners.Claims do
         # claim; re-queueing off that one would put a job that is
         # actively running back in the queue.
         if count == 1 do
-          WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at)
+          WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at, reason)
           :ok
         else
           {:error, :stale_claim}
@@ -662,7 +662,7 @@ defmodule Tuist.Runners.Claims do
     for {workflow_job_id, claimed_at} <- released,
         is_integer(workflow_job_id),
         workflow_job_id != completed_workflow_job_id,
-        WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at) == :ok do
+        WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at, "runner_completed_other_job") == :ok do
       workflow_job_id
     end
   end
@@ -732,7 +732,7 @@ defmodule Tuist.Runners.Claims do
         # once GitHub reports a runner, which is also what moves the row to
         # `running`.
         for {workflow_job_id, "claimed", claimed_at, _executed} <- released do
-          WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at)
+          WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at, "pod_stopped")
         end
 
         Enum.map(released, fn {workflow_job_id, _state, _claimed_at, executed} ->
@@ -744,6 +744,20 @@ defmodule Tuist.Runners.Claims do
   end
 
   def release_by_pod_name(_pod_name), do: []
+
+  @doc """
+  The jobs among those `release_by_pod_name/1` returned whose claim was
+  stranded rather than settled. A lane whose job reports its own finish
+  from inside the VM keeps its claim until the Pod stops on purpose, so a
+  completed job there is not a stranding.
+  """
+  def stranded(released) when is_list(released) do
+    ids = Enum.filter(released, &is_integer/1)
+    completed = WorkflowJobs.terminal_completions(ids)
+    reported = WorkflowJobs.reported_lane_ids(ids)
+
+    Enum.reject(released, &(Map.has_key?(completed, &1) and MapSet.member?(reported, &1)))
+  end
 
   @doc """
   Counts active claims per fleet **across all accounts**. Returns
@@ -1018,7 +1032,7 @@ defmodule Tuist.Runners.Claims do
   # the queue the moment GitHub proved the Pod was running a different one,
   # so there is nothing left here to re-queue.
   defp requeue_released_job([{workflow_job_id, %DateTime{} = claimed_at}]) when is_integer(workflow_job_id) do
-    WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at)
+    WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at, "pod_missing")
   end
 
   defp requeue_released_job(_released), do: :ok
@@ -1210,7 +1224,7 @@ defmodule Tuist.Runners.Claims do
         {:displaced,
          %{
            workflow_job_id: claimed_job_id,
-           requeued: WorkflowJobs.requeue_by_handle(claimed_job_id, claim.claimed_at) == :ok
+           requeued: WorkflowJobs.requeue_by_handle(claimed_job_id, claim.claimed_at, "runner_started_other_run") == :ok
          }}
 
       _ ->
@@ -1374,7 +1388,7 @@ defmodule Tuist.Runners.Claims do
   defp requeue_displaced_job(workflow_job_id, %DateTime{} = claimed_at) do
     %{
       workflow_job_id: workflow_job_id,
-      requeued: WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at) == :ok
+      requeued: WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at, "runner_shuffle") == :ok
     }
   end
 end

@@ -7,9 +7,11 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -30,9 +32,13 @@ type server struct {
 	node    string
 	version int
 	status  atomic.Int32 // non-zero: answer with this status
-	calls   atomic.Int32
-	tokens  sync.Map // bearer -> audience it was minted for
-	minted  atomic.Int32
+	// classical answers the way a downgrading man in the middle would: it
+	// skips the audience check, seals with the X25519-only derivation and
+	// sends no ML-KEM ciphertext.
+	classical atomic.Bool
+	calls     atomic.Int32
+	tokens    sync.Map // bearer -> audience it was minted for
+	minted    atomic.Int32
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -49,10 +55,23 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		PublicKey       string `json:"public_key"`
 		ServerPublicKey string `json:"server_public_key"`
+		MLKEMPublicKey  string `json:"mlkem_public_key"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	clientRaw, _ := base64.StdEncoding.DecodeString(body.PublicKey)
-	if aud, _ := s.tokens.Load(r.Header.Get("Authorization")[len("Bearer "):]); aud != Audience(clientRaw) {
+	mlkemRaw, _ := base64.StdEncoding.DecodeString(body.MLKEMPublicKey)
+	// The server refuses a request without an ML-KEM key.
+	if body.MLKEMPublicKey == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"v2_transport_refused"}`))
+		return
+	}
+	classical := s.classical.Load()
+	h := sha256.New()
+	h.Write(clientRaw)
+	h.Write(mlkemRaw)
+	audience := AudiencePrefix + hex.EncodeToString(h.Sum(nil))
+	if aud, _ := s.tokens.Load(r.Header.Get("Authorization")[len("Bearer "):]); aud != audience && !classical {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -61,18 +80,36 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	es, _ := eph.ECDH(client)
 	ss, _ := s.static.ECDH(client)
 	salt := append(append(append([]byte{}, eph.PublicKey().Bytes()...), clientRaw...), s.static.PublicKey().Bytes()...)
-	sealing, _ := hkdf.Key(sha256.New, append(es, ss...), salt, "kura-volume-key-transport/v2", 32)
+	ikm, info := append(es, ss...), "kura-volume-key-transport/v2"
+	var mlkemCiphertext []byte
+	if !classical {
+		ek, err := mlkem.NewEncapsulationKey768(mlkemRaw)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var shared []byte
+		shared, mlkemCiphertext = ek.Encapsulate()
+		ikm = append(shared, ikm...)
+		salt = append(append(salt, mlkemRaw...), mlkemCiphertext...)
+		info = "kura-volume-key-transport/v3"
+	}
+	sealing, _ := hkdf.Key(sha256.New, ikm, salt, info, 32)
 	block, _ := aes.NewCipher(sealing)
 	gcm, _ := cipher.NewGCM(block)
 	nonce := make([]byte, 12)
 	_, _ = rand.Read(nonce)
 	aad := []byte("sandbox-node/" + s.node + "\x00" + strconv.Itoa(s.version))
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	response := map[string]any{
 		"key_version":          s.version,
 		"ephemeral_public_key": base64.StdEncoding.EncodeToString(eph.PublicKey().Bytes()),
 		"nonce":                base64.StdEncoding.EncodeToString(nonce),
 		"ciphertext":           base64.StdEncoding.EncodeToString(gcm.Seal(nil, nonce, s.key, aad)),
-	})
+	}
+	if !classical {
+		response["mlkem_ciphertext"] = base64.StdEncoding.EncodeToString(mlkemCiphertext)
+	}
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 // fakeTokens mints a distinct bearer per audience and records it.
@@ -126,12 +163,48 @@ func TestFetchRefusesAResponseNotFromThePinnedKey(t *testing.T) {
 	}
 }
 
+// The server (Tuist.Kura.VolumeKeysTest) and the CSI driver's volumekeys pin
+// the same vector; the expected key was computed with Python's hmac.
+func TestSealingKeyMatchesTheSharedVector(t *testing.T) {
+	fill := func(b byte, n int) []byte { return bytes.Repeat([]byte{b}, n) }
+	got, err := SealingKey(Secrets{
+		MLKEMShared: fill(1, 32), EphemeralShared: fill(2, 32), StaticShared: fill(3, 32),
+		ServerEphemeral: fill(4, 32), ClientPublic: fill(5, 32), ServerStatic: fill(6, 32),
+		MLKEMPublic: fill(7, mlkem.EncapsulationKeySize768), MLKEMCiphertext: fill(8, mlkem.CiphertextSize768),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "0b0609895a55bfea7455172b8e4757449c757273eba04a28024053978988b847"; hex.EncodeToString(got) != want {
+		t.Fatalf("sealing key = %x, want %s", got, want)
+	}
+	if got, want := Audience(fill(5, 32), fill(7, mlkem.EncapsulationKeySize768)), AudiencePrefix+"65042b84b3b9f27bc4ac7a4d386f1becffbadbb9d3d5e293859f60ba1f399b89"; got != want {
+		t.Fatalf("audience = %s, want %s", got, want)
+	}
+}
+
+// A response without an ML-KEM ciphertext, here sealed with the classical
+// X25519-only derivation, is refused even when it would open: that is what a
+// downgrade looks like.
+func TestFetchRefusesAnAnswerWithoutAnMLKEMCiphertext(t *testing.T) {
+	s, c := setup(t, "node-a")
+	s.classical.Store(true)
+	_, _, err := c.Fetch(context.Background())
+	var permanent Permanent
+	if !errors.As(err, &permanent) || s.calls.Load() != 1 {
+		t.Fatalf("want one permanent failure, got %v after %d calls", err, s.calls.Load())
+	}
+}
+
 func TestFetchStopsOnRefusalAndRetriesServerErrors(t *testing.T) {
 	s, c := setup(t, "node-a")
-	s.status.Store(http.StatusUnauthorized)
 	var permanent Permanent
-	if _, _, err := c.Fetch(context.Background()); !errors.As(err, &permanent) || s.calls.Load() != 1 {
-		t.Fatalf("401: err %v after %d calls, want one permanent failure", err, s.calls.Load())
+	for _, code := range []int32{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
+		s.status.Store(code)
+		s.calls.Store(0)
+		if _, _, err := c.Fetch(context.Background()); !errors.As(err, &permanent) || s.calls.Load() != 1 {
+			t.Fatalf("%d: err %v after %d calls, want one permanent failure", code, err, s.calls.Load())
+		}
 	}
 
 	s.status.Store(http.StatusServiceUnavailable)

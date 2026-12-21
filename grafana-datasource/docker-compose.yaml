@@ -2,7 +2,7 @@ services:
   grafana:
     build:
       args:
-        GO_VERSION: '1.26.10'
+        GO_VERSION: '1.26.12'
     extends:
       file: .config/docker-compose-base.yaml
       service: grafana

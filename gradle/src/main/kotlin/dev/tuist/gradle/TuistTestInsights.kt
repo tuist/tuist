@@ -121,9 +121,21 @@ internal data class TestAttempt(
 internal class TestReportCollector {
     private val attemptsByModule = mutableMapOf<String, MutableList<TestAttempt>>()
 
-    fun hasNonQuarantinedFailures(moduleName: String): Boolean {
+    /**
+     * Whether a test case that is not quarantined failed. A test case retried by the test-retry
+     * plugin fails only when its last attempt did not pass, unless the plugin's
+     * `failOnPassedAfterRetry` asks for a failure on any failed attempt.
+     */
+    fun hasNonQuarantinedFailures(moduleName: String, failOnPassedAfterRetry: Boolean = false): Boolean {
         val attempts = attemptsByModule[moduleName] ?: return false
-        return attempts.any { it.resultType == TestResult.ResultType.FAILURE && !it.isQuarantined }
+        return attempts
+            .filter { !it.isQuarantined }
+            .groupBy { Pair(it.testName, it.className) }
+            .values
+            .any { caseAttempts ->
+                caseAttempts.any { it.resultType == TestResult.ResultType.FAILURE } &&
+                    (failOnPassedAfterRetry || caseAttempts.last().resultType != TestResult.ResultType.SUCCESS)
+            }
     }
 
     fun hasQuarantinedFailures(moduleName: String): Boolean {
@@ -418,10 +430,13 @@ abstract class TuistTestInsightsService :
         val uploadInBackground: Property<Boolean>
         val buildInsights: Property<TuistBuildInsightsService>
         val coverageEnabled: Property<Boolean>
+        val coverageEvidence: Property<Boolean>
         /** Every test task of the build and its module, when the build can know them. */
         val coverageTestTasks: MapProperty<String, String>
         /** Each module's directory relative to the root project's. */
         val coverageModuleDirectories: MapProperty<String, String>
+        /** The project's coverage paths, relative to the root project (`CoveragePaths.of`). */
+        val coveragePaths: ListProperty<String>
         val excludedTaskNames: ListProperty<String>
         val shardPlanId: Property<String>
         val shardIndex: Property<Int>
@@ -462,8 +477,8 @@ abstract class TuistTestInsightsService :
     internal var quarantineMap: Map<String, List<TestIdentifier>> = emptyMap()
 
     @Synchronized
-    internal fun hasNonQuarantinedFailures(moduleName: String): Boolean {
-        return collector.hasNonQuarantinedFailures(moduleName)
+    internal fun hasNonQuarantinedFailures(moduleName: String, failOnPassedAfterRetry: Boolean): Boolean {
+        return collector.hasNonQuarantinedFailures(moduleName, failOnPassedAfterRetry)
     }
 
     @Synchronized
@@ -646,16 +661,20 @@ abstract class TuistTestInsightsService :
     // Collected during execution, never configuration, so the history is not a configuration input.
     // When coverage-based test selection already published this commit's history in this
     // invocation, the report reuses its collection and upload instead of publishing again.
+    private val gitHistoryService: GitHistoryService by lazy {
+        GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
+    }
+
     private val gitHistoryPublisher: GitHistoryPublisher by lazy {
         testSelection()?.gitHistoryId?.let(GitHistoryHandoff::take)
             ?.takeIf { it.collectedFor(reportGitInfoProvider().commitSha()) }
             ?.let { return@lazy it }
-        val gitHistoryService = GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
         GitHistoryPublisher(
             collect = {
                 gitHistoryService.collect(reportGitInfoProvider(), parameters.projectDir.asFile.get(), ciDetector.isCi(), coverageEnabled())
             },
-            upload = gitHistoryService::upload
+            // A coverage run stores the commit's files with its history, which selection then reads.
+            upload = { gitHistoryService.sync(it, parameters.projectDir.asFile.get(), coverageEnabled(), ciDetector.isCi()) }
         )
     }
 
@@ -766,8 +785,9 @@ abstract class TuistTestInsightsService :
                 runCatching { marker.parentFile.mkdirs(); marker.writeText(response.id) }
                     .onFailure { logger.debug("Tuist: Could not record the shard's report: ${it.message}") }
             }
-            // After the run, as the server reads the listing only for commits it has coverage of.
-            if (coverage != null && !coverage.dirty) uploadCommitListing(gitHistory)
+            // The commit's files unless the history or selection stored them, or, for a server
+            // without them, the listing, which it reads only for commits it has coverage of.
+            if (coverage != null) uploadCommitFiles(gitHistory, coverage.dirty)
         } else {
             logger.warn("Tuist: Failed to report test insights.")
         }
@@ -829,7 +849,11 @@ abstract class TuistTestInsightsService :
                     sharded = (shardIndex ?: parameters.shardIndex.orNull) != null,
                     selectionSkips = selectionSkips
                 ).build()
-                MeasuredCoverage(result, dirty)
+                val paths = CoveragePaths.repositoryRelative(parameters.coveragePaths.getOrElse(emptyList()), rootDirectory)
+                // Scoped to the run, the listener still segments probes, which keeps TestKit builds'
+                // coverage, but the report carries the run's coverage alone.
+                val evidence = result.evidence.takeIf { parameters.coverageEvidence.getOrElse(false) }
+                MeasuredCoverage(result.copy(coverage = CoveragePaths.within(result.coverage, paths), evidence = evidence), dirty)
             }
         } catch (e: Exception) {
             logger.warn("Tuist: The run's coverage could not be measured: ${e.message}")
@@ -878,12 +902,11 @@ abstract class TuistTestInsightsService :
         return withCoverage.copy(coverageEvidence = withoutLines)
     }
 
-    private fun uploadCommitListing(gitHistory: CollectedGitHistory?) {
+    private fun uploadCommitFiles(gitHistory: CollectedGitHistory?, dirty: Boolean) {
         try {
-            GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
-                .uploadListing(gitHistory, parameters.projectDir.asFile.get())
+            gitHistoryService.uploadCommitFiles(gitHistory, gitHistoryPublisher, parameters.projectDir.asFile.get(), dirty, ciDetector.isCi())
         } catch (e: Exception) {
-            logger.info("Tuist: The commit's file listing could not be uploaded: ${e.message}")
+            logger.info("Tuist: The commit's files could not be uploaded: ${e.message}")
         }
     }
 
@@ -930,7 +953,9 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             config.uploadInBackground?.let { parameters.uploadInBackground.set(it) }
             buildServiceProvider?.let { parameters.buildInsights.set(it) }
             parameters.coverageEnabled.set(config.coverageEnabled && config.stressRepetition == null)
+            parameters.coverageEvidence.set(config.coverageEvidence)
             parameters.coverageModuleDirectories.set(config.moduleDirectories)
+            parameters.coveragePaths.set(CoveragePaths.of(project.gradle, config))
             parameters.excludedTaskNames.set(project.gradle.startParameter.excludedTaskNames.toList())
             config.shard?.let { parameters.shardPlanId.set(it.shardPlanId.toString()) }
             config.shardIndex?.let { parameters.shardIndex.set(it) }
@@ -965,6 +990,10 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             TestTaskCoverage.applyJacoco(project)
             TestTaskCoverage.recordCompilations(project, serviceProvider)
             if (project.path == ":") configureCoverageBuild(project, serviceProvider, coverageTestTasks)
+        } else if (config.testSelection && repetition == null && project.path == ":") {
+            // A build that selects without coverage still reports a run whose selection left no
+            // test to run, which needs its test tasks' outcomes.
+            configureCoverageBuild(project, serviceProvider, coverageTestTasks)
         }
 
         val stressEnabled = config.stressNewTestsMode != null && repetition == null
@@ -1024,6 +1053,10 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             if (quarantineServiceProvider != null) {
                 usesService(quarantineServiceProvider)
                 ignoreFailures = true
+                // The test-retry plugin passes a task whose failed tests passed on retry by
+                // setting `ignoreFailures`, which quarantine already set, so its setting is read here.
+                val retriedTask = this
+                val failOnPassedAfterRetry = project.provider { failOnPassedAfterRetry(retriedTask) }
 
                 doFirst {
                     val testTask = this as Test
@@ -1045,7 +1078,7 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
 
                 doLast {
                     val service = serviceProvider.get()
-                    if (service.hasNonQuarantinedFailures(moduleName)) {
+                    if (service.hasNonQuarantinedFailures(moduleName, failOnPassedAfterRetry.get())) {
                         throw org.gradle.api.GradleException("There were failing tests in module $moduleName")
                     } else if (service.hasQuarantinedFailures(moduleName)) {
                         logger.lifecycle("Tuist: All failing tests in module $moduleName are quarantined")
@@ -1081,6 +1114,16 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             }.toMap()
         }
     }
+}
+
+/**
+ * The test-retry plugin's `retry.failOnPassedAfterRetry` for a test task, read reflectively
+ * because the plugin is optional; false, its default, when the task has no such extension.
+ */
+private fun failOnPassedAfterRetry(task: Test): Boolean {
+    val extension = task.extensions.findByName("retry") ?: return false
+    val property = runCatching { extension.javaClass.getMethod("getFailOnPassedAfterRetry").invoke(extension) }.getOrNull()
+    return ((property as? org.gradle.api.provider.Provider<*>)?.orNull as? Boolean) ?: false
 }
 
 /**

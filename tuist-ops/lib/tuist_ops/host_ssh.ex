@@ -9,8 +9,12 @@ defmodule TuistOps.HostSSH do
   records a `TuistOps.HostSSH.Grant` and signs the key with the host
   SSH CA into a certificate that:
 
-    * names one principal, `diag@<machine>`, which only that host's
-      `tuist-diag` user accepts (`/etc/ssh/tuist-principals/tuist-diag`);
+    * names one principal for the grant's tier: `diag@<machine>`
+      (the default), which only that host's read-only `tuist-diag` user
+      accepts (`/etc/ssh/tuist-principals/tuist-diag`), or
+      `ops@<machine>` (`operator`), for the VM experiments a macOS
+      host's `tuist-ops-diag` user runs through `tuist-diag-vm`. A host
+      that has no user for a principal refuses the certificate;
     * carries a KeyID naming the approver, thread and approval, which
       the host's sshd logs on login;
     * only works from where the kube-impersonator's tunnel arrives:
@@ -38,7 +42,7 @@ defmodule TuistOps.HostSSH do
   # The certificate starts a minute early so a host clock slightly
   # behind ours still accepts it.
   @clock_skew_seconds 60
-  @principal_prefix "diag@"
+  @principal_prefixes %{"diag" => "diag@", "operator" => "ops@"}
   @source_address "100.64.0.0/10,192.168.0.0/16"
   @extensions ["permit-pty"]
 
@@ -46,8 +50,8 @@ defmodule TuistOps.HostSSH do
   Issues a certificate a person approved in Atlas. `attrs` (string keys):
   `email` (the approver, who must hold an engineering tailnet role),
   `env`, `machine`, `thread_id`, `intent`, `ttl_seconds` (1..3600),
-  `public_key` (`ssh-ed25519 …`) and `approval_id`. One approval issues
-  at most once.
+  `public_key` (`ssh-ed25519 …`), `approval_id` and, optionally, `tier`
+  (`diag`, the default, or `operator`). One approval issues at most once.
 
   Returns `{:ok, %{grant: grant, certificate: line, principal: p}}`.
   """
@@ -56,6 +60,7 @@ defmodule TuistOps.HostSSH do
 
     with {:ok, ca} <- Certificate.load_ca(TuistOps.Environment.host_ssh_ca_key()),
          {:ok, ttl} <- ttl(attrs["ttl_seconds"]),
+         {:ok, tier, prefix} <- tier(attrs["tier"]),
          {:ok, public_key} <- Certificate.parse_public_key(attrs["public_key"]),
          :ok <- authorize(attrs["email"], attrs["env"]) do
       expires_at = DateTime.add(now, ttl, :second)
@@ -65,11 +70,11 @@ defmodule TuistOps.HostSSH do
         |> :binary.decode_unsigned()
         |> Bitwise.band(0x7FFFFFFFFFFFFFFF)
 
-      principal = @principal_prefix <> to_string(attrs["machine"])
+      principal = prefix <> to_string(attrs["machine"])
 
       key_id =
         "approver=#{attrs["email"]} thread=#{attrs["thread_id"]} approval=#{attrs["approval_id"]} " <>
-          "env=#{attrs["env"]} machine=#{attrs["machine"]}"
+          "env=#{attrs["env"]} machine=#{attrs["machine"]} tier=#{tier}"
 
       changeset =
         Grant.create_changeset(%{
@@ -77,6 +82,7 @@ defmodule TuistOps.HostSSH do
           orb_thread_id: attrs["thread_id"],
           env: attrs["env"],
           machine: attrs["machine"],
+          tier: tier,
           intent: attrs["intent"],
           atlas_approval_id: attrs["approval_id"] && to_string(attrs["approval_id"]),
           public_key_fingerprint: Certificate.fingerprint(public_key),
@@ -138,6 +144,16 @@ defmodule TuistOps.HostSSH do
 
   defp ttl(ttl) when is_integer(ttl) and ttl > 0 and ttl <= @max_ttl_seconds, do: {:ok, ttl}
   defp ttl(_), do: {:error, :invalid_ttl}
+
+  # Atlas versions without a tier argument send none: those are diag.
+  defp tier(nil), do: tier("diag")
+
+  defp tier(tier) do
+    case Map.fetch(@principal_prefixes, tier) do
+      {:ok, prefix} -> {:ok, tier, prefix}
+      :error -> {:error, :invalid_tier}
+    end
+  end
 
   # Same role gate as an Atlas-approved cluster elevation, for every
   # env: SSH to a host is not part of anyone's standing access.

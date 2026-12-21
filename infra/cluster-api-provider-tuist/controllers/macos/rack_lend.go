@@ -35,7 +35,8 @@ import (
 // only this operator moves it, in the same step that authorizes or revokes the
 // borrower's key. A lend runs Offered, Draining, Lent; a return runs
 // Returning, Reclaimed. The state is recorded on the RackHost, so it survives
-// the host's Machine.
+// the host's Machine. A reclaimed host is erased before this env bootstraps it
+// again (eraseReturnedHost).
 
 // lendingGate is what the lend lets the rest of a reconcile do.
 type lendingGate struct {
@@ -82,7 +83,7 @@ func (r *RackAppleSiliconMachineReconciler) lendingStep(ctx context.Context, oc 
 		return r.reclaimOrphan(ctx, machine, host, sshKey, knownFingerprint)
 	}
 	if rec != nil && rec.State == infrav1.LendingReclaimed {
-		return lendingGate{skipDrift: true, takeOver: true}, nil
+		return r.eraseReturnedHost(ctx, oc)
 	}
 	if rec != nil && (rec.Borrower != want || rec.State == infrav1.LendingReturning) {
 		return r.returnLentHost(ctx, machine, host, sshKey, knownFingerprint)
@@ -178,6 +179,20 @@ func (r *RackAppleSiliconMachineReconciler) handOverToBorrower(
 		}
 		return lendingGate{stop: true, result: ctrl.Result{RequeueAfter: lendingDrainRequeue}}, nil
 	}
+	// The host's macOS sandboxes are bound to this env's Node: the borrower's
+	// tart-kubelet, under a new Node, would refuse every VM while one is left.
+	// The cordon makes this env's server archive them; wait until it has.
+	if left, err := r.hostSandboxes(ctx, machine, host, sshKey, knownFingerprint); err != nil || len(left) > 0 {
+		message := fmt.Sprintf("waiting for this env's server to archive the host's macOS sandboxes: %v", left)
+		if err != nil {
+			message = fmt.Sprintf("could not list the host's macOS sandboxes, so it is not handed over yet: %v", err)
+		}
+		host.Status.Lease.Message = message
+		if err := r.recordLending(ctx, host, host.Status.Lease); err != nil {
+			return lendingGate{}, err
+		}
+		return lendingGate{stop: true, result: ctrl.Result{RequeueAfter: lendingDrainRequeue}}, nil
+	}
 	if err := r.retireLocalNode(ctx, machine); err != nil {
 		return lendingGate{}, fmt.Errorf("retire the local Node: %w", err)
 	}
@@ -202,6 +217,8 @@ func (r *RackAppleSiliconMachineReconciler) handOverToBorrower(
 		return lendingGate{}, err
 	}
 	r.Recorder.Eventf(machine, corev1.EventTypeNormal, "Lent", "Handed %s's runtime to %s", host.Name, want)
+	log.FromContext(ctx).Info("rack host lent", "host", host.Name, "serial", host.Spec.Serial,
+		"borrower", want, "leaseKeyFingerprint", fingerprint, "borrowerNode", lease.Status.Node)
 	return r.holdLent(machine, host.Status.Lease), nil
 }
 
@@ -300,8 +317,9 @@ func (r *RackAppleSiliconMachineReconciler) returnLentHost(
 }
 
 // reclaim takes the runtime back: the borrower's key goes and this env owns
-// the runtime again. Bootstrap then pushes this env's runtime with a fresh
-// tailnet login, and finishReclaim ends the record.
+// the runtime again. The host is then erased (eraseReturnedHost), bootstrap
+// pushes this env's runtime with a fresh tailnet login, and finishReclaim ends
+// the record.
 func (r *RackAppleSiliconMachineReconciler) reclaim(
 	ctx context.Context,
 	borrower client.Client,
@@ -334,14 +352,87 @@ func (r *RackAppleSiliconMachineReconciler) reclaim(
 		return lendingGate{}, err
 	}
 	conditions.MarkFalse(machine, BootstrappedCondition, "Reclaimed", clusterv1.ConditionSeverityInfo,
-		"took %s back from %s; bootstrapping this env's runtime", host.Name, rec.Borrower)
+		"took %s back from %s; erasing it before bootstrapping this env's runtime", host.Name, rec.Borrower)
 	if borrower != nil && lease != nil {
 		if err := borrower.Delete(ctx, lease); err != nil && !apierrors.IsNotFound(err) {
 			log.FromContext(ctx).Error(err, "delete the returned host's lease; the borrower holds nothing on it")
 		}
 	}
 	r.Recorder.Eventf(machine, corev1.EventTypeNormal, "Reclaimed", "Took %s's runtime back from %s", host.Name, rec.Borrower)
-	return lendingGate{skipDrift: true, takeOver: true}, nil
+	log.FromContext(ctx).Info("rack host returned", "host", host.Name, "serial", host.Spec.Serial,
+		"borrower", rec.Borrower, "lentSince", rec.Since, "revokedKeyFingerprint", rec.KeyFingerprint,
+		"forced", host.Annotations[ReclaimRuntimeAnnotation] == "true")
+	return lendingGate{stop: true, result: ctrl.Result{Requeue: true}}, nil
+}
+
+// ReclaimWithoutEraseAnnotation on a RackHost lets this env bootstrap a
+// returned host without erasing it first. Its value is why, which the
+// controller logs. Only for a host whose erase cannot run, after a person has
+// checked it: whatever the other env left on the host stays.
+const ReclaimWithoutEraseAnnotation = "tuist.dev/reclaim-without-erase"
+
+// eraseReturnedHost holds a host another env ran until it has been erased.
+// That env reached the host as the SSH user, who has passwordless sudo, so it
+// could leave anything on it: another authorized key, a launchd job, a changed
+// sshd or sudoers. Taking the runtime back removes only the lease key, and
+// bootstrap replaces only the files it writes, so this env's node identity and
+// customer jobs would run next to whatever was left. A reinstall
+// (OSReinstallAnnotation) erases the disk, and its new host key is trusted only
+// once the host reports its serial and the target version; this env bootstraps
+// the host once that reinstall, started after the return, has done so.
+func (r *RackAppleSiliconMachineReconciler) eraseReturnedHost(ctx context.Context, oc *osUpdateContext) (lendingGate, error) {
+	machine, host := oc.machine, oc.host
+	rec := host.Status.Lease
+	if reason := strings.TrimSpace(host.Annotations[ReclaimWithoutEraseAnnotation]); reason != "" {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "ReclaimedWithoutErase",
+			"Bootstrapping %s, which %s ran, without erasing it: %s", host.Name, rec.Borrower, reason)
+		log.FromContext(ctx).Info("rack host bootstrapped without an erase after its return", "host", host.Name,
+			"serial", host.Spec.Serial, "borrower", rec.Borrower, "reason", reason)
+		return lendingGate{skipDrift: true, takeOver: true}, nil
+	}
+	if erasedSinceReturn(machine, rec) {
+		return lendingGate{skipDrift: true, takeOver: true}, nil
+	}
+	machine.Status.Phase = "AwaitingErase"
+	if osUpdatePending(machine) {
+		result, err := r.reconcileOSUpdate(ctx, oc)
+		if err != nil {
+			return lendingGate{}, err
+		}
+		if result.IsZero() {
+			result = ctrl.Result{RequeueAfter: lendingRequeue}
+		}
+		return lendingGate{stop: true, result: result}, nil
+	}
+	if conditions.GetReason(machine, BootstrappedCondition) != "EraseRequired" {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "EraseRequired",
+			"%s ran %s's runtime and is not bootstrapped here until it is erased: set %s=<macOS version> on this Machine",
+			host.Name, rec.Borrower, OSReinstallAnnotation)
+	}
+	conditions.MarkFalse(machine, BootstrappedCondition, "EraseRequired", clusterv1.ConditionSeverityWarning,
+		"%s ran %s's runtime; set %s=<macOS version> on this Machine to erase it before this env bootstraps it",
+		host.Name, rec.Borrower, OSReinstallAnnotation)
+	return lendingGate{stop: true, result: ctrl.Result{RequeueAfter: lendingRequeue}}, nil
+}
+
+// erasedSinceReturn reports a reinstall that started after the host was
+// returned and has trusted the erased host's new key.
+func erasedSinceReturn(machine *infrav1.RackAppleSiliconMachine, rec *infrav1.RackHostLending) bool {
+	st := machine.Status.OSUpdate
+	if st == nil || !st.Reinstall || st.StartedAt == nil || rec.Since == nil || st.StartedAt.Before(rec.Since) {
+		return false
+	}
+	switch st.Phase {
+	case OSUpdatePhaseBootstrapping, OSUpdatePhaseRestarting, OSUpdatePhaseConverging, OSUpdatePhaseSucceeded:
+		return true
+	}
+	return false
+}
+
+// awaitingErase reports a host returned from another env that this env has
+// not bootstrapped again yet.
+func awaitingErase(host *infrav1.RackHost) bool {
+	return host.Status.Lease != nil && host.Status.Lease.State == infrav1.LendingReclaimed
 }
 
 // finishReclaim ends the record of a returned host once bootstrap pushed this
@@ -395,6 +486,28 @@ func (r *RackAppleSiliconMachineReconciler) handOver(
 		return err
 	}
 	return nil
+}
+
+// hostSandboxes lists the macOS sandbox journals and VMs left on the host.
+func (r *RackAppleSiliconMachineReconciler) hostSandboxes(
+	ctx context.Context,
+	machine *infrav1.RackAppleSiliconMachine,
+	host *infrav1.RackHost,
+	sshKey []byte,
+	knownFingerprint string,
+) ([]string, error) {
+	list := r.sandboxState
+	if list == nil {
+		list = bootstrap.SandboxState
+	}
+	left, fingerprint, err := list(ctx, bootstrap.Config{
+		IP:                   r.dialTarget(host),
+		SSHUser:              host.Spec.SSHUser,
+		SSHPrivateKey:        sshKey,
+		KnownHostFingerprint: knownFingerprint,
+	})
+	r.persistFingerprint(ctx, machine, fingerprint, knownFingerprint)
+	return left, err
 }
 
 func (r *RackAppleSiliconMachineReconciler) borrowerOf(ctx context.Context, env string) (client.Client, string, error) {
@@ -525,7 +638,8 @@ func deleteLease(ctx context.Context, c client.Client, namespace, name string) e
 
 // reclaimOrphan takes back a host whose runtime another env owns with no lend
 // on record here, which bootstrap refuses (RuntimeOwnedElsewhere): only on
-// ReclaimRuntimeAnnotation, since that env may be running jobs on it.
+// ReclaimRuntimeAnnotation, since that env may be running jobs on it. Like a
+// returned host, it is erased before this env bootstraps it.
 func (r *RackAppleSiliconMachineReconciler) reclaimOrphan(
 	ctx context.Context,
 	machine *infrav1.RackAppleSiliconMachine,
@@ -540,10 +654,15 @@ func (r *RackAppleSiliconMachineReconciler) reclaimOrphan(
 	if err := r.handOver(ctx, machine, host, sshKey, knownFingerprint, r.Env, ""); err != nil {
 		return lendingGate{stop: true, result: ctrl.Result{RequeueAfter: lendingRequeue}}, nil
 	}
+	if err := r.recordLending(ctx, host, &infrav1.RackHostLending{Borrower: "unrecorded", State: infrav1.LendingReclaimed}); err != nil {
+		return lendingGate{}, err
+	}
 	conditions.MarkFalse(machine, BootstrappedCondition, "Reclaimed", clusterv1.ConditionSeverityInfo,
-		"took %s back from the env that owned its runtime; bootstrapping this env's runtime", host.Name)
+		"took %s back from the env that owned its runtime; erasing it before bootstrapping this env's runtime", host.Name)
 	r.Recorder.Eventf(machine, corev1.EventTypeNormal, "Reclaimed", "Took %s's runtime back", host.Name)
-	return lendingGate{takeOver: true}, nil
+	log.FromContext(ctx).Info("rack host returned", "host", host.Name, "serial", host.Spec.Serial,
+		"borrower", "unrecorded", "forced", true)
+	return lendingGate{stop: true, result: ctrl.Result{Requeue: true}}, nil
 }
 
 // TailnetDevices lists and deletes tailnet devices: the tailnet API client the

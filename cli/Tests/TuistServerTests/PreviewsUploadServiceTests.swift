@@ -12,8 +12,10 @@ import TuistServer
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct PreviewsUploadServiceTests {
     private let subject: PreviewsUploadService
 
@@ -555,6 +557,73 @@ struct PreviewsUploadServiceTests {
                 gitCommitSHA: .any,
                 gitRef: .any,
                 binaryId: .value(expectedUUID.uuidString),
+                fullHandle: .any,
+                serverURL: .any,
+                track: .any,
+                releaseNotes: .any
+            )
+            .called(1)
+    }
+
+    @Test(.inTemporaryDirectory) func upload_app_bundle_takes_binary_id_from_debug_dylib() async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+
+        // Given
+        let appName = "TestApp"
+        let preview = temporaryDirectory.appending(component: "\(appName).app")
+        try await fileSystem.makeDirectory(at: preview)
+        let debugDylib = preview.appending(component: "\(appName).debug.dylib")
+        try await fileSystem.touch(debugDylib)
+
+        let stubUUID = UUID()
+        let debugDylibUUID = UUID()
+
+        given(fileArchiver)
+            .zip(name: .any)
+            .willReturn(temporaryDirectory.appending(component: "\(appName).zip"))
+
+        precompiledMetadataProvider.uuidsStub = { path in
+            switch path {
+            case preview.appending(component: appName): return [stubUUID]
+            case debugDylib: return [debugDylibUUID]
+            default: return []
+            }
+        }
+
+        given(multipartUploadArtifactService)
+            .multipartUploadArtifact(
+                artifactPath: .any,
+                generateUploadURL: .any,
+                updateProgress: .any
+            )
+            .willReturn([(etag: "etag", partNumber: 1)])
+
+        // When
+        _ = try await subject.uploadPreview(
+            .appBundles([.test(path: preview, infoPlist: .test(name: appName, executableName: appName))]),
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            gitBranch: nil,
+            gitCommitSHA: nil,
+            gitRef: nil,
+            track: nil,
+            updateProgress: { _ in }
+        )
+
+        // Then
+        verify(multipartUploadStartPreviewsService)
+            .startPreviewsMultipartUpload(
+                type: .any,
+                displayName: .any,
+                version: .any,
+                buildVersion: .any,
+                bundleIdentifier: .any,
+                supportedPlatforms: .any,
+                supportedArchitectures: .any,
+                gitBranch: .any,
+                gitCommitSHA: .any,
+                gitRef: .any,
+                binaryId: .value(debugDylibUUID.uuidString),
                 fullHandle: .any,
                 serverURL: .any,
                 track: .any,

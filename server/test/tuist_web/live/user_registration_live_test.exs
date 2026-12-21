@@ -291,6 +291,26 @@ defmodule TuistWeb.UserRegistrationLiveTest do
                Tuist.Repo.get!(SignupAttribution, user.id)
     end
 
+    test "carries the campaign on every link that continues the sign-up", %{conn: conn} do
+      for provider <- [:github, :google, :okta, :apple] do
+        stub(Tuist.Environment, :"#{provider}_oauth_configured?", fn -> true end)
+        stub(Tuist.Environment, :"#{provider}_auth_enabled?", fn -> true end)
+      end
+
+      {:ok, _lv, html} = live(conn, ~p"/users/register?utm_source=x&utm_campaign=launch&from_page=/cache")
+
+      hrefs = signup_flow_hrefs(html)
+
+      assert MapSet.new(hrefs, &URI.parse(&1).path) ==
+               MapSet.new(~w(/users/auth/github /users/auth/google /users/auth/okta /users/auth/apple /users/log_in))
+
+      for href <- hrefs do
+        assert %{"utm_source" => "x", "utm_campaign" => "launch", "from_page" => "/cache"} =
+                 URI.decode_query(URI.parse(href).query || ""),
+               "#{href} drops the campaign"
+      end
+    end
+
     test "user is auto-confirmed when skip_email_confirmation is enabled" do
       stub(Tuist.Environment, :skip_email_confirmation?, fn -> true end)
       stub(Tuist.Environment, :skip_email_confirmation?, fn _ -> true end)
@@ -377,5 +397,16 @@ defmodule TuistWeb.UserRegistrationLiveTest do
     conn = post(conn, ~p"/users/log_in", %{"user" => %{"email" => email, "password" => password}})
     assert get_session(conn, :user_token)
     conn
+  end
+
+  # The links that continue a sign-up: identity providers and the switch
+  # between the sign-up and log-in pages.
+  defp signup_flow_hrefs(html) do
+    html
+    |> Floki.parse_document!()
+    |> Floki.attribute("a[href]", "href")
+    |> Enum.filter(
+      &(String.starts_with?(&1, "/users/auth/") or URI.parse(&1).path in ["/users/register", "/users/log_in"])
+    )
   end
 end

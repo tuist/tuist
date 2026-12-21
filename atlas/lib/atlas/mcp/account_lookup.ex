@@ -29,7 +29,10 @@ defmodule Atlas.MCP.AccountLookup do
     account =
       Account
       |> join(:inner, [account], handle in AccountHandle, on: handle.account_id == account.id)
-      |> where([_account, handle], handle.handle == ^handle)
+      # Tuist handles are case-insensitive, like the handle registry's lookups.
+      # Handles are only unique case-sensitively, so an exact match wins.
+      |> where([_account, account_handle], fragment("lower(?)", account_handle.handle) == ^String.downcase(handle))
+      |> order_by([_account, account_handle], desc: account_handle.handle == ^handle)
       |> limit(1)
       |> Repo.one()
 

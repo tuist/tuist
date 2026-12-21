@@ -30,7 +30,10 @@ defmodule Tuist.Repo.Migrations.EnqueueGitFileChangesBackfillTest do
         branch_heads: [{"main", "e"}]
       )
 
-    for sha <- ["c", "a", "b", "e", "unowned"], do: CoverageFixtures.seed_listing(account, sha, ["Sources/#{sha}.swift"])
+    # Listed, with their writes queued but not run.
+    for sha <- ["c", "a", "b", "e", "unowned"],
+        do: GitHistory.record_listing(repository, sha, [%{path: "Sources/#{sha}.swift", git_blob_id: sha}])
+
     GitHistory.record_listing(repository, "d", [%{path: "Sources/d.swift", git_blob_id: "d"}], truncated: true)
 
     # The writer already wrote `a`; `e`'s files expired.

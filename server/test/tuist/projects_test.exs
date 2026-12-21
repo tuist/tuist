@@ -355,6 +355,7 @@ defmodule Tuist.ProjectsTest do
 
       # Then
       assert nil == Projects.get_project_by_id(project.id)
+      assert_enqueued(worker: Tuist.OnceEvents.Workers.DeleteDetailsWorker, args: %{project_ids: [project.id]})
     end
   end
 

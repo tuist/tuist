@@ -2569,6 +2569,9 @@ pub struct Proxy {
     // and surfaced in the stats line. A whole benchmark ran cache-less for a
     // day because this path had no visibility.
     unprimed: AtomicU64,
+    // Requests whose declared instance is not an `account/project` handle; see
+    // `accept_declared_instance`. Logged like `unprimed`.
+    malformed_instances: AtomicU64,
     // Background materializer for demand-path resolves: a RESOLVE from a
     // compiler answers with the value digest right after the action lookup
     // and this pool fetches + stores the graph. Kept OFF the wavefront path —
@@ -2676,6 +2679,7 @@ impl Proxy {
             busy_logged_at: Mutex::new(None),
             store_bound_checked: Mutex::new(HashMap::new()),
             unprimed: AtomicU64::new(0),
+            malformed_instances: AtomicU64::new(0),
             view_refresh: Mutex::new(VecDeque::new()),
             view_refreshed: Mutex::new(HashSet::new()),
             stale_snapshot_logged: Mutex::new(HashSet::new()),
@@ -6353,7 +6357,28 @@ impl Proxy {
         self.dispatch(request, stream)
     }
 
+    /// Any client on the socket names the instance its request routes to, and
+    /// that name becomes an argument of `tuist cache config` and a registry
+    /// line. One that is not an `account/project` handle is treated as
+    /// undeclared, so the request routes as an Xcode build that declares none.
+    fn accept_declared_instance(&self, mut request: Request) -> Request {
+        if request.instance.is_empty() || crate::token::is_full_handle(&request.instance) {
+            return request;
+        }
+        let count = self.malformed_instances.fetch_add(1, Ordering::Relaxed) + 1;
+        if count == 1 || count.is_multiple_of(1000) {
+            crate::log_line(&format!(
+                "request #{count} declared instance {:?}, which is not an account/project \
+                 handle; routing it as undeclared",
+                request.instance
+            ));
+        }
+        request.instance.clear();
+        request
+    }
+
     fn dispatch(&'static self, request: Request, mut stream: UnixStream) -> std::io::Result<()> {
+        let request = self.accept_declared_instance(request);
         // v1 has the same frame layout but cannot self-heal demand loads. Its
         // resolve path below materializes the closure before answering a hit.
         if !(1..=crate::proxy_proto::PROTOCOL_VERSION).contains(&request.version) {
@@ -6603,7 +6628,10 @@ fn load_registry(path: &Path) -> (HashMap<String, String>, HashMap<String, BTree
     let mut known: HashMap<String, BTreeSet<String>> = HashMap::new();
     if let Ok(body) = std::fs::read_to_string(path) {
         for line in body.lines() {
-            if let Some((cas_path, instance)) = line.split_once('\t') {
+            if let Some((cas_path, instance)) = line
+                .split_once('\t')
+                .filter(|(_, instance)| crate::token::is_full_handle(instance))
+            {
                 routing.insert(cas_path.to_string(), instance.to_string());
                 known
                     .entry(cas_path.to_string())
@@ -10522,6 +10550,46 @@ mod tests {
             restarted.resolve_instance(&store, "").as_deref(),
             Some("tuist/app"),
             "an Xcode build that declares no instance routes after a restart"
+        );
+    }
+
+    /// A client on the socket names the instance, and a registry line names one
+    /// for later builds. A value that is not an `account/project` handle is
+    /// neither routed nor saved, so it never becomes a `tuist` argument.
+    #[test]
+    fn an_instance_that_is_not_a_full_handle_is_neither_routed_nor_saved() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let dir = TempCasDir::new("registry-malformed-instance");
+        let registry = dir.0.join("registry");
+        let saved = store_in(&dir, "saved");
+        let store = store_in(&dir, "store");
+        std::fs::write(&registry, format!("{saved}\t--url=http://127.0.0.1:9/x\n")).unwrap();
+        let proxy = registry_proxy(&registry);
+        assert_eq!(proxy.resolve_instance(&saved, ""), None);
+
+        let (mut client, server) = UnixStream::pair().unwrap();
+        proxy
+            .dispatch(
+                Request {
+                    version: crate::proxy_proto::PROTOCOL_VERSION,
+                    op: OP_RESOLVE,
+                    cas_path: store.clone(),
+                    instance: "--url=http://127.0.0.1:9/x".into(),
+                    payload: b"key".to_vec(),
+                },
+                server,
+            )
+            .unwrap();
+
+        let (status, _) = crate::proxy_proto::read_response(&mut client).unwrap();
+        assert_eq!(status, STATUS_MISS);
+        assert!(proxy.remotes.lock().unwrap().is_empty());
+        assert_eq!(proxy.resolve_instance(&store, ""), None);
+        assert_eq!(
+            std::fs::read_to_string(&registry).unwrap(),
+            format!("{saved}\t--url=http://127.0.0.1:9/x\n")
         );
     }
 

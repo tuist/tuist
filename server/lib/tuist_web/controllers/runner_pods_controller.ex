@@ -103,8 +103,12 @@ defmodule TuistWeb.RunnerPodsController do
   # Pod stranded because GitHub ran its claimed job on a different
   # runner, or a crash mid-job — so it is surfaced as recovery
   # telemetry rather than freed silently.
+  #
+  # A lane whose job reports its own finish (API, GitLab, Buildkite) keeps
+  # its claim until here on purpose, since that report cannot prove the VM
+  # stopped. A claim whose job already completed is that, not a stranding.
   defp release_stranded_claim(pod_name) do
-    case Claims.release_by_pod_name(pod_name) do
+    case pod_name |> Claims.release_by_pod_name() |> Claims.stranded() do
       [] ->
         :ok
 

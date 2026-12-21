@@ -1,0 +1,79 @@
+# Findings that .github/scripts/elixir-lock-audit.py accepts, one per line:
+#   <lockfile relative to the repository root> <package> <advisory ID or git-unresolved>
+# Each entry is scoped to its lockfile, so accepting a finding in one app does not
+# hide it in another. Give every entry or group a reason, and delete entries once
+# the package is upgraded; the audit does not flag stale entries.
+
+# heroicons is a git dependency that only ships SVG files (sparse, no Elixir code)
+# and declares no version, so there is nothing to check it against.
+server/mix.lock heroicons git-unresolved
+
+# boruta has no fixed 3.x release; the fix (c988758) is only on upstream master,
+# which still declares 3.0.0, so the audit keeps flagging any pin. The flaw needs a
+# cache that returns a token of another type, and every app here configures a
+# cache_backend whose get/1 returns nil (Tuist.OAuth.AuthoritativeCache,
+# LuftServer.OAuth.AuthoritativeCache, Atlas.OAuth.NoCache), so lookups use the
+# type-filtered database queries. Atlas's own Atlas.OAuth.AccessTokens copy reads
+# the same cache. Re-check if a cache backend ever starts returning entries.
+atlas/mix.lock boruta EEF-CVE-2026-147604
+luft-server/mix.lock boruta EEF-CVE-2026-147604
+server/mix.lock boruta EEF-CVE-2026-147604
+
+# Baseline: findings already open on main at 57b0ea37b4 when this audit was added.
+# They are not triaged: each needs an upgrade or a reason. The audit fails on any
+# finding not listed here, so a new advisory or a regressed lockfile still fails.
+atlas/mix.lock boruta EEF-CVE-2026-53431
+atlas/mix.lock boruta EEF-CVE-2026-54885
+atlas/mix.lock boruta EEF-CVE-2026-65635
+atlas/mix.lock cloak EEF-CVE-2026-95105
+atlas/mix.lock cloak_ecto EEF-CVE-2026-94206
+atlas/mix.lock ecto EEF-CVE-2026-118391
+atlas/mix.lock hackney EEF-CVE-2026-115693
+atlas/mix.lock hackney EEF-CVE-2026-47069
+atlas/mix.lock hackney EEF-CVE-2026-47071
+atlas/mix.lock hackney EEF-CVE-2026-47075
+atlas/mix.lock hackney EEF-CVE-2026-47076
+atlas/mix.lock idna EEF-CVE-2026-117678
+atlas/mix.lock mdex EEF-CVE-2026-131906
+atlas/mix.lock mdex EEF-CVE-2026-134916
+atlas/mix.lock mdex EEF-CVE-2026-136129
+atlas/mix.lock mdex EEF-CVE-2026-136130
+atlas/mix.lock mdex EEF-CVE-2026-136268
+atlas/mix.lock swoosh EEF-CVE-2026-54893
+atlas/mix.lock tidewave EEF-CVE-2026-109823
+condukt/mix.lock plug_crypto EEF-CVE-2026-105963
+luft-server/mix.lock boruta EEF-CVE-2026-53431
+luft-server/mix.lock boruta EEF-CVE-2026-54885
+luft-server/mix.lock boruta EEF-CVE-2026-65635
+noora/mix.lock hackney EEF-CVE-2026-115693
+noora/mix.lock hackney EEF-CVE-2026-47069
+noora/mix.lock hackney EEF-CVE-2026-47071
+noora/mix.lock hackney EEF-CVE-2026-47075
+noora/mix.lock hackney EEF-CVE-2026-47076
+noora/mix.lock idna EEF-CVE-2026-117678
+registry/mix.lock ecto EEF-CVE-2026-118391
+server/mix.lock boruta EEF-CVE-2026-53431
+server/mix.lock boruta EEF-CVE-2026-54885
+server/mix.lock boruta EEF-CVE-2026-65635
+server/mix.lock cloak EEF-CVE-2026-95105
+server/mix.lock cloak_ecto EEF-CVE-2026-94206
+server/mix.lock ecto EEF-CVE-2026-118391
+server/mix.lock mdex EEF-CVE-2026-131906
+server/mix.lock mdex EEF-CVE-2026-134916
+server/mix.lock mdex EEF-CVE-2026-136129
+server/mix.lock mdex EEF-CVE-2026-136130
+server/mix.lock mdex EEF-CVE-2026-136268
+slack/mix.lock hackney EEF-CVE-2026-115693
+slack/mix.lock hackney EEF-CVE-2026-47069
+slack/mix.lock hackney EEF-CVE-2026-47071
+slack/mix.lock hackney EEF-CVE-2026-47075
+slack/mix.lock hackney EEF-CVE-2026-47076
+slack/mix.lock idna EEF-CVE-2026-117678
+slack/mix.lock swoosh EEF-CVE-2026-54893
+tuist-ops/mix.lock hackney EEF-CVE-2026-115693
+tuist-ops/mix.lock hackney EEF-CVE-2026-47069
+tuist-ops/mix.lock hackney EEF-CVE-2026-47071
+tuist-ops/mix.lock hackney EEF-CVE-2026-47075
+tuist-ops/mix.lock hackney EEF-CVE-2026-47076
+tuist-ops/mix.lock idna EEF-CVE-2026-117678
+tuist_common/mix.lock ecto EEF-CVE-2026-118391

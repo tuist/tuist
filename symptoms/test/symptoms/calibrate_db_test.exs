@@ -70,6 +70,100 @@ defmodule Symptoms.CalibrateDbTest do
     assert Symptoms.Baselines.lookup("metric", @now).(hd(streams), route) == nil
   end
 
+  defmodule ReadsSource do
+    @moduledoc false
+    def name, do: "metric"
+
+    # Records what the previous refresh stored and stores the query this
+    # refresh makes, or fails.
+    def history(_key, _stream, _at, opts) do
+      table = Keyword.fetch!(opts, :history_reads)
+      send(self(), {:stored, :ets.match(table, {{:stored, :"$1"}, :"$2"})})
+
+      case Process.get(__MODULE__) do
+        {:error, _} = error ->
+          error
+
+        query ->
+          :ets.insert(table, {{:fetched, query}, "data of " <> query})
+          {:ok, []}
+      end
+    end
+  end
+
+  test "history reads persist between refreshes until unused for 28 days" do
+    route = %{service: "tuist-server", kind: "route", key: "GET /reads"}
+    rows = fn -> Repo.all(from(r in Symptoms.Store.HistoryRead, select: r.query, order_by: r.query)) end
+    Store.touch_source_entities("metric", [route], @now)
+
+    Process.put(ReadsSource, "A")
+    assert :ok = Symptoms.Baselines.refresh(ReadsSource, @now)
+    assert_received {:stored, []}
+
+    # A failed refresh keeps the stored read.
+    Process.put(ReadsSource, {:error, :timeout})
+    assert {:error, _} = Symptoms.Baselines.refresh(ReadsSource, DateTime.shift(@now, hour: 1))
+    assert_received {:stored, [["A", "data of A"]]}
+
+    # Another query is added beside it.
+    Process.put(ReadsSource, "B")
+    assert :ok = Symptoms.Baselines.refresh(ReadsSource, DateTime.shift(@now, hour: 2))
+    assert rows.() == ["A", "B"]
+
+    # A refresh after the entities went quiet for a day reads nothing and
+    # drops nothing, so their return reads only what is new.
+    assert :ok = Symptoms.Baselines.refresh(ReadsSource, DateTime.shift(@now, day: 2))
+    assert rows.() == ["A", "B"]
+
+    # 29 days later only the read made again remains.
+    later = DateTime.shift(@now, day: 29)
+    Store.touch_source_entities("metric", [route], later)
+    assert :ok = Symptoms.Baselines.refresh(ReadsSource, later)
+    assert rows.() == ["B"]
+  end
+
+  test "baseline refresh preserves history selection and reads pre-upgrade snapshots" do
+    route = %{service: "tuist-server", kind: "route", key: "GET /history"}
+    Store.touch_source_entities("metric", [route], @now)
+    [stream | other_streams] = Symptoms.Baselines.history_streams("metric")
+
+    windows = [
+      %{window_start: DateTime.shift(@now, week: -4), statistic: 1},
+      %{window_start: DateTime.shift(@now, week: -1, minute: 15), statistic: 7.5},
+      %{window_start: DateTime.shift(@now, week: -5), statistic: 88},
+      %{window_start: DateTime.shift(@now, week: -1, hour: 1), statistic: 12},
+      %{window_start: DateTime.shift(@now, week: -1, minute: 20), statistic: 77, open_symptom: true},
+      %{window_start: @now, statistic: 66},
+      %{window_start: DateTime.shift(@now, minute: 1), statistic: 55}
+    ]
+
+    legacy = %{Store.entity_tuple(route) => %{stream => {:history, windows}}}
+    Repo.insert!(%SourceBaseline{source: "metric", data: :erlang.term_to_binary(legacy), entities: 1, computed_at: @now})
+
+    assert Symptoms.Baselines.lookup("metric", @now).(stream, route) == [1, 7.5]
+
+    # Sources can return Unix seconds or DateTimes. The inclusive oldest
+    # boundary, exclusive current boundary and open-symptom exclusion survive
+    # packing, and looking up another hour must not reuse this hour's values.
+    [first | rest] = windows
+    history = [%{first | window_start: DateTime.to_unix(first.window_start)} | rest]
+    Process.put({HistorySource, stream}, {:ok, history})
+    for other <- other_streams, do: Process.put({HistorySource, other}, {:ok, []})
+
+    assert :ok = Symptoms.Baselines.refresh(HistorySource, @now)
+    assert Symptoms.Baselines.lookup("metric", @now).(stream, route) == [1, 7.5]
+    assert Symptoms.Baselines.lookup("metric", DateTime.shift(@now, hour: 1)).(stream, route) == [12]
+    assert Symptoms.Baselines.lookup("metric", @now).(hd(other_streams), route) == nil
+
+    # A frozen legacy history is packed without accepting the new empty read.
+    Repo.update_all(SourceBaseline, set: [data: :erlang.term_to_binary(legacy)])
+    Repo.update!(Ecto.Changeset.change(symptom(), state: "open", entity_id: Store.entity_id(route)))
+    Process.put({HistorySource, stream}, {:ok, []})
+    assert :ok = Symptoms.Baselines.refresh(HistorySource, @now)
+    assert Symptoms.Baselines.lookup("metric", @now).(stream, route) == [1, 7.5]
+    assert Symptoms.Baselines.lookup("metric", DateTime.shift(@now, hour: 1)).(stream, route) == [12]
+  end
+
   defp entity(key) do
     entity = %{service: "tuist-server", kind: "route", key: key}
     Store.resolve_entities([entity], DateTime.shift(@now, day: -30))

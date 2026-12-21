@@ -24,6 +24,9 @@ defmodule Tuist.Accounts.Role do
   """
   def names, do: @names
 
+  @doc "The role names from most to least access, for picking one when several apply."
+  def names_by_precedence, do: ~w(admin user viewer)
+
   def create_changeset(role, attrs) do
     role
     |> cast(attrs, [:name, :resource_type, :resource_id])

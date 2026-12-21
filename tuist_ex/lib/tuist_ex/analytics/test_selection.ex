@@ -8,8 +8,13 @@ defmodule TuistEx.Analytics.TestSelection do
   # endpoints (`…/tests/selective-testing/coverage/baseline` and `…/runs`).
   #
   # The project opts in with `tuist: [selective_testing: [strategy:
-  # :coverage]]`; a run selects only with `--cover`, which keeps the
-  # evidence fresh, and never with `--no-selective-testing`. Its
+  # :coverage]]`; a run on CI selects, with or without coverage, and never with
+  # `--no-selective-testing` or `TUIST_TEST_SELECTIVE_TESTING=0`. A local run,
+  # which the `mix test` alias makes of every developer's and agent's
+  # `mix test`, selects only when the project sets `local: true` or
+  # `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1` (`selects_here?/2`). Only a run
+  # with coverage scoped to tests (`Coverage.coverage_scope/2`) records evidence, so a
+  # project selects from what such runs, on the default branch say, recorded. Its
   # `tracked_files` adds files a change to which runs every test
   # (`tracked_files/3`).
   #
@@ -20,6 +25,7 @@ defmodule TuistEx.Analytics.TestSelection do
   # Nothing here ever fails a run: anything that goes wrong runs every test,
   # with a warning, as a run the server didn't let select does without one.
 
+  alias TuistEx.Analytics.Coverage
   alias TuistEx.Analytics.Env
   alias TuistEx.Analytics.GitHistory
   alias TuistEx.Analytics.HTTP
@@ -33,10 +39,31 @@ defmodule TuistEx.Analytics.TestSelection do
   @baseline_timeout 5_000
   @runs_timeout 30_000
   @falsy ["0", "false", "FALSE", "no", "NO"]
+  @truthy ["1", "true", "TRUE", "yes", "YES"]
 
   @doc "Whether the project opts into the coverage strategy."
   def configured?(config \\ Mix.Project.config()) do
     get_in(config, [:tuist, :selective_testing, :strategy]) == :coverage
+  end
+
+  @doc "Whether `TUIST_TEST_SELECTIVE_TESTING` turns selection off for the run."
+  def disabled_by_environment?(environment \\ &System.get_env/1) do
+    environment.("TUIST_TEST_SELECTIVE_TESTING") in @falsy
+  end
+
+  @doc """
+  Whether a run selects where it runs: on CI always, locally only when the
+  project sets `selective_testing: [local: true]` or
+  `TUIST_TEST_SELECTIVE_TESTING_LOCAL` is true. The variable overrides the
+  project either way.
+  """
+  def selects_here?(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    Env.ci?(environment) or
+      case environment.("TUIST_TEST_SELECTIVE_TESTING_LOCAL") do
+        value when value in @truthy -> true
+        value when value in @falsy -> false
+        _unset -> get_in(config, [:tuist, :selective_testing, :local]) == true
+      end
   end
 
   @doc """
@@ -77,9 +104,11 @@ defmodule TuistEx.Analytics.TestSelection do
   # A server that stores the checkout's files (they're uploaded first, once
   # per commit, as a diff from a commit it knows) resolves the baseline and
   # diffs it itself: one request, and no diff from the client but a dirty
-  # checkout's own changes. Otherwise, against an older server or when the
-  # files couldn't be stored yet, the client asks for the baseline and sends
-  # its diff, as before.
+  # checkout's own changes. When this run's files couldn't be stored (still
+  # being written, the upload failed, no remote URL), the request says why,
+  # and a server that then can't diff records a fallback with that reason:
+  # every test runs. Only an older server, without the files endpoints, gets
+  # the baseline request and the client's own diff.
   defp do_decide(index, root, checkout, options) do
     environment = options[:environment]
     limits = limits(environment)
@@ -88,11 +117,20 @@ defmodule TuistEx.Analytics.TestSelection do
     case upload_checkout(root, checkout, limits, options) do
       :stored ->
         index
-        |> server_resolved(root, checkout, context, limits, options)
+        |> server_resolved(root, checkout, context, options)
         |> files_stored(checkout.sha)
 
       :legacy ->
         client_diffed(index, root, checkout, context, limits, options)
+
+      reason ->
+        server_resolved(
+          index,
+          root,
+          checkout,
+          context,
+          Keyword.put(options, :fallback_reason, reason)
+        )
     end
   end
 
@@ -123,7 +161,7 @@ defmodule TuistEx.Analytics.TestSelection do
     access = if Env.ci?(environment), do: limits.remote_access, else: :none
 
     with url when url not in [nil, ""] <- Env.without_credentials(remote),
-         status when status in [:known, :written] <-
+         :stored <-
            GitHistory.upload_files(
              root,
              checkout.sha,
@@ -132,61 +170,55 @@ defmodule TuistEx.Analytics.TestSelection do
              parent_shas: checkout.parent_shas,
              limits: %{limits | remote_access: access},
              request: Keyword.get(options, :request, &HTTP.project_request/4)
-           ) do
+           )
+           |> stored() do
       :stored
     else
-      _ -> :legacy
-    end
-  end
+      :unsupported ->
+        :legacy
 
-  defp server_resolved(index, root, checkout, context, limits, options) do
-    # A dirty checkout falls back on the server; only its own changes, which
-    # the run keeps, are sent.
-    dirty =
-      if Git.dirty?(root) do
-        case Git.changed_files(root, "HEAD", [], limits) do
-          {:ok, %{files: files}} ->
-            for file <- files,
-                file.dirty,
-                do: %{path: file.path, status: file.status, blob: file.blob, dirty: true}
+      :queued ->
+        "commit_files_pending"
 
-          _ ->
-            []
-        end
-      end
+      other ->
+        problem = if other in [nil, ""], do: "the remote URL is unknown", else: inspect(other)
 
-    index
-    |> run_body(root, checkout, context, options)
-    |> Map.merge(%{resolve_baseline: true, dirty: not is_nil(dirty), changed_files: dirty})
-    |> Map.reject(fn {_key, value} -> value in [nil, []] end)
-    |> create_run(options)
-    |> case do
-      # The server couldn't diff the stored files (the baseline's aren't
-      # stored, say): the diff from the baseline it resolved, as an older
-      # server would get it.
-      {:diff_required, baseline} ->
-        client_diffed(
-          index,
-          root,
-          checkout,
-          context,
-          limits,
-          options,
-          {:baseline, baseline, false}
+        Report.debug(
+          "tuist analytics: coverage-based test selection could not store the commit's files: " <>
+            problem
         )
 
-      outcome ->
-        outcome
+        "commit_files_unavailable"
     end
   end
 
-  # `known` is a baseline the server already resolved, which spares asking.
-  defp client_diffed(index, root, checkout, context, limits, options, known \\ nil) do
+  defp stored(status) when status in [:known, :written], do: :stored
+  defp stored(status), do: status
+
+  defp server_resolved(index, root, checkout, context, options) do
+    # No diff: the server takes the committed one from the stored files and
+    # lays a dirty checkout's `uncommitted_files` (`run_body/5`) over it.
+    index
+    |> run_body(root, checkout, context, options)
+    |> Map.merge(%{
+      resolve_baseline: true,
+      dirty: Git.dirty?(root),
+      # Why the checkout's files weren't stored: what a server that can't
+      # diff the stored files records.
+      fallback_reason: options[:fallback_reason]
+    })
+    |> Map.reject(fn {_key, value} -> value in [nil, []] end)
+    |> create_run(options)
+  end
+
+  # Against a server without the files endpoints: the baseline request,
+  # then the client's own diff from it.
+  defp client_diffed(index, root, checkout, context, limits, options) do
     environment = options[:environment]
     refs = deepening_refs(environment)
 
     {baseline, ancestors, refs} =
-      case known || resolve_baseline(checkout, [], context, options) do
+      case resolve_baseline(checkout, [], context, options) do
         {:unavailable, "history_unknown"} ->
           Git.deepen_once(root, refs, limits)
           ancestors = Git.ancestor_shas(root, @ancestor_limit)
@@ -243,7 +275,29 @@ defmodule TuistEx.Analytics.TestSelection do
       mix: context
     }
 
+    body = Map.merge(body, uncommitted(root))
     if body.head_sha == checkout.sha, do: body, else: Map.put(body, :commit_sha, checkout.sha)
+  end
+
+  # A dirty checkout says so on every run, fallbacks included, with every file
+  # it changed against HEAD and HEAD's blob of each, so the run can be a
+  # baseline later checkouts are compared with.
+  defp uncommitted(root) do
+    with true <- Git.dirty?(root),
+         {:ok, [_ | _] = files} <- Git.uncommitted_files(root) do
+      %{
+        dirty: true,
+        uncommitted_files:
+          Enum.map(
+            files,
+            &(&1
+              |> Map.take([:path, :status, :blob, :head_blob])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end))
+          )
+      }
+    else
+      _ -> %{}
+    end
   end
 
   defp context(options) do
@@ -353,23 +407,26 @@ defmodule TuistEx.Analytics.TestSelection do
              for(
                %{"module" => module} = entry <- run["skipped_tests"] || [],
                do: entry(module, entry)
-             )
+             ),
+           coverage_scope: server_scope(run["coverage_scope"])
          }}
-
-      {:error, {:http, 409, %{"reason" => "diff_required", "baseline_sha" => baseline}}}
-      when is_binary(baseline) ->
-        {:diff_required, baseline}
 
       # An outcome this client doesn't know runs everything, as a fallback.
       # The tracked files the checkout changed, which the server doesn't
-      # echo back, are kept so a `dirty_checkout` names what made it dirty.
+      # echo back, are kept so a `dirty_checkout` (an older server's) names
+      # what made it dirty.
       {:ok, %{"id" => id} = run} when is_binary(id) ->
         {:fallback,
          %{
            run_id: id,
            reason: run["reason"],
            matched_path: run["matched_path"],
-           dirty_paths: for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path)
+           coverage_scope: server_scope(run["coverage_scope"]),
+           dirty_paths:
+             Enum.uniq(
+               for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path) ++
+                 for(%{path: path} <- body[:uncommitted_files] || [], do: path)
+             )
          }}
 
       {:ok, other} ->
@@ -377,6 +434,27 @@ defmodule TuistEx.Analytics.TestSelection do
 
       {:error, reason} ->
         {:failed, reason}
+    end
+  end
+
+  # The coverage scope the project's branch rules chose, from a runs request
+  # or a shard read; nil from a server without branch rules.
+  @doc false
+  def server_scope("test"), do: :test
+  def server_scope("run"), do: :run
+  def server_scope(_scope), do: nil
+
+  @doc """
+  The coverage scope the run records at: the one the run set itself
+  (`Coverage.explicit_scope/2`), else the one the project's branch rules
+  chose when the server answered one, else the project's
+  (`Coverage.coverage_scope/2`).
+  """
+  def coverage_scope(outcome, config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    case {Coverage.explicit_scope(config, environment), outcome} do
+      {nil, {_outcome, %{coverage_scope: scope}}} when scope in [:test, :run] -> scope
+      {nil, _outcome} -> Coverage.coverage_scope(config, environment)
+      {scope, _outcome} -> scope
     end
   end
 
@@ -602,12 +680,19 @@ defmodule TuistEx.Analytics.TestSelection do
         shell.info(
           "Tuist: coverage-based test selection: #{counts["selected"] || 0} of #{counts["requested"] || 0} tests selected, " <>
             "#{counts["skipped"] || 0} skipped" <>
+            if((counts["skipped"] || 0) > 0,
+              do: " (TUIST_TEST_SELECTIVE_TESTING=0 runs every test)",
+              else: ""
+            ) <>
             if(modules == [],
               do: "",
               else:
                 "\n  Nothing selected in #{Shards.count(length(modules), "module")}: #{Enum.join(modules, ", ")}"
             )
         )
+
+      {:fallback, %{reason: "run_policy_all_tests"}} ->
+        shell.info("Tuist: every test runs, as the project's branch rules decide for this branch")
 
       {:fallback, %{reason: reason} = fallback} ->
         detail = fallback[:matched_path] || dirty_detail(fallback[:dirty_paths] || [])
@@ -633,6 +718,34 @@ defmodule TuistEx.Analytics.TestSelection do
 
     :ok
   end
+
+  @doc """
+  Prints the coverage level the project's branch rules chose, when the run
+  collects coverage at it.
+  """
+  def report_coverage(
+        outcome,
+        coverage?,
+        config \\ Mix.Project.config(),
+        environment \\ &System.get_env/1,
+        shell \\ Mix.shell()
+      )
+
+  def report_coverage({_outcome, %{coverage_scope: scope}}, true, config, environment, shell)
+      when scope in [:test, :run] do
+    if Coverage.explicit_scope(config, environment) == nil do
+      level =
+        if scope == :test,
+          do: "records what each test executed",
+          else: "reports run-level coverage"
+
+      shell.info("Tuist: the run #{level}, as the project's branch rules decide")
+    end
+
+    :ok
+  end
+
+  def report_coverage(_outcome, _coverage?, _config, _environment, _shell), do: :ok
 
   defp dirty_detail([]), do: nil
 

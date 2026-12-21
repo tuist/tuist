@@ -42,7 +42,25 @@ printf '%s\n' --key tuist-gradle --path "$fixture/home/.gradle/caches" --path "$
 cmp "$fixture/expected" "$CAPTURE_ARGS"
 grep -q 'Cleanup' "$fixture/home/.gradle/init.d/tuist-gradle-cache.gradle"
 grep -q 'setRemoveUnusedEntriesAfterDays(7)' "$fixture/home/.gradle/init.d/tuist-gradle-cache.gradle"
+[[ -f "$fixture/home/.gradle/tuist-gradle-cleanup" ]]
 echo 'ok: the default Gradle user home is cached and cleaned up'
+
+TUIST_GRADLE_CACHE_KEY=app.v2_x-1 setup > "$fixture/out"
+printf '%s\n' --key tuist-gradle-app.v2_x-1 --path "$fixture/home/.gradle/caches" --path "$fixture/home/.gradle/wrapper" > "$fixture/expected"
+cmp "$fixture/expected" "$CAPTURE_ARGS"
+if grep -q '::warning::' "$fixture/out"; then echo 'FAIL: a valid key warned' >&2; exit 1; fi
+grep -q 'TUIST_GRADLE_CACHE_KEY: ${{ inputs.key }}' "$package/action.yml"
+longest=$(printf 'k%.0s' {1..64})
+TUIST_GRADLE_CACHE_KEY=$longest setup > "$fixture/out"
+[[ $(sed -n 2p "$CAPTURE_ARGS") == "tuist-gradle-$longest" ]]
+# A UTF-8 locale must not widen the letters a key may use.
+for key in '../x' 'a b' "${longest}k" 'é'; do
+  LC_ALL=en_US.UTF-8 TUIST_GRADLE_CACHE_KEY=$key setup > "$fixture/out"
+  printf '%s\n' --key tuist-gradle --path "$fixture/home/.gradle/caches" --path "$fixture/home/.gradle/wrapper" > "$fixture/expected"
+  cmp "$fixture/expected" "$CAPTURE_ARGS"
+  grep -q '^::warning::The key input takes' "$fixture/out"
+done
+echo 'ok: a key gets its own volume, and an invalid one uses the shared volume and warns'
 
 GRADLE_USER_HOME=.gradle setup
 printf '%s\n' --key tuist-gradle --path "$fixture/workspace/.gradle/caches" --path "$fixture/workspace/.gradle/wrapper" > "$fixture/expected"
@@ -91,7 +109,7 @@ echo 'ok: a size the client rejects warns without failing the job'
 rm -rf "$fixture/home/.gradle"
 CLIENT_EXIT=2 setup > "$fixture/out"
 grep -q '^::warning::' "$fixture/out"
-[[ ! -e "$fixture/home/.gradle/init.d" ]]
+[[ ! -e "$fixture/home/.gradle/init.d" && ! -e "$fixture/home/.gradle/tuist-gradle-cleanup" ]]
 echo 'ok: client failures warn without failing the job'
 
 rm "$fixture/bin/tuist-cache-volume"

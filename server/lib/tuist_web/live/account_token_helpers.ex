@@ -149,6 +149,7 @@ defmodule TuistWeb.AccountTokenHelpers do
   defp scope_label("previews", "write"), do: dgettext("dashboard_account", "Previews write")
   defp scope_label("registry", "read"), do: dgettext("dashboard_account", "Registry read")
   defp scope_label("registry", "write"), do: dgettext("dashboard_account", "Registry write")
+  defp scope_label("remote_builds", "write"), do: dgettext("dashboard_account", "Remote builds write")
   defp scope_label("runs", "read"), do: dgettext("dashboard_account", "Runs read")
   defp scope_label("runs", "write"), do: dgettext("dashboard_account", "Runs write")
   defp scope_label("runners", "read"), do: dgettext("dashboard_account", "Runners read")
@@ -184,6 +185,10 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   defp scope_description("account", "registry", "write") do
     dgettext("dashboard_account", "Publish packages to the account registry.")
+  end
+
+  defp scope_description("account", "remote_builds", "write") do
+    dgettext("dashboard_account", "Start, follow, and cancel remote builds of the account's projects.")
   end
 
   defp scope_description("account", "runners", "read") do

@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 // Interface is what the sandbox manager and template builder need. The
@@ -28,6 +31,9 @@ type Interface interface {
 	Adopt(ctx context.Context, ns string, pid int) error
 	// Namespaces lists the sandbox netns names present in the pod.
 	Namespaces(ctx context.Context) ([]string, error)
+	// SetEgress restricts what the guest in ns reaches (see egress.go).
+	// Called after Setup and after Adopt; nil leaves the guest open.
+	SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error
 }
 
 // Runner executes a command and returns its combined output.
@@ -59,7 +65,12 @@ type Manager struct {
 	// network sees guest traffic before the Service is translated, so both
 	// the target port and the Service address need a rule.
 	DaemonOnlyEndpoints []netip.AddrPort
-	configureLinks      func(context.Context, string, Addresses) error
+	// DNSFilter, when set, answers restricted sandboxes' DNS on
+	// DNSFilterPort of their slot's pod address; without it SetEgress
+	// refuses policies.
+	DNSFilter      *egress.Filter
+	DNSFilterPort  int
+	configureLinks func(context.Context, string, Addresses) error
 
 	natOnce sync.Once
 	natErr  error
@@ -139,6 +150,15 @@ func (m *Manager) ensurePodNAT(ctx context.Context) error {
 	// before the forwarding accepts below, as is sandbox-to-sandbox traffic.
 	if err := m.ensureRuleFirst(ctx, "filter", "INPUT", "-s", SlotNetwork, "-j", "DROP"); err != nil {
 		return err
+	}
+	// Restricted guests' DNS is the one thing they reach on the pod, and
+	// only the filter answers there. Inserted after the drop, so before it.
+	if m.DNSFilter != nil {
+		for _, proto := range []string{"udp", "tcp"} {
+			if err := m.ensureRuleFirst(ctx, "filter", "INPUT", "-s", SlotNetwork, "-p", proto, "--dport", strconv.Itoa(m.DNSFilterPort), "-j", "ACCEPT"); err != nil {
+				return err
+			}
+		}
 	}
 	if err := m.ensureRuleFirst(ctx, "filter", "FORWARD", "-s", SlotNetwork, "-d", SlotNetwork, "-j", "DROP"); err != nil {
 		return err
@@ -245,6 +265,9 @@ func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) 
 }
 
 func (m *Manager) Teardown(ctx context.Context, ns string, slot int) error {
+	if m.DNSFilter != nil {
+		m.DNSFilter.Unregister(ns)
+	}
 	var errs []error
 	absent := []string{"No such file", "Cannot find device", "does not exist", "Cannot remove namespace"}
 	if err := m.runTolerant(ctx, absent, "ip", "netns", "del", ns); err != nil {

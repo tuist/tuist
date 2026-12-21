@@ -523,6 +523,9 @@ export default {
   updated() {
     this.menu.render();
     this.applySearchFilter();
+    // A patch replaces the positioner's inline style, dropping the position
+    // Zag wrote there, so an open menu would jump to the page's corner.
+    if (this.menu.api.open) this.menu.api.reposition();
   },
 
   beforeDestroy() {

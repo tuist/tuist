@@ -34,11 +34,11 @@ esac
 BASH
 chmod +x "$scratch/bin/oras"
 
-# $1 MACOS_VERSION, $2 XCODE_VERSION, $3 BUNDLE_TAG, $4 BASE_IMAGE.
+# $1 MACOS_VERSION, $2 XCODE_VERSION, $3 BUNDLE_TAG, $4 BASE_IMAGE, $5 SIP.
 route() {
   rm -f "$scratch/output"
   (cd "$scratch/repo" && PATH="$scratch/bin:$PATH" GITHUB_OUTPUT="$scratch/output" \
-    MACOS_VERSION="$1" XCODE_VERSION="$2" BUNDLE_TAG="$3" BASE_IMAGE="$4" \
+    MACOS_VERSION="$1" XCODE_VERSION="$2" BUNDLE_TAG="$3" BASE_IMAGE="$4" SIP="${5:-disabled}" \
     bash .github/scripts/macos-xcode-image-route.sh >/dev/null 2>&1)
 }
 
@@ -87,6 +87,11 @@ route 27 "27.3" bundle-27 "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-g
 expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-2"]' "Golden Gate bundle-27"
 expect keep "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-previous" "Golden Gate bundle-27"
 
+# Golden Gate's first bundle link clones our own macOS base, by its tag.
+route 27 "27.0 27.1 27.2" bundle-27 ""
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-2"]' "a first Golden Gate bundle link"
+expect keep "ghcr.io/tuist/macos-golden-gate-base:latest" "a first Golden Gate bundle link"
+
 route 26 "27.3" bundle-27 "${tahoe}:bundle-27"
 expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-3"]' "Tahoe bundle-27"
 
@@ -109,5 +114,25 @@ expect base-tags "" "an unused image"
 route 26 "27.4-beta" "" ""
 expect tag 27-4-beta "beta 1"
 expect channel_tag "" "beta 1"
+
+# A SIP-on image of the Xcode bundle-27-macos-27 holds gets its own tag, no
+# base tag, and runs where its SIP-on base is cached, keeping that builder's
+# profile base, without caching itself.
+sipbase=ghcr.io/tuist/macos-golden-gate-base:27-2-1-sip-on
+route 27 "27.2" "" "$sipbase" enabled
+expect tag 27-2-sip-on "a SIP-on image"
+expect channel_tag "" "a SIP-on image"
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-2"]' "a SIP-on image"
+expect keep "${sipbase} ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-bundle-27" "a SIP-on image"
+expect populate-cache false "a SIP-on image"
+expect base-tags "" "a SIP-on image"
+
+# A SIP-on image needs a SIP-on Golden Gate base and no bundle.
+for args in '27|27.2||' '27|27.2||ghcr.io/tuist/macos-golden-gate-base:latest' '26|27.2||'"$sipbase" '27|27.2|bundle-27|'"$sipbase"; do
+  IFS='|' read -r m x b i <<< "$args"
+  if route "$m" "$x" "$b" "$i" enabled; then
+    echo "Expected sip=enabled to refuse $args." >&2; exit 1
+  fi
+done
 
 echo "macos-xcode-image-route tests passed"

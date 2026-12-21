@@ -18,7 +18,7 @@ defmodule TuistWeb.OpsObanDashboardLiveTest do
 
     start_supervised!({Oban.Met, conf: Oban.config()})
     stub(Accounts, :tuist_operator?, fn _ -> true end)
-    %{conn: log_in_user(conn, AccountsFixtures.user_fixture())}
+    %{conn: log_in_operator(conn, AccountsFixtures.user_fixture())}
   end
 
   test "a revoked browser session cannot cancel jobs from an open dashboard", %{conn: conn} do

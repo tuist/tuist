@@ -86,6 +86,31 @@ defmodule TuistWeb.CoverageLiveTest do
       refute has_element?(lv, "#coverage-unmeasured-files-table")
     end
 
+    test "gives commits that share a time a point each", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      # A rebase or cherry-pick commits several at once; the axis tooltip lists
+      # every point that shares an x position.
+      ran_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -3600, :second)
+      main_run(project, organization, "a", [file("Sources/A.swift", [1, 0])], %{ran_at: ran_at})
+      main_run(project, organization, "b", [file("Sources/A.swift", [1, 1])], %{ran_at: ran_at})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+
+      options =
+        lv
+        |> element("#coverage-chart [data-part='data']")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.text()
+        |> JSON.decode!()
+
+      assert [[0, _], [1, _]] = options |> get_in(["series", Access.at(0), "data"]) |> Enum.map(& &1["value"])
+      assert [at, at] = get_in(options, ["xAxis", "data"])
+    end
+
     test "opens a chart point's commit, leading back here as shown", %{
       conn: conn,
       organization: organization,

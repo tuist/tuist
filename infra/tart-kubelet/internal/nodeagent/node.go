@@ -25,6 +25,23 @@ import (
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 )
 
+// MacosVMResource is the extended resource every macOS VM on a host takes
+// one of: runner Pods and the sandbox service's reservation Pods request
+// it, and the Node advertises MacosVMSlots. Without it the scheduler saw
+// only CPU and memory, so on 2026-12-04 it bound an 8 vCPU / 24 GiB CI
+// runner to larch a03 beside an 8 vCPU / 8 GiB sandbox reservation, into
+// the seat the sandbox had just had a warm runner retired for, and the
+// host refused the sandbox. The Node's pods capacity cannot do this job:
+// it also counts the control Pod and terminating predecessors.
+//
+// CONTRACT: the runners-controller (`podtemplate.MacosVMResource`) requests
+// the same name.
+const MacosVMResource corev1.ResourceName = "tuist.dev/macos-vm"
+
+// MacosVMSlots is Apple's cap on simultaneous virtualized macOS instances
+// per host, which Tart enforces.
+const MacosVMSlots = 2
+
 // Maintainer is a controller-runtime Runnable. Owns the Node object's
 // lifecycle on the API server and bumps `LastHeartbeatTime` so the
 // node-controller doesn't NotReady-evict workloads.
@@ -391,6 +408,7 @@ func (m *Maintainer) configureNode(node *corev1.Node, dynamicLabels map[string]s
 		list[corev1.ResourceCPU] = resource.MustParse(fmt.Sprintf("%d", cpu))
 		list[corev1.ResourceMemory] = resource.MustParse(fmt.Sprintf("%dMi", mem))
 		list[corev1.ResourcePods] = resource.MustParse(fmt.Sprintf("%d", maxPods))
+		list[MacosVMResource] = *resource.NewQuantity(MacosVMSlots, resource.DecimalSI)
 	}
 
 	// Ephemeral storage = the root APFS container that holds every Tart

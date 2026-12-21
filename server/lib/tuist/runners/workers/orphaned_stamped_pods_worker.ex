@@ -139,7 +139,12 @@ defmodule Tuist.Runners.Workers.OrphanedStampedPodsWorker do
   a Pod loses the session and container-started shields and is
   reaped. It keeps the claim shield: a live claim on a finished
   job is a database inconsistency for the claim sweeps to resolve,
-  and over-reaping is the worse error. The window is wide enough
+  and over-reaping is the worse error. The exception is a lane whose
+  job reports its own finish from inside the VM (API, GitLab,
+  Buildkite): it keeps its claim until the Pod stops on purpose, so
+  the claim says nothing about the job there, and such a Pod loses the
+  claim shield too. Reaping it is what releases its claim and closes
+  its billing. The window is wide enough
   that a runner finishing normally is long reaped by the Pool
   reconciler before this ever looks at it.
   """
@@ -188,7 +193,18 @@ defmodule Tuist.Runners.Workers.OrphanedStampedPodsWorker do
     # Pods whose session's job GitHub has already closed. These are done
     # whatever their containers say, so they get neither the session nor
     # the container-started shield below.
-    finished = finished_pod_names(now, cutoff)
+    finished_jobs = finished_pod_jobs(now, cutoff)
+    finished = MapSet.new(Map.keys(finished_jobs))
+
+    # A lane whose job reports its own finish from inside the VM keeps
+    # its claim until the Pod stops, since the report cannot prove the VM
+    # did. So for those, a live claim on a finished job is the expected
+    # state, not an inconsistency, and it must not shield the Pod: nothing
+    # else would ever stop it.
+    reported = WorkflowJobs.reported_lane_ids(Enum.uniq(Map.values(finished_jobs)))
+
+    finished_reported =
+      for {pod_name, job_id} <- finished_jobs, MapSet.member?(reported, job_id), into: MapSet.new(), do: pod_name
 
     # Two independent "this Pod is in flight" signals, unioned. Claims
     # cover the normal busy state; sessions cover the gap where the
@@ -198,7 +214,7 @@ defmodule Tuist.Runners.Workers.OrphanedStampedPodsWorker do
     # *before* both sets — same race-safety argument as `live`.
     live =
       MapSet.union(
-        Claims.live_pod_names(),
+        MapSet.difference(Claims.live_pod_names(), finished_reported),
         MapSet.difference(RunnerSessions.live_pod_names(), finished)
       )
 
@@ -236,7 +252,8 @@ defmodule Tuist.Runners.Workers.OrphanedStampedPodsWorker do
   # eligible runner, so the two can differ, and `executed_workflow_job_id`
   # is nil when GitHub never told us (a job that failed before its
   # in_progress webhook, as on a wedged box).
-  defp finished_pod_names(now, session_threshold) do
+  # Returns `%{pod_name => finished workflow_job_id}`.
+  defp finished_pod_jobs(now, session_threshold) do
     sessions = RunnerSessions.list_open_for_pod_reconciliation(session_threshold)
 
     completions =
@@ -248,14 +265,16 @@ defmodule Tuist.Runners.Workers.OrphanedStampedPodsWorker do
 
     finished_before = DateTime.add(now, -@finished_seconds, :second)
 
-    sessions
-    |> Enum.filter(fn session ->
-      case Map.get(completions, session.executed_workflow_job_id) || Map.get(completions, session.workflow_job_id) do
-        nil -> false
-        completed_at -> DateTime.before?(completed_at, finished_before)
+    Enum.reduce(sessions, %{}, fn session, acc ->
+      job_id =
+        Enum.find([session.executed_workflow_job_id, session.workflow_job_id], &Map.has_key?(completions, &1))
+
+      if job_id && DateTime.before?(Map.fetch!(completions, job_id), finished_before) do
+        Map.put(acc, session.pod_name, job_id)
+      else
+        acc
       end
     end)
-    |> MapSet.new(& &1.pod_name)
   end
 
   defp orphaned?(pod, live, finished, cutoff) do

@@ -11,14 +11,25 @@ defmodule Tuist.VCS.RemoteURL do
   (`git@github.com:org/repo.git`) have no URI scheme and are returned unchanged.
   """
   def strip_credentials(url) when is_binary(url) do
+    # Git also takes `<transport>::<address>` (`https::https://user:token@host/repo`),
+    # which `URI.parse/1` reads as a scheme with no authority. Only http(s) and
+    # ftp(s) addresses are rewritten, as the Gradle plugin does: other helpers'
+    # userinfo names no secret (`codecommit::us-east-1://profile@repo`).
+    case Regex.run(~r/^([a-z][a-z0-9+.-]*::)((?:https?|ftps?):\/\/.+)$/is, url) do
+      [_, helper, address] -> helper <> strip_url_credentials(address)
+      nil -> strip_url_credentials(url)
+    end
+  end
+
+  def strip_credentials(url), do: url
+
+  defp strip_url_credentials(url) do
     case URI.parse(url) do
       %URI{userinfo: nil} -> url
       %URI{host: host} = uri when is_binary(host) -> URI.to_string(%{uri | userinfo: nil})
       _ -> url
     end
   end
-
-  def strip_credentials(url), do: url
 
   @doc """
   Applies `strip_credentials/1` to the `git_remote_url_origin` entry of a map,

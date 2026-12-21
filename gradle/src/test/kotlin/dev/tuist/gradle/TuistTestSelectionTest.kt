@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class TuistTestSelectionTest {
 
@@ -13,6 +15,16 @@ class TuistTestSelectionTest {
     lateinit var tempDir: File
 
     private val fixture = GitRepositoryFixture()
+
+    @Test
+    fun `a build selects on CI, and locally only when local or TUIST_TEST_SELECTIVE_TESTING_LOCAL allows it`() {
+        assertTrue(SelectiveTestingSettings.selectsHere(isCi = true, local = false, localEnvironmentValue = null))
+        assertTrue(SelectiveTestingSettings.selectsHere(isCi = true, local = false, localEnvironmentValue = "0"))
+        assertFalse(SelectiveTestingSettings.selectsHere(isCi = false, local = false, localEnvironmentValue = null))
+        assertTrue(SelectiveTestingSettings.selectsHere(isCi = false, local = true, localEnvironmentValue = null))
+        assertTrue(SelectiveTestingSettings.selectsHere(isCi = false, local = false, localEnvironmentValue = "1"))
+        assertFalse(SelectiveTestingSettings.selectsHere(isCi = false, local = true, localEnvironmentValue = "false"))
+    }
 
     @Test
     fun `skipped tests become module skips and exact test skips, leaving names no filter can match`() {

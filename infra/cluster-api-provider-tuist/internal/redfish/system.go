@@ -3,6 +3,7 @@ package redfish
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -176,6 +177,119 @@ func (c *Client) BootOnce(ctx context.Context, target string) error {
 		"BootSourceOverrideMode":    "UEFI",
 		"BootSourceOverrideTarget":  target,
 	}}))
+}
+
+// bootNextTarget is the override target that boots the entry in BootNext.
+const bootNextTarget = "UefiBootNext"
+
+// BootOnceTo makes the host's next boot, and only that one, the firmware's
+// boot entry reference, such as Boot0006. It takes effect at the next reset.
+func (c *Client) BootOnceTo(ctx context.Context, reference string) error {
+	return hostOn(c.Patch(ctx, systemPath+"/SD", map[string]any{"Boot": map[string]string{
+		"BootSourceOverrideEnabled": "Once",
+		"BootSourceOverrideMode":    "UEFI",
+		"BootSourceOverrideTarget":  bootNextTarget,
+		"BootNext":                  reference,
+	}}))
+}
+
+// BootState is how the host will boot, as the BMC reports it.
+type BootState struct {
+	// Override is the boot override in effect, as "<enabled> <target>
+	// <mode>", and Pending the one written to the settings object, which
+	// the BMC hands the firmware at the next POST. Each is empty for none.
+	Override, Pending string
+	// Order is the firmware's boot order, by boot option reference.
+	Order []string
+	// Options are the firmware's boot options, in the BMC's order.
+	Options []BootOption
+	// Targets are the override targets the BMC lists as allowed, empty
+	// when it lists none.
+	Targets []string
+}
+
+// PXEEntry is the enabled UEFI PXE IPv4 entry of the port with MAC mac, in
+// any notation, and whether there is one. A generic one-time PXE boot starts
+// the first network entry in the boot order instead, which on larch-store-a
+// is an onboard port off the machines network (12 Dec 2026).
+func (s BootState) PXEEntry(mac string) (BootOption, bool) {
+	want := "MAC(" + strings.ToUpper(strings.NewReplacer(":", "", "-", "").Replace(mac)) + ","
+	for _, o := range s.Options {
+		path := strings.ToUpper(o.DevicePath)
+		if o.Enabled && strings.Contains(path, want) && strings.Contains(path, "/IPV4(") && !strings.Contains(path, "/URI(") {
+			return o, true
+		}
+	}
+	return BootOption{}, false
+}
+
+// CanBootOnceTo reports whether the BMC takes BootOnceTo: it does unless it
+// lists its allowed targets without UefiBootNext.
+func (s BootState) CanBootOnceTo() bool {
+	return len(s.Targets) == 0 || slices.Contains(s.Targets, bootNextTarget)
+}
+
+// BootOption is one of the firmware's boot entries.
+type BootOption struct {
+	// Reference is the entry's name in the boot order, such as Boot0003.
+	Reference string
+	Name      string
+	// DevicePath is the UEFI device path; a network entry names its port's
+	// MAC in it.
+	DevicePath string
+	Enabled    bool
+}
+
+type bootSettings struct {
+	Boot struct {
+		BootSourceOverrideEnabled, BootSourceOverrideTarget, BootSourceOverrideMode string
+		BootOrder                                                                   []string
+		Targets                                                                     []string `json:"BootSourceOverrideTarget@Redfish.AllowableValues"`
+	}
+}
+
+func (s bootSettings) override() string {
+	b := s.Boot
+	if b.BootSourceOverrideEnabled == "" || b.BootSourceOverrideEnabled == "Disabled" {
+		return ""
+	}
+	return strings.TrimSpace(b.BootSourceOverrideEnabled + " " + b.BootSourceOverrideTarget + " " + b.BootSourceOverrideMode)
+}
+
+// Boot reads the host's boot override, its boot order and its boot options.
+// It only reads.
+func (c *Client) Boot(ctx context.Context) (BootState, error) {
+	var current, pending bootSettings
+	if err := c.Get(ctx, systemPath, &current); err != nil {
+		return BootState{}, err
+	}
+	if err := c.Get(ctx, systemPath+"/SD", &pending); err != nil {
+		return BootState{}, err
+	}
+	state := BootState{Override: current.override(), Pending: pending.override(), Order: current.Boot.BootOrder, Targets: current.Boot.Targets}
+	var list members
+	if err := c.Get(ctx, systemPath+"/BootOptions", &list); err != nil {
+		return BootState{}, err
+	}
+	for _, m := range list.Members {
+		var o struct {
+			ID                                               string `json:"Id"`
+			BootOptionReference, DisplayName, UefiDevicePath string
+			BootOptionEnabled                                *bool
+		}
+		if err := c.Get(ctx, m.ID, &o); err != nil {
+			return BootState{}, err
+		}
+		ref := o.BootOptionReference
+		if ref == "" {
+			ref = o.ID
+		}
+		state.Options = append(state.Options, BootOption{
+			Reference: ref, Name: o.DisplayName, DevicePath: o.UefiDevicePath,
+			Enabled: o.BootOptionEnabled == nil || *o.BootOptionEnabled,
+		})
+	}
+	return state, nil
 }
 
 // EnableSecureBoot sets Secure Boot on with the keys the firmware holds. It

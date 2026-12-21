@@ -22,6 +22,10 @@ assert rule["notification_settings"] is None
 assert rule["labels"] == {"severity": "warning"}
 assert rule["ruleGroup"] == "Cache" and rule["isPaused"] is False
 assert rule["noDataState"] == "OK"
+# Pulse fails evaluations briefly when a datanode is out of scan memory or
+# restarting. Error: Normal reset the 6h pending period on every failure, so
+# the rule could never fire; Keep last state holds Pending through them.
+assert rule["execErrState"] == "KeepLast"
 query = next(d for d in rule["data"] if d["refId"] == "A")
 assert query["datasourceUid"] == "cg3i1jh2k1v5sb"  # production Pulse
 # The 24h windows need the query's time range to cover them.

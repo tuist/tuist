@@ -7,11 +7,6 @@
 ---
 # Claude {#claude}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
-
 Anthropic runs Claude's agent loop, and a *self-hosted environment* decides where Claude's tools run. Connect one to Tuist, and every session in it gets its own Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>, on Linux or macOS. Tuist runs the workers and runners those environments need, so you don't host anything.
 
 There are two kinds of environments, one per Claude product:
@@ -197,9 +192,9 @@ New sessions get the new Xcode, and sessions that already have a sandbox keep th
 - **Cached checkouts:** when the Tuist GitHub app of your account can read a session's repository, a new session starts from the same cached checkout your Tuist runners use, so it fetches only the commits it lacks instead of cloning. When the session ends, it gives back the objects of the default branch's latest commit, which keeps the cached checkout current even for repositories that don't run CI on Tuist. Only the commit GitHub reports for the default branch updates it; a session's own branches never do. Disable sandboxes or uninstall the app to stop this.
 - **macOS:** the Mac shares the Claude Code build sessions run with each VM, so a new session doesn't download it.
 
-## Use a Mac from any Claude Code session {#remote-mac}
+## Use a Mac sidecar from any Claude Code session {#remote-mac}
 
-Claude Code sessions that run on Linux, such as cloud sessions in an Anthropic-hosted environment, can still build and test Apple-platform code on a Tuist macOS sandbox, as described in <.localized_link href="/guides/features/sandboxes#coding-agents">Build on a Mac from a coding agent</.localized_link>. Unlike a **Tuist macOS** environment, the session keeps its own environment.
+Claude Code sessions that run on Linux, such as cloud sessions in an Anthropic-hosted environment, can still build and test Apple-platform code on a Tuist macOS sandbox used as a Mac sidecar, as described in <.localized_link href="/guides/features/sandboxes#coding-agents">Mac sidecar for coding agents</.localized_link>. Unlike a **Tuist macOS** environment, the session keeps its own environment.
 
 In a **Tuist Linux** environment there is nothing to set up: the Tuist CLI and the Tuist MCP server are already installed and sign in with the session's identity.
 

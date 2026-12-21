@@ -338,7 +338,7 @@ defmodule Tuist.Accounts.OrganizationAI do
   defp authorize(user, %Account{id: id}) do
     with %Account{organization_id: org_id} = account when not is_nil(org_id) <- Repo.get(Account, id),
          true <- FeatureFlags.organization_luft_enabled?(account),
-         :ok <- Authorization.authorize(:account_update, user, account) do
+         :ok <- Authorization.authorize(:account_ai_update, user, account) do
       {:ok, account}
     else
       false -> {:error, :disabled}

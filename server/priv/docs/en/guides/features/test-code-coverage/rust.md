@@ -39,6 +39,26 @@ Tuist builds your repository's crates with `-C instrument-coverage`, runs the te
 
 Coverage relies on the Git history Tuist uploads with each run that collects it, which places the commit on its branch. A run outside a Git repository uploads its test results but no coverage. A run from a checkout of a commit rather than a branch has no branch and doesn't place its commit on one; on a CI system Tuist doesn't recognize, name the branch with `TUIST_GIT_BRANCH`, as <.localized_link href="/guides/features/test-insights/rust#continuous-integration">continuous integration</.localized_link> describes.
 
+### Coverage paths {#coverage-paths}
+
+By default, Tuist measures every file of your repository that your tests run. When the repository holds other projects too, as a monorepo does, limit coverage and <.localized_link href="/guides/features/selective-testing/rust#monorepos">coverage-based test selection</.localized_link> to the files that belong to your project with `paths`:
+
+```toml
+[workspace.metadata.tuist.test_insights.coverage]
+upload = true
+paths = ["**", "../shared/**", "!crates/generated/**"]
+```
+
+In a `tuist.toml`, add `paths` to `[test_insights.coverage]`.
+
+- **Patterns.** Globs relative to your workspace root, the directory of the root `Cargo.toml`, as <.localized_link href="/guides/features/selective-testing/rust#tracked-files">tracked files</.localized_link> are. So `**` is the whole workspace and `../shared/**` reaches a sibling directory. `*` and `?` stay within a directory, and `**` matches any number of directories.
+- **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
+- **Path dependencies.** When `paths` has at least one pattern that isn't an exclusion, the `src` directory of every `path` dependency of your workspace's crates that is inside the repository and isn't a workspace member is added for you. Workspace members aren't added: they're the project your patterns describe.
+
+Files outside `paths` are never uploaded or stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. Selection drops a changed file outside `paths` before it checks tracked files, so Tuist's default tracked files only match inside your paths (see <.localized_link href="/guides/features/selective-testing/rust#monorepos">Monorepos</.localized_link>). When you leave `paths` out, nothing is filtered.
+
+Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
+
 ### Sharded runs {#sharded-runs}
 
 When you <.localized_link href="/guides/features/test-sharding/rust">shard your tests</.localized_link>, every shard that runs with coverage on reports the coverage of its own targets, and Tuist merges the shards of a run into one figure. A shard runs part of the suite on purpose, so it doesn't make the commit's coverage incomplete.
@@ -62,7 +82,7 @@ The command reads the commit from the checkout's `HEAD`, the commit your tests r
 - **Functions.** Each line belongs to the function that starts closest above it. A generic function counts once, however many types it was instantiated with.
 - **Doctests** run as usual but aren't measured.
 
-Tuist also records which code each test executed, for <.localized_link href="/guides/features/selective-testing/rust">coverage-based test selection</.localized_link>. To tell tests apart, a run with coverage on starts each test of a test binary in a process of its own, as `cargo test -- --exact <name>` would, and code a test runs in a program it starts from your package (`CARGO_BIN_EXE_<name>`) counts for that test. Tests still run in parallel, up to one per CPU or `--test-threads`.
+With coverage scoped to tests (`scope = "test"` under `[test_insights.coverage]`, or `TUIST_TEST_COVERAGE_SCOPE=test`), Tuist also records which code each test executed, for <.localized_link href="/guides/features/selective-testing/rust">coverage-based test selection</.localized_link>. To tell tests apart, such a run starts each test of a test binary in a process of its own, as `cargo test -- --exact <name>` would, and code a test runs in a program it starts from your package (`CARGO_BIN_EXE_<name>`) counts for that test. Tests still run in parallel, up to one per CPU or `--test-threads`.
 
 ### Skipped tests {#skipped-tests}
 

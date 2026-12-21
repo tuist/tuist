@@ -17,7 +17,9 @@ data class Credentials(
     val accessToken: String,
     @SerializedName(value = "refreshToken", alternate = ["refresh_token"])
     val refreshToken: String? = null,
-    val rejected: Boolean? = null
+    val rejected: Boolean? = null,
+    // The origin the CLI stored the session for; kept on refresh so other origins of the host stay refused.
+    val origin: String? = null
 )
 
 class CredentialStore(

@@ -126,6 +126,45 @@ defmodule Atlas.GTM.LinkedIn do
   defp media_format(%{"media" => %{"id" => "urn:li:image:" <> _}}), do: "image"
   defp media_format(_content), do: nil
 
+  @member_metrics %{
+    "IMPRESSION" => :impressions,
+    "REACTION" => :reactions,
+    "COMMENT" => :comments,
+    "RESHARE" => :reposts
+  }
+
+  @doc """
+  Per-day totals across all of the token's member's posts for the days from
+  `first` up to, not including, `last`, as `%{date => %{impressions, reactions,
+  comments, reposts}}`. One request per metric; days LinkedIn leaves out count
+  as zero.
+  """
+  def member_daily_totals(token, %Date{} = first, %Date{} = last) do
+    empty = Map.new(Enum.map(@member_metrics, fn {_type, key} -> {key, 0} end))
+    days = Map.new(Date.range(first, Date.add(last, -1)), &{&1, empty})
+
+    Enum.reduce_while(@member_metrics, {:ok, days}, fn {type, key}, {:ok, acc} ->
+      query =
+        "q=me&queryType=#{type}&aggregation=DAILY&dateRange=(start:#{date_param(first)},end:#{date_param(last)})"
+
+      case get(token, "/memberCreatorPostAnalytics?" <> query) do
+        {:ok, body} ->
+          counts =
+            for %{"count" => count, "dateRange" => %{"start" => start}} <- body["elements"] || [],
+                {:ok, day} <- [Date.new(start["year"], start["month"], start["day"])],
+                Map.has_key?(acc, day),
+                do: {day, count}
+
+          {:cont, {:ok, Enum.reduce(counts, acc, fn {day, count}, a -> put_in(a, [day, key], count) end)}}
+
+        error ->
+          {:halt, error}
+      end
+    end)
+  end
+
+  defp date_param(%Date{year: year, month: month, day: day}), do: "(day:#{day},month:#{month},year:#{year})"
+
   defp encode(urn), do: URI.encode_www_form(urn)
 
   defp get(token, path, params \\ []) do

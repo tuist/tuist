@@ -28,6 +28,38 @@ defmodule TuistWeb.BundleLiveTest do
     assert has_element?(lv, "[data-part='metadata'] .noora-badge[data-color='information']", "nightly")
   end
 
+  test "file breakdown filters can be removed one at a time or cleared together", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    bundle = BundlesFixtures.bundle_fixture(project: project)
+
+    query =
+      URI.encode_query(%{
+        "tab" => "file-breakdown",
+        "filter_type_op" => "==",
+        "filter_type_val" => "binary",
+        "filter_size_op" => ">=",
+        "filter_size_val" => "1",
+        "filter_space_usage_op" => ">=",
+        "filter_space_usage_val" => "1"
+      })
+
+    {:ok, lv, _html} = live(conn, "/#{organization.account.name}/#{project.name}/bundles/#{bundle.id}?#{query}")
+
+    render_click(lv, "update_filter", %{"type" => "delete", "payload_filter_id" => "type"})
+    path = assert_patch(lv)
+    refute path =~ "filter_type"
+    assert path =~ "filter_size_val=1"
+    assert path =~ "filter_space_usage_val=1"
+
+    lv |> element("[data-part=active-filters] button", "Clear filters") |> render_click()
+    path = assert_patch(lv)
+    assert path =~ "tab=file-breakdown"
+    refute path =~ "filter_"
+  end
+
   test "raises not found error when the bundle does not exist", %{conn: conn} do
     # When / Then
     assert_raise NotFoundError, fn ->

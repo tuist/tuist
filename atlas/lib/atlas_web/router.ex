@@ -530,6 +530,12 @@ defmodule AtlasWeb.Router do
       live "/outbound/postal", PostalLive, :index
     end
 
+    live_session :scoped_accounts,
+      on_mount: [{AtlasWeb.LayoutLive, {:scope, "accounts:read"}}],
+      layout: {AtlasWeb.Layouts, :dashboard} do
+      live "/commercial/sales/unverified-mail", UnverifiedInboxMailLive, :index
+    end
+
     live_session :scoped_licenses,
       on_mount: [{AtlasWeb.LayoutLive, {:scope, "licenses:read"}}],
       layout: {AtlasWeb.Layouts, :dashboard} do
@@ -554,6 +560,14 @@ defmodule AtlasWeb.Router do
       layout: {AtlasWeb.Layouts, :dashboard} do
       live "/operations/hardware/insurance", InsuranceLive, :index
       live "/operations/hardware/insurance/:id", InsuranceShowLive, :show
+    end
+
+    live_session :scoped_tuist_data,
+      on_mount: [{AtlasWeb.LayoutLive, {:scope, "tuist_data:read"}}],
+      layout: {AtlasWeb.Layouts, :dashboard} do
+      live "/tuist/mcp", AnalyticsLive, :mcp
+      live "/analytics/website", AnalyticsLive, :website
+      live "/analytics/journeys", AnalyticsLive, :journeys
     end
 
     live_session :scoped_admin,

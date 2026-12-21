@@ -898,12 +898,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       okta_domain = "#{System.unique_integer([:positive])}.okta.com"
       user = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain))
 
-      {:ok, _identity} =
-        Accounts.link_oauth_identity_to_user(user, %{
-          provider: :okta,
-          id_in_provider: UUIDv7.generate(),
-          provider_organization_id: okta_domain
-        })
+      AccountsFixtures.oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: okta_domain)
 
       conn = Authentication.put_current_user(conn, user)
 
@@ -1096,6 +1091,19 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
   end
 
   describe "DELETE /api/organizations/:organization_name/members/:user_name" do
+    test "refuses to remove the organization's last admin", %{conn: conn, user: user} do
+      # Given
+      conn = Authentication.put_current_user(conn, user)
+      organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+
+      # When
+      conn = delete(conn, ~p"/api/organizations/tuist-org/members/#{user.account.name}")
+
+      # Then
+      assert json_response(conn, :bad_request)["message"] =~ "at least one admin"
+      assert Accounts.organization_admin?(user, organization)
+    end
+
     test "removes a member from an organization", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
@@ -1130,18 +1138,19 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       assert response == %{}
     end
 
-    test "removes a member with a google hosted domain", %{conn: conn, user: user} do
+    test "removes a member with a google hosted domain and keeps their account", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
       domain = unique_sso_domain()
 
-      AccountsFixtures.organization_fixture(
-        name: "tuist-org",
-        creator: user,
-        sso_provider: :google,
-        sso_organization_id: domain,
-        sso_automatic_enrollment: true
-      )
+      organization =
+        AccountsFixtures.organization_fixture(
+          name: "tuist-org",
+          creator: user,
+          sso_provider: :google,
+          sso_organization_id: domain,
+          sso_automatic_enrollment: true
+        )
 
       member = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "tuist-member"))
       member_account = Accounts.get_account_from_user(member)
@@ -1152,7 +1161,47 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       # Then
       response = json_response(conn, :no_content)
       assert response == %{}
-      assert Accounts.get_user_by_id(member.id) == nil
+      assert Accounts.get_user_by_id(member.id)
+      refute Accounts.belongs_to_organization?(member, organization)
+    end
+
+    test "keeps the accounts a Google SSO claim enrolled when removing them" do
+      # Given: accounts in the Workspace domain that existed before anyone claimed it
+      domain = unique_sso_domain()
+      org_admin = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "org-admin"))
+      victim_organization = AccountsFixtures.organization_fixture(creator: org_admin)
+      project_owner = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "project-owner"))
+      ProjectsFixtures.project_fixture(account_id: Accounts.get_account_from_user(project_owner).id)
+      new_user = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "new-user"))
+
+      # And: another identity in the domain claims it for a new organization
+      claimant = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "claimant"))
+      AccountsFixtures.organization_fixture(name: "claimed-org", creator: claimant)
+
+      build_conn()
+      |> Authentication.put_current_user(claimant)
+      |> put_req_header("content-type", "application/json")
+      |> put(~p"/api/organizations/claimed-org", sso_provider: "google", sso_organization_id: domain)
+      |> json_response(:ok)
+
+      claimed_organization = Accounts.get_organization_by_handle("claimed-org")
+
+      for victim <- [org_admin, project_owner, new_user] do
+        assert Accounts.belongs_to_organization?(victim, claimed_organization)
+        handle = Accounts.get_account_from_user(victim).name
+
+        # When
+        build_conn()
+        |> Authentication.put_current_user(claimant)
+        |> delete(~p"/api/organizations/claimed-org/members/#{handle}")
+        |> json_response(:no_content)
+
+        # Then
+        assert Accounts.get_user_by_id(victim.id)
+        refute Accounts.belongs_to_organization?(victim, claimed_organization)
+      end
+
+      assert Accounts.organization_admin?(org_admin, victim_organization)
     end
 
     test "returns :forbidden when user is not an admin of an organization", %{
@@ -1206,6 +1255,25 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
   end
 
   describe "PUT /api/organizations/{organization_name}/members/{user_name}" do
+    test "refuses to demote the organization's last admin", %{conn: conn, user: user} do
+      # Given
+      conn = Authentication.put_current_user(conn, user)
+      organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+
+      # When
+      conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> put(~p"/api/organizations/tuist-org/members/#{user.account.name}", role: "user")
+
+      # Then
+      assert json_response(conn, :bad_request) == %{
+               "message" => "The organization needs at least one admin. Make another member an admin first."
+             }
+
+      assert Accounts.organization_admin?(user, organization)
+    end
+
     test "updates a member to an admin role", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)

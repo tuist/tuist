@@ -3,22 +3,34 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
   use Mimic
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Docs.CLI
+  alias Tuist.GitHub.Client
   alias Tuist.MCP.Components.Tools.CreateRunnerProfile
   alias Tuist.MCP.Components.Tools.DeleteRunnerProfile
   alias Tuist.MCP.Components.Tools.GetRunnerCatalog
   alias Tuist.MCP.Components.Tools.GetRunnerJob
   alias Tuist.MCP.Components.Tools.GetWebhookEndpoint
+  alias Tuist.MCP.Components.Tools.ListRunnerJobLogs
+  alias Tuist.MCP.Components.Tools.ListRunnerJobMetrics
   alias Tuist.MCP.Components.Tools.ListRunnerJobs
+  alias Tuist.MCP.Components.Tools.ListRunnerJobSteps
   alias Tuist.MCP.Components.Tools.ListRunnerProfiles
   alias Tuist.MCP.Components.Tools.ListWebhookEndpoints
+  alias Tuist.MCP.Components.Tools.StartRemoteBuild
   alias Tuist.MCP.Components.Tools.UpdateRunnerProfile
   alias Tuist.Repo
+  alias Tuist.Runners.Allowance
+  alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobMetrics
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   describe "list_runner_jobs" do
     test "uses the runner permission and account-scoped query" do
@@ -102,13 +114,60 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
     end
   end
 
+  describe "a public account's remote builds" do
+    test "are readable by its members only, through every job tool" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      {:ok, account} = Accounts.update_account_visibility(user.account, :public)
+      outsider = AccountsFixtures.user_fixture()
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "acme/app"]
+        )
+
+      stub(Allowance, :exhausted?, fn _ -> false end)
+      stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+      stub(Client, :get_repository, fn _, _ -> {:error, :unavailable} end)
+
+      stub(Dispatch, :resolve_dispatch_target, fn _, [label] ->
+        {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+      end)
+
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "remote-macos",
+        platform: :macos,
+        vcpus: 6,
+        memory_gb: 14,
+        xcode_version: "27.1"
+      })
+
+      {:ok, job, :created} =
+        Tuist.Runners.RemoteBuilds.create(project, %{
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+
+      arguments = %{"account_handle" => account.name, "workflow_job_id" => job.workflow_job_id}
+
+      for tool <- [GetRunnerJob, ListRunnerJobSteps, ListRunnerJobMetrics, ListRunnerJobLogs] do
+        assert %{"isError" => true, "content" => [%{"text" => "Runner job not found: " <> _}]} =
+                 tool.call(%Plug.Conn{assigns: %{current_user: outsider}}, arguments)
+
+        refute Map.has_key?(tool.call(%Plug.Conn{assigns: %{current_user: user}}, arguments), "isError")
+      end
+    end
+  end
+
   describe "webhook endpoint tools" do
     test "use the same administrative account permission as the dashboard and never return the signing secret" do
       account = %{id: 1, name: "acme"}
       endpoint = webhook_endpoint_fixture()
 
       stub(Accounts, :get_account_by_handle, fn "acme" -> account end)
-      stub(Tuist.Authorization, :authorize, fn :account_update, :subject, ^account -> :ok end)
+      stub(Tuist.Authorization, :authorize, fn :account_webhooks_update, :subject, ^account -> :ok end)
       stub(Webhooks, :list_endpoints, fn 1 -> [endpoint] end)
 
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
@@ -124,7 +183,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
       endpoint = webhook_endpoint_fixture()
 
       stub(Accounts, :get_account_by_handle, fn "acme" -> account end)
-      stub(Tuist.Authorization, :authorize, fn :account_update, :subject, ^account -> :ok end)
+      stub(Tuist.Authorization, :authorize, fn :account_webhooks_update, :subject, ^account -> :ok end)
       stub(Webhooks, :get_account_endpoint, fn "0d574fe6-8908-4c8f-9413-b1d54a4aa465", 1 -> {:ok, endpoint} end)
 
       conn = %Plug.Conn{assigns: %{current_subject: :subject}}
@@ -238,7 +297,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
       assert %{"shapes" => shapes, "xcode_versions" => xcode_versions} = JSON.decode!(text)
       assert %{"platform" => "linux", "vcpus" => 4, "memory_gb" => 8, "default" => false} in shapes
       assert %{"platform" => "macos", "vcpus" => 8, "memory_gb" => 24, "default" => true} in shapes
-      assert %{"xcode_version" => "27.2", "default" => true} in xcode_versions
+      assert %{"xcode_version" => "27.3", "default" => true} in xcode_versions
     end
 
     test "creates a profile and returns its runs-on label", %{account: account, conn: conn} do
@@ -290,7 +349,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
                  "xcode_version" => "15.0"
                })
 
-      assert text =~ "xcode_version must be one of: 27.3-beta, 27.2, 27.1"
+      assert text =~ "xcode_version must be one of: 27.3, 27.3-rc, 27.2, 27.1"
     end
 
     test "refuses to create a profile past the account limit", %{account: account, conn: conn} do
@@ -403,6 +462,111 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
 
       assert %{"isError" => true} =
                DeleteRunnerProfile.call(conn, %{"account_handle" => account.name, "profile_name" => "linux"})
+    end
+  end
+
+  describe "start_remote_build" do
+    setup do
+      stub(Client, :get_repository, fn _installation, "acme/app" ->
+        {:ok, %{"id" => 4242, "full_name" => "acme/app", "default_branch" => "main"}}
+      end)
+
+      stub(Allowance, :exhausted?, fn _ -> false end)
+      stub(RepositorySetups, :config, fn _, "acme/app", _kind -> {:ok, nil} end)
+
+      stub(Dispatch, :resolve_dispatch_target, fn _, [label] ->
+        {:ok, %{pool_name: "pool-linux", requested_dispatch_label: label, platform: :linux, vcpus: 4, memory_gb: 16}}
+      end)
+
+      admin = AccountsFixtures.user_fixture()
+      member = AccountsFixtures.user_fixture()
+      # Organizations come with a default Linux profile.
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      :ok = Accounts.add_user_to_organization(member, organization, role: :user)
+      account = organization.account
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "acme/app"]
+        )
+
+      %{account: account, project: project, admin: admin, member: member}
+    end
+
+    defp gradle_build_arguments(account, project),
+      do: %{
+        "account_handle" => account.name,
+        "project_handle" => project.name,
+        "action" => "gradle",
+        "commit_sha" => String.duplicate("a", 40),
+        "arguments" => [":app:assembleDebug"]
+      }
+
+    test "an administrator's MCP session queues a Gradle build that shares its APK with the newest CLI release", %{
+      account: account,
+      project: project,
+      admin: admin
+    } do
+      stub(CLI, :latest_release, fn -> "4.220.1" end)
+
+      conn = %Plug.Conn{
+        assigns: %{
+          current_subject: %AuthenticatedAccount{account: admin.account, scopes: ["mcp"]},
+          current_user: admin
+        }
+      }
+
+      assert %{"structuredContent" => %{"created" => true, "job" => job, "job_url" => job_url}} =
+               StartRemoteBuild.call(conn, gradle_build_arguments(account, project))
+
+      assert job["job_name"] == "gradle :app:assembleDebug"
+      assert job_url =~ "/#{account.name}/runners/runs/"
+
+      remote_build = Repo.get!(RemoteBuild, job["workflow_job_id"])
+      assert remote_build.created_by_user_id == admin.id
+
+      script =
+        job["workflow_job_id"]
+        |> Tuist.Runners.APIJobs.get_job()
+        |> Map.fetch!(:payload)
+        |> JSON.decode!()
+        |> Map.fetch!("script")
+
+      assert script =~ "tuist_version='4.220.1'\n"
+    end
+
+    test "an account:remote_builds:write token may queue builds; members and mcp-only credentials may not",
+         %{account: account, project: project, member: member} do
+      stub(CLI, :latest_release, fn -> "4.220.1" end)
+      arguments = gradle_build_arguments(account, project)
+
+      call = fn assigns -> StartRemoteBuild.call(%Plug.Conn{assigns: assigns}, arguments) end
+
+      assert %{"structuredContent" => %{"created" => true}} =
+               call.(%{
+                 current_subject: %AuthenticatedAccount{
+                   account: account,
+                   all_projects: true,
+                   scopes: ["ci", "account:sandboxes:write", "account:remote_builds:write"]
+                 }
+               })
+
+      # A read-only MCP credential with no administrator behind it.
+      assert %{"isError" => true} =
+               call.(%{
+                 current_subject: %AuthenticatedAccount{
+                   account: account,
+                   all_projects: true,
+                   scopes: ["mcp"]
+                 }
+               })
+
+      assert %{"isError" => true} =
+               call.(%{
+                 current_subject: %AuthenticatedAccount{account: member.account, scopes: ["mcp"]},
+                 current_user: member
+               })
     end
   end
 

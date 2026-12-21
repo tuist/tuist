@@ -104,7 +104,11 @@ struct CargoRecordedInvocation: CargoCacheAction {
         )
         guard identity.admitsLoader(environment) else { return nil }
         let relocation = CargoRelocation(environment: environment, sysroot: identity.sysroot)
-        let inputHasher = CargoInputHasher(sessionDirectory: environment["TUIST_CARGO_SESSION"].map { URL(fileURLWithPath: $0) })
+        let inputHasher = CargoInputHasher(
+            sessionDirectory: environment["TUIST_CARGO_SESSION"].map { URL(fileURLWithPath: $0) },
+            persistentDirectory: environment["TUIST_CARGO_CACHE_DIR"]
+                .map { URL(fileURLWithPath: $0).appendingPathComponent("verified") }
+        )
         let base = URL(fileURLWithPath: directory.pathString)
         var inputs = [
             keyVersion, CargoReadRecorder.version, directory.pathString, identity.version,

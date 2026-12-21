@@ -4,6 +4,7 @@ import Foundation
 import Mockable
 import Path
 @_spi(TuistLoader) import ProjectDescription
+import TestCoverageAttribution
 import Testing
 import TSCUtility
 import TuistConstants
@@ -13,7 +14,7 @@ import XcodeGraph
 @testable import TuistLoader
 @testable import TuistTesting
 
-@Suite(.withMockedSwiftBackDeploymentLibrariesProvider, .withMockedSDKDeploymentTargetsProvider)
+@Suite(.withMockedSwiftBackDeploymentLibrariesProvider, .withMockedSDKDeploymentTargetsProvider, .coverageAttribution)
 struct PackageInfoMapperTests {
     private var subject: PackageInfoMapper!
     private let fileSystem = FileSystem()
@@ -7618,6 +7619,66 @@ struct PackageInfoMapperTests {
     @Test(
         .inTemporaryDirectory,
         .withMockedSwiftVersionProvider
+    ) func map_whenSettingsHaveTraitConditions_appliesSettingsOfEnabledTraits() async throws {
+        let basePath = try #require(FileSystem.temporaryTestDirectory)
+        let packagePath = basePath.appending(component: "Package")
+        let targetPath = packagePath.appending(components: "Sources", "Target1")
+        try await fileSystem.makeDirectory(at: targetPath)
+        try await fileSystem.touch(targetPath.appending(component: "File.swift"))
+
+        let featureX = PackageInfo.PackageConditionDescription(platformNames: [], config: nil, traits: ["FeatureX"])
+        let featureY = PackageInfo.PackageConditionDescription(platformNames: [], config: nil, traits: ["FeatureY"])
+        let packageInfo = PackageInfo.test(
+            name: "Package",
+            products: [
+                .init(name: "Product1", type: .library(.automatic), targets: ["Target1"]),
+            ],
+            targets: [
+                .test(
+                    name: "Target1",
+                    settings: [
+                        .init(tool: .c, name: .define, condition: featureX, value: ["FEATURE_X_C"]),
+                        .init(tool: .c, name: .define, condition: featureY, value: ["FEATURE_Y_C"]),
+                        .init(tool: .swift, name: .define, condition: nil, value: ["UNCONDITIONAL_SWIFT"]),
+                        .init(tool: .swift, name: .define, condition: featureX, value: ["FEATURE_X_SWIFT"]),
+                        .init(tool: .swift, name: .define, condition: featureY, value: ["FEATURE_Y_SWIFT"]),
+                        .init(tool: .linker, name: .linkedFramework, condition: featureX, value: ["Security"]),
+                        .init(tool: .linker, name: .linkedLibrary, condition: featureY, value: ["sqlite3"]),
+                    ]
+                ),
+            ],
+            traits: [
+                PackageTrait(enabledTraits: ["FeatureX"], name: "default", description: "Default trait"),
+                PackageTrait(enabledTraits: [], name: "FeatureX", description: "Feature X"),
+                PackageTrait(enabledTraits: [], name: "FeatureY", description: "Feature Y"),
+            ],
+            platforms: [.ios]
+        )
+
+        let project = try await subject.map(
+            packageInfo: packageInfo,
+            path: packagePath,
+            packageType: .local,
+            packageSettings: .test(),
+            packageModuleAliases: [:],
+            packageProducts: [:],
+            graphTargetNames: [],
+            enabledTraits: Set(["default"])
+        )
+
+        let target = try #require(project?.targets.first)
+        let baseSettings = try #require(target.settings?.base)
+        #expect(target.dependencies == [.sdk(name: "Security", type: .framework, status: .required)])
+        #expect(baseSettings["GCC_PREPROCESSOR_DEFINITIONS"] == .array(["$(inherited)", "FEATURE_X_C=1"]))
+        #expect(
+            baseSettings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] ==
+                .array(["$(inherited)", "UNCONDITIONAL_SWIFT", "FEATURE_X_SWIFT", "FeatureX"])
+        )
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedSwiftVersionProvider
     ) func map_whenNoTraitsEnabled_doesNotSetSwiftActiveCompilationConditions() async throws {
         let basePath = try #require(FileSystem.temporaryTestDirectory)
         let packagePath = basePath.appending(component: "Package")
@@ -8425,16 +8486,20 @@ struct PackageInfoMapperTests {
 
     @Test(
         .inTemporaryDirectory, .withMockedSwiftVersionProvider
-    ) func map_addsSwiftBackDeploymentLibrariesToRunpathSearchPaths() async throws {
+    ) func map_limitsSwiftBackDeploymentRunpathsToBuildActions() async throws {
         let basePath = try #require(FileSystem.temporaryTestDirectory)
         try await fileSystem.makeDirectory(
             at: basePath.appending(try RelativePath(validating: "Package/Sources/Library"))
         )
 
+        let paths = [
+            "$(TOOLCHAIN_DIR)/usr/lib/swift-6.2/$(PLATFORM_NAME)",
+            "$(TOOLCHAIN_DIR)/usr/lib/swift-test/$(PLATFORM_NAME)",
+        ]
         let backDeploymentProvider = MockSwiftBackDeploymentLibrariesProviding()
         given(backDeploymentProvider)
             .runpathSearchPaths()
-            .willReturn(["$(TOOLCHAIN_DIR)/usr/lib/swift-test/$(PLATFORM_NAME)"])
+            .willReturn(paths)
 
         let project = try await SwiftBackDeploymentLibrariesProvider.$current.withValue(backDeploymentProvider) {
             try await subject.map(
@@ -8449,7 +8514,7 @@ struct PackageInfoMapperTests {
                         targets: [
                             .test(name: "Library"),
                         ],
-                        platforms: [.ios],
+                        platforms: [.ios, .macos],
                         cLanguageStandard: nil,
                         cxxLanguageStandard: nil,
                         swiftLanguageVersions: nil
@@ -8459,12 +8524,16 @@ struct PackageInfoMapperTests {
         }
 
         let mappedTarget = try #require(project?.targets.first(where: { $0.name == "Library" }))
+        let settings = try #require(mappedTarget.settings?.base)
         #expect(
-            mappedTarget.settings?.base["LD_RUNPATH_SEARCH_PATHS"] == .array([
+            settings["LD_RUNPATH_SEARCH_PATHS"] == .array([
                 "$(inherited)",
-                "$(TOOLCHAIN_DIR)/usr/lib/swift-test/$(PLATFORM_NAME)",
+                "$(TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_$(ACTION))",
             ])
         )
+        #expect(settings["TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_build"] == .array(paths))
+        #expect(settings["TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_install"] == nil)
+        #expect(settings["TUIST_SWIFT_BACK_DEPLOYMENT_RUNPATHS_archive"] == nil)
     }
 
     @Test(

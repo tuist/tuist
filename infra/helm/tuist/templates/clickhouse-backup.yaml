@@ -103,13 +103,19 @@ only by pointing the `backups` disk back at it.
 
 Managed clusters have no Prometheus Operator, so there is no PrometheusRule.
 Alert in Grafana Cloud, over the cluster's Pulse metrics, on the absence of a
-recent success rather than on `kube_job_status_failed`:
+recent success rather than on `kube_job_status_failed`, held at zero while a
+backup Job is still running:
 
     (
       time() - max by (cluster, namespace) (
         kube_job_status_completion_time{job_name=~".*-clickhouse-backup-.*"}
       )
-    ) > 30 * 3600
+    ) / 3600
+    * on (cluster, namespace) (
+      max by (cluster, namespace) (
+        kube_job_status_active{job_name=~".*-clickhouse-backup-.*"}
+      ) == bool 0
+    ) > 30
 
 A failed job is kept here on purpose, so a rule that reads one fires until
 somebody deletes the object: a single failure in 2026-W37 alerted for two
@@ -119,9 +125,21 @@ environment whose jobs never ran at all, which is the case worth paging on.
 Absence of a success covers both, and clears itself the moment one lands.
 
 The threshold covers a missed daily plus the hour the schedules allow, so it
-fires on the second consecutive miss rather than on one late run. Failed jobs
-are still kept so their logs can be read: a job pod that lives seconds is
-missed by the log collector entirely, so the object itself is the record.
+fires on the second consecutive miss rather than on one late run.
+
+The hold is for Monday. The full finishes 01:00 plus its runtime on Monday,
+about 22 hours after Sunday's incremental finished, so any full longer than
+about eight hours crosses thirty. Production's does every week: it uploads at
+the replica's 1 Gbit/s link, about 115 MB/s, and took 12.6 hours for 5.3 TB
+in 2026-W50, which alerted at 09:30 and cleared when it finished. A running
+Job is bounded by `timeoutSeconds`, so a wedged one still alerts, at its
+deadline instead of at thirty hours. The hold multiplies rather than using
+`unless`: the Grafana rule alerts on no data, and `unless` returns none while
+a Job runs.
+
+Failed jobs are still kept so their logs can be read: a job pod that lives
+seconds is missed by the log collector entirely, so the object itself is the
+record.
 */}}
 {{- $jobs := list
   (dict "suffix" "full" "schedule" $m.backup.fullSchedule "query" (printf "BACKUP DATABASE \\`%s\\` TO Disk('backups', 'full/$WEEK')" $m.database)
@@ -196,7 +214,13 @@ spec:
                   ch() {
                     clickhouse-client \
                       --host {{ $chName }} \
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+                      --port {{ $m.tls.nativePort }} \
+                      --secure \
+                      --config-file /etc/clickhouse-client-tls/client-tls.xml \
+{{- else }}
                       --port 9000 \
+{{- end }}
                       --user backup \
                       --password "$CLICKHOUSE_PASSWORD" \
                       --receive_timeout {{ $m.backup.timeoutSeconds }} \
@@ -227,5 +251,27 @@ spec:
 {{- end }}
               resources:
                 {{- toYaml $m.backup.resources | nindent 16 }}
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+              volumeMounts:
+                - name: client-tls
+                  mountPath: /etc/clickhouse-client-tls
+                  readOnly: true
+                - name: tls
+                  mountPath: /etc/clickhouse-tls
+                  readOnly: true
+          volumes:
+            - name: client-tls
+              configMap:
+                name: {{ $chName }}-config
+                items:
+                  - key: client-tls.xml
+                    path: client-tls.xml
+            - name: tls
+              secret:
+                secretName: {{ include "tuist.clickhouseTLSSecretName" $ }}
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+{{- end }}
 {{- end }}
 {{- end }}

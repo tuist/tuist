@@ -10,9 +10,7 @@ defmodule Tuist.BuildMetricsTest do
   alias Tuist.Gradle
   alias Tuist.IngestRepo
   alias Tuist.OnceEvents
-  alias Tuist.OnceEvents.Action
   alias Tuist.OnceEvents.Analytics
-  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.GradleFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -439,17 +437,15 @@ defmodule Tuist.BuildMetricsTest do
     project = ProjectsFixtures.project_fixture(build_system: :once)
     run = build("once", project, start_at, exit_status: 1)
 
-    Repo.insert!(%Action{
-      once_run_id: run.id,
-      run_id: run.run_id,
-      project_id: project.id,
-      target_execution_id: "app",
-      capability: "build",
-      identifier: "compiler",
-      result: "infrastructure_error",
-      started_at: start_at,
-      finished_at: DateTime.add(start_at, 1)
-    })
+    {:ok, _} =
+      OnceEvents.ingest_action(run, %{
+        target_execution_id: "app",
+        capability: "build",
+        identifier: "compiler",
+        result: "infrastructure_error",
+        started_at: start_at,
+        finished_at: DateTime.add(start_at, 1)
+      })
 
     result = BuildMetrics.query(project.id, Keyword.merge(opts, build_system: "once", view: "failures"))
     assert %{category: "infrastructure_tooling", builds: 1} in result.rows
@@ -584,17 +580,15 @@ defmodule Tuist.BuildMetricsTest do
     project = ProjectsFixtures.project_fixture(build_system: :once)
     run = build("once", project, start_at, exit_status: 1, failed_test_cases: 1)
 
-    Repo.insert!(%Action{
-      once_run_id: run.id,
-      run_id: run.run_id,
-      project_id: project.id,
-      target_execution_id: "app",
-      capability: "build",
-      identifier: "compiler",
-      result: "infrastructure_error",
-      started_at: start_at,
-      finished_at: DateTime.add(start_at, 1)
-    })
+    {:ok, _} =
+      OnceEvents.ingest_action(run, %{
+        target_execution_id: "app",
+        capability: "build",
+        identifier: "compiler",
+        result: "infrastructure_error",
+        started_at: start_at,
+        finished_at: DateTime.add(start_at, 1)
+      })
 
     build("once", project, start_at, exit_status: 1)
     rows = BuildMetrics.query(project.id, Keyword.merge(opts, build_system: "once", view: "failures")).rows

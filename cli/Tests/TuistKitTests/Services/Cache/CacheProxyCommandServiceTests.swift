@@ -7,8 +7,10 @@ import TuistEnvironmentTesting
 import TuistLoader
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CacheProxyCommandServiceTests {
     @Test(.withMockedEnvironment(), arguments: ["https://cache.example", "https://acme.cache.tuist.dev"])
     func network_trusted_startup_validates_the_resolved_cache_destination(endpoint: String) async throws {

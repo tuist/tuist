@@ -8,11 +8,13 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 
 private let irrelevantBundleName = ""
 
 // swiftlint:disable:next type_body_length
+@Suite(.coverageAttribution)
 struct ResourcesProjectMapperTests {
     private let contentHasher: MockContentHashing
     private let buildableFolderChecker: MockBuildableFolderChecking

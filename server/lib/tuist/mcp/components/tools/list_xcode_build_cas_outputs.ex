@@ -45,7 +45,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildCASOutputs do
               "checksum" => %{"type" => "string"},
               "size" => %{"type" => "integer"},
               "compressed_size" => %{"type" => "integer"},
-              "duration" => %{"type" => "integer"},
+              "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "operation" => %{"type" => "string", "enum" => ["download", "upload"]},
               "type" => %{"type" => "string"}
             },
@@ -73,7 +73,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildCASOutputs do
   @impl EMCP.Tool
   def description,
     do:
-      "List content-addressable storage outputs for a specific Xcode build run. Only available for projects with build_system=xcode. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/builds/build-runs/{id}."
+      "List Xcode content-addressable storage (CAS) operations with sizes, compressed sizes and duration (ms). Match node IDs to compilation cache tasks."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))

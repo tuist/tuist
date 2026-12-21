@@ -7,7 +7,7 @@ defmodule Atlas.Finance.Config do
   @default_report_currency "EUR"
   @default_runway_window_days 180
   @default_sync_overlap_minutes 5
-  @provider_keys ~w(qonto mercury)a
+  @provider_keys ~w(qonto mercury wise)a
 
   def configured_sources(config \\ finance_config()) do
     config
@@ -135,6 +135,7 @@ defmodule Atlas.Finance.Config do
     |> case do
       "qonto" -> :qonto
       "mercury" -> :mercury
+      "wise" -> :wise
       _other -> nil
     end
   end

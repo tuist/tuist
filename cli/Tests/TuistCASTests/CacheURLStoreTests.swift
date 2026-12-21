@@ -5,8 +5,10 @@ import TuistEnvironment
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCAS
 
+@Suite(.coverageAttribution)
 struct CacheURLStoreTests {
     private let service = MockGetCacheEndpointServicing()
     private let subject: CacheURLStore

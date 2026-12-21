@@ -75,3 +75,31 @@ test("does nothing in automated browsers", () => {
   assert.equal(initPageviews({ win }), false);
   assert.equal(sent.length, 0);
 });
+
+test("counts a click on a booking link by the page it was clicked on, and no other link", () => {
+  const { win, sent, documentListeners } = fakeWindow({ href: "https://tuist.dev/pricing?utm_source=x" });
+  class Element {
+    constructor(href) {
+      this.href = href;
+    }
+    closest() {
+      return this;
+    }
+    getAttribute() {
+      return this.href;
+    }
+  }
+  win.Element = Element;
+  initPageviews({ win });
+  sent.length = 0;
+
+  documentListeners.click({ target: new Element("https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true") });
+  documentListeners.auxclick({ target: new Element("https://cal.tuist.dev/team/tuist/tuist") });
+  documentListeners.click({ target: new Element("/users/register") });
+  documentListeners.click({ target: new Element("https://cal.example.com/") });
+
+  assert.deepEqual(sent, [
+    { endpoint: "/api/marketing/pageviews", u: "https://tuist.dev/pricing?utm_source=x", k: "talk_to_us" },
+    { endpoint: "/api/marketing/pageviews", u: "https://tuist.dev/pricing?utm_source=x", k: "talk_to_us" },
+  ]);
+});

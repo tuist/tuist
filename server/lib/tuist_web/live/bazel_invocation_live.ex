@@ -23,6 +23,7 @@ defmodule TuistWeb.BazelInvocationLive do
   alias Tuist.Utilities.DateFormatter
   alias Tuist.Utilities.ThroughputFormatter
   alias TuistWeb.BuildTimelineLoader
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Utilities.Query
@@ -51,6 +52,7 @@ defmodule TuistWeb.BazelInvocationLive do
          socket
          |> assign(:selected_project, project)
          |> assign(:invocation, invocation)
+         |> BuildDependencies.assign_snapshot("bazel", invocation)
          |> assign(
            :failure_category,
            Tuist.BuildMetrics.failure_category(invocation.project_id, "bazel", invocation.invocation_id)
@@ -823,6 +825,11 @@ defmodule TuistWeb.BazelInvocationLive do
           values={@invocation.custom_values || %{}}
           fields={[{dgettext("dashboard_projects", "Bazel version"), @invocation.bazel_version}]}
         />
+        <BuildDependencies.overview
+          :if={@dependency_snapshot}
+          snapshot={@dependency_snapshot}
+          query={@uri.query}
+        />
       </div>
       <div :if={@selected_tab == "cache"} data-part="tab-panel">
         <.cache_tab
@@ -1112,12 +1119,17 @@ defmodule TuistWeb.BazelInvocationLive do
             <.filter_dropdown
               id={@filter_id}
               label={dgettext("dashboard_projects", "Filter")}
+              all_used_label={dgettext("dashboard_projects", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_cache_filters}
             />
           </div>
           <div :if={Enum.any?(@active_cache_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @active_cache_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_cache_filters}
+              label={dgettext("dashboard_projects", "Clear filters")}
+            />
           </div>
           <.table id={@table_id} rows={@cache_events}>
             <:col
@@ -1223,6 +1235,7 @@ defmodule TuistWeb.BazelInvocationLive do
         id: "outcome",
         field: :outcome,
         display_name: cache_status_column_label(selected_cache_view),
+        searchable: false,
         type: :option,
         options: ["hit", "miss", "write"],
         options_display_names: cache_filter_outcome_labels(selected_cache_view),

@@ -42,6 +42,10 @@ defmodule Tuist.Accounts.AgentAuth do
   @id_jag_max_auth_age_seconds 60 * 60
   @clock_skew_seconds 120
   @max_otp_attempts 5
+  # Resends and new registrations mint fresh codes with fresh per-code counters,
+  # so the guess budget that bounds brute force is per email, not per code.
+  @max_otp_failures_per_email 10
+  @otp_failure_window_seconds 60 * 60
   @assertion_revoked_event "https://schemas.workos.com/events/agent/auth/identity/assertion/revoked"
 
   def scopes, do: @scopes
@@ -773,6 +777,8 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_not_claimed(registration),
            :ok <- ensure_claim_token_valid(registration),
            :ok <- ensure_otp_valid(registration),
+           :ok <- ensure_code_was_emailed(registration),
+           :ok <- ensure_email_otp_failure_budget(registration.email),
            :ok <- ensure_sso_policy_satisfied(registration.email),
            true <- secure_compare_hash(hash_secret(otp), registration.otp_hash),
            user = get_or_provision_user!(registration.email),
@@ -833,7 +839,8 @@ defmodule Tuist.Accounts.AgentAuth do
           actor_ip: Map.get(attrs, :claim_completed_ip),
           metadata: %{
             claim_attempt_id: updated_registration.claim_attempt_id,
-            otp_attempt_count: updated_registration.otp_attempt_count
+            otp_attempt_count: updated_registration.otp_attempt_count,
+            email: updated_registration.email
           },
           occurred_at: now
         })
@@ -935,6 +942,49 @@ defmodule Tuist.Accounts.AgentAuth do
     else
       :ok
     end
+  end
+
+  # Protocol flows (service_auth, anonymous claims, provider step-up) return the
+  # current code to the agent, for a signed-in user to confirm in the browser.
+  # Only a code the server emailed proves the mailbox, so the emailed-code
+  # completion refuses an attempt whose code was minted for the agent.
+  defp ensure_code_was_emailed(%AgentRegistration{id: id, claim_attempt_id: claim_attempt_id}) do
+    minted_for_agent? =
+      Repo.exists?(
+        from(e in AgentRegistrationEvent,
+          where:
+            e.agent_registration_id == ^id and e.event_type == :user_code_minted and
+              fragment("?->>'claim_attempt_id'", e.metadata) == ^claim_attempt_id
+        )
+      )
+
+    if minted_for_agent?, do: {:error, :invalid_claim_token}, else: :ok
+  end
+
+  defp ensure_email_otp_failure_budget(nil), do: :ok
+
+  # Counts by the email recorded on each failure, since an anonymous registration
+  # can be pointed at another email after its failed guesses. The lock serializes
+  # concurrent guesses at different registrations of the same email.
+  defp ensure_email_otp_failure_budget(email) do
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["agent-claim-otp:#{email}"])
+
+    since =
+      Time.utc_now()
+      |> DateTime.add(-@otp_failure_window_seconds, :second)
+      |> DateTime.truncate(:second)
+
+    failures =
+      Repo.aggregate(
+        from(e in AgentRegistrationEvent,
+          where:
+            e.event_type == :otp_failed and e.occurred_at > ^since and
+              fragment("?->>'email'", e.metadata) == ^email
+        ),
+        :count
+      )
+
+    if failures >= @max_otp_failures_per_email, do: {:error, :rate_limited}, else: :ok
   end
 
   defp ensure_otp_valid(%AgentRegistration{} = registration) do

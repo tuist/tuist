@@ -152,6 +152,40 @@ defmodule TuistOpsWeb.AtlasSSHCertificateControllerTest do
     assert Repo.aggregate(Grant, :count) == 1
   end
 
+  test "an operator grant names the ops principal and nothing else changes", %{
+    conn: conn,
+    key: key,
+    body: body
+  } do
+    response = json_response(post_certificate(conn, key, Map.put(body, "tier", "operator")), 201)
+
+    assert %{"principal" => "ops@" <> @machine, "tier" => "operator", "certificate" => line} =
+             response
+
+    cert = decode_certificate(line)
+    assert cert.principals == ["ops@" <> @machine]
+    assert cert.key_id =~ "tier=operator"
+    assert cert.critical_options == [{"source-address", "100.64.0.0/10,192.168.0.0/16"}]
+    assert cert.extensions == ["permit-pty"]
+    assert Repo.one!(Grant).tier == "operator"
+  end
+
+  test "a call without a tier is a diag grant", %{conn: conn, key: key, body: body} do
+    assert %{"principal" => "diag@" <> @machine, "tier" => "diag", "certificate" => line} =
+             json_response(post_certificate(conn, key, body), 201)
+
+    assert decode_certificate(line).key_id =~ "tier=diag"
+    assert Repo.one!(Grant).tier == "diag"
+  end
+
+  test "refuses an unknown tier", %{conn: conn, key: key, body: body} do
+    for tier <- ["admin", "", "Operator"] do
+      assert json_response(post_certificate(conn, key, Map.put(body, "tier", tier)), 422)
+    end
+
+    assert Repo.aggregate(Grant, :count) == 0
+  end
+
   test "signs only Ed25519 keys", %{conn: conn, key: key, body: body} do
     rsa =
       "ssh-rsa " <>

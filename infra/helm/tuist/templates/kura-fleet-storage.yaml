@@ -208,13 +208,19 @@ spec:
   # kura-cache (the public OVH cache pools, which provision scw-local-nvme
   # PVCs) or rack-storage (a rack's storage nodes). The provisioner itself
   # tolerates only the first: it needs the cluster's API Service, which a
-  # rack node cannot reach.
+  # rack node cannot reach. It also creates the Postgres WAL volumes
+  # (scw-local-nvme `walStorage`), so it tolerates the dedicated Postgres
+  # pool's taint too.
   tolerations:
     - key: tuist.dev/kura-cache
       operator: Exists
       effect: NoSchedule
     - key: tuist.dev/rack-storage
       operator: Exists
+      effect: NoSchedule
+    - key: tuist.dev/stateful
+      operator: Equal
+      value: postgres
       effect: NoSchedule
   # The setup/teardown hooks nsenter into PID 1's namespaces to run the
   # node's xfs_quota against the node's own view of /data. Both are needed:

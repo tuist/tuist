@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<!-- Animated Tuist Noora maze-race benchmark: Kura vs Buildbarn (25,000 Bazel REAPI ops).
+     Driven deterministically via window.renderFrame(seconds) for video capture,
+     or auto-played in a browser. Renders the final state statically by default. -->
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="card-sizes" content="x" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 36px 56px 32px;
+        background: var(--noora-surface-background-primary);
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      [data-theme="light"] .brand.dark,
+      [data-theme="dark"] .brand.light {
+        display: none;
+      }
+
+      .hero {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 24px;
+      }
+
+      h1 {
+        font-weight: var(--noora-font-weight-medium);
+        font-size: 44px;
+        line-height: 1.05;
+        letter-spacing: -0.035em;
+        color: var(--noora-surface-label-primary);
+      }
+
+      .subtitle {
+        color: var(--noora-surface-label-tertiary);
+        font: 19px/1.2 var(--noora-font-code);
+      }
+
+      .arena {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: stretch;
+        gap: 20px;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .vs {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--noora-surface-label-tertiary);
+        font-size: 20px;
+        font-weight: var(--noora-font-weight-medium);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .racer {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 16px 22px;
+        border-radius: 20px;
+        background: var(--noora-surface-background-secondary);
+        border: 1px solid oklch(from var(--noora-surface-label-primary) l c h / 0.1);
+        overflow: hidden;
+      }
+
+      .racer.kura {
+        border-color: oklch(from var(--noora-chart-primary) l c h / 0.38);
+      }
+
+      .racer-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .racer-name {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 26px;
+        font-weight: var(--noora-font-weight-medium);
+        letter-spacing: -0.02em;
+        color: var(--noora-surface-label-primary);
+      }
+
+      .dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+
+      .kura .dot {
+        background: var(--noora-chart-primary);
+      }
+
+      .buildbarn .dot {
+        background: var(--noora-surface-label-tertiary);
+      }
+
+      .racer-meta {
+        color: var(--noora-surface-label-tertiary);
+        font: 17px/1 var(--noora-font-code);
+      }
+
+      .maze-wrap {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .maze-svg {
+        width: 100%;
+        height: 256px;
+        overflow: visible;
+      }
+
+      .racer-stats {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .stats-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font: 20px/1 var(--noora-font-code);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ops {
+        color: var(--noora-surface-label-secondary);
+      }
+
+      .timer {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: var(--noora-font-weight-medium);
+        color: var(--noora-surface-label-primary);
+      }
+
+      .kura .timer.done {
+        color: var(--noora-chart-primary);
+      }
+
+      .check {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
+        opacity: 0;
+        transform: scale(0.7);
+      }
+
+      .kura .check {
+        background: var(--noora-chart-primary);
+        color: var(--noora-surface-background-primary);
+      }
+
+      .buildbarn .check {
+        background: var(--noora-surface-label-secondary);
+        color: var(--noora-surface-background-primary);
+      }
+
+      .timer.done .check {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      .stats-sub {
+        display: flex;
+        justify-content: space-between;
+        font: 17px/1 var(--noora-font-code);
+        color: var(--noora-surface-label-tertiary);
+      }
+
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        white-space: nowrap;
+        color: var(--noora-surface-label-tertiary);
+        font: 17px/1 var(--noora-font-code);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img class="brand light" src="../../server/priv/static/marketing/images/brand/tuist-wordmark.svg" alt="Tuist" />
+      <img class="brand dark" src="../../server/priv/static/marketing/images/brand/tuist-wordmark-dark.svg" alt="Tuist" />
+      <div class="scaled">
+        <span class="noora-badge" data-style="light-fill" data-color="success" data-size="large"><span>1.5× faster · 2.1× less CPU</span></span>
+      </div>
+    </header>
+
+    <div class="hero">
+      <h1>Kura vs Buildbarn</h1>
+      <div class="subtitle">25,000 Bazel REAPI ops · c=16 · auth off</div>
+    </div>
+
+    <main class="arena">
+      <section class="racer kura">
+        <div class="racer-head">
+          <div class="racer-name"><span class="dot"></span>Kura</div>
+          <div class="racer-meta">Rust · mmap · RocksDB</div>
+        </div>
+        <div class="maze-wrap">
+          <svg id="maze-kura" class="maze-svg" viewBox="0 0 468 348" aria-label="Kura maze replay"></svg>
+        </div>
+        <div class="racer-stats">
+          <div class="stats-top">
+            <span class="ops" id="ops-kura">25,000 / 25,000 ops</span>
+            <span class="timer done" id="timer-kura">
+              <span class="check">✓</span>
+              <span id="time-kura">3.40 s</span>
+            </span>
+          </div>
+          <div class="stats-sub">
+            <span id="rps-kura">7,355 req/s · 344 MB/s</span>
+            <span>5.10 s CPU</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="vs">vs</div>
+
+      <section class="racer buildbarn">
+        <div class="racer-head">
+          <div class="racer-name"><span class="dot"></span>Buildbarn</div>
+          <div class="racer-meta">Go · bb-storage · local</div>
+        </div>
+        <div class="maze-wrap">
+          <svg id="maze-bb" class="maze-svg" viewBox="0 0 468 348" aria-label="Buildbarn maze replay"></svg>
+        </div>
+        <div class="racer-stats">
+          <div class="stats-top">
+            <span class="ops" id="ops-bb">25,000 / 25,000 ops</span>
+            <span class="timer done" id="timer-bb">
+              <span class="check">✓</span>
+              <span id="time-bb">5.10 s</span>
+            </span>
+          </div>
+          <div class="stats-sub">
+            <span id="rps-bb">4,900 req/s · 230 MB/s</span>
+            <span>10.72 s CPU</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>1:1 real time · Read · ZSTD · ActionCache · FindMissingBlobs</span>
+      <span>kura/test/bench/reapi/run.sh</span>
+    </footer>
+
+    <script>
+      (function () {
+        // Real measured wall times from kura/test/bench/reapi/run.sh (25,000 ops, identical corpus & host)
+        const TOTAL_OPS = 25000;
+        const KURA_DURATION = 3.40;
+        const BB_DURATION = 5.10;
+        const LEAD_IN = 0.40;
+        const COLS = 15;
+        const ROWS = 11;
+        const CELL = 30;
+        const PAD = 9;
+
+        // Deterministic PRNG so both racers get the exact same engaging maze every render
+        function mulberry32(seed) {
+          return function () {
+            let t = (seed += 0x6d2b79f5);
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          };
+        }
+
+        function generateMaze(cols, rows, seed) {
+          const rand = mulberry32(seed);
+          const walls = Array.from({ length: rows }, () =>
+            Array.from({ length: cols }, () => ({ N: true, E: true, S: true, W: true }))
+          );
+          const visited = Array.from({ length: rows }, () => Array(cols).fill(false));
+          const dirs = [
+            { k: "N", opp: "S", dx: 0, dy: -1 },
+            { k: "E", opp: "W", dx: 1, dy: 0 },
+            { k: "S", opp: "N", dx: 0, dy: 1 },
+            { k: "W", opp: "E", dx: -1, dy: 0 },
+          ];
+          const stack = [[0, 0]];
+          visited[0][0] = true;
+          while (stack.length > 0) {
+            const [cx, cy] = stack[stack.length - 1];
+            const next = [];
+            for (const d of dirs) {
+              const nx = cx + d.dx;
+              const ny = cy + d.dy;
+              if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && !visited[ny][nx]) {
+                next.push({ nx, ny, d });
+              }
+            }
+            if (next.length === 0) {
+              stack.pop();
+            } else {
+              const pick = next[Math.floor(rand() * next.length)];
+              walls[cy][cx][pick.d.k] = false;
+              walls[pick.ny][pick.nx][pick.d.opp] = false;
+              visited[pick.ny][pick.nx] = true;
+              stack.push([pick.nx, pick.ny]);
+            }
+          }
+          // Open entrance (top-left) and exit (bottom-right)
+          walls[0][0].N = false;
+          walls[rows - 1][cols - 1].S = false;
+          return walls;
+        }
+
+        // BFS from (0,0) to (cols-1, rows-1): returns ordered exploration edges + solution path
+        function solveBFS(walls, cols, rows) {
+          const dirs = [
+            { k: "E", dx: 1, dy: 0 },
+            { k: "S", dx: 0, dy: 1 },
+            { k: "W", dx: -1, dy: 0 },
+            { k: "N", dx: 0, dy: -1 },
+          ];
+          const key = (x, y) => `${x},${y}`;
+          const parent = new Map();
+          const seen = new Set([key(0, 0)]);
+          const queue = [[0, 0]];
+          const edges = [];
+          let found = false;
+
+          while (queue.length > 0 && !found) {
+            const [x, y] = queue.shift();
+            for (const d of dirs) {
+              if (walls[y][x][d.k]) continue;
+              const nx = x + d.dx;
+              const ny = y + d.dy;
+              if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+              const nk = key(nx, ny);
+              if (seen.has(nk)) continue;
+              seen.add(nk);
+              parent.set(nk, [x, y]);
+              edges.push({ x1: x, y1: y, x2: nx, y2: ny });
+              if (nx === cols - 1 && ny === rows - 1) {
+                found = true;
+                break;
+              }
+              queue.push([nx, ny]);
+            }
+          }
+
+          const path = [];
+          let cur = [cols - 1, rows - 1];
+          while (cur) {
+            path.push(cur);
+            cur = parent.get(key(cur[0], cur[1]));
+          }
+          path.reverse();
+          return { edges, path };
+        }
+
+        const walls = generateMaze(COLS, ROWS, 20261224);
+        const bfs = solveBFS(walls, COLS, ROWS);
+
+        const cx = (x) => PAD + x * CELL + CELL / 2;
+        const cy = (y) => PAD + y * CELL + CELL / 2;
+
+        function svgEl(tag, attrs = {}) {
+          const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+          for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+          return el;
+        }
+
+        function buildMazeView(svgId, palette) {
+          const svg = document.getElementById(svgId);
+          svg.innerHTML = "";
+
+          // Explored BFS edges (revealed incrementally)
+          const exploredGroup = svgEl("g", {
+            stroke: palette.explored,
+            "stroke-width": "3.5",
+            "stroke-linecap": "round",
+            fill: "none",
+          });
+          const edgeEls = bfs.edges.map((e) => {
+            const line = svgEl("line", {
+              x1: cx(e.x1),
+              y1: cy(e.y1),
+              x2: cx(e.x2),
+              y2: cy(e.y2),
+              opacity: "0",
+            });
+            exploredGroup.appendChild(line);
+            return line;
+          });
+          svg.appendChild(exploredGroup);
+
+          // Active solution path polyline (revealed proportionally + solid highlight at finish)
+          const pathPts = [
+            `${cx(0)},${PAD - 5}`,
+            ...bfs.path.map(([x, y]) => `${cx(x)},${cy(y)}`),
+            `${cx(COLS - 1)},${PAD + ROWS * CELL + 5}`,
+          ].join(" ");
+
+          const solPath = svgEl("polyline", {
+            points: pathPts,
+            fill: "none",
+            stroke: palette.solution,
+            "stroke-width": "5",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+          });
+          svg.appendChild(solPath);
+
+          // Maze walls on top for crisp geometry
+          const wallSegments = [];
+          for (let y = 0; y < ROWS; y++) {
+            for (let x = 0; x < COLS; x++) {
+              const x0 = PAD + x * CELL;
+              const y0 = PAD + y * CELL;
+              const x1 = x0 + CELL;
+              const y1 = y0 + CELL;
+              const w = walls[y][x];
+              if (w.N) wallSegments.push(`M${x0} ${y0}L${x1} ${y0}`);
+              if (w.W) wallSegments.push(`M${x0} ${y0}L${x0} ${y1}`);
+              if (y === ROWS - 1 && w.S) wallSegments.push(`M${x0} ${y1}L${x1} ${y1}`);
+              if (x === COLS - 1 && w.E) wallSegments.push(`M${x1} ${y0}L${x1} ${y1}`);
+            }
+          }
+          svg.appendChild(
+            svgEl("path", {
+              d: wallSegments.join(""),
+              fill: "none",
+              stroke: palette.wall,
+              "stroke-width": "3.2",
+              "stroke-linecap": "round",
+              "stroke-linejoin": "round",
+            })
+          );
+
+          // Start and goal markers
+          const startDot = svgEl("circle", {
+            cx: cx(0),
+            cy: PAD - 5,
+            r: "4.5",
+            fill: palette.solution,
+          });
+          const goalRing = svgEl("circle", {
+            cx: cx(COLS - 1),
+            cy: PAD + ROWS * CELL + 5,
+            r: "5.5",
+            fill: palette.bg,
+            stroke: palette.wall,
+            "stroke-width": "2.5",
+          });
+          const headDot = svgEl("circle", {
+            cx: cx(0),
+            cy: cy(0),
+            r: "5.5",
+            fill: palette.solution,
+          });
+          svg.appendChild(startDot);
+          svg.appendChild(goalRing);
+          svg.appendChild(headDot);
+
+          const totalLen = solPath.getTotalLength();
+          solPath.setAttribute("stroke-dasharray", String(totalLen));
+          solPath.setAttribute("stroke-dashoffset", String(totalLen));
+
+          return {
+            update(progress) {
+              const p = Math.max(0, Math.min(1, progress));
+              const shownEdges = Math.floor(p * edgeEls.length);
+              for (let i = 0; i < edgeEls.length; i++) {
+                edgeEls[i].setAttribute("opacity", i < shownEdges ? "1" : "0");
+              }
+              solPath.setAttribute("stroke-dashoffset", String(totalLen * (1 - p)));
+              if (p <= 0) {
+                headDot.setAttribute("cx", String(cx(0)));
+                headDot.setAttribute("cy", String(PAD - 5));
+                headDot.setAttribute("opacity", "1");
+                goalRing.setAttribute("fill", palette.bg);
+                goalRing.setAttribute("stroke", palette.wall);
+              } else if (p < 1) {
+                const pt = solPath.getPointAtLength(totalLen * p);
+                headDot.setAttribute("cx", String(pt.x));
+                headDot.setAttribute("cy", String(pt.y));
+                headDot.setAttribute("opacity", "1");
+                goalRing.setAttribute("fill", palette.bg);
+                goalRing.setAttribute("stroke", palette.wall);
+              } else {
+                headDot.setAttribute("opacity", "0");
+                goalRing.setAttribute("fill", palette.solution);
+                goalRing.setAttribute("stroke", palette.solution);
+              }
+            },
+          };
+        }
+
+        const rootStyle = getComputedStyle(document.documentElement);
+        const primaryPurple = rootStyle.getPropertyValue("--noora-chart-primary").trim() || "#8b6cf6";
+        const labelPrimary = rootStyle.getPropertyValue("--noora-surface-label-primary").trim() || "#ffffff";
+        const labelSecondary = rootStyle.getPropertyValue("--noora-surface-label-secondary").trim() || "#a1a1aa";
+        const labelTertiary = rootStyle.getPropertyValue("--noora-surface-label-tertiary").trim() || "#71717a";
+        const bgSecondary = rootStyle.getPropertyValue("--noora-surface-background-secondary").trim() || "#16161a";
+
+        const kuraView = buildMazeView("maze-kura", {
+          wall: "rgba(255, 255, 255, 0.28)",
+          explored: "rgba(139, 108, 246, 0.44)",
+          solution: primaryPurple,
+          bg: bgSecondary,
+        });
+
+        const bbView = buildMazeView("maze-bb", {
+          wall: "rgba(255, 255, 255, 0.28)",
+          explored: "rgba(255, 255, 255, 0.26)",
+          solution: labelSecondary,
+          bg: bgSecondary,
+        });
+
+        const fmtOps = (n) => n.toLocaleString("en-US");
+
+        const opsKura = document.getElementById("ops-kura");
+        const timerKura = document.getElementById("timer-kura");
+        const timeKura = document.getElementById("time-kura");
+
+        const opsBb = document.getElementById("ops-bb");
+        const timerBb = document.getElementById("timer-bb");
+        const timeBb = document.getElementById("time-bb");
+
+        window.renderFrame = function (sec) {
+          const raceTime = Math.max(0, sec - LEAD_IN);
+          const kp = Math.min(1, raceTime / KURA_DURATION);
+          const bp = Math.min(1, raceTime / BB_DURATION);
+
+          kuraView.update(kp);
+          bbView.update(bp);
+
+          const kOps = Math.round(kp * TOTAL_OPS);
+          const bOps = Math.round(bp * TOTAL_OPS);
+          opsKura.textContent = `${fmtOps(kOps)} / ${fmtOps(TOTAL_OPS)} ops`;
+          opsBb.textContent = `${fmtOps(bOps)} / ${fmtOps(TOTAL_OPS)} ops`;
+
+          const kSec = Math.min(raceTime, KURA_DURATION);
+          const bSec = Math.min(raceTime, BB_DURATION);
+          timeKura.textContent = `${kSec.toFixed(2)} s`;
+          timeBb.textContent = `${bSec.toFixed(2)} s`;
+
+          timerKura.classList.toggle("done", kp >= 1);
+          timerBb.classList.toggle("done", bp >= 1);
+        };
+
+        // Default static render (e.g. socials/render.mjs): show finished end state
+        window.renderFrame(LEAD_IN + BB_DURATION + 0.5);
+      })();
+    </script>
+  </body>
+</html>

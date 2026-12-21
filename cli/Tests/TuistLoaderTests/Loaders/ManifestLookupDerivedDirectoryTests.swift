@@ -9,6 +9,7 @@ import TuistCore
 import TuistRootDirectoryLocator
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistLoader
 @testable import TuistTesting
 
@@ -16,6 +17,7 @@ import XcodeGraph
 /// framework into the binary cache. Recursive manifest lookups and the globs a manifest declares must not follow those
 /// links: on large graphs there are thousands of them, and walking each destination tree dominated the time spent
 /// loading the workspace.
+@Suite(.coverageAttribution)
 struct ManifestLookupDerivedDirectoryTests {
     private let fileSystem = FileSystem()
 

@@ -50,7 +50,10 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
   import Ecto.Query
 
   alias Atlas.Engineering.Alerts
+  alias Atlas.Engineering.Errors.DropAlerter
+  alias Atlas.Engineering.Errors.FlushTimer
   alias Atlas.Engineering.Errors.Issue
+  alias Atlas.Engineering.Errors.IssueAccountCoalescer
   alias Atlas.Engineering.Errors.SentryEvent
   alias Atlas.Engineering.Projects.Project
   alias Atlas.Repo
@@ -69,13 +72,15 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
   `:domain_id` in `opts` when the event came in through a domain-scoped
   Data Source Name; omit it (or pass nil) for the project-level DSN.
   `:legacy_fingerprint` names the issue a new one carries over from (see
-  Regrouping). Non-blocking.
+  Regrouping). Pass `:account_id` to count an impacted account in the
+  same window as its issue. Non-blocking.
   """
   def observe(server, %Project{} = project, fingerprint, %SentryEvent{} = event, opts \\ [])
       when is_binary(fingerprint) do
     domain_id = Keyword.get(opts, :domain_id)
     legacy = Keyword.get(opts, :legacy_fingerprint)
-    GenServer.cast(server, {:observe, project, domain_id, fingerprint, legacy, event})
+    account_id = Keyword.get(opts, :account_id)
+    GenServer.cast(server, {:observe, project, domain_id, fingerprint, legacy, event, account_id})
   end
 
   @doc """
@@ -90,46 +95,42 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
   def init(opts) do
     Process.flag(:trap_exit, true)
     interval = Keyword.get(opts, :flush_interval_ms, @flush_interval_ms)
-    timer = Process.send_after(self(), :tick, interval)
+    timer = FlushTimer.start(interval)
 
     {:ok,
      %{
        # Accumulator keyed by {project_id, domain_id, fingerprint}. A
        # domain_id of nil is the project-level DSN and gets its own
-       # bucket, distinct from any domain-scoped observation of the same
-       # fingerprint. Value shape documented on `merge_observation/4`.
+       # bucket, distinct from any domain-scoped observation of the same fingerprint.
        accumulator: %{},
+       accounts: %{},
        timer: timer,
        interval: interval
      }}
   end
 
   @impl true
-  def handle_cast({:observe, project, domain_id, fingerprint, legacy, event}, state) do
+  def handle_cast({:observe, project, domain_id, fingerprint, legacy, event, account_id}, state) do
     key = {project.id, domain_id, fingerprint}
     entry = Map.get(state.accumulator, key)
-    updated = merge_observation(entry, project, domain_id, fingerprint, legacy, event)
-    {:noreply, %{state | accumulator: Map.put(state.accumulator, key, updated)}}
+    ts = event_timestamp(event)
+    updated = merge_observation(entry, project, domain_id, fingerprint, legacy, event, ts)
+    accounts = IssueAccountCoalescer.observe(state.accounts, updated.id, account_id, ts)
+    {:noreply, %{state | accumulator: Map.put(state.accumulator, key, updated), accounts: accounts}}
   end
 
   @impl true
-  def handle_info(:tick, state) do
-    do_flush(state.accumulator)
-    timer = Process.send_after(self(), :tick, state.interval)
-    {:noreply, %{state | accumulator: %{}, timer: timer}}
-  end
+  def handle_info(message, state), do: FlushTimer.tick(message, state, &drain/1)
 
   @impl true
-  def handle_call(:flush, _from, state) do
-    Process.cancel_timer(state.timer)
-    do_flush(state.accumulator)
-    timer = Process.send_after(self(), :tick, state.interval)
-    {:reply, :ok, %{state | accumulator: %{}, timer: timer}}
-  end
+  def handle_call(:flush, _from, state), do: FlushTimer.flush(state, &drain/1)
 
   @impl true
-  def terminate(_reason, %{accumulator: accumulator}) do
-    do_flush(accumulator)
+  def terminate(_reason, state), do: drain(state)
+
+  defp drain(state) do
+    do_flush(state.accumulator, state.accounts)
+    %{state | accumulator: %{}, accounts: %{}}
   end
 
   # An accumulator entry holds everything the upsert row needs plus
@@ -137,9 +138,7 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
   # matching). The most-recently-observed values win for the mutable
   # metadata (title/culprit/level/platform/environment); count is
   # additive; first/last-seen are min/max of every event's timestamp.
-  defp merge_observation(nil, project, domain_id, fingerprint, legacy, event) do
-    ts = event_timestamp(event)
-
+  defp merge_observation(nil, project, domain_id, fingerprint, legacy, event, ts) do
     %{
       id: Issue.deterministic_id(project.id, domain_id, fingerprint),
       legacy_ids: legacy_ids(project, domain_id, fingerprint, legacy),
@@ -159,9 +158,7 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
     }
   end
 
-  defp merge_observation(entry, project, domain_id, fingerprint, legacy, event) do
-    ts = event_timestamp(event)
-
+  defp merge_observation(entry, project, domain_id, fingerprint, legacy, event, ts) do
     %{
       entry
       | legacy_ids: Enum.uniq(entry.legacy_ids ++ legacy_ids(project, domain_id, fingerprint, legacy)),
@@ -200,11 +197,30 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
   defp truncate(nil, _), do: nil
   defp truncate(bin, max) when is_binary(bin), do: String.slice(bin, 0, max)
 
-  defp do_flush(accumulator) when map_size(accumulator) == 0, do: :ok
+  defp do_flush(accumulator, _accounts) when map_size(accumulator) == 0, do: :ok
 
-  defp do_flush(accumulator) do
+  defp do_flush(accumulator, accounts) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     entries = Map.values(accumulator)
+
+    try do
+      upsert_issues(entries, now)
+    rescue
+      error ->
+        count = Enum.sum_by(entries, & &1.count)
+        DropAlerter.report_counter_failure(:issue_failure, count)
+
+        Logger.error("issue_coalescer: dropped #{count} issue bumps: #{inspect(error.__struct__)}",
+          domain: [:atlas_errors]
+        )
+    else
+      {issues, before} ->
+        IssueAccountCoalescer.flush(accounts, now)
+        evaluate_alerts_for(issues, entries, before)
+    end
+  end
+
+  defp upsert_issues(entries, now) do
     ids = Enum.map(entries, & &1.id)
 
     # Snapshot the pre-flush state so `Hive.Alerts.evaluate_error_issue/3`
@@ -216,34 +232,14 @@ defmodule Atlas.Engineering.Errors.IssueCoalescer do
 
     rows = Enum.map(entries, &(&1 |> row_for_upsert(now) |> carry_over(Map.get(legacy_by_id, &1.id))))
 
-    try do
-      {_inserted, after_issues} =
-        Repo.insert_all(
-          Issue,
-          rows,
-          on_conflict: on_conflict_query(),
-          conflict_target: [:project_id, :domain_id, :fingerprint],
-          returning: true
-        )
+    {_inserted, after_issues} =
+      Repo.insert_all(Issue, rows,
+        on_conflict: on_conflict_query(),
+        conflict_target: [:project_id, :domain_id, :fingerprint],
+        returning: true
+      )
 
-      evaluate_alerts_for(after_issues, entries, Map.merge(legacy_by_id, before_by_id))
-      length(after_issues)
-    rescue
-      error ->
-        total_events = Enum.reduce(entries, 0, &(&2 + &1.count))
-
-        Logger.error(
-          "issue_coalescer: flush failed for #{map_size(accumulator)} fingerprint(s) " <>
-            "(#{total_events} event bumps dropped): #{Exception.message(error)}"
-        )
-
-        # Follow-up: wire alerting for coalescer flush failures.
-        Logger.warning(
-          "issue_coalescer: alert #{inspect({:issue_coalescer_flush_failed, Exception.message(error)})} fingerprints=#{map_size(accumulator)} events=#{total_events}"
-        )
-
-        0
-    end
+    {after_issues, Map.merge(legacy_by_id, before_by_id)}
   end
 
   defp snapshot_before(ids) do

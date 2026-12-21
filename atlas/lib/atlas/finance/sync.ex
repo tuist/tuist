@@ -11,6 +11,7 @@ defmodule Atlas.Finance.Sync do
   alias Atlas.Finance.Providers.Helpers
   alias Atlas.Finance.Providers.Mercury
   alias Atlas.Finance.Providers.Qonto
+  alias Atlas.Finance.Providers.Wise
   alias Atlas.Finance.Source
   alias Atlas.Finance.SyncRun
   alias Atlas.Finance.Transaction
@@ -115,6 +116,7 @@ defmodule Atlas.Finance.Sync do
 
   defp default_provider(:qonto), do: Qonto
   defp default_provider(:mercury), do: Mercury
+  defp default_provider(:wise), do: Wise
   defp default_provider(_provider), do: nil
 
   defp ensure_source(source_config) do

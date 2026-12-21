@@ -65,7 +65,7 @@ defmodule Atlas.Accounts.POCs.Notifier do
       {:ok, :skipped}
     else
       blocks = request_blocks(poc, request)
-      text = "#{request.email} is requesting access to #{poc.title}"
+      text = "#{escape(request.email)} is requesting access to #{escape(poc.title)}"
 
       case SlackAPI.post_message(:company, channel, text, blocks) do
         {:ok, %{"ts" => ts}} -> {:ok, {channel, ts}}
@@ -82,14 +82,14 @@ defmodule Atlas.Accounts.POCs.Notifier do
 
   def refresh_slack_message(%POC{} = poc, %AccessRequest{} = request) do
     blocks = request_blocks(poc, request)
-    text = "#{request.email} · access request · #{AccessRequest.status(request)}"
+    text = "#{escape(request.email)} · access request · #{AccessRequest.status(request)}"
 
     SlackAPI.update_message(:company, request.slack_channel_id, request.slack_message_ts, text, blocks)
   end
 
   defp request_blocks(poc, request) do
     [
-      section_block(header_text(poc, request)),
+      section_block(header_text(poc, request), verbatim: true),
       section_block(status_line(request))
     ]
     |> maybe_append_metadata(poc, request)
@@ -97,7 +97,15 @@ defmodule Atlas.Accounts.POCs.Notifier do
   end
 
   defp header_text(poc, request) do
-    "*POC access request*\n<mailto:#{request.email}|#{request.email}> is asking to open *#{poc.title}*."
+    "*POC access request*\n#{email_label(request.email)} is asking to open *#{escape(poc.title)}*."
+  end
+
+  # The visitor types the address before verifying it, and only its domain is
+  # checked, so it can carry `|`, `<`, or a URL. Only an ordinary address
+  # becomes a mailto link; anything else is shown as escaped text.
+  @linkable_email ~r/\A[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+\z/
+  defp email_label(email) do
+    if Regex.match?(@linkable_email, email), do: "<mailto:#{email}|#{email}>", else: escape(email)
   end
 
   defp status_line(request) do
@@ -119,9 +127,9 @@ defmodule Atlas.Accounts.POCs.Notifier do
         {"User agent", request.requester_user_agent}
       ]
       |> Enum.filter(fn {_k, v} -> is_binary(v) and v != "" end)
-      |> Enum.map_join("\n", fn {k, v} -> "*#{k}:* #{v}" end)
+      |> Enum.map_join("\n", fn {k, v} -> "*#{k}:* #{escape(v)}" end)
 
-    if metadata == "", do: blocks, else: blocks ++ [section_block(metadata)]
+    if metadata == "", do: blocks, else: blocks ++ [section_block(metadata, verbatim: true)]
   end
 
   defp maybe_append_action_buttons(blocks, request) do
@@ -132,8 +140,23 @@ defmodule Atlas.Accounts.POCs.Notifier do
     end
   end
 
-  defp section_block(text) do
-    %{"type" => "section", "text" => %{"type" => "mrkdwn", "text" => text}}
+  # The e-mail and User-Agent come from an unverified visitor; escaping the
+  # three characters Slack treats as control sequences keeps them from
+  # becoming mentions or links on the card.
+  defp escape(value) do
+    value
+    |> to_string()
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+  end
+
+  # Verbatim stops Slack from turning a plain URL, `#channel`, or `@here` in
+  # visitor input into a link or mention. Links written as `<...>` still work.
+  defp section_block(text, opts \\ []) do
+    text_object = %{"type" => "mrkdwn", "text" => text}
+    text_object = if opts[:verbatim], do: Map.put(text_object, "verbatim", true), else: text_object
+    %{"type" => "section", "text" => text_object}
   end
 
   defp action_buttons(request) do

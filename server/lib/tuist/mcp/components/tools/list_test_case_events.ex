@@ -65,7 +65,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseEvents do
   @impl EMCP.Tool
   def description,
     do:
-      "List events for a test case (e.g. marked_flaky, muted, skipped, first_run). The test_case_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}."
+      "Trace when a test was flagged flaky, muted or skipped, with the actor when recorded. For execution outcomes use list_test_case_runs."
 
   @impl EMCP.Tool
   def call(conn, %{"test_case_id" => test_case_id} = args) when is_binary(test_case_id) do

@@ -10,6 +10,32 @@ defmodule Tuist.Application.RuntimeChildren do
   default and has to opt in.
   """
 
+  alias Tuist.Processor.XCResultTempDirs
+  alias Tuist.Tests.TestCaseRun
+
+  # Each test report flush fans out to many materialized views. Coalesce
+  # concurrent pods' writes before they fill the fetch pool that Struo's
+  # quorum inserts need. Attachment authorization still waits for the flush.
+  def test_case_run_buffer(hosted?) do
+    opts =
+      if hosted? do
+        [
+          settings: [
+            async_insert: 1,
+            wait_for_async_insert: 1,
+            async_insert_use_adaptive_busy_timeout: 0,
+            async_insert_busy_timeout_ms: 750,
+            async_insert_deduplicate: 1,
+            deduplicate_blocks_in_dependent_materialized_views: 1
+          ]
+        ]
+      else
+        []
+      end
+
+    Supervisor.child_spec({TestCaseRun.Buffer, opts}, id: TestCaseRun.Buffer)
+  end
+
   def cluster([]), do: []
 
   def cluster(topologies) do
@@ -101,4 +127,15 @@ defmodule Tuist.Application.RuntimeChildren do
   end
 
   def readiness_server(_), do: []
+
+  @doc """
+  Child spec for the sweeper of stale xcresult extraction directories.
+
+  Returns `Tuist.Processor.XCResultTempDirs` wherever the `process_xcresult`
+  queue runs: the xcresult processor, and the web tier when it does not
+  delegate that queue. Empty for every other mode.
+  """
+  def xcresult_temp_dirs(:xcresult_processor, _delegated?), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(:web, false), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(_mode, _delegated?), do: []
 end

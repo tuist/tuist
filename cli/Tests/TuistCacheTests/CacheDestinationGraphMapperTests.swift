@@ -2,8 +2,10 @@ import Testing
 import TuistCore
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct CacheDestinationGraphMapperTests {
     @Test(arguments: [true, false]) func restrictsConsumersWithoutChangingTheHashingGraphOrHostTools(simulator: Bool) throws {
         let sdk = simulator ? "iphonesimulator" : "iphoneos"

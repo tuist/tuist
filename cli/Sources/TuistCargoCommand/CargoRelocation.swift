@@ -1,3 +1,10 @@
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 import Foundation
 import Synchronization
 
@@ -57,14 +64,38 @@ struct CargoRelocation: Equatable {
     /// A lexically standardized path that spells macOS's `/private` links like `standardizedFileURL` does for
     /// existing paths, but also for paths that no longer exist, such as a compiler's deleted scratch files.
     static func canonical(_ path: String) -> String {
-        // Not a directory hint, so Foundation does not stat the path to guess one; `.path` is the same either way.
-        let standardized = URL(fileURLWithPath: path, isDirectory: false).standardized.path
+        // A recorded run logs thousands of paths, nearly all absolute and already standard, and Foundation's
+        // standardization costs microseconds each on Linux.
+        let standardized = isStandard(path) ? path
+            // Not a directory hint, so Foundation does not stat the path to guess one; `.path` is the same either way.
+            : URL(fileURLWithPath: path, isDirectory: false).standardized.path
         for link in ["/var", "/tmp", "/etc"]
             where standardized == "/private" + link || standardized.hasPrefix("/private" + link + "/")
         {
             return String(standardized.dropFirst("/private".count))
         }
         return standardized
+    }
+
+    /// Whether `path` is absolute and has no empty, `.` or `..` component and no trailing slash: what standardizing it
+    /// returns unchanged.
+    private static func isStandard(_ path: String) -> Bool {
+        let bytes = path.utf8
+        guard bytes.first == UInt8(ascii: "/") else { return false }
+        if bytes.count == 1 { return true }
+        var component = 0
+        var dots = 0
+        for byte in bytes.dropFirst() {
+            if byte == UInt8(ascii: "/") {
+                if component == 0 || component == dots && dots <= 2 { return false }
+                component = 0
+                dots = 0
+            } else {
+                component += 1
+                if byte == UInt8(ascii: ".") { dots += 1 }
+            }
+        }
+        return component > 0 && !(component == dots && dots <= 2)
     }
 
     /// rustc applies the last matching mapping, so the broadest root comes first. The workspace maps to `.`, as
@@ -117,13 +148,23 @@ struct CargoRelocation: Equatable {
     /// `.dSYM` debuggers read instead, which `CargoRecordedInvocation.unkeyedRoots` leaves unscanned.
     func boundRoots(in data: Data) -> [Root] {
         let scanned = Self.behavioralBytes(data)
-        return roots.filter { scanned.range(of: Data($0.path.utf8)) != nil }
+        // `memmem`: on Linux `Data.range(of:)` compares byte by byte, and a linked binary is tens of megabytes.
+        return scanned.withUnsafeBytes { haystack in
+            roots.filter { root in
+                Array(root.path.utf8).withUnsafeBytes { needle in
+                    guard let base = haystack.baseAddress, let pattern = needle.baseAddress,
+                          needle.count > 0 else { return false }
+                    return memmem(base, haystack.count, pattern, needle.count) != nil
+                }
+            }
+        }
     }
 
     /// `boundRoots(in:)` of a file, remembered under the file's identity: a compilation's publication scans its outputs
     /// and unit collection scans the same files again after Cargo exits, gigabytes of rlibs that changed in between only
     /// when their identity did.
     func boundRoots(of file: URL) throws -> [Root] {
+        let clock = CargoInputHasher.fileClock()
         let identity = try CargoInputHasher.identity(file)
         let paths = roots.map(\.path)
         if identity.precise, let bound = Self.scanned.withLock({ $0[file.path] }), bound.identity == identity,
@@ -131,8 +172,9 @@ struct CargoRelocation: Equatable {
         {
             return roots.filter { bound.found.contains($0.path) }
         }
-        let found = boundRoots(in: try Data(contentsOf: file))
-        if identity.precise, (try? CargoInputHasher.identity(file)) == identity {
+        // Mapped: a linked binary is tens of megabytes that only `memmem` reads.
+        let found = boundRoots(in: try Data(contentsOf: file, options: .alwaysMapped))
+        if CargoInputHasher.settled(identity, before: clock), (try? CargoInputHasher.identity(file)) == identity {
             Self.scanned.withLock { $0[file.path] = (identity, paths, Set(found.map(\.path))) }
         }
         return found

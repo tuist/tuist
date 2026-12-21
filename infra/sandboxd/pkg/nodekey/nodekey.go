@@ -10,7 +10,10 @@
 //
 // The sealing is Kura's volume-key transport (infra/kura-volumes-csi
 // internal/volumekeys) with "sandbox-node/<node>" in place of the volume id;
-// TuistWeb.Internal.SandboxNodeKeysController is the wire contract.
+// TuistWeb.Internal.SandboxNodeKeysController is the wire contract. The only
+// transport is the hybrid v3 (X25519 + ML-KEM-768, whose key joins the
+// audience); a response without its ML-KEM ciphertext is refused, exactly as
+// volumekeys documents.
 package nodekey
 
 import (
@@ -20,6 +23,7 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -41,7 +45,7 @@ import (
 const (
 	Path           = "/_internal/sandboxes/node-key"
 	AudiencePrefix = "sandbox-node-keys.tuist.dev/v1/"
-	TransportInfo  = "kura-volume-key-transport/v2"
+	TransportInfo  = "kura-volume-key-transport/v3"
 	KeySize        = 32
 
 	// The TokenRequest minimum; the admission policy rejects longer ones.
@@ -61,10 +65,45 @@ type TokenSource interface {
 	Token(ctx context.Context, audience string) (string, error)
 }
 
-// Audience is the token audience that authorizes a request for clientPublic.
-func Audience(clientPublic []byte) string {
-	sum := sha256.Sum256(clientPublic)
-	return AudiencePrefix + hex.EncodeToString(sum[:])
+// Audience is the token audience that authorizes a request for clientPublic
+// and mlkemPublic: SHA-256(clientPublic || mlkemPublic).
+func Audience(clientPublic, mlkemPublic []byte) string {
+	h := sha256.New()
+	h.Write(clientPublic)
+	h.Write(mlkemPublic)
+	return AudiencePrefix + hex.EncodeToString(h.Sum(nil))
+}
+
+// Secrets are the inputs of the hybrid v3 sealing key.
+type Secrets struct {
+	MLKEMShared, EphemeralShared, StaticShared  []byte
+	ServerEphemeral, ClientPublic, ServerStatic []byte
+	MLKEMPublic, MLKEMCiphertext                []byte
+}
+
+// SealingKey derives the AES-256-GCM key both sides use
+// (Tuist.Kura.VolumeKeys.hybrid_sealing_key/1):
+// HKDF-SHA256(ikm = ML-KEM shared || X25519(ephemeral) || X25519(static),
+// salt = server ephemeral public || client public || server static public
+// || ML-KEM encapsulation key || ML-KEM ciphertext,
+// info = "kura-volume-key-transport/v3").
+func SealingKey(s Secrets) ([]byte, error) {
+	ikm := concat(s.MLKEMShared, s.EphemeralShared, s.StaticShared)
+	defer clear(ikm)
+	salt := concat(s.ServerEphemeral, s.ClientPublic, s.ServerStatic, s.MLKEMPublic, s.MLKEMCiphertext)
+	return hkdf.Key(sha256.New, ikm, salt, TransportInfo, 32)
+}
+
+func concat(parts ...[]byte) []byte {
+	var n int
+	for _, part := range parts {
+		n += len(part)
+	}
+	out := make([]byte, 0, n)
+	for _, part := range parts {
+		out = append(out, part...)
+	}
+	return out
 }
 
 // AAD authenticates the node and the key version the key belongs to.
@@ -94,7 +133,7 @@ type Client struct {
 func (c *Client) Fetch(ctx context.Context) ([]byte, int, error) {
 	delay := time.Second
 	for {
-		key, version, err := c.fetchOnce(ctx)
+		key, version, err := c.exchange(ctx)
 		if err == nil {
 			return key, version, nil
 		}
@@ -111,7 +150,7 @@ func (c *Client) Fetch(ctx context.Context) ([]byte, int, error) {
 	}
 }
 
-func (c *Client) fetchOnce(ctx context.Context) ([]byte, int, error) {
+func (c *Client) exchange(ctx context.Context) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -120,14 +159,21 @@ func (c *Client) fetchOnce(ctx context.Context) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	clientPublic := private.PublicKey().Bytes()
-	bearer, err := c.Tokens.Token(ctx, Audience(clientPublic))
+	decapsulationKey, err := mlkem.GenerateKey768()
 	if err != nil {
 		return nil, 0, err
 	}
-	body, _ := json.Marshal(map[string]string{
+	mlkemPublic := decapsulationKey.EncapsulationKey().Bytes()
+	request := map[string]string{
 		"public_key":        base64.StdEncoding.EncodeToString(clientPublic),
 		"server_public_key": base64.StdEncoding.EncodeToString(c.ServerPublic.Bytes()),
-	})
+		"mlkem_public_key":  base64.StdEncoding.EncodeToString(mlkemPublic),
+	}
+	bearer, err := c.Tokens.Token(ctx, Audience(clientPublic, mlkemPublic))
+	if err != nil {
+		return nil, 0, err
+	}
+	body, _ := json.Marshal(request)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.Endpoint, "/")+Path, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, Permanent{err}
@@ -159,24 +205,40 @@ func (c *Client) fetchOnce(ctx context.Context) ([]byte, int, error) {
 		EphemeralPublicKey string `json:"ephemeral_public_key"`
 		Nonce              string `json:"nonce"`
 		Ciphertext         string `json:"ciphertext"`
+		MLKEMCiphertext    string `json:"mlkem_ciphertext"`
 	}
 	if err := json.Unmarshal(payload, &sealed); err != nil || sealed.KeyVersion <= 0 {
 		return nil, 0, Permanent{fmt.Errorf("malformed key-service response")}
 	}
-	key, err := open(private, c.ServerPublic, c.Node, sealed.KeyVersion, sealed.EphemeralPublicKey, sealed.Nonce, sealed.Ciphertext)
+	key, err := open(private, decapsulationKey, c.ServerPublic, c.Node, sealed.KeyVersion, sealed.EphemeralPublicKey, sealed.Nonce, sealed.Ciphertext, sealed.MLKEMCiphertext)
 	if err != nil {
 		return nil, 0, Permanent{fmt.Errorf("open node key: %w", err)}
 	}
 	return key, sealed.KeyVersion, nil
 }
 
-func open(private *ecdh.PrivateKey, serverStatic *ecdh.PublicKey, node string, version int, ephemeralB64, nonceB64, ciphertextB64 string) ([]byte, error) {
+// open opens a v3 response.
+func open(private *ecdh.PrivateKey, decapsulationKey *mlkem.DecapsulationKey768, serverStatic *ecdh.PublicKey, node string, version int, ephemeralB64, nonceB64, ciphertextB64, mlkemCiphertextB64 string) ([]byte, error) {
+	// An answer without an ML-KEM ciphertext is refused: the key service did
+	// not use the hybrid transport.
+	if mlkemCiphertextB64 == "" {
+		return nil, errors.New("response has no mlkem_ciphertext; the key service did not use the hybrid transport")
+	}
 	ephemeralBytes, err1 := base64.StdEncoding.DecodeString(ephemeralB64)
 	nonce, err2 := base64.StdEncoding.DecodeString(nonceB64)
 	ciphertext, err3 := base64.StdEncoding.DecodeString(ciphertextB64)
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return nil, err
 	}
+	mlkemCiphertext, err := base64.StdEncoding.DecodeString(mlkemCiphertextB64)
+	if err != nil {
+		return nil, err
+	}
+	mlkemShared, err := decapsulationKey.Decapsulate(mlkemCiphertext)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(mlkemShared)
 	ephemeral, err := ecdh.X25519().NewPublicKey(ephemeralBytes)
 	if err != nil {
 		return nil, err
@@ -191,10 +253,16 @@ func open(private *ecdh.PrivateKey, serverStatic *ecdh.PublicKey, node string, v
 		return nil, err
 	}
 	defer clear(staticShared)
-	ikm := append(append(make([]byte, 0, 64), ephemeralShared...), staticShared...)
-	defer clear(ikm)
-	salt := append(append(append(make([]byte, 0, 96), ephemeralBytes...), private.PublicKey().Bytes()...), serverStatic.Bytes()...)
-	sealingKey, err := hkdf.Key(sha256.New, ikm, salt, TransportInfo, 32)
+	sealingKey, err := SealingKey(Secrets{
+		MLKEMShared:     mlkemShared,
+		EphemeralShared: ephemeralShared,
+		StaticShared:    staticShared,
+		ServerEphemeral: ephemeralBytes,
+		ClientPublic:    private.PublicKey().Bytes(),
+		ServerStatic:    serverStatic.Bytes(),
+		MLKEMPublic:     decapsulationKey.EncapsulationKey().Bytes(),
+		MLKEMCiphertext: mlkemCiphertext,
+	})
 	if err != nil {
 		return nil, err
 	}

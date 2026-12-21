@@ -66,6 +66,7 @@ reflink, so rootfs clones are instant copy-on-write):
   initrd, tools.ext4  hard links to the source sandbox's, when it has them
   rootfs.ext4         reflink clone of the source sandbox's rootfs
   workspace.ext4      reflink clone of the source sandbox's workspace
+  rootfs.archive.ws   the source's rootfs working set from its last boot from an archive, if any
   disk-snapshot.json  {id, template, tag, workspace_gb, source_sandbox, created_at}
 /data/sandboxes/blobs/<scope>/<sha256>-<size>
                       remote-execution input blobs (BLOB_CACHE_GIB), kept across restarts
@@ -126,11 +127,19 @@ memory image until they cold boot.
   kill Firecracker, tear down the netns, rename over `mem` and `snapshot`.
   Reports `snapshot_ms` and `mem_bytes`. If Firecracker does not die the
   sandbox moves to `error` (`sandbox_died`); if the renames fail it becomes
-  `paused` with `cold_boot` set.
+  `paused` with `cold_boot` set. A `PATCH /vm` unanswered for a minute
+  (`wedgedAPITimeout`) means Firecracker's main thread, which also serves
+  vsock, is stuck: the daemon logs `guest stall diagnostics`, kills the VM
+  and reports it dead as `firecracker exited: killed by sandboxd…` (cause
+  `wedged`), which the server recovers into a cold boot at its next use.
+  Two production VMs stuck that way failed every pause for hours on
+  2026-12-19, until a rollout killed them.
 - `resume {sandbox_id}`: recreate the netns with the same tap name and
   addresses, spawn jailer + Firecracker, `PUT /snapshot/load` with the
   sandbox's own `mem` (`File` backend, `resume_vm: true`; with
-  `UFFD_RESUMES`, served from it through userfaultfd), then `set_time`,
+  `UFFD_RESUMES`, served from it through userfaultfd, with the fill of the
+  rest held until the resume answers so the guest's faults do not queue
+  behind it on the disk), then `set_time`,
   `configure` (flushes ARP) and `ping`. Reports `restore_ms`. Resuming a
   sandbox that is already running succeeds without doing anything, so a
   retried resume whose first answer was lost is harmless. A restore that
@@ -222,28 +231,45 @@ memory image until they cold boot.
   with another key or ID. `archive_disks` takes `seal` the same way. With
   `background` (the server's early upload of a paused Orb whose jail it
   keeps as a cache) the parts are paced to `BACKGROUND_ARCHIVE_MIB_PER_SECOND`
-  (default 100, `archive.Uploader.Pace`), so the upload never crowds out a
-  warm restore or a forced archive. The sandbox stays paused on the node;
+  (default 100, `archive.Uploader.Pace`), and each part waits while a restore
+  on the node downloads its archive or faults its memory in from the store
+  (`Manager.restoreStreaming`, `archive.Uploader.YieldTo`), at most 10
+  minutes in all, logged as `yielded` on `sandbox archived`. The pace alone
+  did not keep the upload from crowding out restores: once the server
+  uploaded every paused Orb this way (2026-12-04), warm restores took 4.95 to
+  6.2 ms a stored memory chunk instead of 3.8 to 4.3. Lazy disks still
+  filling after the guest answers do not hold it back. The sandbox stays paused on the node;
   the server deletes it once the upload is complete, except after a
   `background` one. A `resume` or `delete`
   cancels an archive in flight instead of waiting for it, and so does the end
   of the connection that carried it: the server then aborts the upload. Transport errors
   never carry the signed URL.
-- `archive_disks {snapshot_id, part_size, part_urls}`: upload a disk
+- `archive_disks {snapshot_id, part_size, part_urls, lazy_disks}`: upload a disk
   snapshot's kernel, rootfs and workspace in the same archive format and
   answer the same fields as `archive`. The files are opened under the
   snapshot lock and streamed after it is released, so a delete or a newer
   save meanwhile only unlinks them; the server discards an upload whose
   snapshot changed. The snapshot stays on the node. Any node can then
   `create` from the object with `from_archive`, which is how a project
-  snapshot reaches a node other than the one that saved it.
+  snapshot reaches a node other than the one that saved it. With
+  `lazy_disks` (Hello's `lazy_disk_snapshots` says the daemon takes it, and
+  restores and copies such archives) the disks are chunked ahead of the disk
+  stream as an `archive`'s are after its memory, with no memory before them,
+  and the answer carries `tail_offset`, `tail_sha256` and `lazy_disks`. The
+  header's `rootfs_working_set` is the `rootfs.archive.ws` that `save_disks`
+  copied from the sandbox: the rootfs chunks its own boot from such an
+  archive faulted on. Without lazy disks, the whole archive was downloaded
+  before the boot: 62 s at p50 and 80 s at p90 from the server's create call
+  to a running sandbox (production, 7 days to 2026-12-15).
 - `copy_disks {snapshot_id, template, workspace_gb, from_archive}`: fill the
   disk snapshot `snapshot_id` from its archive, so a node other than the one
   that saved it clones it like its own. The download and extraction go to a
   `snapshots/.tmp-copy-<id>-*` directory outside the snapshot lock, the
   header must name the template and workspace size given, and the directory
   is renamed into place under the lock. A snapshot already on the node is
-  kept and the call succeeds without downloading. Answers `duration_ms`.
+  kept and the call succeeds without downloading. An archive with lazy disks
+  has its tail extracted and then its disks filled from their chunks into
+  that directory. Answers `duration_ms`.
 - `create {..., from_archive: {url, bytes, sha256}}`: download the archive
   (three attempts), check its size and SHA-256, extract it into a fresh
   jail (the template name and workspace size must match), then cold boot
@@ -260,7 +286,25 @@ memory image until they cold boot.
   each first-touched page by ranged GET (checked against the index's
   SHA-256) ahead of an eight-stream fill of the rest, whose streams also
   take the chunks a vCPU waits on first (a restored guest touches most of
-  its memory before its agent answers), answers
+  its memory before its agent answers). Eight more streams fetch the
+  archive's `working_set` alongside the fill (the header's memory
+  entry: the 2 MiB chunks holding the 64 KiB chunks the sandbox's last
+  served resume faulted on, `mem.ws`, in touch order, at most 512; a
+  cold boot deletes `mem.ws`, since it names another image's chunks).
+  A restore from archive writes its own list, `mem.archive.ws`, in 2 MiB
+  chunks: what it faulted on before its configure, then up to 128 it
+  faulted on from configure on, then the listed chunks the prefetch
+  served, at most 512. Configure's chunks get room of their own because a
+  list in touch order filled up before them. An archive carries the newer of the
+  two files. Local resumes never read `mem.archive.ws`; a cold boot
+  deletes it too.
+  The archive header's `rootfs_working_set` lists the rootfs chunks the
+  guest faulted on while its last restore from archive attached
+  (`rootfs.archive.ws`: faults in order, then the listed chunks the
+  prefetch served, at most 128); a lazy-disk warm restore fetches them
+  with two streams as soon as it opens the disks.
+  It is a hint, so the restore then fills the rest in address order. It
+  answers
   `memory_pending`, and emits `memory_loaded` once every chunk is
   installed (or a pause wrote the memory locally). A chunk that cannot be
   fetched kills the VM. Elsewhere it cold boots the disks (lazy disks arrive through their mounts
@@ -273,6 +317,12 @@ memory image until they cold boot.
   guest hung rather than waited on its memory; the boot is a power cut that
   loses what it had not written back): the memory image is dropped,
   processes are lost, and lazy disks keep arriving through their mounts.
+  An archive with lazy disks and no memory (a disk snapshot's) cold boots
+  through the mounts the same way: the header's `rootfs_working_set` is
+  fetched with two streams first, the fill starts once the guest answers so
+  the boot's reads get the bandwidth, and the create answers
+  `memory_pending` until `memory_loaded`. Concurrent creates of it on one
+  node each fetch their own disks instead of sharing one download.
   When that guest's Firecracker does not
   die, the create fails instead (`firecracker did not die`), leaving the
   archive for a later restore. With
@@ -293,9 +343,51 @@ memory image until they cold boot.
   disk chunk that cannot be fetched kills the VM; a daemon restart during
   the fill leaves the sandbox in error. Without root and `/dev/fuse`, and
   for a cold boot, the disks are filled before the VM starts.
+- `install_template {name, tag, image, rootfs_bytes}`: install a template
+  tag the node lacks from its template image (`internal/template/install.go`,
+  `internal/registry`), only for a template `INSTALLABLE_TEMPLATES` lists and an
+  image in `TEMPLATE_IMAGE_REPOSITORY`. It reads the image's `/template` files
+  straight from the registry (every blob checked against its digest, all-zero
+  blocks written as holes), grows the rootfs to `rootfs_bytes` as
+  `install-template.sh` does, renames the tag into place whole and names it in
+  the template's `current` file. Concurrent installs of one tag share one pull.
+  Answers `{installed, rootfs_bytes, duration_ms}` and sends a report, so the
+  server sees the tag before the create. Hello and report carry
+  `installable_templates`: those templates at the default template's current
+  tag with their exact args. The server counts such a node as ready for the
+  template, prefers nodes that hold it, and sends `install_template` before the
+  create, outside its deadline (the `ci` image took 140 s from ghcr.io on
+  staging). Once the default moves past an on-demand template's tag, the tags
+  no sandbox or disk snapshot uses are removed, so a node that stopped running
+  it gets its disk back; the next create installs the new tag.
+- `install_template {name, tag, artifact: {url, sha256}, rootfs_bytes}`
+  (`ACCOUNT_IMAGES`, `internal/template/artifact.go`): install a converted
+  account image (`Tuist.Images.Builds`' tar.gz of `rootfs.ext4` and
+  `metadata.json`) instead of a template image. The name must be `img-` and
+  the artifact's SHA-256, and the tag that SHA-256's first 12 hex digits, so a
+  name holds the same bytes on every node whichever account installed it.
+  The presigned URL must be HTTPS. Redirects are not followed, the URL is never
+  logged or put in an error, the archive may hold only those two regular files,
+  and nothing is placed unless the whole download matches the SHA-256. The
+  kernel, initramfs and tools drive are hard linked from the default
+  template's current tag (`boot_template`, `boot_tag` and `artifact_sha256`
+  in the installed `metadata.json`), so the guest runs the node's binaries
+  over the image's rootfs. The rootfs is then grown, placed and named current
+  like an image install. Hello's `account_images` says the daemon takes
+  artifacts. The admin API exposes the op as `POST
+  /v1/templates/{name}/{tag}/install`.
 - `delete {sandbox_id}`: kill the VM if running, tear down the netns, remove
   the jail dir. Deleting an id the node does not hold succeeds and removes
   whatever is left on disk under it.
+- `recover {sandbox_id}` (`internal/sandbox/recover.go`): a sandbox in
+  `error` because the daemon saw its Firecracker exit (`firecracker
+  exited…`, from `watch`: an OOM kill, a crash) becomes `paused` with
+  `cold_boot`, so the next `resume` boots its kernel on its own disks, as
+  after an abrupt daemon restart. It refuses every other error (a VM that
+  did not die, disks still arriving from an archive) and a jail missing a
+  disk or holding a `.fill`; a sandbox already paused for a cold boot
+  answers ok. A death whose VM cgroup counted an OOM kill (`memory.events`)
+  says `(out of memory in its cgroup)` in its error.
 - `exec` streams a command's output back to the server; `start_worker` runs
   `/usr/local/bin/sbx-worker` with the Anthropic environment variables and
   emits `worker_exited` when it ends, echoing the `work_id` the server sent
@@ -370,6 +462,42 @@ Guests reach the Tuist API through its public URL like any client
 (`sandboxes.networkPolicy.guestServerAccess`) lifts the server fence for a
 deployment whose public URL is the in-cluster Service.
 
+### Egress
+
+`CreateArgs.Egress` restricts a guest to the addresses in `cidrs` (IPv4
+CIDRs or addresses) and the addresses the names in `domains` resolve to (an
+exact name, or `*.suffix` for the suffix and its subdomains). Absent is open; both
+lists empty is no network. The policy is in the sandbox's metadata, which no operation changes yet,
+and every spawn (create, resume, cold boot) and re-attach applies it after
+`Setup` (`network.SetEgress`). Only nodes whose hello says `egress` get one;
+a policy on a daemon without the DNS filter fails the spawn.
+
+In the sandbox's netns, `FORWARD -i tap0` jumps to `SBX-EGRESS`: established
+traffic, the DNS filter, each CIDR, then `SBX-EGRESS-DNS`, then `REJECT`
+(`icmp-admin-prohibited`, so a refused connect fails at once). `nat
+PREROUTING` DNATs the guest's port 53, UDP and TCP, to any address, to the
+filter on its slot's pod address (`EGRESS_DNS_PORT`, default 10053), and the
+pod namespace accepts that port from the slot network ahead of its `INPUT`
+drop. The filter (`internal/egress`) tells sandboxes apart by their netns
+address, answers names the policy refuses `NXDOMAIN` without asking
+upstream (so a refused name never leaves the node, nor does data encoded in
+it), forwards the rest to the Pod's resolvers, and adds each IPv4 address of
+the answer, CNAME targets' included, to `SBX-EGRESS-DNS` before replying,
+until the record's TTL plus five minutes pass. An address it could not admit
+fails the lookup (`SERVFAIL`). It admits at most 4096 addresses per sandbox
+at a time.
+
+The chains live in the netns, so a daemon restart keeps them: `SetEgress`
+sees the `FORWARD` jump, which it adds last, and only registers the sandbox
+with the new daemon's filter again. Addresses the previous daemon admitted
+then stay admitted until the netns goes.
+
+Port forwards and SSH go over vsock and the daemon's relay, and the cache
+drive is a block device, so a policy affects none of them. The server adds
+the Tuist URL's host and the cache endpoint's host to every policy it sends,
+so `tuist` commands and the cache keep working (see the server's
+`Tuist.Sandboxes.Egress`).
+
 ## Host to guest: vsock
 
 `sbx-agent` listens on vsock port 5000 (guest CID 3). The host connects
@@ -402,6 +530,19 @@ Responses (streamed for `exec`):
 `exec` runs as root with `/workspace` as the default cwd. `set_time` steps the
 guest wall clock (`clock_settime`); it runs before `ping` on every resume,
 because the guest clock is stale by exactly the pause length until then.
+After `configure`, every restore and boot also switches the guest's clocksource
+to `kvm-clock` with a `write_file` to its sysfs file
+(`internal/sandbox/clock.go`), which never fails the call. It is not an exec:
+starting a shell after an archive restore reads it from a root disk still
+arriving from object storage, which took 5 to 13 s. The guest picks the raw
+TSC, and a restore can leave vCPUs at different TSC offsets that every later
+pause and restore keeps: Firecracker writes each vCPU's `IA32_TSC` in turn with
+guest memory writes in between, and KVM aligns a vCPU with the previous one
+only within a second, so a warm archive restore whose memory faults stall for
+longer splits vCPU 0 off. One Orb's vCPU 0 ran 5.6 s ahead and
+`CLOCK_MONOTONIC` stepped back up to 27 ms across vCPUs (production,
+2026-12-11). kvm-clock derives each vCPU's time from its own TSC, so the offset
+cancels.
 `configure` with `format_workspace: true` flushes `/dev/vdb`'s cached sectors
 (`BLKFLSBUF`), formats it and mounts it at `/workspace`; without the flag it
 mounts the disk only if nothing is mounted there yet. The flush matters
@@ -440,8 +581,21 @@ One request per connection, a JSON line:
 
 ```
 {"op":"read","hash":"<sha256>","size":N,"offset":O,"length":L}
+{"op":"want","length":L}
 {"op":"seal"}
 ```
+
+A want is followed by `L` bytes (at most 4 MiB) listing the small inputs the
+guest read from the CAS in batches or linked from its inputs image,
+`<sha256> <size>` per line. It answers `{"ok":true}` at once: each listed blob
+counts as one request toward the scope's inputs image, and the ones the scope
+does not hold (up to 4 MiB each and 2 GiB per want) download in the background
+with the exec's credential, at most four at a time across all wants, so an
+incremental build's small inputs reach the image like its large ones.
+A line `dir <sha256> <size>` names a Directory message of the action's input
+tree; the image materializes hot ones as trees under `.sbx-dirs`
+(`internal/blobcache/trees.go`, described in
+`infra/sandbox-image/remote-execution.md`). An older daemon skips those lines.
 
 A read answers `{"ok":true}` and exactly `L` bytes of the blob from `O`, or
 `{"error":"..."}`, and the guest then reads that blob from the CAS. A miss
@@ -469,11 +623,26 @@ the budget. Until a blob is restored, a read for it downloads it as on a
 miss. The pass logs `restored blob cache` with its counts and duration. A
 restored blob keeps its scope key, so it is served only within its scope.
 The request counts that choose a scope's inputs image are not kept, so
-restored blobs count as requested twice, newest first up to the image's
-4 GiB, and no image is built until the pass ends. The first image after a
+restored blobs count as requested twice, most recently read first up to
+the image's 4 GiB, and no image is built until the pass ends. A host read
+moves a blob's file time to now, at most every five minutes, so the ranking
+follows reads instead of downloads: by download time, Kura's toolchain ranked
+oldest of 7 GB and missed the first image (2026-12-15). The first image after a
 restart then holds what the last builds read, instead of only what was
 requested twice since, which left a build's first minutes reading its
-inputs over vsock.
+inputs over vsock. A blob a guest listed as a Directory carries the
+`user.sbx.dir` extended attribute, which the pass reads back, so that first
+image also holds its trees. Remote execution workers are replaced with every
+new template tag, several times a day, and without it every replacement
+started the trees over. A filesystem without user attributes keeps the flag
+in memory only.
+
+A scope's image rebuilds at most every ten times its last build's duration
+(Kura's takes about 50 s), but once the host has served 256 MiB of blobs as
+requested as the image's coldest that it lacks, one rebuild may start after a
+minute; the next waits the whole interval again. The first image is chosen
+from the first actions' reads, so actions that read a large toolchain later
+otherwise read it over vsock for the whole interval.
 
 ## Guest to host: checkout
 
@@ -586,6 +755,25 @@ with a Kubernetes TokenReview and requires the `tuist-sandboxes` namespace.
 Text frames, JSON. The node reconnects with backoff; the server treats a
 reconnect as a fresh `hello`.
 
+A server replica that starts draining (deploys roll the server several
+times a day) sends `{"type":"reconnect"}` to nodes whose `hello` set
+`"handover":true`, and its connect endpoint answers 503 from then on. The
+node dials a new connection at once, keeping the old one open and
+reading; the old connection's commands keep running, and every frame,
+their results included, goes out on the newest connection once its
+`hello` is out. The `hello` is a connection's first frame: the server
+learns from it that the node hands over, and dropped a result that came
+ahead of it as an unknown command. The server
+moves the old socket's pending commands to the new one and then closes
+the old connection, which the node otherwise closes after 2 minutes. A
+result with no connection open (between the old closing and the new
+registering) waits up to 2 minutes. Command ids are unique across a
+node's connections (the server prefixes them per socket when the node
+takes handovers). Without a reconnect, a closed connection cancels its
+commands as below. The node moves only on `reconnect`; a server that
+closes the connection without it (crash, or 25 s after `reconnect` with
+no new connection) still cuts off running archives.
+
 Node to server:
 
 ```
@@ -622,6 +810,7 @@ Server to node:
 {"type":"command","id":"c10","op":"archive","args":{"sandbox_id":"...","part_size":N,"part_urls":["https://..."]}}
 {"type":"command","id":"c12","op":"archive_disks","args":{"snapshot_id":"...","part_size":N,"part_urls":["https://..."]}}
 {"type":"command","id":"c13","op":"copy_disks","args":{"snapshot_id":"...","template":"default","workspace_gb":10,"from_archive":{"url":"https://...","bytes":N,"sha256":"..."}}}
+{"type":"reconnect"}
 ```
 
 A running sandbox's `cpu_ms` is the guest's CPU time: the user and system
@@ -646,11 +835,41 @@ hosts without `/proc` omit them. A `pause` result carries the same two
 readings, taken before the snapshot, so the server bills memory past the
 request up to the pause.
 
-Every command gets exactly one `result`. `exec` emits `stream` frames before
-its result (`data.exit_code`). `start_worker` results as soon as the worker
+Every command gets exactly one `result`, carrying `elapsed_ms`, the daemon's
+time on the command. The server logs a call or round trip of 250 ms or more
+(`sandboxes: slow node call` and `sandboxes: slow node round trip`, with
+`round_trip_ms` and that `node_ms`), so a slow call splits into node time,
+connection time and the hops between server replicas. `exec` emits `stream`
+frames before its result (`data.exit_code`). `start_worker` results as soon as the worker
 process is running; `worker_exited` follows as an event. Credentials travel
 only in `start_worker` args, are handed to the guest over vsock, and are never
 written to the node's disk by the daemon.
+
+`open_pty` (`{sandbox_id, ticket_sha256, expires_at_ms}`, at most two
+minutes ahead) admits one `ssh tuist.run` terminal in a running sandbox and
+answers at once. The SSH gateway then sends `GET /v1/pty` to
+`DIRECT_EXEC_ADDR` with `Authorization: Ticket <ticket>`,
+`Upgrade: tuist-pty` and optionally `X-Tuist-Pty-Term`, `X-Tuist-Pty-Size`
+(`<rows>x<cols>`) and `X-Tuist-Pty-Command` (base64url). A ticket opens one
+terminal once (404 otherwise); the daemon starts sbx-agent's `pty` op and,
+after `101`, splices the connection to it, so a terminal's bytes never cross
+the server's WebSocket. The sandbox counts as busy, and refuses a pause,
+while the terminal is open. The direct endpoint's network policy has to admit
+the SSH gateway's Pods as well as the execution gateway's.
+
+`open_port` (`{sandbox_id, port, ticket_sha256, expires_at_ms}`, at most two
+minutes ahead; `session` may only be empty or `"new"`, since Linux has no
+resumable sessions) admits one TCP connection to a port on a running
+sandbox's loopback and answers `{}` at once. The server or the HTTPS port
+gateway then connects to `PORT_RELAY_ADDR` (advertised as
+`port_relay_endpoint` in `hello`) and sends `tuist-port-ticket <ticket>\n`
+within 10 s, then the connection's bytes: the same relay protocol as a macOS
+host. The daemon starts sbx-agent's `connect` op (protocol 3) and splices
+the two for at most an hour; the guest's end of stream ends the
+connection, and a caller's half-close reaches the guest. A refused ticket, or
+nothing listening on the port, closes the connection without an answer. The
+port relay's network policy has to admit the server's and the port
+gateway's Pods.
 
 An `exec` with a `claim` waits up to `claim.timeout_ms` for a caller to post
 `{sandbox_id, nonce, value}` to `POST /v1/claims` on `DIRECT_EXEC_ADDR`
@@ -803,6 +1022,11 @@ placement archived the oldest. Each sandbox in a report now carries
 `disk_bytes`, its jail's share of `sandboxes_bytes` (the list is taken
 before the walk, so a paused one was measured after its pause), and the
 server reserves a paused Orb at that use plus one resume's growth per node.
+`status` on a paused sandbox also answers `disks_bytes`, the blocks its
+rootfs and workspace allocate, shared or not, which the server reserves for
+a disk snapshot of it instead of the snapshot's ceiling (a whole workspace
+image): a clone holds at most that alone, while `disk_bytes` leaves out
+what it shares with the snapshot it was created from.
 
 The VM is not the bottleneck: half of all resumes spend longer in
 `Capacity.admit/1` (grant check, node lock, carve-out growth) than the
@@ -823,7 +1047,7 @@ Runner/sandbox capacity policy and rollout gates: [fleet-sharing.md](fleet-shari
 
 Diff snapshots, userfaultfd restore from object storage, cross-node resume
 with memory (archived sandboxes and archived disk snapshots restore on any
-node, but cold), per-account egress allowlists, non-root agent execution in the guest, Claude Code
+node, but cold), non-root agent execution in the guest, Claude Code
 self-hosted runners.
 
 ## Operations
@@ -880,7 +1104,9 @@ agent so the manager runs end to end without KVM).
 | `PREBUILD_SHAPES` | | Comma-separated shapes to build at startup and for each new template tag, e.g. `2x4096,4x8192`. Must be a subset of `ALLOWED_SHAPES` when that is set. With per-VM memory cgroups, a prebuild runs only when the VMs' container has room for the shape's guest memory, at most 8 GiB of it (`PrebuildGuestBytes`: a build touches a few hundred MiB and its cap is lowered to the room), plus 768 MiB (`memory.max` less `memory.current`, inactive page cache counted free); otherwise the first create that needs the shape builds it, after the server grew the carve-out, and a new tag is switched to without it. Every template build runs in its own `vm-tmpl-*` cgroup with `memory.max` at its guest memory plus 512 MiB, lowered to the container's room less 256 MiB, so a build that outgrows it fails alone: the kubelet's `memory.oom.group` on the container kills every VM when the container's own limit is hit (the Nov 26–27 production vmm OOMKills). |
 | `ALLOWED_SHAPES` | | The only shapes `create` and template builds accept. Empty accepts any valid shape. |
 | `DISK_BUDGET_GIB` | `0` | Share of the data filesystem sandboxes may reserve, reported as `disk.budget_bytes`; the server reserves each sandbox's ceiling against it. `0` reports no budget. |
+| `HOST_DATA_DIR` | | A directory on the host filesystem `DATA_DIR`'s volume sits on, reported as `disk.host_total_bytes` and `disk.host_available_bytes`. The chart sets it (`/host/data`, a read-only mount of `/data`) with `sandboxes.encryptedData`, whose volume is its own filesystem: `total_bytes` and `available_bytes` then measure the volume, and the server keeps 25% of `/data` free at placement from these. Empty reports neither. |
 | `DIRECT_EXEC_ADDR` | | Listen address for claims of claimed execs, e.g. `$(POD_IP):7071`. Empty disables claims. |
+| `PORT_RELAY_ADDR` | | Listen address of the port relay for `open_port`, e.g. `$(POD_IP):7072`, advertised as `hello.port_relay_endpoint`. Empty disables it: `hello` advertises no endpoint, and the server answers `ports_unsupported`. |
 | `POD_NAME` | | The daemon's Pod (downward API), reported in `hello.elastic` so the server can resize it. |
 | `MEMORY_FLOOR_GIB`, `MEMORY_CEILING_GIB` | `0`, `0` | The memory the Pod starts at and the most the server may grow it to, reported in `hello.elastic`. A ceiling not above the floor keeps the limit fixed. |
 | `CPU_FLOOR_MILLI`, `CPU_CEILING_MILLI` | `0`, `0` | The CPU request the Pod starts at and the most the server may raise it to, in millicores, reported in `hello.elastic`. There is no CPU limit either way. A ceiling not above the floor keeps the request fixed. |
@@ -891,14 +1117,18 @@ agent so the manager runs end to end without KVM).
 | `METRICS_ADDR` | `:9470` | `/metrics` and `/healthz`. |
 | `ADMIN_ADDR` | | Unauthenticated bring-up API (staging only, behind NetworkPolicy). |
 | `CACHE_IMAGE_DIR` | | ext4 cache images a `create {..., from_disk_snapshot, cache_image}` (or `from_archive` of an archive without memory) may attach as a writable `cache` drive (`/dev/vdc`). Each sandbox gets a reflink clone in its jail, deleted with it and never saved by `save_disks` or archives; the master is never written. The guest's `configure` mounts it at `/mnt/tuist-cache` and binds the `~/` paths of its `.tuist-paths` manifest under `user`'s home (`infra/sandbox-image/AGENTS.md`). Must be on the `DATA_DIR` filesystem. Empty refuses `cache_image`. Template creates refuse it too unless the shape snapshot has a cache placeholder (`CACHE_DRIVE_IN_TEMPLATE`): Firecracker cannot add a drive to a restored memory snapshot. A cold reboot keeps the drive. A sandbox with a cache attached archives without its memory, since the clone does not travel and its guest has it mounted. `validation/validate-cache-drive.sh` measures it on a KVM runner. |
-| `BALLOON_FREE_PAGE_REPORTING` | `false` | Experimental. Shape snapshots and cold boots get a virtio-balloon that is never inflated, with `free_page_reporting`, `deflate_on_oom` and 1 s statistics (`firecracker.ReportingBalloon`, `balloon` in shape metadata). The guest reports the pages it frees and Firecracker drops them from the host, so a VM's Pss and `memory.current` fall back as its processes free memory. Page cache is not free memory: the guest only returns it after dropping or reclaiming it, so a pause first runs `sync`, `drop_caches` and `compact_memory` (the guest reports only free 2 MiB blocks) in a guest that has the balloon and, when it held more than 64 MiB of cache, waits up to 5 s for its resident memory to settle before the snapshot. The drop gets 20 s, and is skipped when the pause's guest sync failed. Startup removes shapes built the other way; a sandbox restored from an older memory image gets the balloon on its next cold boot. Free page reporting is stable in Firecracker 1.16.2 (only hinting is a developer preview) and needs the guest's `PAGE_REPORTING`, which the 6.1.155 kernel has. A create may also take `memory_request_mb` below the guest's `memory_mb` (from 128 MiB; refused without the balloon): the guest then bursts. Its VM cgroup's `memory.low` protects only the request, and the daemon holds the balloon at `memory_mb` − request after every boot, resume and re-attach. `HoldBalloons` reads each guest's balloon statistics every second and lowers the balloon by up to 1 GiB when the guest has under 512 MiB available, because the guest's own `deflate_on_oom` frees only about 1 MiB per OOM (about 33 MiB/s on staging). It gives guests together at most the container's headroom (its limit less what it holds, counting only unmapped page cache as free) less 512 MiB: on staging a deflate past the headroom OOM-killed the `vmm` container and every VM in it. A guest that needs more than that triggers a report (at most every 2 s), and the server grows the carve-out from its Pss, so the next deflate has room. Every 30 s it re-inflates toward the target, but only into memory the guest has available, less 1 GiB, so it never takes back what processes hold. A Firecracker process whose guest memory maps a memory file (template creates, and resumes without `UFFD_RESUMES`) re-inflates at most 1 GiB after its first inflation (`reinflateBudgetMiB`), and an adopted one not at all, until its next pause or resume; one with anonymous memory (`memory_anonymous` in its metadata: cold boots and userfaultfd restores, whose discards are `madvise` calls) has no budget: Firecracker v1.16.2 returns each ballooned range of a VM restored from a memory file with its own `mmap(MAP_FIXED)`, one VMA per range that deflating never merges back, so re-inflating a guest whose free memory a burst scattered costs about 256 VMAs per MiB, and past `vm.max_map_count` the mmap fails and Firecracker panics (`discard_range: mmap failed`, two production VMs on 2026-12-02). Sandboxes being paused are skipped, since Firecracker answers its API on the thread writing the snapshot. Page cache and idle memory stay within the request; processes burst up to `memory_mb`, and free page reporting returns the burst. As backstops for what slips past the balloon, `CapBursts` sets each bursting VM cgroup's `memory.high` (256 MiB under its share of the headroom) and `memory.max` (64 MiB under it) every 250 ms, never below its request plus 64 MiB: `memory.high` slows the VM's faults, and `memory.max` OOM-kills that VM alone instead of the `vmm` container. |
+| `BALLOON_FREE_PAGE_REPORTING` | `false` | Experimental. Shape snapshots and cold boots get a virtio-balloon that is never inflated, with `free_page_reporting`, `deflate_on_oom` and 1 s statistics (`firecracker.ReportingBalloon`, `balloon` in shape metadata). The guest reports the pages it frees and Firecracker drops them from the host, so a VM's Pss and `memory.current` fall back as its processes free memory. Page cache is not free memory: the guest only returns it after dropping or reclaiming it, so a pause first runs `sync`, `drop_caches` and `compact_memory` (the guest reports only free 2 MiB blocks) in a guest that has the balloon and, when it held more than 64 MiB of cache, waits up to 5 s for its resident memory to settle before the snapshot. The drop gets 20 s, and is skipped when the pause's guest sync failed. Startup removes shapes built the other way; a sandbox restored from an older memory image gets the balloon on its next cold boot. Free page reporting is stable in Firecracker 1.16.2 (only hinting is a developer preview) and needs the guest's `PAGE_REPORTING`, which the 6.1.155 kernel has. A create may also take `memory_request_mb` below the guest's `memory_mb` (from 128 MiB; refused without the balloon): the guest then bursts. Its VM cgroup's `memory.low` protects only the request, and the daemon holds the balloon at `memory_mb` − request after every boot, resume and re-attach. `HoldBalloons` reads each guest's balloon statistics every second and lowers the balloon by up to 1 GiB when the guest has under 1 GiB available, because the guest's own `deflate_on_oom` frees only about 1 MiB per OOM (about 33 MiB/s on staging). It gives guests together at most the container's headroom (its limit less what it holds, counting only unmapped page cache as free) less 512 MiB: on staging a deflate past the headroom OOM-killed the `vmm` container and every VM in it. A guest that needs more than that triggers a report (at most every 2 s), and the server grows the carve-out from its Pss, so the next deflate has room. Every 30 s it re-inflates toward the target, but only into memory the guest has available, less 1.5 GiB, so it never takes back what processes hold. A Firecracker process whose guest memory maps a memory file (template creates, and resumes without `UFFD_RESUMES`) re-inflates at most 1 GiB after its first inflation (`reinflateBudgetMiB`), and an adopted one not at all, until its next pause or resume; one with anonymous memory (`memory_anonymous` in its metadata: cold boots and userfaultfd restores, whose discards are `madvise` calls) has no budget: Firecracker v1.16.2 returns each ballooned range of a VM restored from a memory file with its own `mmap(MAP_FIXED)`, one VMA per range that deflating never merges back, so re-inflating a guest whose free memory a burst scattered costs about 256 VMAs per MiB, and past `vm.max_map_count` the mmap fails and Firecracker panics (`discard_range: mmap failed`, two production VMs on 2026-12-02). Sandboxes being paused are skipped, since Firecracker answers its API on the thread writing the snapshot. Page cache and idle memory stay within the request; processes burst up to `memory_mb`, and free page reporting returns the burst. As backstops for what slips past the balloon, `CapBursts` sets each bursting VM cgroup's `memory.high` (256 MiB under its share of the headroom) and `memory.max` (64 MiB under it) every 250 ms, never below its request plus 64 MiB: `memory.high` slows the VM's faults, and `memory.max` OOM-kills that VM alone instead of the `vmm` container. |
 | `DIFF_SNAPSHOTS` | `false` | Experimental (Firecracker's diff snapshots are a developer preview). VMs restored from their jail's memory image load with KVM dirty-page tracking, and their pauses merge a `Diff` snapshot into a reflink of that image instead of writing all guest memory (see "Sandbox lifecycle on the node"), so pause time and the disk a pause needs follow what the guest changed, not its memory size. The zero-block punch after a pause reads only the image's data (`SEEK_DATA`). Takes effect at a VM's next restore. |
-| `UFFD_RESUMES` | `false` | Experimental. A resume on the node loads the VM with the `Uffd` memory backend, served by `internal/uffd` from the jail's `mem` (`uffd.OpenFile`, 64 KiB chunks), instead of mapping that file: Firecracker maps the guest's memory anonymously, a fault installs its chunk first, and four fill workers install the rest at once, after which the memory is released and the VM no longer depends on the daemon. Firecracker v1.16.2 discards (balloon inflation, free page reporting) of a private file mapping with one `mmap(MAP_FIXED)` each, which split it past `vm.max_map_count` (see `BALLOON_FREE_PAGE_REPORTING`); of anonymous memory, with `madvise(MADV_DONTNEED)`. Pages that are zero in the file, or that the guest discarded before their chunk arrived (`UFFD_EVENT_REMOVE`), become the kernel's zero page, so the guest holds what it held at its pause, all anonymous and charged to its cgroup at once, instead of clean page cache it faults in as it goes. A bursting guest whose image allocates more than its request is still mapped from the file, since installing it at once would pass the cap `CapBursts` gives its cgroup. The file stays the base a `Diff` merges onto. Template creates keep mapping the shared template memfile, and warm archive restores are unchanged. On an orb without KVM, a 4 GiB image with 1.2 GiB of data filled in 0.3 s (0.5 s from a cold page cache) and faults waited 25 µs at p50 and under 250 µs at p99, against 2 to 60 µs mapped; measure `sandboxd_resume_seconds` and `sandboxd_lifecycle_phase_seconds{phase="memory_fill"}` on staging. Takes effect at a VM's next resume. |
+| `UFFD_RESUMES` | `false` | Experimental. A resume on the node loads the VM with the `Uffd` memory backend, served by `internal/uffd` from the jail's `mem` (`uffd.OpenFile`, 64 KiB chunks), instead of mapping that file: Firecracker maps the guest's memory anonymously, a fault installs its chunk first, and four fill workers install the rest at once, after which the memory is released and the VM no longer depends on the daemon. The daemon still reads the userfaultfd's events until the VM exits: a balloon `madvise` that saw the memory registered queues its remove event after the unregister may run, and Firecracker's main thread waits until someone reads it (two production VMs on 2026-12-19, one on 12-15). Firecracker v1.16.2 discards (balloon inflation, free page reporting) of a private file mapping with one `mmap(MAP_FIXED)` each, which split it past `vm.max_map_count` (see `BALLOON_FREE_PAGE_REPORTING`); of anonymous memory, with `madvise(MADV_DONTNEED)`. Pages that are zero in the file, or that the guest discarded before their chunk arrived (`UFFD_EVENT_REMOVE`), become the kernel's zero page, so the guest holds what it held at its pause, all anonymous and charged to its cgroup at once, instead of clean page cache it faults in as it goes. A bursting guest whose image allocates more than its request is still mapped from the file, since installing it at once would pass the cap `CapBursts` gives its cgroup. The file stays the base a `Diff` merges onto. Template creates keep mapping the shared template memfile, and warm archive restores are unchanged. On an orb without KVM, a 4 GiB image with 1.2 GiB of data filled in 0.3 s (0.5 s from a cold page cache) and faults waited 25 µs at p50 and under 250 µs at p99, against 2 to 60 µs mapped; measure `sandboxd_resume_seconds` and `sandboxd_lifecycle_phase_seconds{phase="memory_fill"}` on staging. Takes effect at a VM's next resume. |
 | `TOOLS_DRIVE` | `false` | Experimental. A template whose tag carries `initrd` and `tools.ext4` (the template image's `tools` stage) boots through them: Firecracker gets the initramfs and the drive, read-only, as drive `tools` after the optional cache drive, and the initramfs's `sbx-boot` binds the guest binaries from the drive over the rootfs's (`infra/sandbox-image/AGENTS.md`, "Tools drive"). Shape snapshots record `tools_drive`, and startup removes shapes built the other way. A jail keeps the boot files it was created with: disk snapshots, their copies and archives carry them, and a cold boot uses them when the jail has them, whatever the setting. `validation/validate-tools-drive.sh` proves it on KVM with the binaries deleted from the rootfs. |
 | `TOOLS_PMEM` | `false` | Experimental, needs `TOOLS_DRIVE`. Attaches the tools drive as a read-only virtio-pmem device (`PUT /pmem/tools`) instead of a block drive, for templates whose initramfs carries `sbx-boot-pmem` (`template.InitrdTakesPmem`; an older `sbx-boot` scans `vd*` only). The guest's `sbx-boot` mounts it `dax=always`, so the binaries run from the host's page cache of the one template file every jail hard links, never enter guest RAM, and so never enter a memory snapshot or archive. Shape snapshots record `tools_pmem`, and startup removes shapes built the other way. A restore maps the in-jail `/tools.ext4` again, which every jail, disk snapshot and archive already carries; a cold boot follows the setting. Guests sharing one mapped file can observe each other's access to it (Firecracker's `docs/pmem.md`, Security); its contents are public. `validate-tools-drive.sh` with `TOOLS_PMEM=true` (`tools_pmem` input) checks it on KVM. |
 | `CACHE_DRIVE_IN_TEMPLATE` | `false` | Experimental, needs `CACHE_IMAGE_DIR`. Shape snapshots carry an empty 1 MiB `cache` drive (`cache_drive` in their metadata), and every template create puts one in its jail. A template create with `cache_image` clones the image there instead and `PATCH /drives/cache` makes the guest see its size, so it restores from memory (about 166 ms) instead of cold booting (about 1.2 s). The guest's `configure` drops its `/dev/vdc` buffers before mounting, since the guest may hold the placeholder's blocks, and leaves the blank placeholder unmounted. Startup removes shapes built the other way. Archives with memory record `cache_placeholder`, and a warm restore recreates the placeholder; daemons older than that field cannot warm restore such archives, so enable it only after every node runs a daemon that reads it. `validation/validate-cache-snapshot.sh` measures it. |
+| `EMBEDDED_EXECUTOR` | `false` | Remote execution only. Template snapshots boot with `sbx.embedded_executor=1`, so the guest agent runs each action in its own process (`infra/sandbox-image/remote-execution.md`). Shape snapshots record `embedded_executor`, and startup removes shapes built the other way. An agent in this mode serves one action, so never set it on a daemon whose sandboxes live on. |
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
+| `EGRESS_DNS_PORT` | `10053` | Pod port of the DNS filter restricted sandboxes resolve through (see "Egress"). |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
+| `TEMPLATE_IMAGE_REPOSITORY`, `INSTALLABLE_TEMPLATES` | | The only repository `install_template` pulls from (`host/path`), and the templates installed on demand as `<name>:<tag suffix>:<rootfs GiB>` entries, e.g. `ci:-ci:16` (`sandboxes.ciTemplate.onDemand`). Either empty refuses installs. The default template is never installed this way. |
+| `ACCOUNT_IMAGES` | `false` | `install_template` also takes `artifact` (converted account images, see "Sandbox lifecycle on the node"). The chart sets it with `accountImages.enabled`. |
 | `CHECKOUT_AGENT_URL` | | The node's runner-cache agent, e.g. `http://<runner-cache-volumes Service>.tuist-runners.svc.cluster.local:8090`; see "Guest to host: checkout". Needs `POD_NAME`. Empty ignores checkout grants. The chart sets it, and lists 8090 in `DAEMON_ONLY_TCP_PORTS`, when Linux cache volumes are enabled. |
 | `CHECKOUT_WORKSPACES_GIB` | `0` | Budget for prepared checkout workspaces under `DATA_DIR/checkouts`, taken out of `DISK_BUDGET_GIB` (the daemon reports the budget less this and the blob cache, and refuses to start unless both fit). Needs `CHECKOUT_AGENT_URL`. `0` disables them. A build also needs free space for four times the budget plus 10 GiB. |
 | `CHECKOUT_WORKSPACES_TTL` | `6h` | How long a prepared workspace is used after it is built. |
@@ -916,6 +1146,14 @@ agent so the manager runs end to end without KVM).
 `validation/` holds the end-to-end checks used during bring-up and after
 every image change: `validate-job.sh` runs create, exec, pause, resume and
 delete against a node's admin API from a Job in the cluster;
+`validate-account-image.sh` boot-qualifies one converted account image the
+same way: its Job downloads the artifact (the presigned URL arrives over exec
+stdin, never in an object), checks its SHA-256, installs it beside the kernel,
+initrd and tools drive of the builder's template tag, then builds, creates,
+checks the guest contract (and, unless `EXPECT_TOOLS_DRIVE=0`, that the guest
+binaries are bound read-only from the tools drive), pauses, resumes and
+removes it (`INSTALL_VIA=daemon` installs through the daemon's
+`install_template` artifact path instead, as `img-<sha256>`);
 `managed-agents-smoke.sh` runs a two-turn Managed Agents session across a
 pause and resume on a connected environment; `managed-agents-chat.sh` is an
 interactive terminal session on the same path. `validate-cache-drive.sh`
@@ -949,7 +1187,8 @@ returns `{id, boot_ms}`; `POST /v1/sandboxes/{id}/{pause,resume,delete}`
 `{stdout,stderr,exit_code,duration_ms}`; `POST
 /v1/sandboxes/{id}/worker/{start,stop}`; `GET /v1/sandboxes`, `GET
 /v1/sandboxes/{id}`, `GET /v1/templates`; `POST
-/v1/templates/{name}/{tag}/build {vcpus,memory_mb}`.
+/v1/templates/{name}/{tag}/build {vcpus,memory_mb}`; `POST
+/v1/templates/{name}/{tag}/install {image?,artifact?,rootfs_bytes}`.
 
 ### Process model
 
@@ -1057,7 +1296,10 @@ it, so nothing touches the disks afterwards, unless another Firecracker
 version wrote that image (`firecracker_version` in its metadata, empty
 before it was recorded): it is set to `cold_boot` too, because this version
 cannot load it. The daemon exits at startup when it cannot read its own
-Firecracker version. Jail directories without
+Firecracker version. A data directory with no template yet (a Pod that
+started before the template installer seeded a freshly provisioned node) is
+waited on for up to 75 s, under the liveness probe's first kill, before the
+daemon exits. Jail directories without
 `metadata.json` (an interrupted create or template build), `*.building`
 shape directories, shapes another Firecracker version took or built with a
 workspace other than `TEMPLATE_WORKSPACE_GB`, and every `sbx-*` netns of a
@@ -1086,6 +1328,8 @@ connection. The read loop does not wait for in-flight commands when a
 connection ends, so a long snapshot or template build never keeps the node
 from reconnecting or from draining on shutdown; a result that outlives its
 connection is sent on the next one, where the server drops the unknown id.
+A connection the server replaced with `reconnect` does not cancel its
+commands (see "Node to server").
 
 The guest is untrusted (root inside the VM can replace the agent), so the
 daemon bounds what it takes from it: a vsock frame is at most 4 MiB, exec
@@ -1100,7 +1344,17 @@ inside an error.
 `sandboxd_create_seconds`, `sandboxd_resume_seconds`,
 `sandboxd_pause_seconds`, `sandboxd_template_build_seconds{shape}`
 (histograms), `sandboxd_sandboxes{state}`, `sandboxd_workers_running`
-(gauges), `sandboxd_operations_total{op,result}` (counter).
+(gauges), `sandboxd_operations_total{op,result}` (`result` is `ok`,
+`error`, `refused` for a command the sandbox could not take yet and the
+server retries: disks still loading from an archive, a worker or exec
+running, a pause in progress, or `cancelled` for one a resume, a delete or
+the end of its connection stopped, such as an archive a server rollout
+cut off) and
+`sandboxd_sandbox_deaths_total{cause}` (counters; `cause` is `oom` when the
+VM's cgroup counted an OOM kill, `exited` for any other unexpected exit,
+`wedged` when the daemon killed a VM whose Firecracker stopped answering,
+`unusable` when the daemon gave up on a VM it could not stop or serve; the
+last two are exported at 0 from startup for their alert).
 Each report also sets `sandboxd_vm_reserved_bytes`, `sandboxd_vm_anon_bytes`
 and `sandboxd_vm_file_bytes` (the running VMs' guest memory and what their
 processes hold, summed over the node) and observes every running VM's

@@ -5,8 +5,8 @@ name: Cloudflare IP Ranges
 # the list lacks turns requests from that range into 403s. The server keeps
 # its own copy in server/lib/tuist_web/remote_ip.ex to decide which hops may
 # speak for a client; there a missing range misattributes requests. Fails when
-# the published list and either copy differ; notify-failure.yml posts it to
-# Slack.
+# the published list and either copy differ; notify-failure.yml sends it to
+# the Amp CI failure listener.
 
 on:
   schedule:

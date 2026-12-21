@@ -50,7 +50,6 @@ defmodule Atlas.Engineering.Errors.SelfMonitorTest do
           Event.Buffer,
           Errors.DropAlerter,
           IssueCoalescer,
-          Errors.IssueAccountCoalescer,
           Errors.KeyTouches
         ] do
       assert Enum.find_index(ids, &(&1 == dependency)) < Enum.find_index(ids, &(&1 == SelfMonitor))

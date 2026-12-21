@@ -7,6 +7,8 @@
 
 use crate::metrics::Metrics;
 
+mod policy;
+
 /// Min-age bound of one backfill pass. Entries with `version_ms` at or above
 /// `min_version_ms` are inside the window; `None` means the window is
 /// unbounded and extends to the peer's oldest entry (cold node).
@@ -52,7 +54,7 @@ pub fn compute_window(
         metrics.set_backfill_horizon_age_ms(now_ms.saturating_sub(horizon));
     }
     BackfillWindow {
-        min_version_ms: horizon.max(peer_watermark_ms),
+        min_version_ms: policy::lower_bound(horizon, peer_watermark_ms),
     }
 }
 
@@ -80,14 +82,11 @@ pub fn horizon_version_ms(
     ring_total_segments: usize,
     margin_percent: u64,
 ) -> Option<u64> {
-    if age_ordered_stats_ms.is_empty() || age_ordered_stats_ms.len() < ring_total_segments {
-        return None;
-    }
-    let count = age_ordered_stats_ms.len();
-    let margin_segments = count * margin_percent as usize / 100;
-    // A margin that floors to zero segments carries no structural slack: the
-    // boundary clamps to the newest segment's stat.
-    let boundary = (count - margin_segments).min(count - 1);
+    let boundary = policy::horizon_slot(
+        age_ordered_stats_ms.len(),
+        ring_total_segments,
+        margin_percent as usize,
+    )?;
     Some(age_ordered_stats_ms[boundary])
 }
 
@@ -108,17 +107,7 @@ pub fn horizon_version_ms(
 /// segments at the capacity boundary, but each pass individually honors the
 /// marginal trade, so the ring converges to the newest ring-worth of
 /// segmented data.
-pub fn capacity_complete(
-    segment_count: usize,
-    ring_total_segments: usize,
-    next_evictee_stat_ms: Option<u64>,
-    cursor_version_ms: u64,
-) -> bool {
-    if segment_count < ring_total_segments {
-        return false;
-    }
-    next_evictee_stat_ms.is_some_and(|evictee_stat| evictee_stat >= cursor_version_ms)
-}
+pub use policy::capacity_complete;
 
 #[cfg(test)]
 mod tests {
