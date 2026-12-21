@@ -27,8 +27,12 @@ defmodule TuistWeb.SimulatorsLive do
 
     if connected?(socket), do: Process.send_after(self(), :refresh, @refresh_interval)
 
+    # The app layout renders no flashes, so one left over from another page,
+    # such as the login's "Welcome back!", would otherwise surface here, as
+    # `TuistWeb.ImagesLive` notes. This page only shows its own errors.
     {:ok,
      socket
+     |> clear_flash()
      |> assign(
        head_title: "#{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
        can_create: can_create?(user, account),

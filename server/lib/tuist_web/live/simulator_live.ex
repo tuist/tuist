@@ -38,8 +38,12 @@ defmodule TuistWeb.SimulatorLive do
         {:error, _} -> raise NotFoundError
       end
 
+    # A flash left over from another page, such as the login's "Welcome
+    # back!", would otherwise surface here: the page only shows its own.
     socket =
-      assign(socket,
+      socket
+      |> clear_flash()
+      |> assign(
         head_title:
           "#{simulator.device_type} · #{dgettext("dashboard_sandboxes", "Simulators")} · #{account.name} · Tuist",
         simulator: simulator,
@@ -161,10 +165,7 @@ defmodule TuistWeb.SimulatorLive do
   end
 
   def handle_async(:delete, {:ok, {:ok, _deleted}}, %{assigns: %{selected_account: account}} = socket) do
-    {:noreply,
-     socket
-     |> put_flash(:info, dgettext("dashboard_sandboxes", "Simulator deleted."))
-     |> push_navigate(to: ~p"/#{account.name}/simulators")}
+    {:noreply, push_navigate(socket, to: ~p"/#{account.name}/simulators")}
   end
 
   def handle_async(:delete, result, socket) do
@@ -230,9 +231,7 @@ defmodule TuistWeb.SimulatorLive do
         open_when_ready(assign(socket, simulator: current, frame: DeviceFrame.for_simulator(current)))
 
       {:error, _} ->
-        socket
-        |> put_flash(:error, dgettext("dashboard_sandboxes", "The simulator could not boot and was removed."))
-        |> push_navigate(to: ~p"/#{account.name}/simulators")
+        fail(socket, dgettext("dashboard_sandboxes", "The simulator could not boot and was removed."))
     end
   end
 
