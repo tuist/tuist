@@ -428,6 +428,9 @@ else
   watchdog_config '{"mem_gib": 0.25, "mem_grace_s": 6, "cpu_grace_s": 10, "kill_after_s": 6, "recover_s": 4}'
 
   printf 'import time\nb = b"\\x01" * (1 << 29)\ntime.sleep(600)\n' > "$WORK/hog-mem.py"
+  # Written by root, whose umask on the hardened image leaves it unreadable
+  # to the tenant (the hog then exits 2 at once, run 50802924282).
+  chmod 644 "$WORK/hog-mem.py"
   as "$C" /usr/bin/python3 "$WORK/hog-mem.py" >/dev/null 2>&1 &
   hog=$!
   sleep 3
