@@ -26,8 +26,10 @@ and have a hard one-hour connection ceiling. Revocation therefore takes at most
 45 seconds for active streams, with no new requests admitted after revocation.
 Browser sessions are not refreshed in the background: reload after expiry.
 
-Exposing does not start/resume a VM or hold it active. The control endpoint
-refuses paused/expired sandboxes with a 409 naming the reason and expiry, and
+Exposing does not start/resume a VM or hold it active, except a persistent
+sandbox's exposure with `wake`: its connect resumes or restores the sandbox,
+so the gateway allows `connect` 90 seconds (other control calls 15). The control endpoint
+refuses other paused/expired sandboxes with a 409 naming the reason and expiry, and
 the gateway shows an admitted viewer why and how to resume or extend. An accepted host relay connection uses the
 existing forwarding activity hold. In-flight WebSockets/streams end when a
 gateway dies; applications must reconnect. They are not resumable TCP sessions.

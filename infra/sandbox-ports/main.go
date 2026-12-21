@@ -90,10 +90,24 @@ func newGateway(domain, appURL, controlURL, tokenFile string) (*gateway, error) 
 		return nil, errors.New("CONTROL_URL and SERVICE_ACCOUNT_TOKEN_FILE are required")
 	}
 	return &gateway{domain: domain, appURL: strings.TrimRight(appURL, "/"), controlURL: controlURL, tokenFile: tokenFile,
-		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, checkInterval: 30 * time.Second}, nil
+		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, checkInterval: 30 * time.Second}, nil
 }
 
+// How long the server may take to answer. A connect to an exposure with
+// `wake` resumes its sleeping sandbox first, and a restore from object
+// storage takes 15 to 45 seconds, plus up to 25 waiting for room.
+const (
+	controlTimeout = 15 * time.Second
+	connectTimeout = 90 * time.Second
+)
+
 func (g *gateway) control(ctx context.Context, id, operation string, values map[string]string) (admission, int, error) {
+	timeout := controlTimeout
+	if operation == "connect" {
+		timeout = connectTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	// Read on each call: projected ServiceAccount tokens rotate in place.
 	token, err := os.ReadFile(g.tokenFile)
 	if err != nil {
