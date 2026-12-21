@@ -148,7 +148,17 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs, opts)
       when is_binary(node_name) do
-    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :egress, :created_by_user_id, :created_by_account_token_id, :memory])
+    key =
+      Map.take(attrs, [
+        :expires_at,
+        :name,
+        :guest_grant,
+        :egress,
+        :created_by_user_id,
+        :created_by_account_token_id,
+        :memory
+      ])
+
     save_user_making_room(sandbox, key, System.monotonic_time(:millisecond) + Keyword.get(opts, :room_wait_ms, 0))
   end
 
