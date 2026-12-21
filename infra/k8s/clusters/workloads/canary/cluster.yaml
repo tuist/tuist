@@ -73,7 +73,7 @@ spec:
       - name: githubActionsOIDCAudience
         value: tuist-k8s-canary
       - name: githubActionsOIDCEnvironments
-        value: [server-k8s-canary]
+        value: [server-k8s-canary, eso-token-canary]
       - name: githubActionsOIDCRequireMain
         value: true
     workers:

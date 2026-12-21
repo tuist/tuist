@@ -100,7 +100,7 @@ spec:
       - name: githubActionsOIDCAudience
         value: tuist-k8s-production
       - name: githubActionsOIDCEnvironments
-        value: [server-k8s-production]
+        value: [server-k8s-production, eso-token-production]
       - name: githubActionsOIDCRequireMain
         value: true
     workers:
