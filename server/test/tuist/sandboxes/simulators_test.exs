@@ -55,7 +55,23 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     end)
 
     stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
+    stub(Sandboxes, :hold_host_residency, fn _host, "simulators" -> :ok end)
     :ok
+  end
+
+  test "a booted simulator holds its Mac on its host, so the host does not save the VM away once idle" do
+    account = AccountsFixtures.account_fixture()
+    test = self()
+
+    expect(Sandboxes, :hold_host_residency, fn host, "simulators" ->
+      send(test, {:held, host.id})
+      :ok
+    end)
+
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+
+    assert_received {:held, host_id}
+    assert host_id == simulator.sandbox_id
   end
 
   test "packs an account's simulators onto its Macs, four to a Mac, and never onto another account's" do

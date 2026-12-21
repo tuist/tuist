@@ -710,6 +710,26 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert DateTime.diff(ends_at, DateTime.utc_now()) in 535..540
     end
 
+    test "a simulator Mac's ended lease holds it for its simulators instead of releasing it" do
+      host =
+        mac(
+          state: :running,
+          simulator_host: true,
+          residency_work_id: "commands",
+          last_active_at: DateTime.add(DateTime.utc_now(), -601)
+        )
+
+      expect(Nodes, :call, on_mac("hold_residency", {:ok, %{}}))
+
+      assert :ok = perform_job(EndLeaseWorker, %{sandbox_id: host.id})
+
+      assert_received {:node_call, "hold_residency", %{sandbox_id: host_id, work_id: "simulators"} = args}
+      assert host_id == host.id
+      # No expiry: only the Mac's delete ends it.
+      refute Map.has_key?(args, :hold_ms)
+      refute_received {:node_call, "release_residency", _args}
+    end
+
     test "keep/1 leases a sandbox the API started, resuming it when its idle pause got there first" do
       sandbox = mac(state: :paused, resident: true, last_active_at: DateTime.utc_now())
 

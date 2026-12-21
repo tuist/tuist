@@ -55,6 +55,11 @@ defmodule Tuist.Sandboxes.Simulators do
   # guest (production, 2026-12-14).
   @max_per_host %{ios: 4, android: 1}
   @idle_seconds 600
+  # A macOS host saves a VM to disk 30 s after its last command unless the
+  # server holds it, and CI then takes the slot it freed, so the simulator
+  # cannot resume (production, 2026-12-21: a Mac evicted 45 s after its
+  # first simulator booted). A Mac keeps this hold while it has simulators.
+  @host_hold "simulators"
   # A simulator still `creating` after this lost its create task, such as to
   # a server restart.
   @stuck_seconds 300
@@ -264,6 +269,8 @@ defmodule Tuist.Sandboxes.Simulators do
          host = Repo.get!(Sandbox, simulator.sandbox_id),
          helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
          {:ok, device} <- Devices.create(host, simulator.device_type, simulator.id, helper: helper) do
+      hold_host(host)
+
       simulator
       |> Ecto.Changeset.change(
         device_id: device.id,
@@ -548,6 +555,8 @@ defmodule Tuist.Sandboxes.Simulators do
           )
         end)
 
+      if host.state != :running, do: hold_host(host)
+
       with :ok <- started, do: Ports.expose(host, simulator.view_port)
     end
   end
@@ -655,7 +664,25 @@ defmodule Tuist.Sandboxes.Simulators do
     with :ok <- ready(simulator) do
       host = Repo.get!(Sandbox, simulator.sandbox_id)
       touch(host, simulator.id)
-      fun.(host)
+      result = fun.(host)
+      # The action resumed a Mac that lost its hold; the resume holds nothing.
+      if host.state != :running, do: hold_host(host)
+      result
+    end
+  end
+
+  @doc """
+  Keeps a simulator Mac running on its host (`@host_hold`). Also called when
+  a device command's lease ends there (`Tuist.Sandboxes.Commands`), since a
+  host holds one work at a time and the lease's hold replaced this one.
+  """
+  def hold_host(%Sandbox{} = host) do
+    case Sandboxes.hold_host_residency(host, @host_hold) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: simulator host not held", sandbox_id: host.id, reason: inspect(reason))
     end
   end
 

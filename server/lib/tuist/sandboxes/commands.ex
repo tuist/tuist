@@ -37,6 +37,7 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.Workers.CommandWatchWorker
   alias Tuist.Sandboxes.Workers.EndLeaseWorker
   alias Tuist.Tasks
@@ -1043,6 +1044,11 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp after_idle({:lease, sandbox}), do: lease(sandbox)
   defp after_idle({:later, sandbox}), do: schedule_lease_end(sandbox, lease_ends_at(sandbox))
+
+  # The lease's hold replaced the one that keeps a simulator Mac running, so
+  # holding the Mac again ends the lease's.
+  defp after_idle({:released, %Sandbox{node_name: node, simulator_host: true} = sandbox}) when is_binary(node),
+    do: Simulators.hold_host(sandbox)
 
   defp after_idle({:released, %Sandbox{node_name: node} = sandbox}) when is_binary(node) do
     _ = Sandboxes.release_host_residency(sandbox, @residency)
