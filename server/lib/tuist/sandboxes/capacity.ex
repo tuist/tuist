@@ -79,6 +79,7 @@ defmodule Tuist.Sandboxes.Capacity do
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxNode
+  alias Tuist.Sandboxes.Tasks
   alias Tuist.Sandboxes.Workers.ReclaimCapacityWorker
 
   require Logger
@@ -167,6 +168,12 @@ defmodule Tuist.Sandboxes.Capacity do
   # queued: it must still acknowledge within the queue's five seconds.
   @grow_wait_ms 15_000
   @applied_poll_ms 50
+  # How long a wait for the kubelet watches the Pod before polling it.
+  @growth_watch_ms 2_000
+  # How long an admission waits for the growth it started early
+  # (`start_early_growth/3`) to finish its resize request; the API calls
+  # in it are bounded at 5 s each.
+  @early_growth_wait_ms 12_000
   @admit_phases_key {__MODULE__, :admit_phases}
   @slow_admission_ms 100
   @admission_grow_wait_ms 2_500
@@ -417,8 +424,7 @@ defmodule Tuist.Sandboxes.Capacity do
          true <- execution_daemon?(node),
          warm when warm > 0 <- node.name |> then(&Repo.get(SandboxNode, &1)) |> warm_bytes(node),
          true <- warm > max(asked_limit(node) || 0, reported_limit(node) || 0),
-         {:ok, limit} <- ask_for_growth(node, warm - reserved_bytes(node.name) - @daemon_reserve_bytes),
-         :ok <- resize(node, limit) do
+         {:ok, limit} <- ask_for_growth(node, warm - reserved_bytes(node.name) - @daemon_reserve_bytes) do
       Logger.info("sandboxes: grew an execution carve-out to its warm floor", node: node.name, memory_bytes: limit)
       {:ok, limit}
     else
@@ -1763,9 +1769,7 @@ defmodule Tuist.Sandboxes.Capacity do
         reserve = fn target -> admit_phase(:reserve, fn -> reserve_resume(target, sandbox, charge, quota?) end) end
 
         with true <- admit_phase(:disk, fn -> disk_space?(node, sandbox) and resume_disk_room?(node, sandbox) end),
-             :no_capacity <- reserve.(node),
-             {:error, :no_capacity} <- admit_phase(:reclaim, fn -> reclaim_and_reserve(node, charge, reserve) end),
-             :no_capacity <- grow_and_reserve(node, sandbox, charge, reserve),
+             :no_capacity <- reserve_or_grow(node, sandbox, charge, reserve),
              # The resume hold is soft for other sandboxes' resumes too.
              :no_capacity <- admit_phase(:spend_hold, fn -> reserve.(Map.put(node, :spend_hold, true)) end) do
           {:error, :no_capacity}
@@ -1794,6 +1798,50 @@ defmodule Tuist.Sandboxes.Capacity do
       {:error, :not_connected} = error ->
         error
     end
+  end
+
+  # The node's own room, then idle sandboxes' room, then a growth of its
+  # carve-out. When the node's latest report already shows the resume will
+  # not fit, the growth's resize goes out before the reserve, so the kubelet
+  # applies it while the reserve and the reclaim run (20 to 55 ms in the
+  # slow resumes of 2026-12-19). A growth the report wrongly called for, or
+  # that the reclaim made unneeded, is given back by the shrink after the
+  # five-minute hold of a grown carve-out.
+  defp reserve_or_grow(node, sandbox, charge, reserve) do
+    early = start_early_growth(node, sandbox, charge)
+
+    with :no_capacity <- reserve.(node),
+         {:error, :no_capacity} <- admit_phase(:reclaim, fn -> reclaim_and_reserve(node, charge, reserve) end) do
+      await_early_growth(early)
+      grow_and_reserve(node, sandbox, charge, reserve)
+    else
+      admitted_or_failed ->
+        await_early_growth(early)
+        admitted_or_failed
+    end
+  end
+
+  defp start_early_growth(node, sandbox, charge) do
+    node = Map.put(node, :resuming, sandbox.id)
+
+    if elastic?(node) and not memory_fits?(node, reserved_bytes(node.name) + held_resume_bytes(node), charge) do
+      Task.Supervisor.async_nolink(Tasks, fn ->
+        started = System.monotonic_time(:millisecond)
+        ask_for_growth(node, charge)
+        System.monotonic_time(:millisecond) - started
+      end)
+    end
+  end
+
+  defp await_early_growth(nil), do: :ok
+
+  defp await_early_growth(task) do
+    case Task.yield(task, @early_growth_wait_ms) || Task.shutdown(task) do
+      {:ok, elapsed} -> record_admit_phase(:grow_early, elapsed)
+      _crashed_or_late -> :ok
+    end
+
+    :ok
   end
 
   defp grow_and_reserve(node, sandbox, charge, reserve) do
@@ -1834,9 +1882,19 @@ defmodule Tuist.Sandboxes.Capacity do
   defp admit_phase(phase, fun) do
     started = System.monotonic_time(:millisecond)
     result = fun.()
-    elapsed = System.monotonic_time(:millisecond) - started
-    Process.put(@admit_phases_key, [{phase, elapsed} | Process.get(@admit_phases_key, [])])
+    record_admit_phase(phase, System.monotonic_time(:millisecond) - started)
     result
+  end
+
+  defp record_admit_phase(phase, elapsed),
+    do: Process.put(@admit_phases_key, [{phase, elapsed} | Process.get(@admit_phases_key, [])])
+
+  # A step inside a phase that also runs outside admission, such as a
+  # growth's request and its wait for the kubelet (`grow_request`,
+  # `grow_wait`, both inside `grow`). Recorded only during an admission, so
+  # other callers' processes collect nothing.
+  defp admit_step(step, fun) do
+    if Process.get(@admit_phases_key), do: admit_phase(step, fun), else: fun.()
   end
 
   defp log_slow_admission(sandbox, result, admit_ms) do
@@ -2174,13 +2232,24 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp do_grow(node, charge, wait_ms, until) do
     if elastic?(node) do
-      with {:ok, limit} <- ask_for_growth(node, charge),
-           :ok <- resize(node, limit) do
-        await_growth(node, limit, wait_ms, until)
+      with {:ok, limit} <- admit_step(:grow_request, fn -> ask_for_growth(node, charge) end),
+           {:ok, _node} = grown <- admit_step(:grow_wait, fn -> await_growth(node, limit, wait_ms, until) end) do
+        resync_cpu(node)
+        grown
       end
     else
       {:error, :no_capacity}
     end
+  end
+
+  # A growth's resize sends back a CPU raise the kubelet deferred
+  # (`KubernetesClient.resize_sandbox_daemon_memory/3`), so the guarantee is
+  # asked for again once the memory is in, rather than at the next minute's
+  # sync. Outside the admission: the caller needs only the memory. An
+  # unchanged request reads only its cache.
+  defp resync_cpu(node) do
+    if cpu_elastic?(node), do: Task.Supervisor.start_child(Tasks, fn -> sync_cpu(node) end)
+    :ok
   end
 
   defp timed(node_name, operation, fun) do
@@ -2240,20 +2309,15 @@ defmodule Tuist.Sandboxes.Capacity do
   # once, and growing one VM at a time takes a resize and a scheduler round
   # trip per VM. The batch stays within the node's ceiling and grant, and
   # falls back to the one VM when they do not hold it.
+  #
+  # The size and the resize go in one transaction under the node's lock, as
+  # `resize/2` would send it: taking the lock and reading the row again for
+  # the resize cost a resume about 10 to 25 ms more. A resize that fails
+  # leaves the size asked for, as before.
   defp ask_for_growth(%{name: node_name, elastic: elastic} = node, charge) do
     fn ->
       lock(node_name)
-      held = reserved_bytes(node_name) + held_resume_bytes(node) + @daemon_reserve_bytes
-      needed = held + charge
-
-      if needed > elastic.memory_ceiling_bytes or not allocation_allows?(node, round_up_to_step(needed)),
-        do: Repo.rollback(:no_capacity)
-
-      batch = held + max(charge, waiting_execution_bytes(node, elastic.memory_ceiling_bytes - held))
-      batch = if allocation_allows?(node, round_up_to_step(batch)), do: batch, else: needed
-
-      current = max(asked_limit(node) || 0, reported_limit(node) || 0)
-      limit = batch |> round_up_to_step() |> min(elastic.memory_ceiling_bytes) |> max(current)
+      limit = growth_limit(node, charge)
 
       %SandboxNode{}
       |> SandboxNode.changeset(%{
@@ -2267,13 +2331,34 @@ defmodule Tuist.Sandboxes.Capacity do
         conflict_target: :name
       )
 
-      limit
+      {limit, resize_pod(node_name, elastic.pod_name, limit)}
     end
     |> Repo.transaction()
     |> case do
-      {:ok, limit} -> {:ok, limit}
+      {:ok, {limit, :ok}} -> {:ok, limit}
+      {:ok, {_limit, {:error, reason}}} -> {:error, reason}
       {:error, :no_capacity} -> {:error, :no_capacity}
     end
+  end
+
+  # The size `ask_for_growth/2` asks for, read under the node's lock; rolls
+  # the transaction back when the ceiling or the grant cannot hold it.
+  defp growth_limit(%{name: node_name, elastic: elastic} = node, charge) do
+    held = reserved_bytes(node_name) + held_resume_bytes(node) + @daemon_reserve_bytes
+    needed = held + charge
+
+    if needed > elastic.memory_ceiling_bytes or not allocation_allows?(node, round_up_to_step(needed)),
+      do: Repo.rollback(:no_capacity)
+
+    batch = held + max(charge, waiting_execution_bytes(node, elastic.memory_ceiling_bytes - held))
+    batch = if allocation_allows?(node, round_up_to_step(batch)), do: batch, else: needed
+
+    current = max(asked_limit(node) || 0, reported_limit(node) || 0)
+    limit = batch |> round_up_to_step() |> min(elastic.memory_ceiling_bytes) |> max(current)
+
+    if limit > (reported_limit(node) || 0) and not allocation_allows?(node, limit), do: Repo.rollback(:no_capacity)
+
+    limit
   end
 
   # The daemon reports a new limit within a second or two; the Pod's status
@@ -2281,33 +2366,91 @@ defmodule Tuist.Sandboxes.Capacity do
   # A wait that ends on the kubelet's resize reads the Pod every 50 ms: at
   # the default 250 ms a resume on staging saw the resize applied at 220 ms
   # but was only admitted at 438 ms (2026-12-11).
-  defp await_growth(%{name: node_name, elastic: %{pod_name: pod_name}} = node, limit, wait_ms, until) do
+  #
+  # A wait for the kubelet watches the Pod first, so it ends as the kubelet
+  # writes the status rather than up to a poll and a read later. On staging
+  # (2026-12-20) the kubelet wrote it 192 to 213 ms after the resize, and the
+  # poll added 25 ms on average to that. The watch gets `@growth_watch_ms`;
+  # when it fails, as without the `watch` grant, or settles nothing in time,
+  # the poll takes the rest of the wait.
+  defp await_growth(node, limit, wait_ms, :applied) when wait_ms > 0 do
+    started = System.monotonic_time(:millisecond)
+
+    case watch_growth(node, limit, min(wait_ms, @growth_watch_ms)) do
+      :unsettled -> poll_growth(node, limit, max(wait_ms - (System.monotonic_time(:millisecond) - started), 0), :applied)
+      settled -> settled
+    end
+  end
+
+  defp await_growth(node, limit, wait_ms, until), do: poll_growth(node, limit, wait_ms, until)
+
+  defp watch_growth(%{name: node_name, elastic: %{pod_name: pod_name}} = node, limit, watch_ms) do
+    namespace = Environment.sandboxes_namespace()
+    latest = latest_report(node)
+
+    with false <- (reported_limit(latest) || 0) >= limit,
+         {:ok, %{"metadata" => %{"resourceVersion" => version}} = pod} when is_binary(version) <-
+           KubernetesClient.get_pod(namespace, pod_name),
+         :waiting <- resize_state(pod, limit) do
+      settle = fn pod ->
+        case resize_state(pod, limit) do
+          :waiting -> :cont
+          state -> {:halt, state}
+        end
+      end
+
+      case KubernetesClient.watch_pod(namespace, pod_name, version, watch_ms, settle) do
+        {:ok, state} ->
+          growth_outcome(state, latest_report(node), limit)
+
+        {:error, :timeout} ->
+          :unsettled
+
+        {:error, reason} ->
+          Logger.warning("sandboxes: watching a carve-out growth failed, polling instead",
+            node: node_name,
+            reason: inspect(reason)
+          )
+
+          :unsettled
+      end
+    else
+      true -> {:ok, latest}
+      state when state in [:applied, :deferred] -> growth_outcome(state, latest, limit)
+      _no_version -> :unsettled
+    end
+  end
+
+  # The Pod's status shows a limit only once the runtime set it on the
+  # container's cgroup, so the memory is there before the daemon notices and
+  # reports it (about 480 ms later in production, December 2026). The node
+  # is budgeted at it.
+  defp growth_outcome(:applied, latest, limit),
+    do: {:ok, Map.update(latest, :capacity, %{memory_bytes: limit}, &Map.put(&1, :memory_bytes, limit))}
+
+  defp growth_outcome(:deferred, _latest, limit), do: {:deferred, limit}
+
+  defp latest_report(%{name: node_name} = node) do
+    case Nodes.lookup(node_name) do
+      {:ok, _pid, info} -> Map.put(info, :name, node_name)
+      {:error, :not_connected} -> node
+    end
+  end
+
+  defp poll_growth(%{elastic: %{pod_name: pod_name}} = node, limit, wait_ms, until) do
     poll_ms = if until == :applied, do: @applied_poll_ms, else: Nodes.presence_poll_ms()
 
     Nodes.await(
       fn ->
-        latest =
-          case Nodes.lookup(node_name) do
-            {:ok, _pid, info} -> Map.put(info, :name, node_name)
-            {:error, :not_connected} -> node
-          end
+        latest = latest_report(node)
 
         if (reported_limit(latest) || 0) >= limit do
           {:ok, latest}
         else
           case resize_status(pod_name, limit) do
-            # The Pod's status shows a limit only once the runtime set it on
-            # the container's cgroup, so the memory is there before the
-            # daemon notices and reports it (about 480 ms later in
-            # production, December 2026). The node is budgeted at it.
-            :applied when until == :applied ->
-              {:ok, Map.update(latest, :capacity, %{memory_bytes: limit}, &Map.put(&1, :memory_bytes, limit))}
-
-            :deferred ->
-              {:deferred, limit}
-
-            _waiting ->
-              {:retry, {:pending, limit}}
+            :applied when until == :applied -> growth_outcome(:applied, latest, limit)
+            :deferred -> {:deferred, limit}
+            _waiting -> {:retry, {:pending, limit}}
           end
         end
       end,
@@ -2318,17 +2461,20 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp resize_status(pod_name, limit) do
     case KubernetesClient.get_pod(Environment.sandboxes_namespace(), pod_name) do
-      {:ok, %{"status" => status} = pod} when is_map(status) ->
-        cond do
-          applied_memory(status, KubernetesClient.sandbox_vm_container(pod)) >= limit -> :applied
-          resize_deferred?(status) -> :deferred
-          true -> :waiting
-        end
-
-      _unknown ->
-        :waiting
+      {:ok, pod} -> resize_state(pod, limit)
+      _unknown -> :waiting
     end
   end
+
+  defp resize_state(%{"status" => status} = pod, limit) when is_map(status) do
+    cond do
+      applied_memory(status, KubernetesClient.sandbox_vm_container(pod)) >= limit -> :applied
+      resize_deferred?(status, get_in(pod, ["metadata", "generation"])) -> :deferred
+      true -> :waiting
+    end
+  end
+
+  defp resize_state(_pod, _limit), do: :waiting
 
   defp applied_memory(status, container) do
     status
@@ -2338,13 +2484,24 @@ defmodule Tuist.Sandboxes.Capacity do
     |> memory_quantity()
   end
 
-  defp resize_deferred?(status) do
+  # A condition the kubelet wrote before it saw the Pod's latest spec is
+  # stale: right after a growth's PATCH, a CPU raise's earlier deferral is
+  # still there and read as the growth's own, which the watch sees on its
+  # first event. Kubernetes stamps conditions with the generation they
+  # observed (1.36 in production); without the stamp, it counts as before.
+  defp resize_deferred?(status, generation) do
     status
     |> Map.get("conditions", [])
     |> Enum.any?(
-      &(&1["type"] == "PodResizePending" and &1["status"] == "True" and &1["reason"] in ["Deferred", "Infeasible"])
+      &(&1["type"] == "PodResizePending" and &1["status"] == "True" and &1["reason"] in ["Deferred", "Infeasible"] and
+          current_condition?(&1, generation))
     )
   end
+
+  defp current_condition?(%{"observedGeneration" => observed}, generation)
+       when is_integer(observed) and is_integer(generation), do: observed >= generation
+
+  defp current_condition?(_condition, _generation), do: true
 
   @quantity_multipliers %{
     "" => 1,

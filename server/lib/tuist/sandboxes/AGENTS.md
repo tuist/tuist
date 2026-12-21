@@ -162,7 +162,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   resume's growth counts once the Pod status shows the kubelet applied it
   (the VM container's cgroup already holds it), not once the daemon reports
   it, about 480 ms later (December 2026); only that resume budgets against
-  it, and other placements still wait for the report. `admissible?/2` asks for a growth
+  it, and other placements still wait for the report. That wait watches the
+  Pod (`Client.watch_pod/6`, the server's `pods: watch` grant) for up to 2 s
+  and polls it every 50 ms after, or when the watch fails. The kubelet takes
+  about 100 to 200 ms to apply a resize (staging, 2026-12-20), which nothing
+  on our side shortens. A growth's size and its resize go out in one
+  transaction under the node's lock, and a resume whose node's report shows
+  it will not fit sends that resize before its reserve and reclaim, so the
+  kubelet works while they run; a growth that turns out unneeded is given
+  back by the shrink. Slow admissions log `grow_request`, `grow_wait` and
+  `grow_early` beside `grow`, which includes the first two. `admissible?/2` asks for a growth
   and admits the item once the kubelet has applied it, within 2.5 s, which
   keeps the poller inside the queue's 5 s acknowledgement; otherwise the item
   stays queued. The chart's floor is 1 GiB, so every node's first sandbox
@@ -205,7 +214,15 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   grant's `cpu_free_milli` plus `cpu_reclaimable_milli` (idle warm runners'
   CPU, which the runners-controller retires when the kubelet defers the
   growth); a request the grant stops funding is lowered, since a deferred
-  resize holds up memory growths. A shrink always goes, after the five-minute hold above for a paused sandbox's guarantee. Run on every
+  resize holds up memory growths. The kubelet admits a Pod's resize whole,
+  so a memory resize sent while a CPU raise is deferred (OutOfcpu on a node
+  whose CPU CI holds) also asks for the CPU the kubelet allocated, and a
+  growth that applies queues `sync_cpu/1` to ask for the raise again; for
+  those ~200 ms the scheduler does not reserve the deferred cores (December
+  2026: a pending CPU raise had held resumes' growths for 16 and 21 s). A
+  `PodResizePending` condition counts only once its `observedGeneration`
+  reaches the Pod's generation, so a growth never reads an earlier CPU
+  raise's deferral as its own. A shrink always goes, after the five-minute hold above for a paused sandbox's guarantee. Run on every
   `reconcile_allocation/1` and by `ShrinkCarveOutsWorker`; the last request
   the kubelet applied is cached per node and Pod for five minutes so an
   unchanged guarantee reads nothing. Placement holds

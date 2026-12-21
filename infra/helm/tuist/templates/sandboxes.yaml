@@ -58,7 +58,8 @@ automountServiceAccountToken: false
 ---
 # The server resizes daemon Pods in place: it grows a node's carve-out when
 # sandboxes need more memory than the floor, and shrinks it back once they
-# pause, so the memory goes back to runner Pods.
+# pause, so the memory goes back to runner Pods. It watches a growing Pod to
+# see the kubelet apply the resize as soon as it writes the Pod's status.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -70,7 +71,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
-    verbs: [get]
+    verbs: [get, watch]
   - apiGroups: [""]
     resources: [pods/resize]
     verbs: [get, patch]

@@ -1247,6 +1247,79 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert System.monotonic_time(:millisecond) - started < 400
     end
 
+    test "a resume goes ahead on the Pod watch's first applied status, without polling", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      {:ok, reads} = Agent.start_link(fn -> 0 end)
+
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod ->
+        Agent.update(reads, &(&1 + 1))
+        {:ok, %{"metadata" => %{"resourceVersion" => "41"}, "status" => %{}}}
+      end)
+
+      expect(KubernetesClient, :watch_pod, fn "tuist-sandboxes", _pod, "41", _timeout_ms, settle ->
+        assert settle.(%{"status" => %{}}) == :cont
+        {:halt, state} = settle.(%{"status" => applied_status("9Gi")})
+        {:ok, state}
+      end)
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+      assert Agent.get(reads, & &1) == 1
+    end
+
+    test "a resume waits past a deferral the kubelet wrote before it saw the growth", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+
+      # An earlier CPU raise's OutOfcpu deferral, observed at generation 4,
+      # is still on the Pod the growth's PATCH moved to generation 5.
+      stale = %{
+        "conditions" => [
+          %{"type" => "PodResizePending", "status" => "True", "reason" => "Deferred", "observedGeneration" => 4}
+        ]
+      }
+
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod ->
+        {:ok, %{"metadata" => %{"resourceVersion" => "41", "generation" => 5}, "status" => stale}}
+      end)
+
+      expect(KubernetesClient, :watch_pod, fn "tuist-sandboxes", _pod, "41", _timeout_ms, settle ->
+        assert settle.(%{"metadata" => %{"generation" => 5}, "status" => stale}) == :cont
+
+        current = put_in(stale, ["conditions", Access.at(0), "observedGeneration"], 5)
+        assert settle.(%{"metadata" => %{"generation" => 5}, "status" => current}) == {:halt, :deferred}
+
+        {:halt, state} = settle.(%{"metadata" => %{"generation" => 5}, "status" => applied_status("9Gi")})
+        {:ok, state}
+      end)
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+    end
+
+    test "a resume polls the Pod when the watch fails", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      {:ok, reads} = Agent.start_link(fn -> 0 end)
+
+      # Applied from the second read, which only the poll makes.
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod ->
+        status = if Agent.get_and_update(reads, &{&1, &1 + 1}) >= 1, do: applied_status("9Gi"), else: %{}
+        {:ok, %{"metadata" => %{"resourceVersion" => "41"}, "status" => status}}
+      end)
+
+      stub(KubernetesClient, :watch_pod, fn _namespace, _pod, _version, _timeout_ms, _settle ->
+        {:error, "Kubernetes API get returned 403"}
+      end)
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+    end
+
     test "a resume is not admitted on a growth the kubelet applied short of what it needs", %{template: template} do
       node = connect_elastic(template)
       resident(template, node)

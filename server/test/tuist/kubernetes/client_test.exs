@@ -499,6 +499,106 @@ defmodule Tuist.Kubernetes.ClientTest do
 
       assert {:ok, ^pod} = Client.resize_sandbox_daemon_memory("tuist-sandboxes", "sandboxd-abc", 2_147_483_648, opts)
     end
+
+    @tag :tmp_dir
+    test "asks for the allocated CPU when the kubelet deferred a CPU raise, even at the size asked for", %{
+      tmp_dir: tmp_dir
+    } do
+      opts = in_cluster_opts(tmp_dir)
+
+      # The growth to 25 GiB is already asked for, deferred behind the raise
+      # from 2250m to 4250m.
+      pod = %{
+        "metadata" => %{"resourceVersion" => "7", "uid" => "pod-uid"},
+        "spec" => %{
+          "containers" => [
+            %{"name" => "sandboxd", "resources" => %{"requests" => %{"cpu" => "100m"}}},
+            %{
+              "name" => "vmm",
+              "resources" => %{
+                "requests" => %{"cpu" => "4250m", "memory" => "26843545600"},
+                "limits" => %{"memory" => "26843545600"}
+              }
+            }
+          ]
+        },
+        "status" => %{"containerStatuses" => [%{"name" => "vmm", "allocatedResources" => %{"cpu" => "2250m"}}]}
+      }
+
+      expect(Req, :request, 2, fn request_opts ->
+        case request_opts[:method] do
+          :get ->
+            {:ok, %Req.Response{status: 200, body: pod}}
+
+          :patch ->
+            assert %{"spec" => %{"containers" => [%{"name" => "vmm", "resources" => resources}]}} =
+                     JSON.decode!(request_opts[:body])
+
+            assert resources == %{
+                     "requests" => %{"memory" => "26843545600", "cpu" => "2250m"},
+                     "limits" => %{"memory" => "26843545600"}
+                   }
+
+            {:ok, %Req.Response{status: 200, body: pod}}
+        end
+      end)
+
+      assert {:ok, _pod} = Client.resize_sandbox_daemon_memory("tuist-sandboxes", "sandboxd-abc", 26_843_545_600, opts)
+    end
+  end
+
+  describe "watch_pod/6" do
+    @tag :tmp_dir
+    test "follows events split across chunks until the callback settles", %{tmp_dir: tmp_dir} do
+      opts = in_cluster_opts(tmp_dir)
+
+      waiting = JSON.encode!(%{"type" => "MODIFIED", "object" => %{"status" => %{"phase" => "waiting"}}})
+      applied = JSON.encode!(%{"type" => "MODIFIED", "object" => %{"status" => %{"phase" => "applied"}}})
+      {head, tail} = String.split_at(applied <> "\n", 20)
+
+      expect(Req, :request, fn request_opts ->
+        assert request_opts[:url] == "https://kubernetes.default.svc:443/api/v1/namespaces/tuist-sandboxes/pods"
+        assert request_opts[:retry] == false
+        assert request_opts[:receive_timeout] == 1_500
+
+        assert request_opts[:params] == %{
+                 "watch" => "1",
+                 "fieldSelector" => "metadata.name=sandboxd-abc",
+                 "resourceVersion" => "41",
+                 "timeoutSeconds" => "2"
+               }
+
+        into = request_opts[:into]
+        response = %Req.Response{status: 200}
+
+        {:cont, {request, response}} = into.({:data, waiting <> "\n" <> head}, {%Req.Request{}, response})
+        {:halt, {_request, response}} = into.({:data, tail}, {request, response})
+        {:ok, response}
+      end)
+
+      settle = fn
+        %{"status" => %{"phase" => "applied"}} -> {:halt, :applied}
+        _pod -> :cont
+      end
+
+      assert Client.watch_pod("tuist-sandboxes", "sandboxd-abc", "41", 1_500, settle, opts) == {:ok, :applied}
+    end
+
+    @tag :tmp_dir
+    test "answers :expired for a version the API server no longer keeps", %{tmp_dir: tmp_dir} do
+      opts = in_cluster_opts(tmp_dir)
+      gone = JSON.encode!(%{"type" => "ERROR", "object" => %{"kind" => "Status", "code" => 410}})
+
+      expect(Req, :request, fn request_opts ->
+        {:halt, {_request, response}} =
+          request_opts[:into].({:data, gone <> "\n"}, {%Req.Request{}, %Req.Response{status: 200}})
+
+        {:ok, response}
+      end)
+
+      assert Client.watch_pod("tuist-sandboxes", "sandboxd-abc", "41", 1_000, fn _pod -> :cont end, opts) ==
+               {:error, :expired}
+    end
   end
 
   describe "resize_sandbox_daemon_memory/4 with a vmm container" do
