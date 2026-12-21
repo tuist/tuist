@@ -33,7 +33,8 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> true end)
     stub(FeatureFlags, :macos_remote_execution_enabled?, fn _ -> true end)
     stub(Cache, :issue_cache_token, fn _project, _opts -> {:ok, "scoped-credential", %{}} end)
-    stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "https://cache.example" end)
+    stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "http://cache.internal" end)
+    stub(Kura, :public_cache_endpoint_url, fn _account, "http://cache.internal" -> "https://cache.example" end)
     stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["27.2", "27.3"] end)
     stub(Tuist.Environment, :macos_sandbox_bundles, fn -> [] end)
     stub(Xcode, :template_for, fn _account, template, nil -> {:ok, template} end)
@@ -111,7 +112,10 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     assert_received {:node, "hold_residency", %{work_id: "remote-execution", node_uid: "mac-1-uid"}}
     assert_received {:node, "exec", %{cmd: @executor, env: env, node_uid: "mac-1-uid"}}
     assert env["SBX_EXECUTION_TOKEN"] == "scoped-credential"
-    assert %{"instance" => instance, "memory_gb" => 4} = JSON.decode!(env["SBX_EXECUTION_REQUEST"])
+    # A Mac is outside the cluster: it reads the client's cache through its public alias.
+    assert %{"instance" => instance, "memory_gb" => 4, "endpoint" => "grpcs://cache.example:443"} =
+             JSON.decode!(env["SBX_EXECUTION_REQUEST"])
+
     assert instance == project.name
     assert_received {:node, "exec", %{cmd: @executor}}
     refute_received {:node, "create", _args}
