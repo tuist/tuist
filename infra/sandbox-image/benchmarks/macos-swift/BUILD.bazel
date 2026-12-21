@@ -1,0 +1,35 @@
+# Runs `generate.sh` first. Each Swift module and Objective-C file compiles in
+# its own remote action on macOS, and one action links them.
+
+platform(
+    name = "macos",
+    exec_properties = {
+        "OSFamily": "Darwin",
+        "Arch": "arm64",
+    },
+)
+
+SWIFT = [src for src in glob(["Sources/Model*.swift"])]
+
+OBJC = glob(["Sources/*.m"])
+
+[genrule(
+    name = src[len("Sources/"):-len(".swift")],
+    srcs = [src],
+    outs = [src[len("Sources/"):-len(".swift")] + ".o"],
+    cmd = "xcrun swiftc -parse-as-library -O -emit-object -module-name %s $< -o $@" % src[len("Sources/"):-len(".swift")],
+) for src in SWIFT]
+
+[genrule(
+    name = src[len("Sources/"):-len(".m")],
+    srcs = [src],
+    outs = [src[len("Sources/"):-len(".m")] + ".o"],
+    cmd = "xcrun clang -x objective-c -fobjc-arc -O2 -c $< -o $@",
+) for src in OBJC]
+
+genrule(
+    name = "app",
+    srcs = ["Sources/main.swift"] + [":" + src[len("Sources/"):-len(".swift")] for src in SWIFT] + [":" + src[len("Sources/"):-len(".m")] for src in OBJC],
+    outs = ["benchmark"],
+    cmd = "xcrun swiftc -O $(SRCS) -framework Foundation -o $@ && ./$@ > /dev/null",
+)
