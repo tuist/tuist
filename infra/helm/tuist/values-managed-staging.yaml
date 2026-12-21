@@ -1250,6 +1250,12 @@ sandboxes:
   # drive, as on canary and production, so account images qualify on it.
   toolsDrive: true
   diskGiB: 60
+  # Qualifying session cache drives in template creates before production:
+  # copies of CI cache volumes, out of diskGiB, that a template create
+  # attaches while still restoring from memory. Leaves room for one `linux`
+  # Orb (38 GiB).
+  cacheImagesGiB: 15
+  cacheDriveInTemplate: true
   archiveAfterHours: 24
   admin:
     enabled: true
