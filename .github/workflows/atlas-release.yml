@@ -314,6 +314,12 @@ jobs:
         # Forcing conflicts lets Helm's field manager reclaim those fields
         # instead of erroring, which is the desired outcome: the chart is the
         # source of truth for the objects it renders.
+        #
+        # --wait=legacy waits on built-in kinds (the atlas Deployment, the
+        # ClickHouse and vector StatefulSets) but not custom resources. The
+        # default watcher strategy reads the CloudNativePG Cluster's Ready
+        # condition, which stays False while a standby clones and through a
+        # rolling update, and would roll the whole release back on timeout.
         run: |
           helm upgrade --install "$HELM_RELEASE_NAME" oci://ghcr.io/tuist/charts/atlas \
             --version "$IMAGE_TAG" \
@@ -322,7 +328,7 @@ jobs:
             --set image.tag="$IMAGE_TAG" \
             --set env.SENTRY_RELEASE="$IMAGE_TAG" \
             --force-conflicts \
-            --rollback-on-failure --timeout 15m --wait
+            --rollback-on-failure --timeout 15m --wait=legacy
 
       - name: Diagnostics on failure
         # Public-repo CI logs are viewable by anyone. Keep this step to
