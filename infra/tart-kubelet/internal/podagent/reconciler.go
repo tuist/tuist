@@ -1596,7 +1596,8 @@ func (r *Reconciler) deleteByKey(ctx context.Context, namespace, name string) er
 //   - For a VM this process started, the RunHandle reports the exit
 //     (Reconcile publishes it, watchVM re-enqueues the Pod) and watchVM
 //     finds the IP. For one it adopted after a restart, `pgrep tart run
-//     <name>` is the liveness probe and `tart ip` answers at once.
+//     <name>` is the liveness probe (watchAdoptedVM re-enqueues the Pod
+//     when it turns false) and `tart ip` answers at once.
 //
 // PodSucceeded vs PodFailed: a clean shutdown (the runner image's
 // `shutdown -h now` after a successful job) is Succeeded; a `tart
@@ -1627,6 +1628,10 @@ func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 			return nil, nil
 		}
 	} else {
+		if !entry.adoptedWatched {
+			entry.adoptedWatched = true
+			r.watchAdoptedVM(types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}, entry)
+		}
 		var err error
 		running, err = r.Tart.IsRunning(ctx, entry.VMName)
 		if err != nil {
@@ -2189,6 +2194,9 @@ type Entry struct {
 	// runStartedAt is when `tart run` started; zero for a VM this process did
 	// not start.
 	runStartedAt time.Time
+	// adoptedWatched is set once watchAdoptedVM follows this VM. Only the
+	// reconcile worker reads and writes it.
+	adoptedWatched bool
 	// ip and ipAt are what watchVM found, guarded by ipMu: it writes them off
 	// the reconcile worker.
 	ipMu sync.Mutex
@@ -2321,6 +2329,33 @@ func (r *Reconciler) watchVM(key types.NamespacedName, entry *Entry) {
 		}
 		<-done
 		r.requeue(key)
+	}()
+}
+
+// adoptedVMPollInterval is how often watchAdoptedVM checks an adopted VM's
+// `tart run` process.
+const adoptedVMPollInterval = 2 * time.Second
+
+// watchAdoptedVM follows a VM this process adopted instead of started (one
+// running across a tart-kubelet restart, from recoverState or createPod), which
+// has no RunHandle to report its exit. It polls `pgrep` off the reconcile
+// worker and re-enqueues the Pod once the process is gone, so the Pod ends
+// within the poll interval instead of on its 30 s requeue. Evidence: on
+// 2026-12-21 a warm runner booted before the 13:03 restart on
+// larch-runner-b04 read Running for 38 s after `tart run` exited. It stops
+// once the Pod's Store entry is no longer this one.
+func (r *Reconciler) watchAdoptedVM(key types.NamespacedName, entry *Entry) {
+	go func() {
+		for r.Store.Get(key.Namespace, key.Name) == entry {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			running, err := r.Tart.IsRunning(ctx, entry.VMName)
+			cancel()
+			if err == nil && !running {
+				r.requeue(key)
+				return
+			}
+			time.Sleep(adoptedVMPollInterval)
+		}
 	}()
 }
 

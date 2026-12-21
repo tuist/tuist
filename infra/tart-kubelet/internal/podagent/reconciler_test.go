@@ -835,3 +835,45 @@ func TestImmediateTartRunExitRetriesTheStart(t *testing.T) {
 		t.Fatal("the failed start kept its Store entry, so the retry would not start the VM again")
 	}
 }
+
+// A VM adopted after a tart-kubelet restart has no RunHandle to report its
+// exit, so its Pod must still be re-enqueued when `tart run` ends: on
+// 2026-12-21 one such Pod read Running for 38 s, until its periodic requeue.
+func TestAdoptedVMExitReachesItsPodAtOnce(t *testing.T) {
+	ctx := context.Background()
+	bin, boot, halt := fakeTartVM(t, false)
+	pod := runnerPod("runner-adopted")
+	key := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}
+	kubeClient := newPodTestClient(t, pod)
+	events := make(chan event.GenericEvent, 8)
+	r := vmTestReconciler(t, bin, kubeClient, events)
+
+	vmName := VMNameForPod(pod)
+	if err := os.WriteFile(boot, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(bin, "run", vmName)
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(halt, nil, 0o600); _ = run.Wait() })
+	r.Store.Put(pod.Namespace, pod.Name, &Entry{PodName: pod.Name, VMName: vmName, StartTS: metav1.Now(), BootObserved: true})
+
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if got := getPod(t, ctx, kubeClient, key); got.Status.Phase != corev1.PodRunning {
+		t.Fatalf("phase = %q for the adopted VM, want Running", got.Status.Phase)
+	}
+
+	if err := os.WriteFile(halt, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	awaitPodEvent(t, events, pod.Name)
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if got := getPod(t, ctx, kubeClient, key); got.Status.Phase != corev1.PodSucceeded {
+		t.Fatalf("phase = %q after the adopted VM halted, want Succeeded", got.Status.Phase)
+	}
+}

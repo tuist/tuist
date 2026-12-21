@@ -43,7 +43,10 @@ workflow code runs in the guest. Never expose host credentials or masters.
   the IP (`tart ip --wait`) and watches the process in a goroutine,
   re-enqueueing the Pod when the guest gets an IP and when `tart run` exits.
   An exit within 5 s of the start is retried on the same Pod
-  (`TartCreateFailed`), as when the start waited that window out. Evidence: on
+  (`TartCreateFailed`), as when the start waited that window out. A VM this
+  process adopted instead (running across a restart) has no RunHandle;
+  `watchAdoptedVM` polls `pgrep` every 2 s and re-enqueues its Pod once
+  `tart run` is gone (2026-12-21: one read Running 38 s after it exited). Evidence: on
   2026-12-18 an exited VM's Pod read Running for 1 to 30 s, until its 30 s
   requeue, holding its slot, and the next Pod bound within 1.4 s of it
   turning Succeeded.
