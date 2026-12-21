@@ -101,7 +101,7 @@ metadata:
 rules:
   - {apiGroups: [""], resources: ["pods/ephemeralcontainers"], verbs: ["get", "update", "patch"]}
 EOF
-sed 's/__NAMESPACE__/tuist-staging/g' "$ROOT/infra/k8s/mgmt/ci-deployers.yaml" | kc admin apply -f - >/dev/null
+sed -e 's/__NAMESPACE__/tuist-staging/g' -e 's/__ENV__/staging/g' "$ROOT/infra/k8s/mgmt/ci-deployers.yaml" | kc admin apply -f - >/dev/null
 kc admin apply -f "$ROOT/infra/k8s/mgmt/ci-deployers-staging.yaml" >/dev/null
 kc admin apply -f "$ROOT/infra/k8s/mgmt/ci-deployers-production.yaml" >/dev/null
 kc admin apply -f - >/dev/null <<'EOF'
@@ -158,12 +158,12 @@ declare -A scoped=(
   [pulse-deployment]=observability [pulse-metric-split]=observability [slack-deployment]=slack
   [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft
-  [vm-registry-deployment]=vm-image-registry)
+  [vm-registry-deployment]=vm-image-registry [pulse-rebalance]=observability
+  [luft-git-deployment]=luft [symptoms-deployment]=symptoms-staging)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply; do ci_identity "$wf"; done
 ci_identity runner-image-base-announce
 ci_identity macos-xcode-image
 ci_identity runner-image-release
-ci_identity symptoms-deployment
 
 # Symptoms reads only the Pulse CA's CertificateRequests in observability.
 wf=symptoms-deployment
@@ -172,6 +172,39 @@ check "symptoms: cannot change CertificateRequests" no "$(can "$wf" create certi
 check "symptoms: cannot read Secrets in observability" no "$(can "$wf" get secrets -n observability)"
 check "symptoms: cannot read Certificates in observability" no "$(can "$wf" get certificates.cert-manager.io -n observability)"
 check "symptoms: no CertificateRequests elsewhere" no "$(can "$wf" list certificaterequests.cert-manager.io -n tuist-staging)"
+
+# Its chart's two ClusterRoles and their bindings, and nothing else cluster-wide.
+cr() { # cr <file> <name> <rules-json> [labels-json]
+  local labels='{}'
+  [[ $# -lt 4 ]] || labels="$4"
+  printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"%s","labels":%s},"rules":%s}' \
+    "$2" "$labels" "$3" >"$work/$1"
+}
+crb() { # crb <file> <name> <role> <subject-json>
+  printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"%s"},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"%s"},"subjects":[%s]}' \
+    "$2" "$3" "$4" >"$work/$1"
+}
+events='[{"apiGroups":["","events.k8s.io"],"resources":["events"],"verbs":["get","list","watch"]}]'
+reader=symptoms-symptoms-staging-events-reader
+sa='{"kind":"ServiceAccount","name":"symptoms","namespace":"symptoms-staging"}'
+cr own-cr.json "$reader" "$events"
+cr wider-cr.json "$reader" '[{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}]'
+cr other-cr.json symptoms-other "$events"
+cr aggregate-cr.json "$reader" "$events" '{"rbac.authorization.k8s.io/aggregate-to-edit":"true"}'
+check "symptoms: its events ClusterRole" yes "$(admits "$wf" "$work/own-cr.json")"
+check "symptoms: a ClusterRole with permissions it lacks" no "$(admits "$wf" "$work/wider-cr.json")"
+check "symptoms: a ClusterRole under another name" no "$(admits "$wf" "$work/other-cr.json")"
+check "symptoms: a ClusterRole aggregating into edit" no "$(admits "$wf" "$work/aggregate-cr.json")"
+kc admin apply -f "$work/own-cr.json" >/dev/null
+crb own-crb.json "$reader" "$reader" "$sa"
+crb other-subject.json "$reader" "$reader" '{"kind":"User","name":"attacker","apiGroup":"rbac.authorization.k8s.io"}'
+crb admin-crb.json "$reader" cluster-admin "$sa"
+check "symptoms: bind its ClusterRole to its ServiceAccount" yes "$(admits "$wf" "$work/own-crb.json")"
+check "symptoms: bind its ClusterRole to someone else" no "$(admits "$wf" "$work/other-subject.json")"
+check "symptoms: bind cluster-admin" no "$(admits "$wf" "$work/admin-crb.json")"
+check "symptoms: update its ClusterRole" yes "$(can "$wf" update "clusterroles/$reader")"
+check "symptoms: delete another ClusterRole" no "$(can "$wf" delete clusterroles/cluster-admin)"
+check "symptoms: update another ClusterRoleBinding" no "$(can "$wf" update clusterrolebindings/tuist-ci-cluster-admin)"
 
 # Base publication is independent of runner-release readiness. Its OIDC
 # identity may announce immutable bases, never mark runners ready or launch
@@ -233,7 +266,9 @@ for wf in "${!scoped[@]}" staging-sandbox-ownership; do
   check "$wf: create SecretStores in $ns" no "$(can "$wf" create secretstores.external-secrets.io -n "$ns")"
   check "$wf: create PushSecrets in $ns" no "$(can "$wf" create pushsecrets.external-secrets.io -n "$ns")"
   check "$wf: write RoleBindings in $ns" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n "$ns")"
-  check "$wf: write ClusterRoleBindings" no "$(can "$wf" create clusterrolebindings.rbac.authorization.k8s.io)"
+  # Symptoms may create its chart's bindings; the admission checks above hold it.
+  [[ "$wf" == symptoms-deployment ]] ||
+    check "$wf: write ClusterRoleBindings" no "$(can "$wf" create clusterrolebindings.rbac.authorization.k8s.io)"
   check "$wf: read Secrets outside its namespace" no "$(can "$wf" get secrets -n kube-sensitive)"
 done
 
@@ -323,6 +358,12 @@ check "pulse-deployment: ExternalSecret of its own item" yes "$(admits pulse-dep
 check "pulse-deployment: ExternalSecret of the admin kubeconfig" no "$(admits pulse-deployment "$work/pulse-vault.json")"
 check "vm-registry-deployment: ExternalSecret of its own item" yes "$(admits vm-registry-deployment "$work/vmreg-own.json")"
 check "vm-registry-deployment: ExternalSecret of the admin kubeconfig" no "$(admits vm-registry-deployment "$work/vmreg-vault.json")"
+es symptoms-own.json symptoms-staging symptoms-backup "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"SYMPTOMS_PG_BACKUP\"}}]}"
+es symptoms-other.json symptoms-staging symptoms-backup "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"TUIST_OPS_BOT\"}}]}"
+es luft-git.json luft luft-git-s3 "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"LUFT_GIT_S3\"}}]}"
+check "symptoms-deployment: ExternalSecret of its own item" yes "$(admits symptoms-deployment "$work/symptoms-own.json")"
+check "symptoms-deployment: ExternalSecret of another app's item" no "$(admits symptoms-deployment "$work/symptoms-other.json")"
+check "luft-git-deployment: ExternalSecret of its own item" yes "$(admits luft-git-deployment "$work/luft-git.json")"
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
 check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
 

@@ -27,10 +27,10 @@
 #
 # Applied on main by .github/workflows/ci-deployers-apply.yml once a reviewer
 # approves each environment, substituting __NAMESPACE__ with the server
-# namespace (tuist-staging, tuist-canary, tuist). By hand, as break-glass:
+# namespace (tuist-staging, tuist-canary, tuist) and __ENV__ with the
+# environment. By hand, as break-glass:
 #
-#   sed 's/__NAMESPACE__/tuist-staging/g' infra/k8s/mgmt/ci-deployers.yaml \
-#     | kubectl apply -f -
+#   .github/scripts/ci-deployers-manifest.sh staging | kubectl apply -f -
 #
 # This file replaces the github-actions-deployer ServiceAccount and its
 # long-lived token Secret; deleting those is a rollout step.
@@ -194,8 +194,7 @@ subjects:
 # Symptoms' chart reads the Pulse CA, a public certificate, from
 # cert-manager's CertificateRequests in `observability` (`pulse.tls`, see
 # infra/helm/symptoms/README.md). Read only, and only that kind: the
-# namespace also holds k8s-monitoring's Secrets. Bound ahead of the
-# workflow's move to its OIDC identity; until then it binds nothing in use.
+# namespace also holds k8s-monitoring's Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -217,6 +216,120 @@ roleRef:
   name: tuist-ci-pulse-ca-reader
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:symptoms-deployment.yml"}
+---
+# Symptoms deploys into symptoms-<env> (__ENV__ is the environment), which
+# holds only its own Secrets and enforces Pod Security `baseline` (its pods
+# comply): the namespace roles otherwise allow a privileged pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: symptoms-__ENV__
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-symptoms-deployment
+  namespace: symptoms-__ENV__
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-namespace-deployer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:symptoms-deployment.yml"}
+---
+# Helm's release state; the namespace holds only Symptoms' Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-symptoms-deployment-secrets
+  namespace: symptoms-__ENV__
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-namespace-secrets
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:symptoms-deployment.yml"}
+---
+# The chart also renders two ClusterRoles for its ServiceAccount (read
+# Events, create TokenReviews) and binds them. The API server lets a user
+# create a role or binding only with permissions it holds itself, so the
+# deployer holds exactly those two and may change or delete only the chart's
+# objects. Create cannot be limited by name; tuist-ci-symptoms-cluster-rbac
+# below holds creates to those names and that ServiceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-symptoms-cluster-rbac
+rules:
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    resourceNames:
+      - symptoms-symptoms-__ENV__-events-reader
+      - symptoms-symptoms-__ENV__-token-review
+    verbs: ["get", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist-ci-symptoms-cluster-rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-symptoms-cluster-rbac
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:symptoms-deployment.yml"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-symptoms-cluster-rbac
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["clusterroles", "clusterrolebindings"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: symptoms-workflow
+      expression: >-
+        'github-actions:workflow:symptoms-deployment.yml' in request.userInfo.groups
+  validations:
+    - expression: >-
+        object.metadata.name in ['symptoms-symptoms-__ENV__-events-reader', 'symptoms-symptoms-__ENV__-token-review']
+      message: Symptoms CI may only write its chart's two ClusterRoles and their bindings.
+    - expression: >-
+        request.resource.resource != 'clusterroles' || (!has(object.aggregationRule) &&
+          (!has(object.metadata.labels) ||
+           object.metadata.labels.all(k, !k.startsWith('rbac.authorization.k8s.io/aggregate-to-'))))
+      message: Symptoms CI may not write aggregated ClusterRoles or aggregate into others.
+    - expression: >-
+        request.resource.resource != 'clusterrolebindings' ||
+        (object.roleRef.kind == 'ClusterRole' && object.roleRef.name == object.metadata.name &&
+         has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' &&
+           s.name == 'symptoms' && s.namespace == 'symptoms-__ENV__'))
+      message: Symptoms CI may only bind its chart's ClusterRoles to the symptoms ServiceAccount.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-symptoms-cluster-rbac
+spec:
+  policyName: tuist-ci-symptoms-cluster-rbac
+  validationActions: ["Deny"]
 ---
 # Pulse's capacity check reads the general pool's nodes and every pod's
 # requests (.github/scripts/openobserve-capacity.mjs); its preflight checks
@@ -261,11 +374,25 @@ roleRef:
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-metric-split.yml"}
 ---
+# pulse-rebalance.yml runs the same probe pod to move leader regions
+# (.github/scripts/pulse-datanode-rollout.sh rebalance).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-pulse-rebalance
+  namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-namespace-deployer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-rebalance.yml"}
+---
 # `admin` in `observability` is not enough on its own to scope the Pulse
 # workflows: the namespace also runs k8s-monitoring, whose alloy-operator
 # ServiceAccount holds cluster-wide `*`. A pod, token, ephemeral container or
 # edited config that runs as or feeds one of those collectors would be
-# cluster-admin. These policies hold the two Pulse workflow identities (and
+# cluster-admin. These policies hold the Pulse workflow identities (and
 # no one else) to Pulse's own objects: every write and exec names an object
 # called pulse* (or its PVCs and Helm release Secrets), pods run as the
 # `default` ServiceAccount without host access or privilege, and no
@@ -290,7 +417,8 @@ spec:
       expression: >-
         request.userInfo.groups.exists(g, g in [
           'github-actions:workflow:pulse-deployment.yml',
-          'github-actions:workflow:pulse-metric-split.yml'])
+          'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:pulse-rebalance.yml'])
   validations:
     - expression: >-
         request.name.matches('^(sh[.]helm[.]release[.]v1[.]|data-)?pulse([-.]|$)')
@@ -341,7 +469,8 @@ spec:
       expression: >-
         request.userInfo.groups.exists(g, g in [
           'github-actions:workflow:pulse-deployment.yml',
-          'github-actions:workflow:pulse-metric-split.yml'])
+          'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:pulse-rebalance.yml'])
   variables:
     - name: spec
       expression: >-
@@ -421,12 +550,15 @@ spec:
         request.userInfo.groups.exists(g, g in [
           'github-actions:workflow:pulse-deployment.yml',
           'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:pulse-rebalance.yml',
+          'github-actions:workflow:symptoms-deployment.yml',
           'github-actions:workflow:slack-deployment.yml',
           'github-actions:workflow:noora-storybook-deployment.yml',
           'github-actions:workflow:typesense-deployment.yml',
           'github-actions:workflow:mdm-deployment.yml',
           'github-actions:workflow:tuist-ops-deployment.yml',
           'github-actions:workflow:luft-server-deployment.yml',
+          'github-actions:workflow:luft-git-deployment.yml',
           'github-actions:workflow:vm-registry-deployment.yml'])
   variables:
     - name: allowed
@@ -438,7 +570,8 @@ spec:
           'mdm': ['MDM', 'MDM_PG_BACKUP', 'TUIST_OPS_BOT'],
           'tuist-ops': ['TUIST_OPS_BOT', 'TUIST_OPS_PG_BACKUP'],
           'luft': ['LUFT_SERVER', 'LUFT_SERVER_CLUSTER_COOKIE', 'LUFT_GIT_S3', 'CHATGPT_OAUTH'],
-          'vm-image-registry': ['VM_IMAGE_REGISTRY_S3']
+          'vm-image-registry': ['VM_IMAGE_REGISTRY_S3'],
+          'symptoms-__ENV__': ['SYMPTOMS_PG_BACKUP', 'PULSE_SYMPTOMS_READER']
         }
     - name: items
       expression: >-

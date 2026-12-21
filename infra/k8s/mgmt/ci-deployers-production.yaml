@@ -187,6 +187,8 @@ items:
       name: tuist-ci-namespace-deployer
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-server-deployment.yml"}
+      # Luft Git (infra/helm/luft-git) shares the namespace and its item list.
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-git-deployment.yml"}
   # Helm's release state; the namespace holds only this app's Secrets.
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
@@ -199,6 +201,8 @@ items:
       name: tuist-ci-namespace-secrets
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-server-deployment.yml"}
+      # Luft Git (infra/helm/luft-git) shares the namespace and its item list.
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-git-deployment.yml"}
   # The Tigris-backed VM image registry (infra/helm/vm-image-registry), as on
   # staging (ci-deployers-staging.yaml): `restricted`, since the registry and
   # the copy Job run as non-root, and no Secret read grant, since Helm keeps
