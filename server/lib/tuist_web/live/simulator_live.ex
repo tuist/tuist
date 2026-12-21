@@ -561,6 +561,14 @@ defmodule TuistWeb.SimulatorLive do
 
   defp action_error_message(:unknown), do: dgettext("dashboard_sandboxes", "Something went wrong. Please retry.")
 
+  # The API's text for a busy host speaks to agents (retry advice, CLI flags).
+  defp action_error_message(:no_capacity),
+    do:
+      dgettext(
+        "dashboard_sandboxes",
+        "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
+      )
+
   defp action_error_message(reason), do: Query.error(reason).message
 
   defp error_message({:invalid_state, _}),

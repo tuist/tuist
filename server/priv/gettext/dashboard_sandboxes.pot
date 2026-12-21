@@ -752,7 +752,7 @@ msgid "Home"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:203
-#: lib/tuist_web/live/simulator_live.ex:576
+#: lib/tuist_web/live/simulator_live.ex:584
 #, elixir-autogen, elixir-format
 msgid "Live view is not available on this server."
 msgstr ""
@@ -786,12 +786,12 @@ msgstr ""
 msgid "Starting the stream…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:579
+#: lib/tuist_web/live/simulator_live.ex:587
 #, elixir-autogen, elixir-format
 msgid "The live view could not start. Reload the page to retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:567
+#: lib/tuist_web/live/simulator_live.ex:575
 #, elixir-autogen, elixir-format
 msgid "The simulator is still booting. Reload the page in a moment."
 msgstr ""
@@ -802,7 +802,7 @@ msgstr ""
 msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:570
+#: lib/tuist_web/live/simulator_live.ex:578
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this simulator's Mac."
 msgstr ""
@@ -998,7 +998,7 @@ msgstr ""
 msgid "Package name"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:573
+#: lib/tuist_web/live/simulator_live.ex:581
 #, elixir-autogen, elixir-format
 msgid "This simulator's host predates live view. Create a new simulator to watch it."
 msgstr ""
@@ -1139,31 +1139,6 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live.html.heex:587
 #, elixir-autogen, elixir-format
 msgid "Delete simulator"
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:537
-#, elixir-autogen, elixir-format
-msgid "Install"
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:490
-#, elixir-autogen, elixir-format
-msgid "Install a preview"
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:29
-#, elixir-autogen, elixir-format
-msgid "Install preview"
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:536
-#, elixir-autogen, elixir-format
-msgid "Installing…"
-msgstr ""
-
-#: lib/tuist_web/live/simulator_live.html.heex:506
-#, elixir-autogen, elixir-format
-msgid "No previews to install yet. Share one with tuist share, then install it here."
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:494
@@ -1424,4 +1399,34 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live.ex:447
 #, elixir-autogen, elixir-format
 msgid "Typed text"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:537
+#, elixir-autogen, elixir-format
+msgid "Launch"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:490
+#, elixir-autogen, elixir-format
+msgid "Launch a preview"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:29
+#, elixir-autogen, elixir-format
+msgid "Launch preview"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:536
+#, elixir-autogen, elixir-format
+msgid "Launching…"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:506
+#, elixir-autogen, elixir-format
+msgid "No previews to launch yet. Share one with tuist share, then launch it here."
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:567
+#, elixir-autogen, elixir-format
+msgid "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
 msgstr ""

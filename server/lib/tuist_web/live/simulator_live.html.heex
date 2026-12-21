@@ -26,13 +26,13 @@
     <div :if={@can_manage} data-part="actions">
       <.button
         id="simulator-install-button"
-        label={dgettext("dashboard_sandboxes", "Install preview")}
+        label={dgettext("dashboard_sandboxes", "Launch preview")}
         variant="secondary"
         size="medium"
         phx-click="open_install"
         disabled={@simulator.state != :ready or not is_nil(@installing)}
       >
-        <:icon_left><.icon name="download" /></:icon_left>
+        <:icon_left><.icon name="player_play" /></:icon_left>
       </.button>
       <.button
         id="simulator-delete-button"
@@ -41,7 +41,7 @@
             do: dgettext("dashboard_sandboxes", "Deleting…"),
             else: dgettext("dashboard_sandboxes", "Delete")
         }
-        variant="destructive"
+        variant="secondary"
         size="medium"
         phx-click="request_delete"
         disabled={@deleting or @simulator.state == :creating}
@@ -487,7 +487,7 @@
   <.modal
     :if={@can_manage}
     id="simulator-install-modal"
-    title={dgettext("dashboard_sandboxes", "Install a preview")}
+    title={dgettext("dashboard_sandboxes", "Launch a preview")}
     description={
       if @simulator.platform == :android,
         do:
@@ -505,7 +505,7 @@
       <p :if={@previews == []} data-part="install-empty">
         {dgettext(
           "dashboard_sandboxes",
-          "No previews to install yet. Share one with tuist share, then install it here."
+          "No previews to launch yet. Share one with tuist share, then launch it here."
         )}
       </p>
       <ul :if={@previews not in [nil, []]} data-part="install-list">
@@ -533,8 +533,8 @@
             id={"simulator-install-#{preview.id}"}
             label={
               if @installing == preview.id,
-                do: dgettext("dashboard_sandboxes", "Installing…"),
-                else: dgettext("dashboard_sandboxes", "Install")
+                do: dgettext("dashboard_sandboxes", "Launching…"),
+                else: dgettext("dashboard_sandboxes", "Launch")
             }
             variant="secondary"
             size="small"
