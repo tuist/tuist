@@ -24,7 +24,7 @@ systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgra
 
 apt-get install -y --no-install-recommends \
 	ca-certificates curl git unzip xz-utils cloud-guest-utils \
-	qemu-system-arm qemu-efi-aarch64 qemu-utils
+	qemu-system-arm qemu-efi-aarch64 qemu-utils ipxe-qemu
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
