@@ -723,6 +723,38 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
                DeleteSandboxDevice.call(conn, Map.delete(Map.put(args, "device", udid), "session"))
     end
 
+    test "device tools on a cloud simulator's session land on its timeline as MCP, without text or URL paths",
+         %{conn: conn, user: user, account: account, args: args, sandbox_id: sandbox_id} do
+      udid = "7D2C1E40-5A3B-4C6D-8E9F-0A1B2C3D4E5F"
+
+      simulator =
+        Repo.insert!(%Tuist.Sandboxes.Simulator{
+          account_id: account.id,
+          sandbox_id: sandbox_id,
+          device_type: "iPhone 18 Pro",
+          device_id: udid,
+          state: :ready,
+          last_active_at: DateTime.utc_now(:second)
+        })
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: udid, stderr: ""}} end)
+      on_simulator = Map.merge(args, %{"session" => simulator.id, "device" => udid})
+
+      SendSandboxDeviceInput.call(
+        conn,
+        Map.merge(on_simulator, %{"input" => "fill", "label" => "Email", "text" => "me@example.com"})
+      )
+
+      OpenSandboxURL.call(conn, Map.put(on_simulator, "url", "myapp://reset/password?token=s3cret"))
+      # Another session on the same Mac is not the simulator.
+      SendSandboxDeviceInput.call(conn, Map.merge(args, %{"session" => "T-0192abc", "input" => "key", "key" => 40}))
+
+      assert [opened, fill] = Tuist.Sandboxes.Simulators.activity(simulator)
+      assert {opened.action, opened.source, opened.details} == {"opened_url", :mcp, %{"url" => "myapp://reset"}}
+      assert {fill.action, fill.source, fill.details} == {"fill", :mcp, %{"label" => "Email"}}
+      assert {fill.user_id, fill.actor.kind} == {user.id, :user}
+    end
+
     test "a session that could name a path is refused before anything runs", %{conn: conn, args: args} do
       reject(Sandboxes, :exec, 3)
 

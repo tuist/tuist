@@ -124,6 +124,7 @@ export default {
     this.socket?.close();
     this.closeDecoder();
     this.resizeObserver?.disconnect();
+    clearTimeout(this.typingTimer);
     this.listeners.forEach(([target, type, listener]) => target.removeEventListener(type, listener));
   },
 
@@ -344,6 +345,22 @@ export default {
   action(name, extra = {}) {
     this.send({ t: name, ...extra });
     this.el.focus({ preventScroll: true });
+    if (name === "rotate") this.report("rotate", { direction: extra.dir });
+    else this.report(name === "appswitcher" ? "app_switcher" : name);
+  },
+
+  // Tells the page what the viewer did, for the simulator's activity timeline.
+  // Input goes to simstream without passing the server, so this is the only
+  // record of it; it never carries what was typed or pasted.
+  report(action, details = {}) {
+    if (this.el.dataset.state !== "streaming") return;
+    this.pushEvent("activity", { action, ...details });
+  },
+
+  // A burst of keys is one entry, reported once the keys stop for a moment.
+  reportTyping() {
+    clearTimeout(this.typingTimer);
+    this.typingTimer = setTimeout(() => this.report("type"), 1500);
   },
 
   installInput() {
@@ -362,6 +379,7 @@ export default {
       this.el.focus({ preventScroll: true });
       this.canvas.setPointerCapture(event.pointerId);
       this.touching = true;
+      this.touchStart = this.screenPoint(event);
       touch(event, 0);
     });
     this.listen(this.canvas, "pointermove", (event) => this.touching && touch(event, 1));
@@ -369,6 +387,11 @@ export default {
       if (!this.touching) return;
       this.touching = false;
       touch(event, 2);
+      // A finger that moved more than a few percent of the screen swiped.
+      const point = this.screenPoint(event);
+      const start = this.touchStart;
+      const moved = point && start ? Math.hypot(point.x - start.x, point.y - start.y) : 0;
+      if (event.type === "pointerup") this.report(moved > 0.03 ? "swipe" : "tap");
     };
     this.listen(this.canvas, "pointerup", end);
     this.listen(this.canvas, "pointercancel", end);
@@ -409,6 +432,7 @@ export default {
       if (usage === undefined || (down && event.repeat)) return;
       event.preventDefault();
       this.send({ t: "key", u: usage, d: down });
+      if (down) this.reportTyping();
     };
     this.listen(this.el, "keydown", (event) => key(event, true));
     this.listen(this.el, "keyup", (event) => key(event, false));
@@ -417,6 +441,7 @@ export default {
       if (!text) return;
       event.preventDefault();
       this.send({ t: "paste", s: text });
+      this.report("paste");
     });
 
     const page = this.el.closest("#simulator") || document;
@@ -426,6 +451,7 @@ export default {
         this.send({ t: "button", b: name, d: true });
         this.send({ t: "button", b: name, d: false });
         this.el.focus({ preventScroll: true });
+        this.report("button", { button: name });
       }),
     );
     page.querySelectorAll("[data-simulator-action]").forEach((button) =>
@@ -435,7 +461,11 @@ export default {
       }),
     );
     const screenshot = page.querySelector("[data-simulator-screenshot]");
-    if (screenshot) this.listen(screenshot, "click", () => this.saveScreenshot());
+    if (screenshot)
+      this.listen(screenshot, "click", () => {
+        this.report("screenshot");
+        this.saveScreenshot();
+      });
   },
 
   // The App log card: follows one app's log, which simstream streams on this

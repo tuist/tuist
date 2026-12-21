@@ -2007,6 +2007,20 @@ socket, the poller and the caller share a replica:
   tuist.dev page. `validate/2` rechecks the session and access every 30
   seconds, so signing out or losing access ends the stream. The router's CSP
   allows `wss://*.<ports domain>` in `connect-src` for it.
+  The page's Activity card is the simulator's timeline (`simulator_activities`,
+  `Simulators.record_activity/3`, live over PubSub). Its details sit in a row
+  under the title so the panel beside the device is the timeline alone, which
+  the `SimulatorActivity` hook cuts at the device card's bottom; "Show more"
+  reveals the rest and then loads 100 older entries at a time. The API controller and
+  `SandboxTools.execute/3` record every simulator action after it runs, failures
+  with their `code` included, through `Query.record_activity/6`, which also
+  catches the device tools when their `session` is a simulator on that Mac; the
+  CLI is told apart by `x-tuist-cli-version`; the dashboard's Create and
+  Preview install call it with `:dashboard`. Reads are not recorded. A live
+  view's touches and keys go to simstream without passing the server, so the
+  `SimulatorScreen` hook reports their kind (`activity` events, one per tap,
+  swipe or burst of typing) and the page records them. Never store typed or
+  pasted text, clipboard contents or a URL's path and query.
   A macOS sandbox's whole screen streams the same way (`DesktopView`,
   `simstream display`, the sandbox page's Screen tab with the
   `DesktopScreen` hook, `open_sandbox_view`, `POST .../sandboxes/:id/view` and

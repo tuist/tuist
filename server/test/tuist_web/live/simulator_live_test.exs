@@ -138,7 +138,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     expect(Simulators, :install, fn %Simulator{id: ^simulator_id}, {:preview, ^runnable_id}, opts ->
       assert opts[:launch] == true
       assert %{id: ^user_id} = opts[:subject]
-      {:ok, %{}}
+      {:ok, %{app_id: "dev.tuist.Runnable", launched: true}}
     end)
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
@@ -155,6 +155,8 @@ defmodule TuistWeb.SimulatorLiveTest do
     render_click(view, "install_preview", %{"id" => runnable.id})
     render_async(view)
     assert render(view) =~ "The preview was installed and launched."
+    assert has_element?(view, "#simulator-activity li", "Installed dev.tuist.Runnable")
+    assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "Dashboard")
   end
 
   test "an Android emulator's page offers Back and no rotate or shake", %{
@@ -202,6 +204,76 @@ defmodule TuistWeb.SimulatorLiveTest do
     simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     assert has_element?(view, "#simulator-creator", Repo.preload(user, :account).account.name)
+  end
+
+  test "the activity timeline shows who did what from where, live, including the viewer's own gestures", %{
+    conn: conn,
+    user: user,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    handle = Repo.preload(user, :account).account.name
+
+    Simulators.record_activity(simulator, "installed",
+      source: :cli,
+      user_id: user.id,
+      details: %{app_id: "dev.tuist.App"}
+    )
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(view, "#simulator-activity li", "Installed dev.tuist.App")
+    assert has_element?(view, "#simulator-activity li", handle)
+    assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "CLI")
+
+    # Opening the live view counts once, however often the hook reopens it.
+    render_async(view)
+    render_hook(view, "reopen", %{})
+    render_async(view)
+
+    # An agent's action shows up while the page is open.
+    Simulators.record_activity(simulator, "tap",
+      source: :mcp,
+      details: %{label: "Sign in"},
+      error_code: "element_not_found"
+    )
+
+    assert has_element?(view, "#simulator-activity li[data-failed='true']", "Tapped “Sign in”")
+
+    # The viewer's gestures go to simstream directly; the hook reports their kind.
+    render_hook(view, "activity", %{"action" => "button", "button" => "home", "text" => "ignored"})
+    render_hook(view, "activity", %{"action" => "delete_everything"})
+    assert has_element?(view, "#simulator-activity li", "Pressed home")
+
+    assert [
+             {"button", :dashboard, %{"button" => "home"}},
+             {"tap", :mcp, %{"label" => "Sign in"}},
+             {"viewed", :dashboard, %{}},
+             {"installed", :cli, %{"app_id" => "dev.tuist.App"}}
+           ] == simulator |> Simulators.activity() |> Enum.map(&{&1.action, &1.source, &1.details})
+  end
+
+  test "the activity timeline loads older entries past its first page", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    for i <- 1..100, do: Simulators.record_activity(simulator, "tap", source: :api, details: %{label: "Item #{i}"})
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    refute has_element?(view, "#simulator-activity[data-has-more]")
+    assert view |> render() |> String.split(~s(data-part="activity-item")) |> length() == 101
+
+    # A live entry at the limit pushes the oldest out of the page, which "Show more" brings back.
+    Simulators.record_activity(simulator, "screenshot", source: :mcp)
+    assert has_element?(view, "#simulator-activity li", "Took a screenshot")
+    refute has_element?(view, "#simulator-activity li", "Tapped “Item 1”")
+    assert has_element?(view, "#simulator-activity[data-has-more]")
+
+    render_hook(view, "show_more_activity", %{})
+    assert has_element?(view, "#simulator-activity li", "Tapped “Item 1”")
+    refute has_element?(view, "#simulator-activity[data-has-more]")
   end
 
   test "another account's simulator is not found", %{conn: conn, account: account} do
@@ -381,5 +453,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     [created] = Repo.all(from(s in Simulator, where: s.platform == :android))
     assert path == "/#{account.name}/simulators/#{created.id}"
+
+    assert [%{action: "created", source: :dashboard, user_id: ^user_id}] = Simulators.activity(created)
   end
 end

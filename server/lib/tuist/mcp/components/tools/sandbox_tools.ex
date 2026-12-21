@@ -80,10 +80,13 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
          {:enabled, true} <- {:enabled, enabled?(action, account, args)},
          :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
+      subject = MCPTool.authenticated_subject(conn.assigns)
+
       result =
         action
         |> run(account, args, conn)
-        |> Query.audit(action, account, MCPTool.authenticated_subject(conn.assigns), bearer(conn))
+        |> Query.audit(action, account, subject, bearer(conn))
+        |> Query.record_activity(activity_action(action), account, args, subject, :mcp)
 
       case result do
         {:ok, data} -> {:ok, data}
@@ -94,6 +97,12 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       {:error, _message} = error -> error
     end
   end
+
+  # The `Query` action a simulator's timeline knows the tool by.
+  defp activity_action(:open_simulator_view), do: {:simulator, :view}
+  defp activity_action(:install_simulator_app), do: {:simulator, :install}
+  defp activity_action(action) when is_map_key(@simulator_tools, action), do: {:simulator, @simulator_tools[action]}
+  defp activity_action(action), do: action
 
   defp admin_access(action, conn, account) when action in @admin_actions do
     case MCPTool.authorize_account(conn.assigns, account, :sandbox_settings_update, :account) do

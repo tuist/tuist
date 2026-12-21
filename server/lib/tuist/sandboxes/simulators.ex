@@ -41,6 +41,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.SimulatorActivity
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Uploads
   alias Tuist.Storage
@@ -383,6 +384,82 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   def creator(%Simulator{}), do: %{name: nil, kind: :unknown}
+
+  @doc """
+  Records that someone did `action` (one `SimulatorActivity` lists) to the
+  simulator, for the timeline on its dashboard page, and sends it to
+  pages open on it (`subscribe_activity/1`). `opts`: `:source` (`:api`,
+  `:cli`, `:mcp` or `:dashboard`), `:user_id` or `:account_token_id`,
+  `:details` and, for a failed action, `:error_code`. Keep typed and pasted
+  text, clipboard contents and URLs' paths out of `details`.
+  """
+  def record_activity(%Simulator{id: simulator_id}, action, opts) do
+    activity =
+      Repo.insert!(%SimulatorActivity{
+        simulator_id: simulator_id,
+        action: action,
+        source: Keyword.fetch!(opts, :source),
+        user_id: opts[:user_id],
+        account_token_id: opts[:account_token_id],
+        # As it reads back from the database, so pages render both alike.
+        details: opts |> Keyword.get(:details, %{}) |> JSON.encode!() |> JSON.decode!(),
+        error_code: opts[:error_code]
+      })
+
+    [activity] = with_actors([activity])
+    Phoenix.PubSub.broadcast(Tuist.PubSub, activity_topic(simulator_id), {:simulator_activity, activity})
+    {:ok, activity}
+  rescue
+    # The simulator went (a delete, the reaper) while the action ran.
+    Ecto.ConstraintError -> :ok
+  end
+
+  @doc "The simulator's latest `limit` activities, newest first, each with its `actor` (as `creator/1` names one)."
+  def activity(%Simulator{id: simulator_id}, limit \\ 100) do
+    from(a in SimulatorActivity,
+      where: a.simulator_id == ^simulator_id,
+      order_by: [desc: a.inserted_at, desc: a.id],
+      limit: ^limit
+    )
+    |> Repo.all()
+    |> with_actors()
+  end
+
+  @doc "Subscribes the caller to `{:simulator_activity, activity}` messages for the simulator's new activity."
+  def subscribe_activity(%Simulator{id: simulator_id}),
+    do: Phoenix.PubSub.subscribe(Tuist.PubSub, activity_topic(simulator_id))
+
+  defp activity_topic(simulator_id), do: "simulator_activity:#{simulator_id}"
+
+  defp with_actors(activities) do
+    user_ids = activities |> Enum.map(& &1.user_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+    token_ids = activities |> Enum.map(& &1.account_token_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    users =
+      Map.new(
+        Repo.all(
+          from(u in User,
+            join: a in Account,
+            on: a.user_id == u.id,
+            where: u.id in ^user_ids and u.active == true and is_nil(u.disabled_at),
+            select: {u.id, a.name}
+          )
+        )
+      )
+
+    tokens = Map.new(Repo.all(from(t in AccountToken, where: t.id in ^token_ids, select: {t.id, t.name})))
+
+    Enum.map(activities, fn activity ->
+      actor =
+        cond do
+          name = users[activity.user_id] -> %{name: name, kind: :user}
+          name = tokens[activity.account_token_id] -> %{name: name, kind: :token}
+          true -> %{name: nil, kind: :unknown}
+        end
+
+      %{activity | actor: actor}
+    end)
+  end
 
   @doc "When the simulator is deleted if nothing uses it before then (`reap/0`)."
   def idle_deletion_at(%Simulator{last_active_at: last_active_at}),

@@ -1736,6 +1736,141 @@ defmodule Tuist.Sandboxes.Query do
 
   def audit(result, _action, _account, _subject, _bearer), do: result
 
+  @doc """
+  Records a cloud simulator action on its timeline
+  (`Simulators.record_activity/3`) by `subject` from `source` (`:api`, `:cli`,
+  `:mcp` or `:dashboard`), and returns `result`. The simulator is the one `params` names,
+  the one a create answered, or, for a device tool, the simulator its
+  `session` names on its `sandbox_id`. Reads (the accessibility tree, logs,
+  crashes, the clipboard, apps, settings) are left out, and so are failures
+  before the simulator was found.
+  """
+  def record_activity(result, action, account, params, subject, source) do
+    with {name, details} <- activity(action, params, result),
+         %Simulator{} = simulator <- activity_simulator(action, account, params, result) do
+      Simulators.record_activity(simulator, name,
+        source: source,
+        user_id: creator_user_id(subject),
+        account_token_id: creator_token_id(subject),
+        details: details,
+        error_code:
+          case result do
+            {:error, reason} -> error(reason).code
+            _ -> nil
+          end
+      )
+    end
+
+    result
+  end
+
+  defp activity_simulator(:create_simulator, account, _params, {:ok, %{id: id}}), do: simulator_or_nil(account, id)
+  defp activity_simulator(:create_simulator, _account, _params, _result), do: nil
+
+  defp activity_simulator({:simulator, _action}, account, params, _result),
+    do: simulator_or_nil(account, params["simulator_id"])
+
+  defp activity_simulator(action, account, %{"session" => session, "sandbox_id" => sandbox_id}, _result)
+       when action in [:launch_app, :open_url, :device_input, :screenshot] do
+    with {:ok, simulator} <- Simulators.get(account, session),
+         true <- simulator.sandbox_id == sandbox_id do
+      simulator
+    else
+      _ -> nil
+    end
+  end
+
+  defp activity_simulator(_action, _account, _params, _result), do: nil
+
+  defp simulator_or_nil(account, id) do
+    case Simulators.get(account, id) do
+      {:ok, simulator} -> simulator
+      _ -> nil
+    end
+  end
+
+  # What the timeline shows of an action: its name and details, never typed
+  # text, clipboard contents or a URL's path and query.
+  defp activity(:create_simulator, _params, {:ok, created}),
+    do: {"created", %{device_type: created.device_type, platform: created.platform}}
+
+  defp activity({:simulator, action}, params, result), do: activity(action, params, result)
+  defp activity(:view, _params, _result), do: {"viewed", %{}}
+
+  defp activity(:install, params, result) do
+    {"installed",
+     compact(%{
+       app_id: ok_value(result, :app_id),
+       preview_id: params["preview_id"],
+       launched: params["launch"] == true
+     })}
+  end
+
+  defp activity(:launch_app, params, result),
+    do: {"launched", compact(%{app_id: ok_value(result, :app_id) || params["app_id"]})}
+
+  defp activity(:open_url, %{"url" => url}, _result) when is_binary(url), do: {"opened_url", %{url: url_origin(url)}}
+  defp activity(:device_input, %{"input" => input} = params, _result), do: input_activity(input, params)
+  defp activity(:screenshot, %{"target" => "screen"}, _result), do: nil
+  defp activity(:screenshot, _params, _result), do: {"screenshot", %{}}
+  defp activity(:record_start, _params, _result), do: {"recording_started", %{}}
+  defp activity(:record_stop, _params, _result), do: {"recording_stopped", %{}}
+  defp activity(:set_location, _params, _result), do: {"location", %{}}
+  defp activity(:push, params, _result), do: {"push", compact(%{app_id: params["app_id"]})}
+
+  defp activity(:settings, params, _result) do
+    case Map.take(params, ~w(appearance increase_contrast content_size)) do
+      changed when map_size(changed) == 0 -> nil
+      changed -> {"settings", changed}
+    end
+  end
+
+  defp activity(:status_bar, _params, _result), do: {"status_bar", %{}}
+  defp activity(:set_clipboard, _params, _result), do: {"clipboard", %{}}
+
+  defp activity(:privacy, params, _result),
+    do: {"privacy", compact(%{action: params["action"], service: params["service"], app_id: params["app_id"]})}
+
+  defp activity(_action, _params, _result), do: nil
+
+  # A tap or fill names its element, or its point; text stays out.
+  defp input_activity(input, params) when input in ~w(tap fill),
+    do: {input, compact(%{label: params["label"], id: params["id"], x: point(params["x"]), y: point(params["y"])})}
+
+  defp input_activity("swipe", params),
+    do:
+      {"swipe",
+       compact(%{
+         x: point(params["x"]),
+         y: point(params["y"]),
+         end_x: point(params["end_x"]),
+         end_y: point(params["end_y"])
+       })}
+
+  defp input_activity("type", _params), do: {"type", %{}}
+  defp input_activity("key", params), do: {"key", compact(%{key: params["key"]})}
+  defp input_activity("button", params), do: {"button", compact(%{button: params["button"]})}
+  defp input_activity("pinch", params), do: {"pinch", compact(%{scale: params["scale"]})}
+  defp input_activity("rotate", params), do: {"rotate", compact(%{direction: params["direction"]})}
+  defp input_activity(_input, _params), do: nil
+
+  defp point(value) when is_number(value), do: round(value)
+  defp point(_value), do: nil
+
+  defp ok_value({:ok, data}, key) when is_map(data), do: Map.get(data, key)
+  defp ok_value(_result, _key), do: nil
+
+  defp compact(map), do: Map.reject(map, fn {_key, value} -> is_nil(value) or value == false end)
+
+  # A deep link's or page's scheme and host; its path and query can carry tokens.
+  defp url_origin(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host} when is_binary(scheme) and host not in [nil, ""] -> "#{scheme}://#{host}"
+      %URI{scheme: scheme} when is_binary(scheme) -> "#{scheme}:"
+      _ -> nil
+    end
+  end
+
   defp audit_kind(:create_prebuild, build), do: "prebuild #{build.id} of #{build.repository} on #{build.platform}"
 
   defp audit_kind(:create_simulator, simulator),

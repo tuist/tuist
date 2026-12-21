@@ -79,7 +79,10 @@ defmodule TuistWeb.SimulatorsLive do
        socket
        |> assign(creating: true)
        |> start_async(:create, fn ->
-         :create_simulator |> Query.run(account, body, user) |> Query.audit(:create_simulator, account, user, nil)
+         :create_simulator
+         |> Query.run(account, body, user)
+         |> Query.audit(:create_simulator, account, user, nil)
+         |> Query.record_activity(:create_simulator, account, body, user, :dashboard)
        end)}
     else
       {:noreply, socket}

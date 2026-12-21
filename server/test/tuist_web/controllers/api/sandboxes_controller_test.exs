@@ -166,6 +166,74 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> json_response(:not_found)
   end
 
+  test "a cloud simulator's timeline records who did what from where, never what they typed", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+    devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      env = opts[:env]
+
+      stdout =
+        cond do
+          env["TUIST_OPS"] -> JSON.encode!(%{device: udid, results: [%{"ok" => true}], failed: nil})
+          env["TUIST_TARGET"] -> "390 844\n" <> Base.encode64("jpeg")
+          env["TUIST_SINCE"] -> "0\n"
+          env["TUIST_HELPER_PORT"] -> udid <> "\n0\n" <> JSON.encode!(devices)
+          true -> udid <> "\n" <> JSON.encode!(devices)
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    cli = put_req_header(conn, "x-tuist-cli-version", "4.200.0")
+
+    %{"id" => id} =
+      cli
+      |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+      |> json_response(:created)
+
+    input = ~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/input"
+    conn |> post(input, %{input: "tap", label: "Sign in"}) |> json_response(:ok)
+    conn |> post(input, %{input: "type", text: "hunter2"}) |> json_response(:ok)
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
+    # Reads leave no trace.
+    get(conn, ~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/logs?app_id=dev.tuist.App")
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 1, stdout: "", stderr: "boom"}} end)
+    cli |> post(input, %{input: "tap", x: 120.4, y: 300.6}) |> json_response(:unprocessable_entity)
+
+    # Another account's caller reaches no simulator, so nothing is recorded for it.
+    other = AccountsFixtures.user_fixture(preload: [:account]).account
+
+    other
+    |> token_conn(["account:sandboxes:write"])
+    |> post(~p"/api/accounts/#{other.name}/sandboxes/simulators/#{id}/input", %{input: "tap", label: "Settings"})
+
+    activity =
+      Repo.all(
+        from(a in Tuist.Sandboxes.SimulatorActivity,
+          where: a.simulator_id == ^id,
+          order_by: [asc: a.inserted_at],
+          select: {a.action, a.source, a.user_id, a.details, a.error_code}
+        )
+      )
+
+    assert [
+             {"created", :cli, user.id, %{"device_type" => "iPhone 18 Pro", "platform" => "ios"}, nil},
+             {"tap", :api, user.id, %{"label" => "Sign in"}, nil},
+             {"type", :api, user.id, %{}, nil},
+             {"screenshot", :api, user.id, %{}, nil},
+             {"tap", :cli, user.id, %{"x" => 120, "y" => 301}, "simulator_failed"}
+           ] == activity
+  end
+
   test "a cloud simulator's device actions reach only its own Mac, session and device", %{account: account} do
     # Creator-only access leaves simulators' Macs, which no one creates, to the whole account.
     account = account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()

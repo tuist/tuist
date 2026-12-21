@@ -51,6 +51,59 @@
     </div>
   </div>
 
+  <dl id="simulator-details" data-part="details">
+    <div>
+      <dt>{dgettext("dashboard_sandboxes", "Simulator ID")}</dt>
+      <dd title={@simulator.id}>{@simulator.id}</dd>
+    </div>
+    <div>
+      <dt>{dgettext("dashboard_sandboxes", "Created by")}</dt>
+      <dd id="simulator-creator">
+        <.badge
+          label={@creator.name || dgettext("dashboard", "Unknown")}
+          color={if @creator.kind == :user, do: "primary", else: "neutral"}
+          style="light-fill"
+          size="small"
+        >
+          <:icon :if={@creator.kind == :user}><.icon name="user" /></:icon>
+        </.badge>
+      </dd>
+    </div>
+    <div :if={@simulator.runtime not in [nil, ""]}>
+      <dt>{dgettext("dashboard_sandboxes", "Runtime")}</dt>
+      <dd>{@simulator.runtime}</dd>
+    </div>
+    <%!-- A simulator booting cold has no host until one is placed. --%>
+    <div :if={@simulator.sandbox_id}>
+      <dt>
+        {if @simulator.platform == :android,
+          do: dgettext("dashboard_sandboxes", "Host"),
+          else: dgettext("dashboard_sandboxes", "Mac")}
+      </dt>
+      <dd>
+        <.link navigate={~p"/#{@selected_account.name}/sandboxes/#{@simulator.sandbox_id}"}>
+          {short_id(@simulator.sandbox_id)}
+        </.link>
+      </dd>
+    </div>
+    <div>
+      <dt>{dgettext("dashboard_sandboxes", "Created")}</dt>
+      <dd title={time(@simulator.inserted_at)}>
+        {relative_time(@simulator.inserted_at)}
+      </dd>
+    </div>
+    <div>
+      <dt>{dgettext("dashboard_sandboxes", "Last active")}</dt>
+      <dd title={time(@simulator.last_active_at)}>
+        {relative_time(@simulator.last_active_at)}
+      </dd>
+    </div>
+    <div>
+      <dt>{dgettext("dashboard_sandboxes", "Deleted if unused")}</dt>
+      <dd>{time(Simulators.idle_deletion_at(@simulator))}</dd>
+    </div>
+  </dl>
+
   <.flash_alerts flash={@flash} />
 
   <.tab_menu_horizontal data-part="tabs">
@@ -204,69 +257,85 @@
 
     <div data-part="panel">
       <.card
-        id="simulator-details-card"
-        title={dgettext("dashboard_sandboxes", "Details")}
-        icon="info_circle"
+        id="simulator-activity-card"
+        title={dgettext("dashboard_sandboxes", "Activity")}
+        icon="history"
       >
-        <.card_section>
-          <dl data-part="details">
-            <div>
-              <dt>{dgettext("dashboard_sandboxes", "Simulator ID")}</dt>
-              <dd title={@simulator.id}>{@simulator.id}</dd>
-            </div>
-            <div>
-              <dt>{dgettext("dashboard_sandboxes", "Created by")}</dt>
-              <dd id="simulator-creator">
-                <.badge
-                  label={@creator.name || dgettext("dashboard", "Unknown")}
-                  color={if @creator.kind == :user, do: "primary", else: "neutral"}
-                  style="light-fill"
-                  size="small"
-                >
-                  <:icon :if={@creator.kind == :user}><.icon name="user" /></:icon>
-                </.badge>
-              </dd>
-            </div>
-            <div>
-              <dt>{dgettext("dashboard_sandboxes", "Device")}</dt>
-              <dd>{@simulator.device_type}</dd>
-            </div>
-            <div :if={@simulator.runtime not in [nil, ""]}>
-              <dt>{dgettext("dashboard_sandboxes", "Runtime")}</dt>
-              <dd>{@simulator.runtime}</dd>
-            </div>
-            <%!-- A simulator booting cold has no host until one is placed. --%>
-            <div :if={@simulator.sandbox_id}>
-              <dt>
-                {if @simulator.platform == :android,
-                  do: dgettext("dashboard_sandboxes", "Host"),
-                  else: dgettext("dashboard_sandboxes", "Mac")}
-              </dt>
-              <dd>
-                <.link navigate={
-                  ~p"/#{@selected_account.name}/sandboxes/#{@simulator.sandbox_id}"
-                }>
-                  {short_id(@simulator.sandbox_id)}
-                </.link>
-              </dd>
-            </div>
-            <div>
-              <dt>{dgettext("dashboard_sandboxes", "Created")}</dt>
-              <dd title={time(@simulator.inserted_at)}>
-                {relative_time(@simulator.inserted_at)}
-              </dd>
-            </div>
-            <div>
-              <dt>{dgettext("dashboard_sandboxes", "Last active")}</dt>
-              <dd title={time(@simulator.last_active_at)}>
-                {relative_time(@simulator.last_active_at)}
-              </dd>
-            </div>
-            <div>
-              <dt>{dgettext("dashboard_sandboxes", "Deleted if unused")}</dt>
-              <dd>{time(Simulators.idle_deletion_at(@simulator))}</dd>
-            </div>
-          </dl>
+        <.card_section data-part="activity-section">
+          <p :if={@activity_empty?} id="simulator-activity-empty" data-part="activity-empty">
+            {dgettext(
+              "dashboard_sandboxes",
+              "Nothing yet. What agents and people do to this simulator through the CLI, MCP, the API or this page shows up here."
+            )}
+          </p>
+          <ol
+            id="simulator-activity"
+            phx-update="stream"
+            phx-hook="SimulatorActivity"
+            data-part="activity"
+            data-has-more={@activity_more? && "true"}
+          >
+            <li
+              :for={{dom_id, activity} <- @streams.activity}
+              id={dom_id}
+              data-part="activity-item"
+              data-action={activity.action}
+              data-failed={activity.error_code && "true"}
+            >
+              <span data-part="activity-icon"><.icon name={activity_icon(activity)} /></span>
+              <div data-part="activity-body">
+                <span data-part="activity-title">
+                  {activity_title(activity)}
+                  <.badge
+                    :if={activity.error_code}
+                    label={
+                      dgettext("dashboard_sandboxes", "Failed: %{code}",
+                        code: activity.error_code
+                      )
+                    }
+                    color="destructive"
+                    style="light-fill"
+                    size="small"
+                  />
+                </span>
+                <span data-part="activity-meta">
+                  <.badge
+                    label={activity.actor.name || dgettext("dashboard", "Unknown")}
+                    color={if activity.actor.kind == :user, do: "primary", else: "neutral"}
+                    style="light-fill"
+                    size="small"
+                  >
+                    <:icon :if={activity.actor.kind == :user}><.icon name="user" /></:icon>
+                  </.badge>
+                  <.badge
+                    label={activity_source(activity.source)}
+                    color="neutral"
+                    style="light-fill"
+                    size="small"
+                    data-part="activity-source"
+                  />
+                  <time
+                    datetime={DateTime.to_iso8601(activity.inserted_at)}
+                    title={time(activity.inserted_at)}
+                  >
+                    {relative_time(activity.inserted_at)}
+                  </time>
+                </span>
+              </div>
+            </li>
+          </ol>
+          <%!-- The SimulatorActivity hook shows it when entries don't fit beside
+          the device or older ones can load, so LiveView leaves it alone. --%>
+          <div id="simulator-activity-more" phx-update="ignore" data-part="activity-more">
+            <.button
+              type="button"
+              variant="secondary"
+              size="medium"
+              label={dgettext("dashboard_sandboxes", "Show more")}
+              data-part="activity-show-more"
+              hidden
+            />
+          </div>
         </.card_section>
       </.card>
     </div>

@@ -6,7 +6,11 @@ defmodule TuistWeb.SimulatorLive do
   the viewer's sign-in session (`Simulators.page_view/2`), so a teammate an
   agent sends the link to can use the simulator without any setup. Beside the
   device, the page shows the simulator's details and follows an app's log,
-  which simstream streams over the same socket. A simulator created here
+  which simstream streams over the same socket, and its activity timeline:
+  what agents and people did to it, from where, as it happens
+  (`Simulators.record_activity/3`). The page records its own viewer's
+  gestures, which go to simstream without passing the server, from the
+  hook's `activity` events. A simulator created here
   (`TuistWeb.SimulatorsLive`) arrives still booting, so the page polls it
   until it is ready. Members who may create sandboxes also delete the
   simulator and install a Preview on it from here.
@@ -26,6 +30,21 @@ defmodule TuistWeb.SimulatorLive do
 
   @custom_log_app "__custom__"
   @boot_poll_ms 2_000
+  # Entries loaded at first and per "Show more" past them; the hook shows as
+  # many as fit beside the device.
+  @activity_page 100
+  # What the hook reports of the viewer's gestures, and the detail each keeps.
+  @dashboard_activities %{
+    "tap" => [],
+    "swipe" => [],
+    "type" => [],
+    "paste" => [],
+    "button" => ["button"],
+    "rotate" => ["direction"],
+    "shake" => [],
+    "app_switcher" => [],
+    "screenshot" => []
+  }
 
   @impl true
   def mount(%{"simulator_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
@@ -58,8 +77,12 @@ defmodule TuistWeb.SimulatorLive do
         previews: nil,
         installing: nil,
         deleting: false,
-        state: :starting
+        state: :starting,
+        viewed?: false
       )
+      |> load_activity(@activity_page)
+
+    if connected?(socket), do: Simulators.subscribe_activity(simulator)
 
     {:ok, if(connected?(socket), do: open_when_ready(socket), else: socket)}
   end
@@ -98,14 +121,16 @@ defmodule TuistWeb.SimulatorLive do
 
   def handle_event("install_preview", %{"id" => id}, %{assigns: %{installing: nil}} = socket) do
     if allowed?(socket) do
-      simulator = socket.assigns.simulator
-      user = socket.assigns.current_user
+      %{selected_account: account, current_user: user, simulator: simulator} = socket.assigns
+      params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
 
       {:noreply,
        socket
        |> assign(installing: id)
        |> start_async(:install, fn ->
-         Simulators.install(simulator, {:preview, id}, launch: true, subject: user)
+         simulator
+         |> Simulators.install({:preview, id}, launch: true, subject: user)
+         |> Query.record_activity({:simulator, :install}, account, params, user, :dashboard)
        end)}
     else
       {:noreply, socket}
@@ -135,10 +160,34 @@ defmodule TuistWeb.SimulatorLive do
     end
   end
 
+  # The viewer's own gestures, which go to simstream without passing the
+  # server: only the kinds the hook sends, and never their text.
+  # The hook asks for older entries once every loaded one shows.
+  def handle_event("show_more_activity", _params, %{assigns: %{activity_more?: true}} = socket),
+    do: {:noreply, load_activity(socket, socket.assigns.activity_limit + @activity_page)}
+
+  def handle_event("activity", %{"action" => action} = params, socket) when is_map_key(@dashboard_activities, action) do
+    %{simulator: simulator, current_user: user} = socket.assigns
+    details = params |> Map.take(@dashboard_activities[action]) |> Map.filter(fn {_key, value} -> is_binary(value) end)
+    Simulators.record_activity(simulator, action, source: :dashboard, user_id: user.id, details: details)
+    {:noreply, socket}
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
   def handle_info(:poll_boot, socket), do: {:noreply, open_when_ready(socket)}
+
+  # At the limit, the stream drops its oldest entry, which "Show more" loads again.
+  def handle_info({:simulator_activity, activity}, %{assigns: %{activity_limit: limit}} = socket) do
+    count = socket.assigns.activity_count + 1
+
+    {:noreply,
+     socket
+     |> assign(activity_empty?: false, activity_count: min(count, limit))
+     |> assign(activity_more?: socket.assigns.activity_more? or count > limit)
+     |> stream_insert(:activity, activity, at: 0, limit: limit)}
+  end
 
   @impl true
   def handle_async(:install, {:ok, {:ok, _result}}, socket) do
@@ -181,6 +230,7 @@ defmodule TuistWeb.SimulatorLive do
   def handle_async(:view, {:ok, {:ok, view}}, socket) do
     {:noreply,
      socket
+     |> record_view()
      |> assign(state: :streaming)
      |> push_event("simulator-view", %{url: view.websocket_url, token: view.stream_token})
      |> load_apps()}
@@ -211,6 +261,28 @@ defmodule TuistWeb.SimulatorLive do
 
   def handle_async(:apps, {:ok, {:error, _reason}}, socket), do: {:noreply, assign(socket, apps_loading: false)}
   def handle_async(:apps, {:exit, _reason}, socket), do: {:noreply, assign(socket, apps_loading: false)}
+
+  # A dropped socket reopens the view; the timeline shows the page opening it once.
+  defp record_view(%{assigns: %{viewed?: true}} = socket), do: socket
+
+  defp record_view(%{assigns: %{simulator: simulator, current_user: user}} = socket) do
+    Simulators.record_activity(simulator, "viewed", source: :dashboard, user_id: user.id)
+    assign(socket, viewed?: true)
+  end
+
+  # One more than shown says whether older entries remain.
+  defp load_activity(%{assigns: %{simulator: simulator}} = socket, limit) do
+    {activities, older} = simulator |> Simulators.activity(limit + 1) |> Enum.split(limit)
+
+    socket
+    |> assign(
+      activity_limit: limit,
+      activity_count: length(activities),
+      activity_more?: older != [],
+      activity_empty?: activities == []
+    )
+    |> stream(:activity, activities, limit: limit, reset: true)
+  end
 
   defp fail(socket, message) do
     socket |> assign(state: :failed) |> push_event("simulator-failed", %{message: message})
@@ -334,6 +406,120 @@ defmodule TuistWeb.SimulatorLive do
       data: data
     }
   end
+
+  @doc "What the timeline says an activity did, in one line."
+  def activity_title(%{action: action, details: details}), do: activity_title(action, details)
+
+  defp activity_title("created", %{"device_type" => device}),
+    do: dgettext("dashboard_sandboxes", "Created %{device}", device: device)
+
+  defp activity_title("created", _details), do: dgettext("dashboard_sandboxes", "Created the simulator")
+  defp activity_title("viewed", _details), do: dgettext("dashboard_sandboxes", "Opened the live view")
+
+  defp activity_title("installed", %{"app_id" => app}), do: dgettext("dashboard_sandboxes", "Installed %{app}", app: app)
+
+  defp activity_title("installed", _details), do: dgettext("dashboard_sandboxes", "Installed an app")
+
+  defp activity_title("launched", %{"app_id" => app}), do: dgettext("dashboard_sandboxes", "Launched %{app}", app: app)
+
+  defp activity_title("launched", _details), do: dgettext("dashboard_sandboxes", "Launched an app")
+
+  defp activity_title("opened_url", %{"url" => url}) when is_binary(url),
+    do: dgettext("dashboard_sandboxes", "Opened %{url}", url: url)
+
+  defp activity_title("opened_url", _details), do: dgettext("dashboard_sandboxes", "Opened a URL")
+
+  defp activity_title("tap", details) do
+    case element(details) do
+      nil -> point_title(dgettext("dashboard_sandboxes", "Tapped"), details)
+      name -> dgettext("dashboard_sandboxes", "Tapped “%{element}”", element: name)
+    end
+  end
+
+  defp activity_title("fill", details) do
+    case element(details) do
+      nil -> dgettext("dashboard_sandboxes", "Filled a text field")
+      name -> dgettext("dashboard_sandboxes", "Filled “%{element}”", element: name)
+    end
+  end
+
+  defp activity_title("swipe", details), do: point_title(dgettext("dashboard_sandboxes", "Swiped"), details)
+  defp activity_title("type", _details), do: dgettext("dashboard_sandboxes", "Typed text")
+  defp activity_title("paste", _details), do: dgettext("dashboard_sandboxes", "Pasted text")
+
+  defp activity_title("key", %{"key" => key}), do: dgettext("dashboard_sandboxes", "Pressed key %{key}", key: key)
+
+  defp activity_title("key", _details), do: dgettext("dashboard_sandboxes", "Pressed a key")
+
+  defp activity_title("button", %{"button" => button}),
+    do: dgettext("dashboard_sandboxes", "Pressed %{button}", button: button)
+
+  defp activity_title("button", _details), do: dgettext("dashboard_sandboxes", "Pressed a button")
+  defp activity_title("pinch", _details), do: dgettext("dashboard_sandboxes", "Pinched")
+  defp activity_title("rotate", %{"direction" => "left"}), do: dgettext("dashboard_sandboxes", "Rotated left")
+  defp activity_title("rotate", %{"direction" => "right"}), do: dgettext("dashboard_sandboxes", "Rotated right")
+  defp activity_title("rotate", _details), do: dgettext("dashboard_sandboxes", "Rotated the device")
+  defp activity_title("shake", _details), do: dgettext("dashboard_sandboxes", "Shook the device")
+  defp activity_title("app_switcher", _details), do: dgettext("dashboard_sandboxes", "Opened the app switcher")
+  defp activity_title("screenshot", _details), do: dgettext("dashboard_sandboxes", "Took a screenshot")
+  defp activity_title("recording_started", _details), do: dgettext("dashboard_sandboxes", "Started recording")
+  defp activity_title("recording_stopped", _details), do: dgettext("dashboard_sandboxes", "Stopped recording")
+  defp activity_title("location", _details), do: dgettext("dashboard_sandboxes", "Simulated a location")
+
+  defp activity_title("push", %{"app_id" => app}),
+    do: dgettext("dashboard_sandboxes", "Sent a notification to %{app}", app: app)
+
+  defp activity_title("push", _details), do: dgettext("dashboard_sandboxes", "Sent a notification")
+  defp activity_title("settings", _details), do: dgettext("dashboard_sandboxes", "Changed settings")
+  defp activity_title("status_bar", _details), do: dgettext("dashboard_sandboxes", "Changed the status bar")
+  defp activity_title("clipboard", _details), do: dgettext("dashboard_sandboxes", "Set the clipboard")
+
+  defp activity_title("privacy", %{"action" => action, "service" => service}),
+    do: dgettext("dashboard_sandboxes", "Privacy: %{action} %{service}", action: action, service: service)
+
+  defp activity_title("privacy", _details), do: dgettext("dashboard_sandboxes", "Changed a privacy permission")
+  defp activity_title(action, _details), do: action
+
+  defp element(details), do: details["label"] || details["id"]
+
+  defp point_title(verb, %{"x" => x, "y" => y}), do: "#{verb} (#{x}, #{y})"
+  defp point_title(verb, _details), do: verb
+
+  @activity_icons %{
+    "created" => "plus",
+    "viewed" => "eye",
+    "installed" => "download",
+    "launched" => "player_play",
+    "opened_url" => "link_icon",
+    "swipe" => "arrow_narrow_right",
+    "pinch" => "maximize",
+    "fill" => "pencil",
+    "type" => "pencil",
+    "paste" => "pencil",
+    "key" => "pencil",
+    "button" => "smart_home",
+    "rotate" => "reload",
+    "shake" => "arrows_exchange",
+    "app_switcher" => "stack_2",
+    "screenshot" => "photo",
+    "recording_started" => "screen_share",
+    "recording_stopped" => "player_pause",
+    "location" => "world",
+    "push" => "bell",
+    "settings" => "settings",
+    "status_bar" => "device_mobile",
+    "clipboard" => "copy",
+    "privacy" => "lock"
+  }
+
+  @doc "The icon beside an activity."
+  def activity_icon(%{action: action}), do: Map.get(@activity_icons, action, "timeline_event")
+
+  @doc "Where an activity came from."
+  def activity_source(:cli), do: "CLI"
+  def activity_source(:mcp), do: "MCP"
+  def activity_source(:api), do: "API"
+  def activity_source(:dashboard), do: dgettext("dashboard_sandboxes", "Dashboard")
 
   def custom_log_app_value, do: @custom_log_app
 

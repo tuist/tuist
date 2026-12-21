@@ -462,9 +462,12 @@
     }
   }
 
+  /* The simulator's details sit in one row under its name, wrapping on
+     narrow screens, so the panel beside the device holds the activity. */
   & [data-part="details"] {
-    display: grid;
-    gap: var(--noora-spacing-5);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-5) var(--noora-spacing-9);
     margin: 0;
 
     & > div {
@@ -492,6 +495,131 @@
         text-decoration: underline;
       }
     }
+  }
+
+  /* The activity timeline: newest first, each entry an icon on a rail, what
+     happened, then who, from where and when. Beside the device it ends where
+     the device card does; the SimulatorActivity hook marks the entries that
+     don't fit, which "Show more" reveals. */
+  & [data-part="activity-empty"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  & [data-part="activity"] {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  & [data-part="activity-item"][data-clipped="true"] {
+    display: none;
+  }
+
+  /* The rail ends at the last entry that shows. */
+  & [data-part="activity-item"]:has(+ [data-clipped="true"])::before {
+    display: none;
+  }
+
+  /* When entries are cut, the card reaches the device card's bottom edge and
+     the space left under the last whole entry goes above "Show more". With
+     few entries it keeps its own height. */
+  & [data-part="panel"]:has([data-part="activity-item"][data-clipped="true"]) {
+    align-self: stretch;
+
+    & > #simulator-activity-card {
+      flex: 1;
+    }
+
+    & [data-part="activity-section"] {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    & [data-part="activity-more"] {
+      margin-block-start: auto;
+    }
+  }
+
+  & [data-part="activity-more"] {
+    display: flex;
+    justify-content: center;
+
+    &:not(:has(button:not([hidden]))) {
+      display: none;
+    }
+  }
+
+  & [data-part="activity-item"] {
+    display: flex;
+    position: relative;
+    gap: var(--noora-spacing-4);
+    padding-block: var(--noora-spacing-3);
+
+    /* The rail joining an entry's icon to the next one's. */
+    &:not(:last-child)::before {
+      position: absolute;
+      inset-block: calc(var(--noora-spacing-3) + 28px) 0;
+      inset-inline-start: 13px;
+      background: var(--noora-surface-border-primary);
+      width: 2px;
+      content: "";
+    }
+  }
+
+  & [data-part="activity-icon"] {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    width: 28px;
+    height: 28px;
+    color: var(--noora-surface-label-secondary);
+
+    & svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  & [data-part="activity-item"][data-failed="true"] [data-part="activity-icon"] {
+    color: var(--noora-red-500);
+  }
+
+  & [data-part="activity-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+    min-width: 0;
+  }
+
+  & [data-part="activity-title"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="activity-meta"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
   }
 
   /* The Logs tab follows the runner job's log: a toolbar above a recessed

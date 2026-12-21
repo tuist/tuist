@@ -987,7 +987,8 @@ defmodule TuistWeb.API.SandboxesController do
 
     case :create_simulator
          |> Query.run(account, string_keys(body), created_by)
-         |> audit(conn, :create_simulator, account) do
+         |> audit(conn, :create_simulator, account)
+         |> track(conn, :create_simulator, %{}) do
       {:ok, simulator} -> conn |> put_status(:created) |> json(simulator)
       error -> respond(conn, error)
     end
@@ -1082,7 +1083,11 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def simulator_screenshot(conn, params) do
-    case Query.run({:simulator, :screenshot}, conn.assigns.selected_account, string_keys(params)) do
+    params = string_keys(params)
+
+    case {:simulator, :screenshot}
+         |> Query.run(conn.assigns.selected_account, params)
+         |> track(conn, {:simulator, :screenshot}, params) do
       {:ok, shot} -> json(conn, Map.take(shot, [:device, :mime_type, :width, :height, :data]))
       error -> respond(conn, error)
     end
@@ -1107,7 +1112,11 @@ defmodule TuistWeb.API.SandboxesController do
 
   def simulator_install(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
     params = Map.merge(string_keys(body), string_keys(params))
-    respond(conn, Query.run({:simulator, :install}, account, params, TuistWeb.Authentication.authenticated_subject(conn)))
+
+    {:simulator, :install}
+    |> Query.run(account, params, TuistWeb.Authentication.authenticated_subject(conn))
+    |> track(conn, {:simulator, :install}, params)
+    |> then(&respond(conn, &1))
   end
 
   operation(:simulator_upload,
@@ -1240,7 +1249,12 @@ defmodule TuistWeb.API.SandboxesController do
         TuistWeb.Authentication.get_authorization_token_from_conn(conn)
       )
 
-    respond(conn, Query.run({:simulator, :view}, account, string_keys(params), viewer))
+    params = string_keys(params)
+
+    {:simulator, :view}
+    |> Query.run(account, params, viewer)
+    |> track(conn, {:simulator, :view}, params)
+    |> then(&respond(conn, &1))
   end
 
   operation(:start_simulator_recording,
@@ -1428,7 +1442,27 @@ defmodule TuistWeb.API.SandboxesController do
 
   defp simulator_action(%{assigns: %{selected_account: account}} = conn, action, params) do
     body = if is_map(conn.body_params), do: string_keys(conn.body_params), else: %{}
-    respond(conn, Query.run({:simulator, action}, account, Map.merge(body, string_keys(params))))
+    params = Map.merge(body, string_keys(params))
+
+    {:simulator, action}
+    |> Query.run(account, params)
+    |> track(conn, {:simulator, action}, params)
+    |> then(&respond(conn, &1))
+  end
+
+  # The simulator's timeline (`Query.record_activity/6`) tells the CLI, which
+  # sends its version, apart from other API clients.
+  defp track(result, conn, action, params) do
+    source = if TuistWeb.Headers.get_cli_version_string(conn), do: :cli, else: :api
+
+    Query.record_activity(
+      result,
+      action,
+      conn.assigns.selected_account,
+      params,
+      TuistWeb.Authentication.authenticated_subject(conn),
+      source
+    )
   end
 
   operation(:show,
