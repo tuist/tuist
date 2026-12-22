@@ -45,7 +45,9 @@ defmodule LuftServerWeb.Endpoint do
     cache_control_for_etags: "public, no-cache"
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :json],
+    # Plug 1.21 caps JSON at 1MB by default; thread messages carry up to four
+    # base64 attachments of 1MiB each (LuftServer.Threads.Attachments).
+    parsers: [:urlencoded, {:json, length: 8_000_000}],
     pass: ["application/json", "application/x-www-form-urlencoded"],
     json_decoder: Phoenix.json_library()
 

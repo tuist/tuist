@@ -9,6 +9,7 @@ defmodule LuftServer.Threads.ModelFence do
   import Plug.Conn
 
   alias LuftServer.Threads
+  alias LuftServer.Threads.PlugAdapter
 
   @impl true
   def init(opts), do: opts
@@ -43,7 +44,7 @@ defmodule LuftServer.Threads.ModelFence do
   def wrap(client_opts, %{id: id, attempt: attempt}, worker) do
     Keyword.update!(client_opts, :llm_request_options, fn request_opts ->
       Keyword.update!(request_opts, :req_http_options, fn http_opts ->
-        Keyword.update!(http_opts, :plug, fn inner ->
+        PlugAdapter.update_plug(http_opts, fn inner ->
           {__MODULE__, run_id: id, attempt: attempt, worker: worker, inner: inner}
         end)
       end)

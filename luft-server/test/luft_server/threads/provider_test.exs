@@ -72,6 +72,32 @@ defmodule LuftServer.Threads.ProviderTest do
     assert_received :inferred
   end
 
+  test "requests over Plug's 1MB JSON default reach the delegated transport" do
+    {thread, run} = running()
+    stub_scope()
+    FakeOpenAI.connect(11)
+    test = self()
+    prompt = String.duplicate("a", 2_000_000)
+
+    FakeOpenAI.stub(
+      respond: fn request ->
+        assert [%{"content" => [%{"text" => ^prompt}]}] = request["input"]
+        send(test, :inferred)
+        "ok"
+      end
+    )
+
+    {:ok, opts} = Provider.client_opts(thread)
+    opts = ModelFence.wrap(opts, run, self())
+    {model, opts} = Keyword.pop!(opts, :model)
+    opts = Keyword.take(opts, [:api_key, :base_url]) ++ opts[:llm_request_options]
+
+    assert {:ok, _} =
+             ReqLLM.generate_text(model, ReqLLM.Context.new([ReqLLM.Context.user(prompt)]), opts)
+
+    assert_received :inferred
+  end
+
   test "Condukt tool schemas retain optional fields through ReqLLM and the Responses adapter" do
     {thread, run} = running()
     stub_scope()

@@ -16,6 +16,7 @@ defmodule LuftServer.Threads.Provider do
   alias LuftServer.ModelRouting
   alias LuftServer.Sessions
   alias LuftServer.Threads.ModelFence
+  alias LuftServer.Threads.PlugAdapter
   alias LuftServer.Tuist.Scope
 
   # Keep in sync with LuftServer.AISubscriptions.Inference. Includes base64
@@ -44,7 +45,9 @@ defmodule LuftServer.Threads.Provider do
          api_key: "luft-delegated-inference",
          base_url: "http://luft-inference.invalid",
          retry: false,
-         llm_request_options: [req_http_options: [plug: {__MODULE__, thread: thread}]]
+         llm_request_options: [
+           req_http_options: PlugAdapter.http_options({__MODULE__, thread: thread})
+         ]
        ]}
     else
       false -> {:error, :model_unavailable}
