@@ -244,7 +244,12 @@ struct TestCoverageEvidenceServiceTests {
     @Test func collectsOnlyWhereTheTestProcessesCanWriteToTheMac() {
         #expect(TestCoverageEvidencePlatform(destination: "platform=macOS,arch=arm64") == .macOS)
         #expect(TestCoverageEvidencePlatform(destination: "platform=iOS Simulator,name=iPhone 16") == .iOSSimulator)
-        #expect(TestCoverageEvidencePlatform(destination: "platform=tvOS Simulator,name=Apple TV") == nil)
+        #expect(TestCoverageEvidencePlatform(destination: "platform=tvOS Simulator,name=Apple TV") == .tvOSSimulator)
+        #expect(TestCoverageEvidencePlatform(destination: "platform=watchOS Simulator,id=42") == .watchOSSimulator)
+        #expect(TestCoverageEvidencePlatform(destination: "platform=visionOS Simulator,id=42") == .visionOSSimulator)
+        for device in ["iOS", "tvOS", "watchOS", "visionOS"] {
+            #expect(TestCoverageEvidencePlatform(destination: "platform=\(device),id=42") == nil)
+        }
         #expect(TestCoverageEvidencePlatform(destination: "id=00008110-000A") == nil)
     }
 

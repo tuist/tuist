@@ -3056,7 +3056,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
             evidencePlatform = switch buildPlatform {
             case .macOS: .macOS
             case .iOS: .iOSSimulator
-            default: nil
+            case .tvOS: .tvOSSimulator
+            case .watchOS: .watchOSSimulator
+            case .visionOS: .visionOSSimulator
             }
             testPlatform = buildPlatform
             destination = try await XcodeBuildDestination.find(
