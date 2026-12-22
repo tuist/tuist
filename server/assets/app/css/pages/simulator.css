@@ -396,7 +396,8 @@
     direction: ltr;
     user-select: none;
 
-    &:focus-visible {
+    /* Only when tabbed to: the hook marks focus it gives the device on a click. */
+    &:focus-visible:not([data-pointer-focus]) {
       outline: var(--noora-focus-ring-width) solid var(--noora-focus-ring-color);
       outline-offset: 4px;
     }

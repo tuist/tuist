@@ -342,9 +342,16 @@ export default {
     return { x: clamp(dx / width + 0.5), y: clamp(dy / height + 0.5) };
   },
 
+  // Clicks focus the device so keys reach the simulator. The focus ring is
+  // kept for keyboard users who tab to it, not shown for these clicks.
+  focusScreen() {
+    this.el.dataset.pointerFocus = "";
+    this.el.focus({ preventScroll: true });
+  },
+
   action(name, extra = {}) {
     this.send({ t: name, ...extra });
-    this.el.focus({ preventScroll: true });
+    this.focusScreen();
     if (name === "rotate") this.report("rotate", { direction: extra.dir });
     else this.report(name === "appswitcher" ? "app_switcher" : name);
   },
@@ -376,7 +383,7 @@ export default {
     this.listen(this.canvas, "pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      this.el.focus({ preventScroll: true });
+      this.focusScreen();
       this.canvas.setPointerCapture(event.pointerId);
       this.touching = true;
       this.touchStart = this.screenPoint(event);
@@ -434,6 +441,7 @@ export default {
       this.send({ t: "key", u: usage, d: down });
       if (down) this.reportTyping();
     };
+    this.listen(this.el, "blur", () => delete this.el.dataset.pointerFocus);
     this.listen(this.el, "keydown", (event) => key(event, true));
     this.listen(this.el, "keyup", (event) => key(event, false));
     this.listen(this.el, "paste", (event) => {
@@ -450,7 +458,7 @@ export default {
         const name = button.dataset.simulatorButton;
         this.send({ t: "button", b: name, d: true });
         this.send({ t: "button", b: name, d: false });
-        this.el.focus({ preventScroll: true });
+        this.focusScreen();
         this.report("button", { button: name });
       }),
     );
