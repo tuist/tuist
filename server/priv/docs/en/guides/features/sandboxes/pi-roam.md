@@ -22,7 +22,7 @@ Add a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localiz
 
 ## Add a sandbox {#add}
 
-1. In **Settings**, click **New here** and choose **Tuist sandbox**.
+1. In **Settings**, click **New here**, then **Machines**, and choose **Tuist sandbox**.
 2. Click **Sign in with Tuist**. Tuist opens in a new tab. Check that it shows the same code as Pi Roam, and approve.
 3. Back in Pi Roam, choose macOS or Linux and the Tuist account to use. On macOS, you can also enter an Xcode version.
 4. Click **Make**. A Linux sandbox takes a few seconds, and a Mac up to a minute.
