@@ -638,3 +638,8 @@ there), points its origin at the job's URL and fetches into it; without one it
 clears the directory and clones as before. The script gets the path as
 `TUIST_JOB_CHECKOUT`. The server decides whether the job gets a checkout and
 whether its export may move the master (`CacheVolumes.allocate_checkout/1`).
+A job whose payload has `"checkout": false` (the API's `checkout` field) runs
+no git at all: the job runner creates the empty checkout directory and starts
+the script there, for scripts that check out the repository themselves. The
+server stores such a job with `cached_checkout` false, so no cached checkout is
+mounted or exported. A payload without the field checks out.

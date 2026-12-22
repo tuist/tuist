@@ -55,8 +55,11 @@ type job struct {
 	Env            map[string]string `json:"env"`
 	Secrets        map[string]string `json:"secrets"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
-	ReportToken    string            `json:"report_token"`
-	ReportURL      string            `json:"report_url"`
+	// Checkout is false when the job's script checks out the repository
+	// itself. Older servers omit it, which means check out.
+	Checkout    *bool  `json:"checkout"`
+	ReportToken string `json:"report_token"`
+	ReportURL   string `json:"report_url"`
 }
 
 type config struct {
@@ -187,15 +190,23 @@ func execute(ctx context.Context, j job, cfg config, log *jobLog, cancel <-chan 
 	if checkout == "" {
 		checkout = filepath.Join(cfg.buildsDir, "job-"+strconv.FormatInt(j.WorkflowJobID, 10))
 	}
-	fmt.Fprintf(log, "Checking out %s at %s\n", j.RepositoryURL, j.CommitSHA)
-	if err := checkoutUnlessCancelled(ctx, j, checkout, log, deadline, cancel); err != nil {
-		select {
-		case <-cancel:
-			fmt.Fprintln(log, "The job was cancelled.")
-			return outcome{exitStatus: 1, cancelled: true}
-		default:
-			fmt.Fprintf(log, "Checkout failed: %s\n", err)
+	if j.Checkout != nil && !*j.Checkout {
+		fmt.Fprintln(log, "Skipping checkout")
+		if err := os.MkdirAll(checkout, 0o755); err != nil {
+			fmt.Fprintln(log, "The job directory could not be created.")
 			return outcome{exitStatus: 1}
+		}
+	} else {
+		fmt.Fprintf(log, "Checking out %s at %s\n", j.RepositoryURL, j.CommitSHA)
+		if err := checkoutUnlessCancelled(ctx, j, checkout, log, deadline, cancel); err != nil {
+			select {
+			case <-cancel:
+				fmt.Fprintln(log, "The job was cancelled.")
+				return outcome{exitStatus: 1, cancelled: true}
+			default:
+				fmt.Fprintf(log, "Checkout failed: %s\n", err)
+				return outcome{exitStatus: 1}
+			}
 		}
 	}
 

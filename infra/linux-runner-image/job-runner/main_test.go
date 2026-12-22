@@ -409,3 +409,20 @@ func TestAJobWithoutACachedCheckoutClonesIntoAnEmptyDirectory(t *testing.T) {
 		t.Errorf("log:\n%s", log)
 	}
 }
+
+func TestAJobThatSkipsTheCheckoutRunsInAnEmptyDirectory(t *testing.T) {
+	skip := false
+	f := &fakeServer{}
+	// The repository does not exist, so any git call would fail the job.
+	_, result := runJob(t, f, job{RepositoryURL: "file:///nonexistent", CommitSHA: strings.Repeat("a", 40), Checkout: &skip,
+		Script: `echo "entries=$(ls -A | wc -l) pwd=$PWD checkout=$TUIST_JOB_CHECKOUT"`})
+
+	log := f.log()
+	if !strings.Contains(log, "Skipping checkout") || strings.Contains(log, "Checking out") ||
+		!strings.Contains(log, "entries=0 pwd=") || !strings.Contains(log, "/job-4000000000000001 checkout=") {
+		t.Errorf("log:\n%s", log)
+	}
+	if result != "succeeded" {
+		t.Errorf("result %q, log:\n%s", result, log)
+	}
+}
