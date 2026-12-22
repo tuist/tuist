@@ -104,6 +104,8 @@ defmodule LuftServerWeb.Router do
     put "/accounts/:account_handle/prompts/:name", PromptsController, :update, log: false
     delete "/accounts/:account_handle/prompts/:name", PromptsController, :delete, log: false
 
+    get "/accounts/:account_handle/plugins", PluginsController, :index, log: false
+
     get "/accounts/:account_handle/collections", CollectionsController, :index, log: false
 
     post "/accounts/:account_handle/collections/:collection/query", CollectionsController, :query,

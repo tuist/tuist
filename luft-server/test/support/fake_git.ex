@@ -82,25 +82,33 @@ defmodule LuftServer.FakeGit do
 
   defp handle_repo(state, data, :commit, request) do
     parent = data.refs[request.branch]
-    expected = request.expected_old_commit.expectation
+    expected = request.expected_old_commit && request.expected_old_commit.expectation
 
     matches =
-      (is_nil(parent) and match?({:absent, _}, expected)) or
+      is_nil(expected) or
+        (is_nil(parent) and match?({:absent, _}, expected)) or
         match?({:commit_id, %Common.ObjectId{hex: ^parent}}, expected)
 
     if matches do
-      [%{path: path, change: {:put, %{content: bytes}}}] = request.changes
-      blob = hash("blob #{byte_size(bytes)}\0" <> bytes)
-      commit = hash(bytes <> request.branch <> (parent || ""))
+      [%{path: path, change: change}] = request.changes
       tree = if parent, do: data.commits[parent].tree, else: %{}
+
+      {blobs, tree} =
+        case change do
+          {:put, %{content: bytes}} ->
+            blob = hash("blob #{byte_size(bytes)}\0" <> bytes)
+            {Map.put(data.blobs, blob, bytes), Map.put(tree, path, blob)}
+
+          {:delete, _} ->
+            {data.blobs, Map.delete(tree, path)}
+        end
+
+      commit = hash(inspect(tree) <> request.branch <> (parent || ""))
 
       state =
         state
-        |> put_in([request.repo.key, :blobs, blob], bytes)
-        |> put_in([request.repo.key, :commits, commit], %{
-          tree: Map.put(tree, path, blob),
-          parent: parent
-        })
+        |> put_in([request.repo.key, :blobs], blobs)
+        |> put_in([request.repo.key, :commits, commit], %{tree: tree, parent: parent})
         |> put_in([request.repo.key, :refs, request.branch], commit)
 
       {%API.CreateCommitResponse{commit_id: %Common.ObjectId{hex: commit}}, state}

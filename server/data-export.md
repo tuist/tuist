@@ -2020,6 +2020,12 @@ data until coordinated export, erasure, retention and backups are implemented.
   Git base and organization/account IDs), under proposal refs
   `refs/heads/releases/<account_id>/<hash>` and the approved desired ref
   `refs/heads/main`. Other account files are preserved when main advances.
+  Main also holds the organization's plugins, one
+  `plugins/<id>/plugin.json` each (format, name, icon and any keys a newer
+  server wrote). They have no database rows: export those files from main, and
+  main's commit history for earlier and deleted versions and who changed them.
+  Native clients keep a copy of the last list per account in their local store
+  until sign-out.
   Legacy proposals may retain root `release.json`; export them as well.
   Commit authors contain scalar user
   attribution (`Luft user <id>`, `user-<id>@luft.invalid`), not real email

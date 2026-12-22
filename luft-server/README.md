@@ -217,6 +217,31 @@ The trusted principals file maps verified user IDs to explicit `roles`
 (resource IDs) and `methods` (method IDs). Provisioning neither approves nor
 activates anything. Keep this file outside source control.
 
+#### Organization plugins
+
+A plugin is currently a name and an icon that every member sees in Luft's
+sidebar. It has no screen, logic or data. People create, edit and delete plugins
+by asking in a thread: the agent's `list_plugins`, `save_plugin` and
+`delete_plugin` tools act as the person who asked and need that person's
+`can_create_threads`. Changes apply at once, without a second reviewer.
+
+`LuftServer.Plugins` keeps each one as `plugins/<id>/plugin.json`
+(`{"format":1,"name":...,"icon":...}`) on main of the organization's ops
+repository, one commit per change, so Git holds the history. Edits keep manifest
+keys this version does not know. Icon names are a fixed list shared with
+`luft/crates/core/src/plugins.rs`; never remove or rename one.
+`GET /api/accounts/:account_handle/plugins` returns `{plugins:[{id,name,icon}]}`
+to any member. Personal accounts, and servers without `LUFT_GIT_ENDPOINT`, get an
+empty list and no plugin tools.
+
+A plugin change moves main, like another account's merge does. A behavior
+release proposed before it can no longer merge and has to be proposed and
+reviewed again.
+
+There is no activation signal yet: nobody can use a plugin that is only a name
+and an icon, and creating one is setup. Add the signal with the first plugin
+capability people can use.
+
 #### Organization ops repositories
 
 Each organization has one private **ops repository** for its authored

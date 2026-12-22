@@ -37,6 +37,7 @@ defmodule LuftServer.Threads.Host do
   alias LuftServer.Threads.MCP
   alias LuftServer.Threads.Message
   alias LuftServer.Threads.ModelFence
+  alias LuftServer.Threads.PluginTools
   alias LuftServer.Threads.Provider
   alias LuftServer.Threads.Runners
   alias LuftServer.Threads.RunnerSandbox
@@ -586,7 +587,7 @@ defmodule LuftServer.Threads.Host do
         base
       end
 
-    base = base ++ Authoring.tools(run)
+    base = base ++ Authoring.tools(run) ++ PluginTools.tools(run)
     if Cards.available?(), do: base ++ [card(run)], else: base
   end
 
