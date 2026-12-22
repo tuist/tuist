@@ -70,7 +70,7 @@ on:
       workload:
         description: Bazel workspace to build (external ones are pinned below)
         type: choice
-        options: [kura, abseil-cpp, protobuf, macos-swift]
+        options: [kura, abseil-cpp, protobuf, macos-swift, macos-rules-swift]
         default: kura
       tuist_project:
         description: Tuist project whose CAS scope the run uses; a never-used project makes the first run cold
@@ -128,11 +128,11 @@ jobs:
             protobuf) repo=protocolbuffers/protobuf sha=c0d0827c8d52ab52afdf4ee477b58e78b4c903ef ;;
             # In this repository at source_ref: every action runs on macOS
             # (infra/sandbox-image/remote-execution-macos.md).
-            macos-swift) repo= ;;
+            macos-swift|macos-rules-swift) repo= ;;
             *) echo "::error::unknown workload $WORKLOAD"; exit 1 ;;
           esac
           if [ -z "$repo" ]; then
-            cp -R infra/sandbox-image/benchmarks/macos-swift bench-workload
+            cp -R "infra/sandbox-image/benchmarks/$WORKLOAD" bench-workload
             bench-workload/generate.sh
           else
             git init -q bench-workload

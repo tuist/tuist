@@ -1,0 +1,4 @@
+Sources/
+bazel-*
+.bazelrc.tuist
+tuist.toml
