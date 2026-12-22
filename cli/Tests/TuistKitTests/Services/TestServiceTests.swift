@@ -7484,10 +7484,13 @@ final class TestServiceTests: TuistUnitTestCase {
     }
 
     func test_run_testWithoutBuilding_fromBundle_resolves_the_platform_of_a_simulator_destination_by_id() async throws {
-        for (simulatorExists, evidencePlatform, testPlatform) in [
-            (true, TestCoverageEvidencePlatform.iOSSimulator, XcodeGraph.Platform.iOS),
-            (false, nil, nil),
-        ] as [(Bool, TestCoverageEvidencePlatform?, XcodeGraph.Platform?)] {
+        for (runtimeName, evidencePlatform, testPlatform) in [
+            ("iOS 26.0", .iOSSimulator, .iOS),
+            ("tvOS 26.0", .tvOSSimulator, .tvOS),
+            ("watchOS 26.0", .watchOSSimulator, .watchOS),
+            ("visionOS 26.0", .visionOSSimulator, .visionOS),
+            (nil, nil, nil),
+        ] as [(String?, TestCoverageEvidencePlatform?, XcodeGraph.Platform?)] {
             try await withMockedEnvironment {
                 Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
                 // Given
@@ -7501,10 +7504,10 @@ final class TestServiceTests: TuistUnitTestCase {
                 let (testCoverageEvidenceService, _) = givenCoverageCollection(path: path)
                 _ = givenXcodebuildWritingDerivedData()
                 simulatorController.reset()
-                if simulatorExists {
+                if let runtimeName {
                     given(simulatorController)
                         .findAvailableDevice(udid: .value("simulator-id"))
-                        .willReturn(.test(device: .test(udid: "simulator-id"), runtime: .test(name: "iOS 26.0")))
+                        .willReturn(.test(device: .test(udid: "simulator-id"), runtime: .test(name: runtimeName)))
                 } else {
                     given(simulatorController)
                         .findAvailableDevice(udid: .value("simulator-id"))
@@ -7514,7 +7517,7 @@ final class TestServiceTests: TuistUnitTestCase {
                 // When
                 try await AlertController.$current.withValue(AlertController()) {
                     try await testRun(
-                        runId: "run-\(simulatorExists)",
+                        runId: "run-\(runtimeName ?? "missing")",
                         path: path,
                         action: .testWithoutBuilding,
                         resultBundlePath: path.appending(component: "Shard.xcresult"),

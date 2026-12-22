@@ -28,15 +28,24 @@ public struct TestCoverageEvidenceSession: Equatable, Sendable {
 public enum TestCoverageEvidencePlatform: Equatable, Sendable {
     case macOS
     case iOSSimulator
+    case tvOSSimulator
+    case watchOSSimulator
+    case visionOSSimulator
 
     /// From an xcodebuild `-destination` value; nil for devices, whose test processes cannot
-    /// write to a directory on the Mac, and for the other simulators, which nothing verified.
+    /// write to a directory on the Mac.
     public init?(destination: String) {
         let value = destination.lowercased()
         if value.contains("platform=macos") || value.contains("platform=os x") {
             self = .macOS
         } else if value.contains("platform=ios simulator") {
             self = .iOSSimulator
+        } else if value.contains("platform=tvos simulator") {
+            self = .tvOSSimulator
+        } else if value.contains("platform=watchos simulator") {
+            self = .watchOSSimulator
+        } else if value.contains("platform=visionos simulator") {
+            self = .visionOSSimulator
         } else {
             return nil
         }
@@ -153,7 +162,7 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     public func prepare(platform: TestCoverageEvidencePlatform?, config: Tuist) async -> TestCoverageEvidenceSession? {
         guard Self.records(config: config) else { return nil }
         guard platform != nil else {
-            Logger.current.debug("Coverage evidence is only collected on macOS and the iOS simulator")
+            Logger.current.debug("Coverage evidence is only collected on macOS and simulators, not on devices")
             return nil
         }
         do {
