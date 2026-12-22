@@ -235,6 +235,7 @@
     }
 
     &[data-state="connecting"] > [data-part="dot"],
+    &[data-state="pausing"] > [data-part="dot"],
     &[data-state="reconnecting"] > [data-part="dot"] {
       background: var(--noora-yellow-500);
     }
@@ -569,11 +570,14 @@
 
     /* Dims the last frame so the status reads over it. */
     &[data-state="reconnecting"] > [data-part="status"],
+    &[data-state="pausing"] > [data-part="status"],
+    &[data-state="paused"] > [data-part="status"],
     &[data-state="failed"] > [data-part="status"] {
       backdrop-filter: blur(4px);
       background: rgb(0 0 0 / 60%);
     }
 
+    &[data-state="paused"] > [data-part="status"] > [data-part="spinner"],
     &[data-state="failed"] > [data-part="status"] > [data-part="spinner"] {
       display: none;
     }

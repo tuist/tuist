@@ -4068,6 +4068,22 @@ defmodule Tuist.Accounts do
     purge_account_gitlab_caches(account)
     purge_account_sandbox_archives(account)
     purge_account_remote_build_sources(account)
+    purge_account_saved_simulators(account)
+  end
+
+  # Paused cloud simulators' saved devices (apps, their data and logins) live
+  # under an account_id-keyed prefix, and their rows cascade with the account.
+  # Best-effort, like the cache-master purge.
+  defp purge_account_saved_simulators(account) do
+    Tuist.Storage.delete_all_objects(Tuist.Sandboxes.Simulators.saved_prefix(account.id), account)
+    :ok
+  rescue
+    e ->
+      Logger.warning(
+        "failed to purge saved simulators on account deletion (account_id=#{account.id}): #{Exception.message(e)}"
+      )
+
+      :ok
   end
 
   # Remote builds' uploaded patches, customer source, live under an

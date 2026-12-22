@@ -308,9 +308,13 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # Their schemas have no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
   defp guest_access(action, conn, account, %{"simulator_id" => id} = args)
        when action == :install_simulator_app or is_map_key(@simulator_tools, action) do
-    case Simulators.get(account, id) do
-      {:ok, simulator} -> guest_access(action, conn, account, Map.put(args, "sandbox_id", simulator.sandbox_id))
-      _ -> :ok
+    # A paused simulator has no Mac to judge until it is restored.
+    with {:ok, simulator} <- Simulators.get(account, id),
+         {:ok, simulator} <- Simulators.wake(simulator) do
+      guest_access(action, conn, account, Map.put(args, "sandbox_id", simulator.sandbox_id))
+    else
+      {:error, :simulator_not_found} -> :ok
+      {:error, reason} -> {:error, error_text(Query.error(reason))}
     end
   end
 

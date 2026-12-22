@@ -44,7 +44,52 @@
       >
         <:icon_left><.icon name="player_play" /></:icon_left>
       </.button>
+      <% action = main_action(assigns) %>
+      <%!-- Delete, seldom needed, sits in the menu of Pause or Resume. LiveView leaves
+      a split button's markup to its hook, so one that cannot be used now is
+      replaced by a plain button. --%>
+      <.button_dropdown
+        :if={action in [:pause, :resume]}
+        id={"simulator-#{action}"}
+        label={
+          if action == :pause,
+            do: dgettext("dashboard_sandboxes", "Pause"),
+            else: dgettext("dashboard_sandboxes", "Resume")
+        }
+        size="medium"
+        align="end"
+        phx-click={action}
+      >
+        <:icon_left>
+          <.icon name={if action == :pause, do: "player_pause", else: "player_play"} />
+        </:icon_left>
+        <.menu_item
+          id={"simulator-#{action}-delete"}
+          value="delete"
+          label={dgettext("dashboard_sandboxes", "Delete")}
+          on_click="request_delete"
+        >
+          <:icon><.icon name="trash" /></:icon>
+        </.menu_item>
+      </.button_dropdown>
       <.button
+        :if={action == :busy}
+        id="simulator-busy-button"
+        label={
+          cond do
+            @deleting -> dgettext("dashboard_sandboxes", "Deleting…")
+            @simulator.state == :pausing -> dgettext("dashboard_sandboxes", "Pausing…")
+            true -> dgettext("dashboard_sandboxes", "Pause")
+          end
+        }
+        variant="secondary"
+        size="medium"
+        disabled
+      >
+        <:icon_left><.icon name={if @deleting, do: "trash", else: "player_pause"} /></:icon_left>
+      </.button>
+      <.button
+        :if={action == :delete}
         id="simulator-delete-button"
         label={
           if @deleting,
@@ -54,7 +99,7 @@
         variant="secondary"
         size="medium"
         phx-click="request_delete"
-        disabled={@deleting or @simulator.state == :creating}
+        disabled={@deleting or @simulator.state in [:creating, :pausing, :resuming]}
       >
         <:icon_left><.icon name="trash" /></:icon_left>
       </.button>
@@ -107,10 +152,6 @@
       <dd title={time(@simulator.last_active_at)}>
         {relative_time(@simulator.last_active_at)}
       </dd>
-    </div>
-    <div>
-      <dt>{dgettext("dashboard_sandboxes", "Deleted if unused")}</dt>
-      <dd>{time(Simulators.idle_deletion_at(@simulator))}</dd>
     </div>
   </dl>
 
@@ -262,6 +303,8 @@
                     data-label-streaming={dgettext("dashboard_sandboxes", "Live")}
                     data-label-reconnecting={dgettext("dashboard_sandboxes", "Reconnecting")}
                     data-label-failed={dgettext("dashboard_sandboxes", "Unavailable")}
+                    data-label-pausing={dgettext("dashboard_sandboxes", "Pausing")}
+                    data-label-paused={dgettext("dashboard_sandboxes", "Paused")}
                     data-screenshot-name={"#{@simulator.device_type}-#{short_id(@simulator.id)}"}
                     tabindex="0"
                   >

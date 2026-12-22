@@ -111,7 +111,7 @@ Watching a simulator counts as using it, so it isn't deleted while someone watch
 
 ## How long a simulator lives {#lifetime}
 
-- **A simulator is deleted after 10 minutes without use.** Any action on it, an install, or someone watching it counts as use. The simulator's page shows when it will be deleted if nobody uses it. Delete it yourself when you're done, so you stop paying for it.
+- **A simulator is deleted after 10 minutes without use.** Any action on it, an install, or someone watching it counts as use. Delete it yourself when you're done, so you stop paying for it.
 - **An iOS simulator's Mac lives at most a day.** When that day ends, the Mac and every simulator on it are deleted, even ones in use. The Mac is also deleted with the last simulator on it, and your next iOS simulator gets a new one.
 - **An Android emulator stops 6 hours after it booted.** A warm emulator may have booted up to an hour before you got it, so count on at least 5 hours. Create a new one after that.
 - **A create that fails is kept for 5 minutes** with its `error_code` and `error_message`, then deleted. A simulator still booting after 5 minutes fails.

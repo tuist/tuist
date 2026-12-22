@@ -109,6 +109,16 @@ export default {
     this.handleEvent("simulator-view", ({ url, token }) => this.connect(url, token));
     this.handleEvent("simulator-failed", ({ message }) => this.setState("failed", message));
     this.handleEvent("simulator-status", ({ message }) => this.setState("connecting", message));
+    this.handleEvent("simulator-paused", ({ state, message }) => {
+      // Let go of the socket first, so its close does not ask to reopen it.
+      const socket = this.socket;
+      this.socket = null;
+      socket?.close();
+      this.closeDecoder();
+      this.acks.forEach((callback) => callback({ ok: false }));
+      this.acks.clear();
+      this.setState(state, message);
+    });
     this.handleEvent("simulator-logs-select", ({ app, follow }) => {
       if (app && follow) this.followLogs(app);
     });

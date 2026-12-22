@@ -12,7 +12,7 @@ defmodule Tuist.Sandboxes.SimulatorActivity do
   `opened_url`, `tap`, `fill`, `swipe`, `type`, `key`, `button`, `pinch`,
   `rotate`, `shake`, `app_switcher`, `paste`, `screenshot`,
   `recording_started`, `recording_stopped`, `location`, `push`, `settings`,
-  `status_bar`, `clipboard` or `privacy`.
+  `status_bar`, `clipboard`, `privacy` or `paused` (on demand).
   """
   use Ecto.Schema
 

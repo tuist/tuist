@@ -1928,8 +1928,20 @@ socket, the poller and the caller share a replica:
   Mac. The API and MCP also refuse to pause, resume, archive or extend it
   (`Query.not_simulator_host/1`): paused or archived, its simulators would
   bill while unusable; extended, they could outlive billing's 7-day
-  lookback. When its day-long lifetime ends, `expire_sandboxes/0` deletes it
-  instead of pausing it. Billing skips their usage until
+  lookback. When its day-long lifetime ends, `expire_sandboxes/0` pauses its
+  iOS simulators, in use or not (`Simulators.pause_host/1`, which first marks
+  the Mac `delete_requested_at` so nothing packs onto it), then deletes
+  the Mac with its spare. A save that fails, or a restore still landing, keeps it,
+  retried each minute for 15 minutes; then `settle_host/1` records any save
+  that finished in storage as `paused`, and the Mac is deleted with what is
+  left on it, as Android emulators always are. `settle/1` checks storage
+  before the Mac, so a Mac lost after a finished save keeps the simulator, and
+  `settle_host/1` also runs before the retried delete of a crashed Mac. A
+  simulator whose only copy went with its Mac is deleted and its link is not
+  found; do not add a state for it (Marek's decision, 2026-12-22). An
+  open live view whose stream drops reloads the row and restores a paused
+  simulator, saying its Mac's day ended; the page's Preview install wakes it
+  first, as `Query` does. Billing skips their usage until
   `TUIST_SIMULATORS_BILLING_STARTS_AT` (Helm `sandboxes.simulatorsBillingStartsAt`,
   set in production from 2026-12-21), and the allowance refuses them only
   from then, on every `Simulators.create/3`: a simulator that packs onto the
@@ -1950,8 +1962,50 @@ socket, the poller and the caller share a replica:
   skips it, so neither the idle pause nor CI's reclaim pauses it (paused,
   its slot went to CI and the next device action waited for room).
   Device actions naming a simulator's `session` record activity;
-  `ReapSimulatorsWorker` (every minute) deletes simulators idle 10 minutes,
-  creates stuck 5 and failed creates after 5.
+  `ReapSimulatorsWorker` (every minute) pauses iOS simulators idle 10
+  minutes (deletes them without the account's `:simulator_pausing` flag,
+  which gates every new pause but never a restore), deletes emulators idle
+  10, creates stuck 5 and failed creates after 5.
+  A paused iOS simulator (`pausing`, `paused`, `resuming`; Marek's decision,
+  2026-12-22) is its device saved to the account's own storage
+  (`simulator-saves/<account_id>/<id>.tar.zst`, URLs signed for its Macs
+  only) and taken off its Mac, which goes with its last simulator: the row
+  drops `sandbox_id` and records `simulator_stopped`, so it holds no Mac and
+  bills nothing. Any action through `Query`, the API or MCP restores it
+  (`wake/2`) on any Mac of the account under the same `id` and `device_id`;
+  the copy is deleted only once the device runs. A restore meets what a
+  create does: the flag, the allowance, `simulator_concurrency_limit`
+  (checked as `resume/1` claims the row, under the account's create lock;
+  `pausing` and `resuming` count, since they hold a slot, and `paused` does
+  not), the fleet cap, and packing onto a Mac the account is still booting
+  (`reserve/3`, then `await_host/2`). Never pause the Mac instead: its memory resumes only on the same
+  host, where CI may have taken the slot, and a cold boot elsewhere left
+  `ready` simulators whose device was not booted. The copy leaves out
+  `MobileAsset` (3.7 of 4.8 GB; iOS downloads it again), which keeps it near
+  350 MB, saved in 3–5 s and restored in about 25 s. Keychain items
+  (`ThisDeviceOnly` too), app data, cookies and settings survived a restore
+  on another Mac (tested in production, 2026-12-22); the app starts again,
+  since the device boots. A failed save boots the device again and leaves
+  it `ready`; a failed restore leaves it `paused` with its copy; `settle/1`
+  recovers a pause or restore whose task was lost after 15 minutes. A paused
+  simulator is kept until someone deletes it (Marek's decision, 2026-12-23),
+  and deleting it or the account deletes its copy. Its iOS version may be
+  gone from the Mac image by then: the restore answers `:saved_runtime_gone`
+  and the paused row's `error_message` tells the page.
+  Simulator states are a finite state machine, `Simulator.transitions/0`:
+  `creating → ready | failed`, `ready → pausing`, `pausing → paused | ready`,
+  `paused → resuming`, `resuming → ready | paused`; `failed` is final and
+  deleting leaves any state but `creating`, `pausing` and `resuming`. Every
+  state write goes through `Simulators.transition/4`, an `update_all` guarded
+  by the expected from-state (`{:error, :stale}` when another move won), which
+  raises on a move the table does not list. A simulator only changes Macs
+  through `paused → resuming`, and comes up `ready` with `last_active_at`
+  now, so it pauses again after another idle period or its Mac's expiry.
+  The page's Pause button (`Simulators.pause/2`) pauses on demand. It tells
+  every open page before the save, so a page stays on "Paused" until someone
+  resumes it instead of taking the dropped stream for its Mac's expiry; a
+  page that only reconnects stays paused too, and a page newly opened
+  restores it.
   A create inserts the row first and places and boots it in a
   `Tuist.Sandboxes.Tasks` task; `wait_seconds` (API, MCP) bounds the request's
   wait, after which the simulator is answered `creating` (no `sandbox_id` yet)

@@ -46,6 +46,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.UsageEvent
   alias Tuist.Sandboxes.Workers.PauseIdleOrbWorker
   alias Tuist.Sandboxes.Workers.PauseSandboxWorker
@@ -2775,6 +2776,7 @@ defmodule Tuist.Sandboxes do
   the sandbox and starts a new lifetime, and the 30-day retention deletes it
   otherwise. Run every minute by `Workers.ExpireSandboxesWorker`.
   """
+  @simulator_host_grace_seconds 900
   @expired_note "tuist: the sandbox's lifetime ended, so this command was cancelled and the sandbox paused and archived with its files. Resuming it (any command does) starts a new lifetime; extend a sandbox before long work with `extend_sandbox` or `POST .../extend`."
 
   def expire_sandboxes do
@@ -2795,18 +2797,35 @@ defmodule Tuist.Sandboxes do
     |> Enum.each(&expire/1)
   end
 
-  # A simulator host ends with its simulators: paused or archived, they would
-  # keep billing while nothing can use them (`Analytics.simulator_runs/3`
-  # counts them until the host's `deleted`), and nothing resumes it.
+  # A simulator host is never paused or archived: its simulators would keep
+  # billing while nothing can use them (`Analytics.simulator_runs/3` counts
+  # them until the host's `deleted`), and nothing resumes it. Its iOS
+  # simulators are paused instead (`Simulators.pause_host/1`), then it is
+  # deleted. One a save keeps (a failed save, a restore landing) is
+  # tried again each minute for `@simulator_host_grace_seconds`, after which
+  # the Mac goes with whatever is left on it, as Android emulators always do.
   defp expire(%Sandbox{simulator_host: true} = host) do
-    case delete(host) do
-      {:ok, _deleted} ->
-        Logger.info("sandboxes: deleted a simulator host whose lifetime ended", sandbox_id: host.id)
+    grace_over? = DateTime.diff(now(), host.expires_at) >= @simulator_host_grace_seconds
 
-      {:error, reason} ->
-        Logger.warning("sandboxes: could not delete a simulator host whose lifetime ended: #{inspect(reason)}",
-          sandbox_id: host.id
-        )
+    result = Simulators.pause_host(host)
+
+    if result == :retry and grace_over? do
+      Logger.error("sandboxes: deleting a simulator host whose simulators could not be saved", sandbox_id: host.id)
+      Simulators.settle_host(host)
+    end
+
+    # The last simulator to leave the Mac may have deleted it.
+    with true <- result == :ok or grace_over?,
+         %Sandbox{} = host <- get_sandbox_by_id(host.id) do
+      case delete(host) do
+        {:ok, _deleted} ->
+          Logger.info("sandboxes: deleted a simulator host whose lifetime ended", sandbox_id: host.id)
+
+        {:error, reason} ->
+          Logger.warning("sandboxes: could not delete a simulator host whose lifetime ended: #{inspect(reason)}",
+            sandbox_id: host.id
+          )
+      end
     end
   end
 
@@ -4345,13 +4364,17 @@ defmodule Tuist.Sandboxes do
   # reviving the row: adopting a `running` report brought a deleted API
   # sandbox back up, where it stayed paused (production, 2026-12-07).
   defp reconcile_reported(
-         %Sandbox{state: :error, delete_requested_at: %DateTime{}, node_name: node_name, id: id},
+         %Sandbox{state: :error, delete_requested_at: %DateTime{}, node_name: node_name, id: id} = sandbox,
          node_name,
          _reported
        ) do
     # Off the socket process, which `Nodes.call/4` would deadlock, and under
     # the lock so a delete that already removed the row is not repeated.
     Tasks.run_async(fn ->
+      # An expiring Mac that crashed may still hold simulators whose saved
+      # copy is whole; deleting it would take their rows.
+      if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
+
       with_sandbox_lock(id, fn ->
         case get_sandbox_by_id(id) do
           %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)

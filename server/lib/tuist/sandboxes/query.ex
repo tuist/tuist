@@ -217,7 +217,7 @@ defmodule Tuist.Sandboxes.Query do
   # helper when it has one (`DeviceActions`), and run as scripts otherwise.
   def run({:simulator, action}, account, params)
       when action in [:launch_app, :open_url, :device_input, :device_ui, :screenshot] do
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+    with {:ok, found} <- awake_simulator(account, params) do
       params =
         Map.merge(params, %{
           "sandbox_id" => found.sandbox_id,
@@ -238,7 +238,7 @@ defmodule Tuist.Sandboxes.Query do
 
   # What the app did: its log, crash reports and a screen recording.
   def run({:simulator, action}, account, params) when action in [:logs, :crashes, :crash, :record_start, :record_stop] do
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+    with {:ok, found} <- awake_simulator(account, params) do
       case action do
         :logs -> Simulators.logs(found, params)
         :crashes -> Simulators.crashes(found)
@@ -252,7 +252,7 @@ defmodule Tuist.Sandboxes.Query do
   # The simulated world and the device's settings.
   def run({:simulator, action}, account, params)
       when action in [:set_location, :push, :settings, :status_bar, :clipboard, :set_clipboard, :privacy, :apps] do
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+    with {:ok, found} <- awake_simulator(account, params) do
       case action do
         :set_location -> Simulators.set_location(found, params)
         :push -> Simulators.push(found, params)
@@ -267,7 +267,7 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run({:simulator, :upload}, account, params) do
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.upload(found)
+    with {:ok, found} <- awake_simulator(account, params), do: Simulators.upload(found)
   end
 
   # The device actions run fixed scripts in the sandbox (`Devices`); the
@@ -591,7 +591,7 @@ defmodule Tuist.Sandboxes.Query do
   # Released CLIs reject keys they don't know in the view, so only a client
   # that asks for the device frame gets it.
   def run({:simulator, :view}, account, params, viewer) do
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]),
+    with {:ok, found} <- awake_simulator(account, params),
          {:ok, view} <- Simulators.view(found, viewer) do
       {:ok, if(params["frame"] == true, do: view, else: Map.delete(view, :frame))}
     end
@@ -606,7 +606,7 @@ defmodule Tuist.Sandboxes.Query do
         _ -> :none
       end
 
-    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+    with {:ok, found} <- awake_simulator(account, params) do
       case source do
         {_kind, _id} -> Simulators.install(found, source, launch: params["launch"] == true, subject: subject)
         _ -> {:error, {:invalid_input, "Pass exactly one of `preview_id` and `upload_id`."}}
@@ -1185,6 +1185,12 @@ defmodule Tuist.Sandboxes.Query do
        "This server keeps no sandbox archives (`TUIST_SANDBOX_ARCHIVE_AFTER_HOURS` is unset), where snapshots are stored."}
 
   defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
+
+  defp describe(:simulator_resuming),
+    do:
+      {:conflict, "invalid_state",
+       "The simulator was paused while unused and is being restored on a Mac. Retry in a few seconds; it keeps its apps, their data and its settings."}
+
   defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
 
   defp describe(:preview_not_found),
@@ -2112,6 +2118,12 @@ defmodule Tuist.Sandboxes.Query do
   defp simulator_platform("android"), do: {:ok, :android}
   defp simulator_platform(_), do: {:error, {:invalid_input, "`platform` is `ios` or `android`."}}
 
+  # Every action on a simulator restores it first when it is paused, so a
+  # caller never handles the pause itself.
+  defp awake_simulator(account, params) do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.wake(found)
+  end
+
   defp simulator(%Simulator{} = simulator) do
     simulator
     |> Map.take([
@@ -2129,8 +2141,9 @@ defmodule Tuist.Sandboxes.Query do
     ])
     |> Map.put(:session, simulator.id)
     # Released CLIs decode a simulator strictly and predate these keys, so
-    # only a failed simulator carries them; those CLIs never create one.
-    |> Map.reject(fn {key, value} -> key in [:error_code, :error_message] and is_nil(value) end)
+    # only a failed simulator carries them; those CLIs never create one. An
+    # action on a paused one that can't be restored answers why itself.
+    |> Map.reject(fn {key, _value} -> key in [:error_code, :error_message] and simulator.state != :failed end)
   end
 
   # An identifier that is not a UUID names no sandbox.

@@ -40,6 +40,7 @@ defmodule Tuist.Sandboxes.Devices do
   @crash_not_found 12
   @view_unavailable 13
   @runtime_not_found 14
+  @saved_runtime_gone 15
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
@@ -338,6 +339,37 @@ defmodule Tuist.Sandboxes.Devices do
   }
   """
 
+  # Boots the device `$udid` a create cloned or a restore unpacked, and prints
+  # its UDID, whether it got its resident helper, and the set's devices.
+  # Without `@disabled_services`, as `boot_in_background/2` boots: a clone's
+  # first boot saturated all 8 vCPUs for 60 to 90 s, slowing the other
+  # simulators on its Mac (production, 2026-12-14). The overrides live on the
+  # Mac, outside the device, so a restore on another Mac writes them again.
+  # AXe's first read of a new device sets up its automation session: on a Mac
+  # a minute after boot it took 26 s, or timed out after 15 s, and the next
+  # read answered in under a second (iOS 27.2, production, 2026-12-11). So the
+  # boot pays it instead of the caller's first describe-ui.
+  @boot_created """
+  overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
+  #{@disable_services_script}
+  sim boot "$udid" >&2 || exit 1
+  sim bootstatus "$udid" -b >/dev/null 2>&1 &
+  waiter=$!
+  for _ in $(seq #{@create_wait_seconds}); do kill -0 "$waiter" 2>/dev/null || break; sleep 1; done
+  kill "$waiter" 2>/dev/null
+  if [ -x /opt/axe/axe ]; then
+    env ${set_dir:+AXE_DEVICE_SET_PATH="$set_dir"} /opt/axe/axe describe-ui --udid "$udid" >/dev/null 2>&1 &
+    warmer=$!
+    for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
+    kill "$warmer" 2>/dev/null
+  fi
+  # The second line says whether the device got its resident helper.
+  helper=0
+  [ -z "${TUIST_HELPER_PORT:-}" ] || ! install_helper "$udid" || helper=1
+  printf '%s\\n%s\\n' "$udid" "$helper"
+  sim list devices available -j
+  """
+
   @create_script @prelude <>
                    @pick_source <>
                    @helper <>
@@ -359,34 +391,69 @@ defmodule Tuist.Sandboxes.Devices do
                        cat "$err" >&2; exit 1; }
                    fi
                    [ -n "$set_dir" ] || echo "$udid" >> "$created"
-                   # Without `@disabled_services`, as `boot_in_background/2`
-                   # boots: a clone's first boot saturated all 8 vCPUs for 60
-                   # to 90 s, slowing the other simulators on its Mac
-                   # (production, 2026-12-14).
-                   overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
-                   #{@disable_services_script}
-                   sim boot "$udid" >&2 || exit 1
-                   sim bootstatus "$udid" -b >/dev/null 2>&1 &
-                   waiter=$!
-                   for _ in $(seq #{@create_wait_seconds}); do kill -0 "$waiter" 2>/dev/null || break; sleep 1; done
-                   kill "$waiter" 2>/dev/null
-                   # AXe's first read of a new device sets up its automation
-                   # session: on a Mac a minute after boot it took 26 s, or
-                   # timed out after 15 s, and the next read answered in under
-                   # a second (iOS 27.2, production, 2026-12-11). So create
-                   # pays it instead of the caller's first describe-ui.
-                   if [ -x /opt/axe/axe ]; then
-                     env ${set_dir:+AXE_DEVICE_SET_PATH="$set_dir"} /opt/axe/axe describe-ui --udid "$udid" >/dev/null 2>&1 &
-                     warmer=$!
-                     for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
-                     kill "$warmer" 2>/dev/null
-                   fi
-                   # The second line says whether the device got its resident helper.
-                   helper=0
-                   [ -z "${TUIST_HELPER_PORT:-}" ] || ! install_helper "$udid" || helper=1
-                   printf '%s\\n%s\\n' "$udid" "$helper"
-                   sim list devices available -j
-                   """
+                   """ <> @boot_created
+
+  # Saves a session's device to `$TUIST_UPLOAD_URL` and prints the saved
+  # copy's size, leaving the device shut down on the Mac for `delete` to
+  # remove once the server recorded the save. The copy is the device's
+  # directory (its `device.plist` and `data`: apps, their data, the keychain,
+  # settings, Safari's cookies) as a zstd tar, without `MobileAsset`, the
+  # assets iOS downloads and downloads again: 3.7 GB of the 4.8 GB a device
+  # held after a few minutes of use, which left a 353 MB copy, packed in 3 s
+  # (production, 2026-12-22). A failed save boots the device again and
+  # restarts its helper, so it stays as it was.
+  @save_script @prelude <>
+                 @helper <>
+                 """
+                 [ -n "$set_dir" ] || exit 1
+                 case "$TUIST_DEVICE" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
+                 [ -d "$set_dir/$TUIST_DEVICE" ] || exit #{@device_not_found}
+                 archive="$(mktemp /tmp/tuist-save.XXXXXX)"
+                 restore_device() {
+                   rm -f "$archive"
+                   sim boot "$TUIST_DEVICE" >/dev/null 2>&1
+                   launchctl kickstart "gui/$(id -u)/$helper_label" >/dev/null 2>&1
+                   echo "$1" >&2
+                   exit 1
+                 }
+                 sim shutdown "$TUIST_DEVICE" >/dev/null 2>&1
+                 for _ in $(seq 30); do
+                   sim list devices | grep -F "($TUIST_DEVICE)" | grep -q '(Shutdown)' && break
+                   sleep 1
+                 done
+                 sim list devices | grep -F "($TUIST_DEVICE)" | grep -q '(Shutdown)' || restore_device "The device did not shut down."
+                 ( set -o pipefail
+                   cd "$set_dir" &&
+                     tar -cf - --exclude "$TUIST_DEVICE/data/private/var/MobileAsset" "$TUIST_DEVICE" |
+                     /opt/homebrew/bin/zstd -T0 -3 -q -c > "$archive" ) || restore_device "Packing the device failed."
+                 curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$archive" "$TUIST_UPLOAD_URL" >&2 ||
+                   restore_device "Uploading the saved device failed."
+                 wc -c < "$archive" | tr -d ' '
+                 rm -f "$archive"
+                 """
+
+  # Unpacks a device `save` stored into the session's set under its own UDID
+  # and boots it as a create does. Any failure removes what it unpacked, so
+  # the Mac is left without the device and the saved copy stays the only one.
+  # A Mac without the device's runtime cannot boot it, now or on a retry, and
+  # exits `@saved_runtime_gone`.
+  @restore_script @prelude <>
+                    @helper <>
+                    """
+                    [ -n "$set_dir" ] || exit 1
+                    udid="$TUIST_DEVICE"
+                    case "$udid" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
+                    trap 'status=$?; if [ "$status" -ne 0 ]; then remove_helper; sim shutdown "$udid" >/dev/null 2>&1; rm -rf "$set_dir/$udid"; fi' EXIT
+                    rm -rf "$set_dir/$udid"
+                    ( set -o pipefail
+                      curl -gfsS --retry 3 "$TUIST_DOWNLOAD_URL" | /opt/homebrew/bin/zstd -d -q -c | tar -xf - -C "$set_dir" ) ||
+                      { echo "Downloading the saved device failed." >&2; exit 1; }
+                    [ -f "$set_dir/$udid/device.plist" ] || { echo "The saved copy holds no device." >&2; exit 1; }
+                    runtime_id="$(/usr/libexec/PlistBuddy -c 'Print :runtime' "$set_dir/$udid/device.plist")" || exit 1
+                    runtimes="$(xcrun simctl list runtimes -j)" || exit 1
+                    printf '%s' "$runtimes" | /opt/homebrew/bin/jq -e --arg id "$runtime_id" \\
+                      'any(.runtimes[]; .isAvailable and .identifier == $id)' >/dev/null || exit #{@saved_runtime_gone}
+                    """ <> @boot_created
 
   # Only a device `create_device` made: any in a session's set, and those
   # `$created` lists in the default set, so the image's warm devices stay.
@@ -1474,6 +1541,8 @@ defmodule Tuist.Sandboxes.Devices do
     list: @list_script,
     create: @create_script,
     delete: @delete_script,
+    save: @save_script,
+    restore: @restore_script,
     boot: @boot_script,
     launch: @launch_script,
     install: @install_script,
@@ -1578,18 +1647,26 @@ defmodule Tuist.Sandboxes.Devices do
   # its resident helper on that Mac port (`@helper`), and the device answered
   # carries `helper: true` when it did.
   defp create_simulator(sandbox, device, session, opts) do
-    helper = opts[:helper]
-
     env =
       %{"TUIST_DEVICE" => device}
       |> with_session(session)
       |> Map.merge(if runtime = opts[:runtime], do: %{"TUIST_RUNTIME" => runtime}, else: %{})
-      |> Map.merge(
-        if helper, do: %{"TUIST_HELPER_PORT" => to_string(helper.port), "TUIST_HELPER_TOKEN" => helper.token}, else: %{}
-      )
+      |> with_helper(opts[:helper])
 
-    with {:ok, stdout} <- run(sandbox, :create, env, @create_wait_seconds + @axe_warm_seconds + 30, device),
-         [udid, helper_line, json] <- String.split(stdout, "\n", parts: 3),
+    sandbox
+    |> run(:create, env, @create_wait_seconds + @axe_warm_seconds + 30, device)
+    |> booted_device(opts[:helper])
+  end
+
+  defp with_helper(env, nil), do: env
+
+  defp with_helper(env, helper),
+    do: Map.merge(env, %{"TUIST_HELPER_PORT" => to_string(helper.port), "TUIST_HELPER_TOKEN" => helper.token})
+
+  # The create and restore scripts print the device's UDID, whether it got
+  # its resident helper, then the session's devices.
+  defp booted_device({:ok, stdout}, helper) do
+    with [udid, helper_line, json] <- String.split(stdout, "\n", parts: 3),
          {:ok, devices} <- devices(json),
          %{} = found <- Enum.find(devices, &(&1.id == udid)) do
       {:ok, if(helper, do: Map.put(found, :helper, helper_line == "1"), else: found)}
@@ -1597,6 +1674,42 @@ defmodule Tuist.Sandboxes.Devices do
       {:error, _reason} = error -> error
       _ -> {:error, {:simulator_failed, "The sandbox did not report the device it created."}}
     end
+  end
+
+  defp booted_device({:error, _reason} = error, _helper), do: error
+
+  @doc """
+  Saves the session's simulator `device` to `upload_url` (a presigned PUT)
+  and returns the saved copy's size in bytes as `{:ok, bytes}`. The device is
+  left shut down on the Mac, for `delete/3` to remove once the save is
+  recorded; a failed save boots it again.
+  """
+  def save(%Sandbox{} = sandbox, device, session, upload_url) do
+    env = with_session(%{"TUIST_DEVICE" => device, "TUIST_UPLOAD_URL" => upload_url}, session)
+
+    with {:ok, stdout} <- run(sandbox, :save, env, 300, device) do
+      case Integer.parse(String.trim(stdout)) do
+        {bytes, ""} when bytes > 0 -> {:ok, bytes}
+        _ -> {:error, {:simulator_failed, "The sandbox did not report the saved device's size."}}
+      end
+    end
+  end
+
+  @doc """
+  Restores the simulator `device` that `save/4` stored at `download_url`
+  into the session's device set and boots it, as `create/4` does, `helper:`
+  included. Returns the device, or `:saved_runtime_gone` when the Mac no
+  longer has its iOS version. A failure leaves nothing of it on the Mac.
+  """
+  def restore(%Sandbox{} = sandbox, device, session, download_url, opts \\ []) do
+    env =
+      %{"TUIST_DEVICE" => device, "TUIST_DOWNLOAD_URL" => download_url}
+      |> with_session(session)
+      |> with_helper(opts[:helper])
+
+    sandbox
+    |> run(:restore, env, 300 + @create_wait_seconds + @axe_warm_seconds, device)
+    |> booted_device(opts[:helper])
   end
 
   @doc """
@@ -2514,6 +2627,7 @@ defmodule Tuist.Sandboxes.Devices do
   defp exit_error(@not_recording, _device, _stderr), do: :not_recording
   defp exit_error(@crash_not_found, _device, _stderr), do: :crash_not_found
   defp exit_error(@view_unavailable, _device, _stderr), do: :view_unavailable
+  defp exit_error(@saved_runtime_gone, _device, _stderr), do: :saved_runtime_gone
 
   defp exit_error(@runtime_not_found, device, stderr) do
     available = String.trim(stderr)

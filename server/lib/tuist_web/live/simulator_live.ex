@@ -11,9 +11,12 @@ defmodule TuistWeb.SimulatorLive do
   (`Simulators.record_activity/3`). The page records its own viewer's
   gestures, which go to simstream without passing the server, from the
   hook's `activity` events. A simulator created here
-  (`TuistWeb.SimulatorsLive`) arrives still booting, so the page polls it
-  until it is ready. Members who may create sandboxes also delete the
-  simulator and install a Preview on it from here.
+  (`TuistWeb.SimulatorsLive`) arrives still booting, and one paused while
+  unused is restored as the page opens (`Simulators.resume/1`), so the page
+  polls it until it is ready. One paused from here (`Simulators.pause/2`) stays
+  paused on every open page until someone resumes it. Members who may create
+  sandboxes also pause or delete the simulator and install a Preview on it
+  from here.
 
   The Artifacts tab lists the simulator's kept screenshots and recordings
   (`TuistWeb.SimulatorLive.Artifacts`), a page at a time. They outlive the
@@ -127,6 +130,8 @@ defmodule TuistWeb.SimulatorLive do
         # page's Run in simulator sends as `?preview=`.
         launch_preview: if(is_binary(params["preview"]) and can_manage?(user, account), do: params["preview"]),
         deleting: false,
+        restoring_since: nil,
+        moving?: false,
         state: :starting,
         viewed?: false,
         simulator_id: simulator.id,
@@ -140,7 +145,7 @@ defmodule TuistWeb.SimulatorLive do
 
     if connected?(socket), do: Simulators.subscribe_activity(simulator)
 
-    if connected?(socket), do: open_when_ready(socket), else: socket
+    if connected?(socket), do: open_on_mount(socket), else: socket
   end
 
   @impl true
@@ -163,6 +168,14 @@ defmodule TuistWeb.SimulatorLive do
      |> drop_preview_param(params)}
   end
 
+  # Opening the page restores a paused simulator, but a page that only
+  # reconnected, such as after a deploy, leaves it paused: nobody asked for it.
+  defp open_on_mount(%{assigns: %{simulator: %{state: state}}} = socket) when state in [:pausing, :paused] do
+    if (get_connect_params(socket)["_mounts"] || 0) > 0, do: stay_paused(socket), else: open_when_ready(socket)
+  end
+
+  defp open_on_mount(socket), do: open_when_ready(socket)
+
   # The connected mount took the Preview to launch, so a reload or a shared
   # link does not launch it again. The dead render keeps the parameter for it.
   defp drop_preview_param(socket, %{"preview" => _} = params) do
@@ -178,9 +191,25 @@ defmodule TuistWeb.SimulatorLive do
   defp drop_preview_param(socket, _params), do: socket
 
   @impl true
-  # The hook asks again when its socket drops, for a fresh grant.
-  def handle_event("reopen", _params, %{assigns: %{state: state}} = socket) when state not in [:starting, :booting] do
-    {:noreply, open(socket)}
+  # The hook asks again when its socket drops, for a fresh grant. Watching
+  # keeps a simulator from pausing when idle, so one that paused meanwhile
+  # lost its Mac at the end of the Mac's day: it is restored on another.
+  def handle_event(
+        "reopen",
+        _params,
+        %{assigns: %{state: state, selected_account: account, simulator: simulator}} = socket
+      )
+      when state not in [:starting, :booting, :pausing, :paused] do
+    case Simulators.get(account, simulator.id) do
+      {:ok, %{state: :ready} = current} ->
+        {:noreply, socket |> assign(simulator: current) |> open()}
+
+      {:ok, current} ->
+        {:noreply, socket |> assign(simulator: current, moving?: true) |> open_when_ready()}
+
+      {:error, _} ->
+        {:noreply, fail(socket, dgettext("dashboard_sandboxes", "The simulator was deleted."))}
+    end
   end
 
   def handle_event("select_log_app", %{"value" => [value]}, socket) when is_binary(value) and value != "" do
@@ -234,6 +263,21 @@ defmodule TuistWeb.SimulatorLive do
       {:noreply, socket}
     end
   end
+
+  def handle_event("pause", _params, %{assigns: %{simulator: %{state: :ready}, installing: nil}} = socket) do
+    %{simulator: simulator, current_user: user} = socket.assigns
+
+    if allowed?(socket) and can_pause?(socket.assigns) do
+      # The save runs in a task of the server's; the page only polls the row.
+      with {:ok, task} <- Simulators.pause(simulator, source: :dashboard, user_id: user.id), do: Task.ignore(task)
+      {:noreply, socket |> clear_flash(:error) |> stay_paused()}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("resume", _params, %{assigns: %{simulator: %{state: :paused}}} = socket),
+    do: {:noreply, socket |> assign(restoring_since: nil, moving?: false) |> open_when_ready()}
 
   def handle_event("request_delete", _params, %{assigns: %{can_manage: true}} = socket),
     do: {:noreply, push_event(socket, "open-modal", %{id: "simulator-confirm-delete"})}
@@ -302,6 +346,20 @@ defmodule TuistWeb.SimulatorLive do
 
   @impl true
   def handle_info(:poll_boot, socket), do: {:noreply, open_when_ready(socket)}
+  def handle_info(:poll_pause, %{assigns: %{state: :pausing}} = socket), do: {:noreply, stay_paused(socket)}
+  def handle_info(:poll_pause, socket), do: {:noreply, socket}
+
+  # Someone paused it, here or on another page.
+  def handle_info(:simulator_pausing, %{assigns: %{state: state}} = socket) when state not in [:pausing, :paused],
+    do: {:noreply, stay_paused(socket)}
+
+  def handle_info(:simulator_pausing, socket), do: {:noreply, socket}
+
+  # Someone else, or an agent's action, restored it.
+  def handle_info(:simulator_resuming, %{assigns: %{state: :paused}} = socket),
+    do: {:noreply, socket |> assign(restoring_since: nil, moving?: false) |> open_when_ready()}
+
+  def handle_info(:simulator_resuming, socket), do: {:noreply, socket}
 
   def handle_info({:install_progress, id, bytes, total}, %{assigns: %{installing: id}} = socket) do
     {:noreply, assign(socket, install_progress: {bytes, total})}
@@ -366,6 +424,10 @@ defmodule TuistWeb.SimulatorLive do
      |> assign(capturing: false)
      |> put_flash(:error, dgettext("dashboard_sandboxes", "The screenshot could not be kept. Try again in a moment."))}
   end
+
+  # Paused while its stream was starting.
+  def handle_async(:view, _result, %{assigns: %{state: state}} = socket) when state in [:pausing, :paused],
+    do: {:noreply, socket}
 
   def handle_async(:view, {:ok, {:ok, view}}, socket) do
     {:noreply,
@@ -450,6 +512,33 @@ defmodule TuistWeb.SimulatorLive do
     end
   end
 
+  # A paused simulator is restored on a Mac of the account as the page opens,
+  # and the page checks on it as on a booting one. One still being saved is
+  # restored once it is paused. A restore that failed (no Mac had room, the
+  # account's limits) leaves it paused, which the page reports.
+  defp open_when_ready(%{assigns: %{simulator: %{state: state} = simulator, selected_account: account}} = socket)
+       when state in [:pausing, :paused, :resuming] do
+    case Simulators.get(account, simulator.id) do
+      {:ok, %{state: :paused} = current} when not is_nil(socket.assigns.restoring_since) and state == :resuming ->
+        fail(assign(socket, simulator: current), restore_failure(current))
+
+      {:ok, %{state: :paused} = current} ->
+        case start_restore(socket, current) do
+          {:ok, socket} -> restoring(socket, current)
+          {:error, limit} -> fail(socket, limit_message(limit))
+        end
+
+      {:ok, %{state: current_state} = current} when current_state in [:pausing, :resuming] ->
+        restoring(socket, current)
+
+      {:ok, current} ->
+        open_when_ready(assign(socket, simulator: current, frame: DeviceFrame.for_simulator(current)))
+
+      {:error, _} ->
+        fail(socket, dgettext("dashboard_sandboxes", "The simulator was deleted."))
+    end
+  end
+
   defp open_when_ready(%{assigns: %{simulator: %{state: :failed} = simulator}} = socket) do
     fail(
       socket,
@@ -466,6 +555,99 @@ defmodule TuistWeb.SimulatorLive do
 
   defp open_when_ready(socket), do: open(socket)
 
+  # A simulator someone paused stays paused on the page until they resume it.
+  # The hook closes its stream, so its drop does not reopen the view.
+  defp stay_paused(%{assigns: %{simulator: simulator, selected_account: account}} = socket) do
+    case Simulators.get(account, simulator.id) do
+      {:ok, %{state: :pausing} = current} ->
+        Process.send_after(self(), :poll_pause, @boot_poll_ms)
+
+        socket
+        |> assign(state: :pausing, simulator: current)
+        |> push_event("simulator-paused", %{
+          state: "pausing",
+          message: dgettext("dashboard_sandboxes", "Saving the simulator's apps and data…")
+        })
+
+      {:ok, %{state: :paused} = current} ->
+        socket
+        |> assign(state: :paused, simulator: current)
+        |> push_event("simulator-paused", %{
+          state: "paused",
+          message: dgettext("dashboard_sandboxes", "Paused. Its apps and data are saved.")
+        })
+
+      # The save failed, which left it running on its Mac.
+      {:ok, %{state: :ready} = current} ->
+        socket
+        |> assign(simulator: current)
+        |> put_flash(
+          :error,
+          dgettext("dashboard_sandboxes", "The simulator could not be paused and is still running. Please retry.")
+        )
+        |> open()
+
+      {:ok, current} ->
+        open_when_ready(assign(socket, simulator: current, restoring_since: nil, moving?: false))
+
+      {:error, _} ->
+        fail(socket, dgettext("dashboard_sandboxes", "The simulator was deleted."))
+    end
+  end
+
+  defp restoring(socket, %{state: state} = simulator) do
+    Process.send_after(self(), :poll_boot, @boot_poll_ms)
+    seconds = max(DateTime.diff(DateTime.utc_now(), socket.assigns.restoring_since || DateTime.utc_now()), 0)
+
+    socket
+    |> assign(state: :booting, simulator: %{simulator | state: if(state == :paused, do: :resuming, else: state)})
+    |> push_event("simulator-status", %{message: restore_message(state, seconds, socket.assigns.moving?)})
+  end
+
+  # The row says why only when trying again cannot help.
+  defp restore_failure(%{error_message: message}) when is_binary(message), do: message
+
+  defp restore_failure(_simulator) do
+    dgettext(
+      "dashboard_sandboxes",
+      "The simulator could not be restored on a Mac right now. It stays paused with its apps and data; reload the page to try again."
+    )
+  end
+
+  defp limit_message(limit) do
+    dgettext(
+      "dashboard_sandboxes",
+      "Your account already runs %{limit} simulators, as many as its limit allows. It stays paused with its apps and data; delete a simulator or wait until one is paused, then reload the page.",
+      limit: limit
+    )
+  end
+
+  defp restore_message(_state, seconds, true = _moving?),
+    do:
+      dgettext(
+        "dashboard_sandboxes",
+        "This simulator's Mac reached the end of its day, so the simulator was saved and is moving to another Mac. Its apps restart from their launch screen with their data. %{seconds} s",
+        seconds: seconds
+      )
+
+  defp restore_message(:pausing, _seconds, _moving?),
+    do: dgettext("dashboard_sandboxes", "Saving the simulator before restoring it…")
+
+  defp restore_message(_state, seconds, _moving?),
+    do: dgettext("dashboard_sandboxes", "Restoring the simulator… %{seconds} s", seconds: seconds)
+
+  # The restore runs in a task of the server's; the page only polls the row.
+  defp start_restore(socket, simulator) do
+    case Simulators.resume(simulator) do
+      {:error, {:simulator_limit, limit}} ->
+        {:error, limit}
+
+      started ->
+        with {:ok, task} <- started, do: Task.ignore(task)
+        {:ok, assign(socket, restoring_since: socket.assigns.restoring_since || DateTime.utc_now())}
+    end
+  end
+
   defp launch(%{assigns: %{selected_account: account, current_user: user, simulator: simulator}} = socket, id, name) do
     params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
     page = self()
@@ -474,9 +656,14 @@ defmodule TuistWeb.SimulatorLive do
     socket
     |> assign(installing: id, installing_name: name, install_progress: nil)
     |> start_async(:install, fn ->
-      simulator
-      |> Simulators.install({:preview, id}, launch: true, subject: user, on_progress: on_progress)
-      |> Query.record_activity({:simulator, :install}, account, params, user, :dashboard)
+      # Its Mac's day may have ended since the page loaded it: restored first,
+      # as every API and MCP action is.
+      installed =
+        with {:ok, current} <- Simulators.wake(simulator) do
+          Simulators.install(current, {:preview, id}, launch: true, subject: user, on_progress: on_progress)
+        end
+
+      Query.record_activity(installed, {:simulator, :install}, account, params, user, :dashboard)
     end)
   end
 
@@ -499,6 +686,27 @@ defmodule TuistWeb.SimulatorLive do
   # page can outlive both.
   defp allowed?(%{assigns: %{selected_account: account, current_user: user}}),
     do: FeatureFlags.cloud_simulators_enabled?(account) and can_manage?(user, account)
+
+  @doc "Whether the page offers Pause: an emulator cannot be paused yet, nor any simulator without the account's flag."
+  def can_pause?(%{simulator: simulator, selected_account: account}),
+    do: simulator.platform == :ios and FeatureFlags.simulator_pausing_enabled?(account)
+
+  @doc """
+  The header's main action: `:pause` or `:resume`, with Delete in its menu,
+  `:busy` while neither can be used, or `:delete` alone when the simulator
+  cannot be paused.
+  """
+  def main_action(%{deleting: true} = assigns), do: if(can_pause?(assigns), do: :busy, else: :delete)
+  def main_action(%{simulator: %{state: :paused}}), do: :resume
+  def main_action(%{simulator: %{state: :failed}}), do: :delete
+
+  def main_action(%{simulator: %{state: state}, installing: installing} = assigns) do
+    cond do
+      not can_pause?(assigns) -> :delete
+      state == :ready and is_nil(installing) -> :pause
+      true -> :busy
+    end
+  end
 
   defp can_manage?(user, account), do: Authorization.authorize(:sandboxes_write, user, account) == :ok
 
@@ -607,6 +815,7 @@ defmodule TuistWeb.SimulatorLive do
     do: dgettext("dashboard_sandboxes", "Created %{device}", device: device)
 
   defp activity_title("created", _details), do: dgettext("dashboard_sandboxes", "Created the simulator")
+  defp activity_title("paused", _details), do: dgettext("dashboard_sandboxes", "Paused the simulator")
   defp activity_title("viewed", _details), do: dgettext("dashboard_sandboxes", "Opened the live view")
 
   defp activity_title("installed", %{"app_id" => app}), do: dgettext("dashboard_sandboxes", "Installed %{app}", app: app)
@@ -680,6 +889,7 @@ defmodule TuistWeb.SimulatorLive do
 
   @activity_icons %{
     "created" => "plus",
+    "paused" => "player_pause",
     "viewed" => "eye",
     "installed" => "download",
     "launched" => "player_play",

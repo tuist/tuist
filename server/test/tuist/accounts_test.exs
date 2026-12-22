@@ -2478,7 +2478,7 @@ defmodule Tuist.AccountsTest do
         :ok
       end)
 
-      expect(Tuist.Storage, :delete_all_objects, 6, fn prefix, _actor ->
+      expect(Tuist.Storage, :delete_all_objects, 7, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
         {:ok, 0}
       end)
@@ -2493,6 +2493,7 @@ defmodule Tuist.AccountsTest do
       assert_receive {:purged, "runner-actions-cache/" <> _}
       assert_receive {:purged, "runner-gitlab-cache/" <> _}
       assert_receive {:purged, "sandbox-archives/" <> _}
+      assert_receive {:purged, "simulator-saves/" <> _}
     end
   end
 
@@ -5043,13 +5044,13 @@ defmodule Tuist.AccountsTest do
       assert {:ok, _organization} = Accounts.get_organization_by_id(organization.id)
     end
 
-    test "purges the account's runner cache-volume masters, Actions and GitLab caches, sandbox archives, simulator artifacts and remote build patches from object storage" do
+    test "purges the account's runner cache-volume masters, Actions and GitLab caches, sandbox archives, simulator artifacts, remote build patches and saved simulators from object storage" do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
       test_pid = self()
 
-      expect(Tuist.Storage, :delete_all_objects, 6, fn prefix, _actor ->
+      expect(Tuist.Storage, :delete_all_objects, 7, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
         {:ok, 0}
       end)
@@ -5070,6 +5071,8 @@ defmodule Tuist.AccountsTest do
       assert simulator_artifacts_prefix == "simulator-artifacts/#{account.id}/"
       assert_receive {:purged, remote_build_sources_prefix}
       assert remote_build_sources_prefix == "runner-remote-builds/#{account.id}/"
+      assert_receive {:purged, saved_simulators_prefix}
+      assert saved_simulators_prefix == "simulator-saves/#{account.id}/"
     end
 
     test "a failed cache-master purge does not skip the GitLab cache purge" do

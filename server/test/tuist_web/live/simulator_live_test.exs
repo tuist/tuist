@@ -76,13 +76,235 @@ defmodule TuistWeb.SimulatorLiveTest do
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds})
     refute_push_event(view, "simulator-view", %{})
-    assert has_element?(view, "#simulator-delete-button[disabled]")
+    assert has_element?(view, "#simulator-busy-button[disabled]")
 
     booting |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id) |> Repo.update!()
     send(view.pid, :poll_boot)
     render_async(view)
     assert_push_event(view, "simulator-view", %{url: url})
     assert url =~ "wss://"
+  end
+
+  test "restores a paused simulator as its page opens and streams it once it is ready", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+
+    paused =
+      simulator
+      |> Ecto.Changeset.change(state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+    # The restore itself runs in the server's task (`Simulators.resume/1`).
+    expect(Simulators, :resume, fn %Simulator{id: id, state: :paused} ->
+      Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [state: :resuming])
+      :busy
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds})
+    refute_push_event(view, "simulator-view", %{})
+    assert has_element?(view, "#simulator-busy-button[disabled]")
+
+    paused |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id, paused_at: nil) |> Repo.update!()
+    send(view.pid, :poll_boot)
+    render_async(view)
+    assert_push_event(view, "simulator-view", %{url: url})
+    assert url =~ "wss://"
+  end
+
+  describe "pausing from the page" do
+    setup do
+      stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+      :ok
+    end
+
+    test "keeps every open page paused, though its stream drops, until someone resumes it", %{
+      conn: conn,
+      account: account,
+      simulator: simulator
+    } do
+      stub(Simulators, :pause, fn %{id: id}, [source: :dashboard, user_id: _] ->
+        set_simulator(id, state: :pausing)
+        Phoenix.PubSub.broadcast(Tuist.PubSub, "simulator_activity:#{id}", :simulator_pausing)
+        {:error, :stale}
+      end)
+
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      {:ok, teammate, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      for page <- [view, teammate], do: render_async(page, 1_000)
+
+      view |> element("#simulator-pause-button") |> render_click()
+
+      for page <- [view, teammate] do
+        assert_push_event(page, "simulator-paused", %{state: "pausing"})
+        assert has_element?(page, "#simulator-busy-button[disabled]", "Pausing…")
+      end
+
+      set_simulator(simulator.id, state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+      reject(&Simulators.resume/1)
+
+      for page <- [view, teammate] do
+        send(page.pid, :poll_pause)
+        assert_push_event(page, "simulator-paused", %{state: "paused"})
+        # The hook asks for this as its stream drops.
+        render_hook(page, "reopen", %{})
+        assert has_element?(page, "#simulator-resume-button")
+        refute has_element?(page, "#simulator-pause-button")
+      end
+    end
+
+    test "Resume restores the simulator, and a teammate's paused page follows", %{
+      conn: conn,
+      account: account,
+      simulator: simulator
+    } do
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      {:ok, teammate, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      set_simulator(simulator.id, state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+
+      for page <- [view, teammate] do
+        send(page.pid, :simulator_pausing)
+        assert_push_event(page, "simulator-paused", %{state: "paused"})
+      end
+
+      expect(Simulators, :resume, fn %{id: id, state: :paused} ->
+        set_simulator(id, state: :resuming)
+        Phoenix.PubSub.broadcast(Tuist.PubSub, "simulator_activity:#{id}", :simulator_resuming)
+        :busy
+      end)
+
+      view |> element("#simulator-resume-button") |> render_click()
+
+      for page <- [view, teammate],
+          do: assert_push_event(page, "simulator-status", %{message: "Restoring the simulator… " <> _})
+    end
+
+    test "says when the save failed and keeps streaming", %{conn: conn, account: account, simulator: simulator} do
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      render_async(view, 1_000)
+      assert_push_event(view, "simulator-view", %{})
+
+      expect(Simulators, :pause, fn %{id: id}, _activity ->
+        set_simulator(id, state: :pausing)
+        {:error, :stale}
+      end)
+
+      view |> element("#simulator-pause-button") |> render_click()
+      set_simulator(simulator.id, state: :ready)
+      send(view.pid, :poll_pause)
+
+      assert render_async(view, 1_000) =~ "could not be paused and is still running"
+      assert_push_event(view, "simulator-view", %{})
+    end
+
+    test "is not offered without the account's pausing flag, nor for an Android emulator", %{
+      conn: conn,
+      account: account,
+      simulator: simulator
+    } do
+      reject(&Simulators.pause/2)
+      set_simulator(simulator.id, platform: :android)
+      {:ok, emulator, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      refute has_element?(emulator, "#simulator-pause-button")
+      render_click(emulator, "pause")
+
+      set_simulator(simulator.id, platform: :ios)
+      stub(Tuist.FeatureFlags, :simulator_pausing_enabled?, fn _account -> false end)
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      refute has_element?(view, "#simulator-pause-button")
+      assert has_element?(view, "#simulator-delete-button")
+      render_click(view, "pause")
+    end
+
+    defp set_simulator(id, fields), do: Repo.update_all(from(s in Simulator, where: s.id == ^id), set: fields)
+  end
+
+  test "a watched simulator paused at its Mac's end says why and moves to another Mac by itself", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    render_async(view)
+    assert_push_event(view, "simulator-view", %{})
+
+    # The Mac's day ends: the simulator is saved and the Mac goes, dropping the stream.
+    simulator
+    |> Ecto.Changeset.change(state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+    |> Repo.update!()
+
+    expect(Simulators, :resume, fn %Simulator{id: id, state: :paused} ->
+      Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [state: :resuming])
+      :busy
+    end)
+
+    render_hook(view, "reopen", %{})
+    assert_push_event(view, "simulator-status", %{message: "This simulator's Mac reached the end of its day" <> _})
+
+    Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id),
+      set: [state: :ready, sandbox_id: simulator.sandbox_id, paused_at: nil]
+    )
+
+    send(view.pid, :poll_boot)
+    render_async(view)
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
+  end
+
+  test "says when a paused simulator could not be restored", %{conn: conn, account: account, simulator: simulator} do
+    simulator |> Ecto.Changeset.change(state: :paused, sandbox_id: nil) |> Repo.update!()
+
+    expect(Simulators, :resume, fn %Simulator{id: id} ->
+      Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [state: :resuming])
+      :busy
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds})
+
+    # No Mac had room: the restore put it back.
+    Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :paused])
+    send(view.pid, :poll_boot)
+
+    assert_push_event(view, "simulator-failed", %{message: "The simulator could not be restored on a Mac right now." <> _})
+  end
+
+  test "says why a paused simulator can no longer be restored", %{conn: conn, account: account, simulator: simulator} do
+    simulator |> Ecto.Changeset.change(state: :paused, sandbox_id: nil) |> Repo.update!()
+
+    expect(Simulators, :resume, fn %Simulator{id: id} ->
+      Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [state: :resuming])
+      :busy
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+
+    message = "This simulator runs iOS 27.2, which Tuist's Macs no longer have."
+    Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :paused, error_message: message])
+    send(view.pid, :poll_boot)
+
+    assert_push_event(view, "simulator-failed", %{message: ^message})
+  end
+
+  test "says when the account's simulator limit keeps a paused simulator paused", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    simulator |> Ecto.Changeset.change(state: :paused, sandbox_id: nil) |> Repo.update!()
+    expect(Simulators, :resume, fn %Simulator{} -> {:error, {:simulator_limit, 4}} end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+
+    assert_push_event(view, "simulator-failed", %{message: "Your account already runs 4 simulators" <> _})
+    assert %{state: :paused} = Repo.get!(Simulator, simulator.id)
   end
 
   test "shows why a simulator's boot failed", %{conn: conn, account: account, simulator: simulator} do
@@ -102,7 +324,10 @@ defmodule TuistWeb.SimulatorLiveTest do
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
 
-    view |> element("#simulator-delete-button") |> render_click()
+    # In the menu beside Pause, which renders through a portal, out of `element/2`'s reach.
+    refute has_element?(view, "#simulator-delete-button")
+    assert render(view) =~ "simulator-pause-delete"
+    render_click(view, "request_delete")
     assert_push_event(view, "open-modal", %{id: "simulator-confirm-delete"})
     # The modal's body renders through a portal, out of `element/2`'s reach.
     render_click(view, "delete")
@@ -138,6 +363,35 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     assert has_element?(view, "#simulator-install-button")
+  end
+
+  test "installing a Preview on a simulator paused since the page loaded restores it first", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    preview = AppBuildsFixtures.preview_fixture(project: project, supported_platforms: [:ios_simulator])
+    host_id = simulator.sandbox_id
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    render_async(view)
+
+    simulator |> Ecto.Changeset.change(state: :paused, sandbox_id: nil) |> Repo.update!()
+
+    # The restore itself is `Simulators.wake/1`'s, tested with it.
+    expect(Simulators, :wake, fn %Simulator{id: id} ->
+      Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [state: :ready, sandbox_id: host_id])
+      {:ok, Repo.get!(Simulator, id)}
+    end)
+
+    expect(Simulators, :install, fn %Simulator{state: :ready, sandbox_id: ^host_id}, _source, _opts ->
+      {:ok, %{app_id: "dev.tuist.App", launched: true}}
+    end)
+
+    render_click(view, "install_preview", %{"id" => preview.id})
+    render_async(view, 2_000)
   end
 
   test "installs one of the account's previews with a simulator build and launches it", %{

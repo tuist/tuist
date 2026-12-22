@@ -2870,12 +2870,16 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   # The checks of `require_guest_access/2`, on the simulator's Mac, which is
-  # logged like an `exec` there with the action alone, never its input.
+  # logged like an `exec` there with the action alone, never its input. A
+  # paused simulator has no Mac to judge, so it is restored first
+  # (`Simulators.wake/2`); one still restoring is answered as such, never
+  # let through unchecked.
   defp require_simulator_guest_access(
          %{assigns: %{selected_account: account}, params: %{simulator_id: simulator_id}} = conn,
          _opts
        ) do
     with {:ok, simulator} <- Simulators.get(account, simulator_id),
+         {:ok, simulator} <- wake_simulator(simulator),
          {:ok, sandbox} <- Sandboxes.get_sandbox(account, simulator.sandbox_id) do
       case guest_denial(conn, account, sandbox) do
         nil ->
@@ -2886,7 +2890,15 @@ defmodule TuistWeb.API.SandboxesController do
           conn |> sandbox_error(reason) |> halt()
       end
     else
+      {:wake_failed, reason} -> conn |> sandbox_error(reason) |> halt()
       _ -> conn
+    end
+  end
+
+  defp wake_simulator(simulator) do
+    case Simulators.wake(simulator) do
+      {:ok, simulator} -> {:ok, simulator}
+      {:error, reason} -> {:wake_failed, reason}
     end
   end
 

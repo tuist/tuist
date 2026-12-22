@@ -1562,7 +1562,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute Map.has_key?(plain_view, :frame)
   end
 
-  test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do
+  test "device actions on a simulator's session keep it; reaping pauses idle simulators and deletes stuck ones" do
     account = AccountsFixtures.account_fixture()
     {:ok, active} = Simulators.create(account, "iPhone 18 Pro")
     {:ok, idle} = Simulators.create(account, "iPhone 18 Pro")
@@ -1578,17 +1578,549 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
         inserted_at: long_ago
       })
 
-    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}} end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      stdout = if opts[:env]["TUIST_UPLOAD_URL"], do: "1024\n", else: ~s({"devices":{}})
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
 
     {:ok, _} =
       Query.run(:devices, account, %{"sandbox_id" => active.sandbox_id, "session" => active.id})
 
     Simulators.reap()
 
-    assert [%{id: id}] = Simulators.list(account)
-    assert id == active.id
-    refute Repo.get(Simulator, idle.id)
+    assert %{state: :ready} = Repo.get!(Simulator, active.id)
+    assert %{state: :paused} = Repo.get!(Simulator, idle.id)
     refute Repo.get(Simulator, stuck.id)
+  end
+
+  describe "pausing idle iOS simulators" do
+    setup do
+      account = AccountsFixtures.account_fixture()
+      test_pid = self()
+      {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+      long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [last_active_at: long_ago])
+
+      stub(Tuist.Storage, :generate_upload_url, fn key, actor, _opts ->
+        send(test_pid, {:upload_url, key, actor.id})
+        "https://storage.example/put/" <> key
+      end)
+
+      stub(Tuist.Storage, :generate_download_url, fn key, actor, _opts ->
+        send(test_pid, {:download_url, key, actor.id})
+        "https://storage.example/get/" <> key
+      end)
+
+      stub(Tuist.Storage, :delete_object, fn key, actor ->
+        send(test_pid, {:deleted_object, key, actor.id})
+        :ok
+      end)
+
+      # The save script answers the saved copy's size; the restore script, as
+      # a create does, the device's UDID, its helper, then the set's devices.
+      stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
+        env = opts[:env]
+        send(test_pid, {:exec, sandbox.id, env})
+
+        cond do
+          env["TUIST_UPLOAD_URL"] ->
+            {:ok, %{exit_code: 0, stdout: "353693030\n", stderr: ""}}
+
+          env["TUIST_DOWNLOAD_URL"] ->
+            udid = env["TUIST_DEVICE"]
+            device = %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted", "isAvailable" => true}
+            devices = JSON.encode!(%{"devices" => %{"com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [device]}})
+            {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> devices, stderr: ""}}
+
+          # A create, which names the device type.
+          match?("iPhone" <> _, env["TUIST_DEVICE"]) ->
+            udid = String.upcase(Ecto.UUID.generate())
+            device = %{"name" => env["TUIST_DEVICE"], "udid" => udid, "state" => "Booted", "isAvailable" => true}
+            devices = JSON.encode!(%{"devices" => %{"com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [device]}})
+            {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> devices, stderr: ""}}
+
+          true ->
+            {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}}
+        end
+      end)
+
+      %{account: account, simulator: simulator, key: "simulator-saves/#{account.id}/#{simulator.id}.tar.zst"}
+    end
+
+    test "saves the device to the account's storage, frees its Mac and stops its billing; an action restores it under the same ID",
+         %{account: account, simulator: simulator, key: key} do
+      host_id = simulator.sandbox_id
+      account_id = account.id
+
+      Simulators.reap()
+
+      # Saved under the account's own prefix, by the Mac it ran on.
+      assert_received {:upload_url, ^key, ^account_id}
+      assert_received {:exec, ^host_id, %{"TUIST_UPLOAD_URL" => "https://storage.example/put/" <> ^key} = env}
+      assert env["TUIST_DEVICE"] == simulator.device_id
+      assert env["TUIST_SESSION"] == simulator.id
+
+      paused = Repo.get!(Simulator, simulator.id)
+      assert %{state: :paused, sandbox_id: nil, saved_bytes: 353_693_030} = paused
+      assert paused.paused_at
+      # The Mac went with its last simulator.
+      refute Repo.get(Sandbox, host_id)
+
+      SandboxEvent.Buffer.flush()
+
+      assert ClickHouseRepo.all(
+               from(e in SandboxEvent,
+                 where: e.sandbox_id == ^host_id and e.event in ["simulator_started", "simulator_stopped"],
+                 order_by: e.inserted_at,
+                 select: e.event
+               )
+             ) == ["simulator_started", "simulator_stopped"]
+
+      # A paused simulator lists as such, with no Mac.
+      assert {:ok, %{simulators: [%{id: id, state: :paused, sandbox_id: nil}]}} = Query.run(:simulators, account, %{})
+      assert id == simulator.id
+
+      # Any action restores it first, on a new Mac, from the same saved copy.
+      assert {:ok, _apps} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+
+      restored = Repo.get!(Simulator, simulator.id)
+      assert %{state: :ready, paused_at: nil, saved_bytes: nil} = restored
+      assert restored.device_id == simulator.device_id
+      refute restored.sandbox_id in [nil, host_id]
+      new_host = restored.sandbox_id
+
+      assert_received {:download_url, ^key, ^account_id}
+      assert_received {:exec, ^new_host, %{"TUIST_DOWNLOAD_URL" => "https://storage.example/get/" <> ^key} = env}
+      assert env["TUIST_SESSION"] == simulator.id
+      assert env["TUIST_DEVICE"] == simulator.device_id
+      # The copy goes once the device runs again.
+      assert_received {:deleted_object, ^key, ^account_id}
+
+      SandboxEvent.Buffer.flush()
+
+      assert ClickHouseRepo.all(
+               from(e in SandboxEvent,
+                 where: e.sandbox_id == ^new_host and e.event in ["simulator_started", "simulator_stopped"],
+                 select: e.event
+               )
+             ) == ["simulator_started"]
+    end
+
+    test "without the account's pausing flag, idle and expired simulators are deleted, while paused ones still restore",
+         %{account: account, simulator: simulator} do
+      Simulators.reap()
+      assert %{state: :paused} = Repo.get!(Simulator, simulator.id)
+
+      stub(Tuist.FeatureFlags, :simulator_pausing_enabled?, fn %{id: id} -> id != account.id end)
+      assert {:ok, %{state: :ready} = restored} = Simulators.wake(simulator)
+
+      long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [last_active_at: long_ago])
+      Simulators.reap()
+      refute Repo.get(Simulator, simulator.id)
+      refute Repo.get(Sandbox, restored.sandbox_id)
+
+      {:ok, in_use} = Simulators.create(account, "iPhone 18 Pro")
+      yesterday = DateTime.add(DateTime.utc_now(:second), -1, :minute)
+      Repo.update_all(from(s in Sandbox, where: s.id == ^in_use.sandbox_id), set: [expires_at: yesterday])
+      Sandboxes.expire_sandboxes()
+      refute Repo.get(Simulator, in_use.id)
+      refute Repo.get(Sandbox, in_use.sandbox_id)
+    end
+
+    test "pausing one in use on demand saves it, tells open pages first, and records who did it",
+         %{account: account, simulator: simulator} do
+      Simulators.touch(Repo.get!(Sandbox, simulator.sandbox_id), simulator.id)
+      Simulators.subscribe_activity(simulator)
+      user = AccountsFixtures.user_fixture()
+
+      assert {:ok, task} = Simulators.pause(simulator, source: :dashboard, user_id: user.id)
+      assert_received :simulator_pausing
+      Task.await(task)
+
+      assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute Repo.get(Sandbox, simulator.sandbox_id)
+      assert [%{action: "paused", error_code: nil, user_id: user_id}] = Simulators.activity(simulator)
+      assert user_id == user.id
+
+      assert {:error, :stale} = Simulators.pause(simulator, source: :dashboard, user_id: user.id)
+
+      # The next action restores it, as it does one paused while idle.
+      assert {:ok, _apps} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+      assert_received :simulator_resuming
+    end
+
+    test "pausing one on demand whose save fails leaves it running and says so on its timeline",
+         %{simulator: simulator} do
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        if opts[:env]["TUIST_UPLOAD_URL"],
+          do: {:ok, %{exit_code: 1, stdout: "", stderr: "curl: (22)"}},
+          else: {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}}
+      end)
+
+      assert {:ok, task} = Simulators.pause(simulator, source: :dashboard, user_id: nil)
+      Task.await(task)
+
+      assert %{state: :ready, sandbox_id: host_id} = Repo.get!(Simulator, simulator.id)
+      assert host_id == simulator.sandbox_id
+      assert [%{action: "paused", error_code: "internal_error"}] = Simulators.activity(simulator)
+    end
+
+    test "a simulator used since it went idle is not paused", %{simulator: simulator} do
+      Simulators.touch(Repo.get!(Sandbox, simulator.sandbox_id), simulator.id)
+
+      Simulators.reap()
+
+      assert %{state: :ready} = Repo.get!(Simulator, simulator.id)
+      refute_received {:upload_url, _key, _account_id}
+    end
+
+    test "a Mac's unclaimed spare neither keeps the Mac once its simulators pause or it expires, nor is saved or billed",
+         %{account: account, simulator: simulator} do
+      spare = fn host_id ->
+        Repo.insert!(%Simulator{
+          sandbox_id: host_id,
+          platform: :ios,
+          device_type: "iPhone 18 Pro",
+          device_id: String.upcase(Ecto.UUID.generate()),
+          state: :ready,
+          last_active_at: DateTime.utc_now(:second)
+        })
+      end
+
+      stopped = fn host_id ->
+        SandboxEvent.Buffer.flush()
+
+        ClickHouseRepo.aggregate(
+          from(e in SandboxEvent, where: e.sandbox_id == ^host_id and e.event == "simulator_stopped"),
+          :count
+        )
+      end
+
+      # Idle: the pause takes the Mac, and the spare with it.
+      first = simulator.sandbox_id
+      idle_spare = spare.(first)
+      Simulators.reap()
+
+      assert %{state: :paused} = Repo.get!(Simulator, simulator.id)
+      refute Repo.get(Simulator, idle_spare.id)
+      refute Repo.get(Sandbox, first)
+      assert stopped.(first) == 1
+
+      # Restored, then its new Mac's day ends.
+      assert {:ok, _apps} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+      second = Repo.get!(Simulator, simulator.id).sandbox_id
+      expired_spare = spare.(second)
+
+      Sandbox
+      |> Repo.get!(second)
+      |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(:second), -10, :second))
+      |> Repo.update!()
+
+      Sandboxes.expire_sandboxes()
+
+      assert %{state: :paused} = Repo.get!(Simulator, simulator.id)
+      refute Repo.get(Simulator, expired_spare.id)
+      refute Repo.get(Sandbox, second)
+      assert stopped.(second) == 1
+    end
+
+    test "a failed save keeps the simulator on its Mac, booted, until it is idle again", %{simulator: simulator} do
+      test_pid = self()
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        send(test_pid, {:exec, opts[:env]})
+
+        if opts[:env]["TUIST_UPLOAD_URL"],
+          do: {:ok, %{exit_code: 1, stdout: "", stderr: "Uploading the saved device failed."}},
+          else: {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}}
+      end)
+
+      Simulators.reap()
+
+      kept = Repo.get!(Simulator, simulator.id)
+      assert %{state: :ready, paused_at: nil} = kept
+      assert kept.sandbox_id == simulator.sandbox_id
+      assert Repo.get(Sandbox, simulator.sandbox_id)
+      assert DateTime.diff(DateTime.utc_now(), kept.last_active_at) < 60
+      # The device is booted again, never left shut down under a `ready` row.
+      assert_received {:exec, %{"TUIST_UPLOAD_URL" => _}}
+      assert_received {:exec, %{"TUIST_DEVICE" => device} = env} when not is_map_key(env, "TUIST_UPLOAD_URL")
+      assert device == simulator.device_id
+
+      # The next reap finds it used just now and leaves it.
+      Simulators.reap()
+      refute_received {:exec, %{"TUIST_UPLOAD_URL" => _}}
+    end
+
+    test "a paused simulator holds none of the account's simulator limit, and a restore past it stays paused",
+         %{account: account, simulator: paused} do
+      Simulators.reap()
+      assert %{state: :paused} = Repo.get!(Simulator, paused.id)
+
+      Repo.update_all(from(a in Tuist.Accounts.Account, where: a.id == ^account.id),
+        set: [simulator_concurrency_limit: 1]
+      )
+
+      assert {:ok, _running} = Simulators.create(account, "iPhone 18 Pro")
+
+      # Refused at once, like a create, and each refusal is demand the limit
+      # can grow for, however often the same simulator is tried.
+      for refusals <- 1..2 do
+        assert {:error, {:simulator_limit, 1}} =
+                 Query.run({:simulator, :apps}, account, %{"simulator_id" => paused.id})
+
+        assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, paused.id)
+
+        assert Repo.one!(
+                 from(r in "sandbox_limit_refusals",
+                   where: r.account_id == ^account.id and r.request_key == ^"simulator:#{paused.id}",
+                   select: r.refusals
+                 )
+               ) == refusals
+      end
+    end
+
+    test "paused simulators restored at once pack onto the Mac the first one boots, as one Mac of the fleet",
+         %{account: account, simulator: first} do
+      {:ok, second} = Simulators.create(account, "iPhone 18 Pro")
+      long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+      Repo.update_all(from(s in Simulator, where: s.id == ^second.id), set: [last_active_at: long_ago])
+      Simulators.reap()
+      assert [:paused, :paused] = Enum.map([first, second], &Repo.get!(Simulator, &1.id).state)
+
+      stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
+      test_pid = self()
+
+      stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
+        with {:ok, mac} <- boot_mac(account, opts, :creating) do
+          send(test_pid, {:booting, self(), mac.id})
+          receive do: (:booted -> :ok)
+          {:ok, Repo.update!(Ecto.Changeset.change(mac, state: :running))}
+        end
+      end)
+
+      restores =
+        for simulator <- [first, second],
+            do: Task.async(fn -> Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id}) end)
+
+      assert_receive {:booting, booter, mac_id}, 5_000
+      wait_until(fn -> Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^mac_id), :count) == 2 end)
+      refute_received {:booting, _, _}
+      # Neither unpacks its device on the Mac until the Mac runs.
+      refute_receive {:exec, ^mac_id, %{"TUIST_DOWNLOAD_URL" => _}}, 500
+      send(booter, :booted)
+
+      assert Enum.all?(restores, &match?({:ok, _apps}, Task.await(&1, 10_000)))
+
+      assert [%{state: :ready, sandbox_id: ^mac_id}, %{state: :ready, sandbox_id: ^mac_id}] =
+               Enum.map([first, second], &Repo.get!(Simulator, &1.id))
+    end
+
+    test "a restore with no Mac to run on leaves the simulator paused with its saved copy",
+         %{account: account, simulator: simulator, key: key} do
+      Simulators.reap()
+      # A copy an earlier pause left is cleared before each save.
+      assert_received {:deleted_object, ^key, _account_id}
+      assert %{state: :paused} = Repo.get!(Simulator, simulator.id)
+
+      stub(Sandboxes, :create_sandbox, fn _account, _attrs, _opts -> {:error, :no_capacity} end)
+
+      assert {:error, :no_capacity} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+
+      assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute_received {:deleted_object, ^key, _account_id}
+    end
+
+    test "a paused simulator and its saved copy are kept until someone deletes it, and still restore",
+         %{account: account, simulator: simulator, key: key} do
+      Simulators.reap()
+      account_id = account.id
+      assert_received {:deleted_object, ^key, ^account_id}
+
+      year_ago = DateTime.add(DateTime.utc_now(:second), -365, :day)
+
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id),
+        set: [paused_at: year_ago, last_active_at: year_ago, updated_at: year_ago, inserted_at: year_ago]
+      )
+
+      Simulators.reap()
+      assert %{state: :paused} = Repo.get(Simulator, simulator.id)
+      refute_received {:deleted_object, ^key, _}
+
+      assert {:ok, %{state: :ready}} = Simulators.wake(simulator)
+    end
+
+    test "a paused simulator whose iOS version the Macs no longer have stays paused and says so",
+         %{account: account, simulator: simulator, key: key} do
+      Simulators.reap()
+      assert_received {:deleted_object, ^key, _account_id}
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        if opts[:env]["TUIST_DOWNLOAD_URL"],
+          do: {:ok, %{exit_code: 15, stdout: "", stderr: ""}},
+          else: {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}}
+      end)
+
+      assert {:error, {:invalid_input, message}} =
+               Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+
+      assert message =~ "iOS 27.2"
+      assert %{state: :paused, sandbox_id: nil, error_message: ^message} = Repo.get!(Simulator, simulator.id)
+      refute_received {:deleted_object, ^key, _account_id}
+    end
+
+    test "deleting a paused simulator deletes its saved copy", %{account: account, simulator: simulator, key: key} do
+      Simulators.reap()
+      account_id = account.id
+
+      assert {:ok, %{deleted: true}} = Query.run(:delete_simulator, account, %{"simulator_id" => simulator.id})
+
+      refute Repo.get(Simulator, simulator.id)
+      assert_received {:deleted_object, ^key, ^account_id}
+    end
+
+    test "a Mac whose lifetime ends pauses its simulators, in use or not, and goes once they are saved",
+         %{account: account, simulator: idle, key: key} do
+      {:ok, in_use} = Simulators.create(account, "iPhone 18")
+      host = Repo.get!(Sandbox, idle.sandbox_id)
+      assert in_use.sandbox_id == host.id
+      Simulators.touch(host, in_use.id)
+
+      host |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(:second), -10, :second)) |> Repo.update!()
+
+      Sandboxes.expire_sandboxes()
+
+      for simulator <- [idle, in_use],
+          do: assert(%{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id))
+
+      assert_received {:upload_url, ^key, _account_id}
+      refute Repo.get(Sandbox, host.id)
+
+      # Its next action restores it on another Mac.
+      assert {:ok, _apps} = Query.run({:simulator, :apps}, account, %{"simulator_id" => idle.id})
+      assert %{state: :ready, sandbox_id: new_host} = Repo.get!(Simulator, idle.id)
+      refute new_host in [nil, host.id]
+    end
+
+    test "a Mac whose lifetime ends keeps a simulator its save failed on until the grace period ends",
+         %{simulator: simulator} do
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        if opts[:env]["TUIST_UPLOAD_URL"],
+          do: {:ok, %{exit_code: 1, stdout: "", stderr: "Uploading the saved device failed."}},
+          else: {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}}
+      end)
+
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+      expire = fn seconds_ago ->
+        host
+        |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(:second), -seconds_ago, :second))
+        |> Repo.update!()
+
+        Sandboxes.expire_sandboxes()
+      end
+
+      expire.(10)
+      assert %{state: :ready} = Repo.get!(Simulator, simulator.id)
+      assert %Sandbox{delete_requested_at: %DateTime{}} = Repo.get!(Sandbox, host.id)
+
+      expire.(16 * 60)
+      refute Repo.get(Sandbox, host.id)
+    end
+
+    test "an expired Mac past its grace period leaves a simulator whose save finished paused",
+         %{simulator: simulator, key: key} do
+      stub(Tuist.Storage, :object_exists?, fn ^key, _account -> true end)
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+      # The save's task was lost once the copy was in storage.
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :pausing])
+
+      host
+      |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(:second), -16 * 60, :second))
+      |> Repo.update!()
+
+      Sandboxes.expire_sandboxes()
+
+      assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute Repo.get(Sandbox, host.id)
+      refute_received {:deleted_object, ^key, _account_id}
+    end
+
+    test "an expiring Mac that crashed leaves a simulator being restored on it paused when its delete is retried",
+         %{simulator: simulator, key: key} do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :resuming])
+
+      host
+      |> Ecto.Changeset.change(state: :error, delete_requested_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+      Sandboxes.reconcile_node_report(host.node_name, %{
+        "generation" => host.node_uid,
+        "sandboxes" => [%{"id" => host.id, "state" => "running"}]
+      })
+
+      wait_until(fn -> is_nil(Repo.get(Sandbox, host.id)) end)
+      assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute_received {:deleted_object, ^key, _account_id}
+    end
+
+    test "a pause whose Mac vanished after the save finished keeps the saved copy and the simulator",
+         %{account: account, simulator: simulator, key: key} do
+      stub(Tuist.Storage, :object_exists?, fn ^key, _account -> true end)
+      long_ago = DateTime.add(DateTime.utc_now(:second), -16 * 60, :second)
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+      # The task was lost mid-pause, and the Mac crashed since.
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :pausing, updated_at: long_ago])
+      host |> Ecto.Changeset.change(state: :error) |> Repo.update!()
+
+      Simulators.reap()
+
+      assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute_received {:deleted_object, ^key, _account_id}
+
+      assert {:ok, _apps} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+      assert %{state: :ready} = Repo.get!(Simulator, simulator.id)
+    end
+
+    test "every state but failed leads on, and every one is reachable from creating" do
+      transitions = Simulator.transitions()
+      states = Ecto.Enum.values(Simulator, :state)
+      assert Enum.sort(Map.keys(transitions)) == Enum.sort(states)
+
+      reachable =
+        [:creating]
+        |> Stream.iterate(fn seen -> Enum.uniq(seen ++ Enum.flat_map(seen, &transitions[&1])) end)
+        |> Enum.at(length(states))
+
+      assert Enum.sort(reachable) == Enum.sort(states)
+      assert for({state, []} <- transitions, do: state) == [:failed]
+      refute Simulator.transition?(:paused, :ready)
+      refute Simulator.transition?(:ready, :paused)
+    end
+
+    test "an idle Android emulator is still deleted, not paused", %{account: account} do
+      android_host = sandbox_fixture(account: account, platform: :linux, template: "android")
+      long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+
+      emulator =
+        Repo.insert!(%Simulator{
+          account_id: account.id,
+          sandbox_id: android_host.id,
+          platform: :android,
+          device_type: "pixel_7",
+          device_id: "emulator-5554",
+          state: :ready,
+          last_active_at: long_ago
+        })
+
+      Simulators.reap()
+
+      refute Repo.get(Simulator, emulator.id)
+    end
   end
 
   test "the simulator's resident helper runs input primitives through the relay while the server finds elements, and the script runs without it" do

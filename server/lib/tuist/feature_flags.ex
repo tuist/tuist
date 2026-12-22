@@ -233,6 +233,17 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account's iOS simulators are paused, when idle, on demand or as
+  their Mac's lifetime ends, rather than deleted. Canary and production
+  require the account's `:simulator_pausing` flag; development, test, and
+  staging default to enabled. It gates only new pauses: simulators already
+  paused are kept and restore either way.
+  """
+  def simulator_pausing_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:simulator_pausing, for: account)
+  end
+
+  @doc """
   Whether the account may use the simulators it has: list, drive, view and
   delete them through the API, MCP and their live view. `:cloud_simulators`
   admits them without the sandboxes flags; an account with only those keeps

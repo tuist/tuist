@@ -2,7 +2,7 @@ defmodule TuistWeb.SimulatorsLive do
   @moduledoc """
   The account's cloud simulators and emulators, each linking to its live view
   (`TuistWeb.SimulatorLive`). An account holds a handful at a time, and
-  `Tuist.Sandboxes.Simulators.reap/0` deletes idle ones, so the page lists
+  `Tuist.Sandboxes.Simulators.reap/0` pauses idle ones, so the page lists
   them all without search or pages. Members who may create sandboxes create
   one here as the API does, and land on its page while it boots.
   """
@@ -153,6 +153,12 @@ defmodule TuistWeb.SimulatorsLive do
   def status(%{state: :creating}), do: %{label: dgettext("dashboard_sandboxes", "Booting"), color: "information"}
 
   def status(%{state: :failed}), do: %{label: dgettext("dashboard_sandboxes", "Failed"), color: "destructive"}
+
+  # Paused while unused: its device is saved and opening it restores it.
+  def status(%{state: state}) when state in [:pausing, :paused],
+    do: %{label: dgettext("dashboard_sandboxes", "Paused"), color: "neutral"}
+
+  def status(%{state: :resuming}), do: %{label: dgettext("dashboard_sandboxes", "Restoring"), color: "information"}
 
   @doc """
   The creator in the shape `SandboxesLive.creator_badge_cell/1` takes, so

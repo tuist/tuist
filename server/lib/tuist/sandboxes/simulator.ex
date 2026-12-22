@@ -6,7 +6,9 @@ defmodule Tuist.Sandboxes.Simulator do
   that AVD on a Linux sandbox. `creating` until the device booted, then
   `ready`; with no sandbox until one is placed. A create that failed after
   its caller stopped waiting is `failed`, without a sandbox, and keeps
-  the reason (`error_code`, `error_message`) for whoever polls it.
+  the reason (`error_code`, `error_message`) for whoever polls it. An idle
+  iOS simulator goes `pausing` while its device is saved, then `paused`,
+  without a sandbox, and `resuming` while a Mac restores it.
   """
   use Ecto.Schema
 
@@ -17,12 +19,21 @@ defmodule Tuist.Sandboxes.Simulator do
     # The simulator's UDID once created.
     field :device_id, :string
     field :runtime, :string
-    field :state, Ecto.Enum, values: [:creating, :ready, :failed], default: :creating
+
+    field :state, Ecto.Enum,
+      values: [:creating, :ready, :pausing, :paused, :resuming, :failed],
+      default: :creating
+
+    # While `paused`: when it was saved and taken off its Mac, which the
+    # retention counts from, and the size of its saved copy.
+    field :paused_at, :utc_datetime
+    field :saved_bytes, :integer
     # `Tuist.Sandboxes.Query.error/1`'s code and message, once `failed`.
     field :error_code, :string
     field :error_message, :string
     # Moved by the device tools that name this simulator as their `session`;
-    # an idle simulator is deleted (`Tuist.Sandboxes.Simulators.reap/0`).
+    # an idle simulator is paused, or deleted on Android
+    # (`Tuist.Sandboxes.Simulators.reap/0`).
     field :last_active_at, :utc_datetime
     # The Mac port its live view (simstream) serves on, once one was opened
     # (`Tuist.Sandboxes.Simulators.view/2`).
@@ -42,4 +53,23 @@ defmodule Tuist.Sandboxes.Simulator do
 
     timestamps(type: :utc_datetime)
   end
+
+  # The simulator's lifecycle as a finite state machine: every state change
+  # goes through `Tuist.Sandboxes.Simulators`' `transition/4`, which refuses
+  # a move this table does not list. A row is inserted `creating`, and
+  # deleting it (`remove/1`) ends the lifecycle from any state.
+  @transitions %{
+    creating: [:ready, :failed],
+    ready: [:pausing],
+    pausing: [:paused, :ready],
+    paused: [:resuming],
+    resuming: [:ready, :paused],
+    failed: []
+  }
+
+  @doc "The state machine: each state and the states it may move to."
+  def transitions, do: @transitions
+
+  @doc "Whether a simulator may move from `from` to `to`."
+  def transition?(from, to), do: to in Map.get(@transitions, from, [])
 end
