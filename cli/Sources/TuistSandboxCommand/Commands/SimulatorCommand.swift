@@ -47,6 +47,7 @@ public struct SimulatorCommand: AsyncParsableCommand {
                 SimulatorAppsCommand.self,
                 SimulatorLogsCommand.self,
                 SimulatorCrashesCommand.self,
+                SimulatorNetworkCommand.self,
                 SimulatorRecordCommand.self,
             ]
         )
@@ -696,6 +697,168 @@ public struct SimulatorCrashesCommand: AsyncParsableCommand, NooraReadyCommand {
         } else {
             try await SandboxCommandService().simulatorCrashes(options: options.values, simulatorID: simulator.id)
         }
+    }
+}
+
+public struct SimulatorNetworkCommand: AsyncParsableCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "network",
+        abstract: "List the HTTP(S) requests the simulator's apps make, and export them as a HAR.",
+        discussion: """
+        Every app on an iOS simulator records its requests from launch: method, URL (query values hidden), status, \
+        timing and size. `configure --headers-and-bodies true` also keeps headers and bodies of the requests that \
+        start next; Authorization and cookies stay hidden. Requests over background sessions and to apps that pin \
+        their certificates in a delegate are not recorded. Android emulators record nothing yet.
+        """,
+        subcommands: [
+            SimulatorNetworkListCommand.self,
+            SimulatorNetworkShowCommand.self,
+            SimulatorNetworkConfigureCommand.self,
+            SimulatorNetworkClearCommand.self,
+            SimulatorNetworkHarCommand.self,
+        ],
+        defaultSubcommand: SimulatorNetworkListCommand.self
+    )
+}
+
+public struct SimulatorNetworkListCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "list",
+        abstract: "List the recorded requests, oldest first.",
+        discussion: "Pass the cursor a list prints to get only what came after it. A request still running shows again once it ends."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "The cursor an earlier list printed, to list only newer requests.") var cursor: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().simulatorNetworkRequests(
+            options: options.values,
+            simulatorID: simulator.id,
+            cursor: cursor
+        )
+    }
+}
+
+public struct SimulatorNetworkShowCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "show",
+        abstract: "Print one request with its timing, and its headers and bodies when it was recorded with them."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "The request's ID, as `list` prints it.") var id: String
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().simulatorNetworkRequest(
+            options: options.values,
+            simulatorID: simulator.id,
+            requestID: id
+        )
+    }
+}
+
+public struct SimulatorNetworkConfigureCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "configure",
+        abstract: "Pause or resume recording, and keep or drop headers and bodies.",
+        discussion: "Changes apply to requests that start next. Without options, prints the current settings."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(help: "true stops recording until set back to false.") var paused: Bool?
+    @Option(help: "true keeps headers and bodies (up to 1 MB each) and URLs' query values.") var headersAndBodies: Bool?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().configureSimulatorNetwork(
+            options: options.values,
+            simulatorID: simulator.id,
+            paused: paused,
+            headersAndBodies: headersAndBodies
+        )
+    }
+}
+
+public struct SimulatorNetworkClearCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "clear",
+        abstract: "Delete the requests recorded so far. Recording goes on."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().clearSimulatorNetwork(options: options.values, simulatorID: simulator.id)
+    }
+}
+
+public struct SimulatorNetworkHarCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "har",
+        abstract: "Export the requests as an HTTP Archive (HAR).",
+        discussion: "Opens in browser developer tools, Proxyman and Charles. Without --out, prints a URL valid for an hour."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "Where to save the .har file.") var out: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().exportSimulatorNetworkHar(
+            options: options.values,
+            simulatorID: simulator.id,
+            localPath: out
+        )
     }
 }
 

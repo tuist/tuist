@@ -354,24 +354,152 @@ extension SandboxCommandService {
                 serverURL: serverURL,
                 simulatorID: simulatorID
             )
-            if let local, let url = URL(string: recorded.url) {
-                // `FileClient` is Apple-only; this transfer also runs in the Linux CLI.
-                let (file, response) = try await RetryingURLTransfer(urlSession: .tuistLargeTransfer)
-                    .download(URLRequest(url: url))
-                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-                guard (200 ..< 300).contains(statusCode) else {
-                    try? FileManager.default.removeItem(at: file)
-                    throw SandboxCommandError.stepFailed("Saving the recording", "The download failed with status \(statusCode).")
-                }
-                try? FileManager.default.removeItem(atPath: local.pathString)
-                try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: local.pathString))
-            }
+            if let local { try await save(recorded.url, to: local, step: "Saving the recording") }
             return recorded
         }
         let saved = SimulatorRecordingSaved(path: local?.pathString, url: recorded.url, sizeBytes: recorded.size_bytes)
         try output(saved, options: options) { saved in
             if let path = saved.path { return "Saved the recording (\(saved.sizeBytes) bytes) to \(path)." }
             return "Download the recording within an hour: \(saved.url)"
+        }
+    }
+
+    /// Downloads `url` to `local`, replacing what is there.
+    private func save(_ url: String, to local: AbsolutePath, step: String) async throws {
+        guard let url = URL(string: url) else { throw SandboxCommandError.stepFailed(step, "The server answered no URL.") }
+        // `FileClient` is Apple-only; this transfer also runs in the Linux CLI.
+        let (file, response) = try await RetryingURLTransfer(urlSession: .tuistLargeTransfer).download(URLRequest(url: url))
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard (200 ..< 300).contains(statusCode) else {
+            try? FileManager.default.removeItem(at: file)
+            throw SandboxCommandError.stepFailed(step, "The download failed with status \(statusCode).")
+        }
+        try? FileManager.default.removeItem(atPath: local.pathString)
+        try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: local.pathString))
+    }
+
+    func simulatorNetworkRequests(options: SandboxOptions.Values, simulatorID: String, cursor: String?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let read = try await simulatorsService.listSimulatorNetworkRequests(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            cursor: cursor
+        )
+        try output(read, options: options) { read in
+            let resume = "Recording is paused; resume it with `tuist simulator network configure --paused false`.\n"
+            let state = read.paused ? resume : ""
+            guard !read.requests.isEmpty else {
+                return state + (cursor == nil ? "No requests yet. Apps record theirs from launch." : "No new requests.")
+            }
+            let lines = read.requests.map { request in
+                let status = request.status.map(String.init) ?? (request.state == .pending ? "..." : "ERR")
+                let duration = request.duration_ms.map { "\($0) ms" } ?? ""
+                return [request.id, status, request.method, request.url, duration].filter { !$0.isEmpty }.joined(separator: "  ")
+            }
+            let more = read.more ? "\nMore requests are past these; pass --cursor \(read.cursor)." : ""
+            return state + lines.joined(separator: "\n") + more + "\nNext: --cursor \(read.cursor)"
+        }
+    }
+
+    /// Prints the request with its headers and bodies, as the server answers it.
+    func simulatorNetworkRequest(options: SandboxOptions.Values, simulatorID: String, requestID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let request = try await simulatorsService.getSimulatorNetworkRequest(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            requestID: requestID
+        )
+        try output(request, options: options) { request in
+            var lines = ["\(request.method) \(request.url)"]
+            lines.append(request.status.map { "Status \($0)" } ?? request.error.map { "Failed: \($0)" } ?? "Pending")
+            if let duration = request.duration_ms { lines.append("Took \(duration) ms") }
+            guard request.headers_and_bodies else {
+                lines.append("Recorded without headers and bodies.")
+                lines.append("Turn them on for new requests with `tuist simulator network configure --headers-and-bodies true`.")
+                return lines.joined(separator: "\n")
+            }
+            // The generated client gives each side its own types, so each passes its parts.
+            func side(_ title: String, headers: [String], base64: String?, size: Int, mime: String?, truncated: Bool) {
+                lines.append("\n\(title) headers:")
+                lines += headers.map { "  \($0)" }
+                guard let base64, let data = Data(base64Encoded: base64) else { return }
+                let text = String(bytes: data, encoding: .utf8) ?? "(\(size) bytes of \(mime ?? "binary data"))"
+                lines.append("\(title) body\(truncated ? ", cut" : ""):\n\(text)")
+            }
+            let requestBody = request.request_body
+            side(
+                "Request",
+                headers: (request.request_headers ?? []).map { "\($0.name): \($0.value)" },
+                base64: requestBody?.base64,
+                size: requestBody?.size ?? 0,
+                mime: requestBody?.mime_type,
+                truncated: requestBody?.truncated ?? false
+            )
+            let responseBody = request.response_body
+            side(
+                "Response",
+                headers: (request.response_headers ?? []).map { "\($0.name): \($0.value)" },
+                base64: responseBody?.base64,
+                size: responseBody?.size ?? 0,
+                mime: responseBody?.mime_type,
+                truncated: responseBody?.truncated ?? false
+            )
+            return lines.joined(separator: "\n")
+        }
+    }
+
+    func configureSimulatorNetwork(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        paused: Bool?,
+        headersAndBodies: Bool?
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let settings = try await simulatorsService.updateSimulatorNetwork(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            paused: paused,
+            headersAndBodies: headersAndBodies
+        )
+        try output(settings, options: options) { settings in
+            let recording = settings.paused ? "Recording is paused." : "Recording."
+            let detail = settings.headers_and_bodies ? "New requests keep their headers and bodies." :
+                "New requests keep only their method, URL, status, timing and size."
+            return "\(recording) \(detail)"
+        }
+    }
+
+    func clearSimulatorNetwork(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        try await simulatorsService.clearSimulatorNetwork(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        if !options.json { Self.note("Cleared the recorded requests. Recording goes on.") }
+    }
+
+    /// Exports the requests as an HTTP Archive and downloads it to `localPath`, or only prints its URL without one.
+    func exportSimulatorNetworkHar(options: SandboxOptions.Values, simulatorID: String, localPath: String?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let local: AbsolutePath?
+        if let localPath { local = try await Environment.current.pathRelativeToWorkingDirectory(localPath) } else { local = nil }
+        let har = try await step("Exporting the requests...", done: "Requests exported", options: options) {
+            let har = try await simulatorsService.exportSimulatorNetworkHar(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID
+            )
+            if let local { try await save(har.url, to: local, step: "Saving the HAR") }
+            return har
+        }
+        let saved = SimulatorRecordingSaved(path: local?.pathString, url: har.url, sizeBytes: har.size_bytes)
+        try output(saved, options: options) { saved in
+            if let path = saved.path { return "Saved the HAR (\(saved.sizeBytes) bytes) to \(path)." }
+            return "Download the HAR within an hour: \(saved.url)"
         }
     }
 
@@ -629,6 +757,7 @@ private struct SimulatorWithApp: Codable {
     }
 }
 
+/// A file the server exported, such as a recording, and where it was saved.
 private struct SimulatorRecordingSaved: Codable {
     let path: String?
     let url: String

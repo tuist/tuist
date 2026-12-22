@@ -30087,6 +30087,744 @@ components:
       type: object
       x-struct:
       x-validate:
+    SimulatorNetworkBody:
+      additionalProperties: false
+      nullable: true
+      properties:
+        base64:
+          type: string
+          x-struct:
+          x-validate:
+        mime_type:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        size:
+          description: The whole body's size in bytes.
+          type: integer
+          x-struct:
+          x-validate:
+        truncated:
+          description: "`base64` holds only the body's first bytes."
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - base64
+        - mime_type
+        - size
+        - truncated
+      title: SimulatorNetworkBody
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkCleared:
+      additionalProperties: false
+      properties:
+        cleared:
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - cleared
+      title: SimulatorNetworkCleared
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkHar:
+      additionalProperties: false
+      properties:
+        expires_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        mime_type:
+          type: string
+          x-struct:
+          x-validate:
+        size_bytes:
+          type: integer
+          x-struct:
+          x-validate:
+        url:
+          description: Where to download the HAR file until `expires_at`.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - expires_at
+        - mime_type
+        - size_bytes
+        - url
+      title: SimulatorNetworkHar
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkHeader:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          x-struct:
+          x-validate:
+        value:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - name
+        - value
+      title: SimulatorNetworkHeader
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkRequest:
+      additionalProperties: false
+      properties:
+        app_id:
+          description: The bundle identifier of the app that made it.
+          type: string
+          x-struct:
+          x-validate:
+        duration_ms:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        error:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        headers_and_bodies:
+          description: It was recorded with its headers and bodies, which getting it returns.
+          type: boolean
+          x-struct:
+          x-validate:
+        id:
+          description: Names the request to get it with its headers and bodies.
+          type: string
+          x-struct:
+          x-validate:
+        method:
+          type: string
+          x-struct:
+          x-validate:
+        mime_type:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        protocol:
+          description: Such as `h2` or `http/1.1`.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        request_bytes:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        response_bytes:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        started_at_ms:
+          description: When it started, in milliseconds since the Unix epoch, to order requests within a second.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        state:
+          description: '`failed` got no response, `error` says why.'
+          enum:
+            - pending
+            - complete
+            - failed
+          type: string
+          x-struct:
+          x-validate:
+        status:
+          description: The HTTP status.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        timing:
+          additionalProperties: false
+          description: Milliseconds in each phase; null when it did not happen, such as on a reused connection.
+          nullable: true
+          properties:
+            connect:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            dns:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            receive:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            send:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            tls:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            wait:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - connect
+            - dns
+            - receive
+            - send
+            - tls
+            - wait
+          type: object
+          x-struct:
+          x-validate:
+        url:
+          description: With query values replaced by `*` unless the request kept its headers and bodies.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - duration_ms
+        - error
+        - headers_and_bodies
+        - id
+        - method
+        - mime_type
+        - protocol
+        - request_bytes
+        - response_bytes
+        - started_at
+        - started_at_ms
+        - state
+        - status
+        - timing
+        - url
+      title: SimulatorNetworkRequest
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkRequestDetail:
+      additionalProperties: false
+      properties:
+        app_id:
+          description: The bundle identifier of the app that made it.
+          type: string
+          x-struct:
+          x-validate:
+        duration_ms:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        error:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        headers_and_bodies:
+          description: It was recorded with its headers and bodies, which getting it returns.
+          type: boolean
+          x-struct:
+          x-validate:
+        id:
+          description: Names the request to get it with its headers and bodies.
+          type: string
+          x-struct:
+          x-validate:
+        method:
+          type: string
+          x-struct:
+          x-validate:
+        mime_type:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        protocol:
+          description: Such as `h2` or `http/1.1`.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        request_body:
+          additionalProperties: false
+          nullable: true
+          properties:
+            base64:
+              type: string
+              x-struct:
+              x-validate:
+            mime_type:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            size:
+              description: The whole body's size in bytes.
+              type: integer
+              x-struct:
+              x-validate:
+            truncated:
+              description: "`base64` holds only the body's first bytes."
+              type: boolean
+              x-struct:
+              x-validate:
+          required:
+            - base64
+            - mime_type
+            - size
+            - truncated
+          title: SimulatorNetworkBody
+          type: object
+          x-struct:
+          x-validate:
+        request_bytes:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        request_headers:
+          items:
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                x-struct:
+                x-validate:
+              value:
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - name
+              - value
+            title: SimulatorNetworkHeader
+            type: object
+            x-struct:
+            x-validate:
+          nullable: true
+          type: array
+          x-struct:
+          x-validate:
+        response_body:
+          additionalProperties: false
+          nullable: true
+          properties:
+            base64:
+              type: string
+              x-struct:
+              x-validate:
+            mime_type:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            size:
+              description: The whole body's size in bytes.
+              type: integer
+              x-struct:
+              x-validate:
+            truncated:
+              description: "`base64` holds only the body's first bytes."
+              type: boolean
+              x-struct:
+              x-validate:
+          required:
+            - base64
+            - mime_type
+            - size
+            - truncated
+          title: SimulatorNetworkBody
+          type: object
+          x-struct:
+          x-validate:
+        response_bytes:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        response_headers:
+          items:
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                x-struct:
+                x-validate:
+              value:
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - name
+              - value
+            title: SimulatorNetworkHeader
+            type: object
+            x-struct:
+            x-validate:
+          nullable: true
+          type: array
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        started_at_ms:
+          description: When it started, in milliseconds since the Unix epoch, to order requests within a second.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        state:
+          description: '`failed` got no response, `error` says why.'
+          enum:
+            - pending
+            - complete
+            - failed
+          type: string
+          x-struct:
+          x-validate:
+        status:
+          description: The HTTP status.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        timing:
+          additionalProperties: false
+          description: Milliseconds in each phase; null when it did not happen, such as on a reused connection.
+          nullable: true
+          properties:
+            connect:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            dns:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            receive:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            send:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            tls:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            wait:
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - connect
+            - dns
+            - receive
+            - send
+            - tls
+            - wait
+          type: object
+          x-struct:
+          x-validate:
+        url:
+          description: With query values replaced by `*` unless the request kept its headers and bodies.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - duration_ms
+        - error
+        - headers_and_bodies
+        - id
+        - method
+        - mime_type
+        - protocol
+        - request_body
+        - request_bytes
+        - request_headers
+        - response_body
+        - response_bytes
+        - response_headers
+        - started_at
+        - started_at_ms
+        - state
+        - status
+        - timing
+        - url
+      title: SimulatorNetworkRequestDetail
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkRequests:
+      additionalProperties: false
+      properties:
+        cursor:
+          description: Pass it as `cursor` to get only what was recorded since.
+          type: string
+          x-struct:
+          x-validate:
+        headers_and_bodies:
+          description: Requests that start now keep their headers and bodies, not only their metadata.
+          type: boolean
+          x-struct:
+          x-validate:
+        more:
+          description: More requests are past `cursor` already; ask again at once.
+          type: boolean
+          x-struct:
+          x-validate:
+        paused:
+          description: Recording is paused.
+          type: boolean
+          x-struct:
+          x-validate:
+        requests:
+          items:
+            additionalProperties: false
+            properties:
+              app_id:
+                description: The bundle identifier of the app that made it.
+                type: string
+                x-struct:
+                x-validate:
+              duration_ms:
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              error:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              headers_and_bodies:
+                description: It was recorded with its headers and bodies, which getting it returns.
+                type: boolean
+                x-struct:
+                x-validate:
+              id:
+                description: Names the request to get it with its headers and bodies.
+                type: string
+                x-struct:
+                x-validate:
+              method:
+                type: string
+                x-struct:
+                x-validate:
+              mime_type:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              protocol:
+                description: Such as `h2` or `http/1.1`.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              request_bytes:
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              response_bytes:
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              started_at:
+                format: date-time
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              started_at_ms:
+                description: When it started, in milliseconds since the Unix epoch, to order requests within a second.
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              state:
+                description: '`failed` got no response, `error` says why.'
+                enum:
+                  - pending
+                  - complete
+                  - failed
+                type: string
+                x-struct:
+                x-validate:
+              status:
+                description: The HTTP status.
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              timing:
+                additionalProperties: false
+                description: Milliseconds in each phase; null when it did not happen, such as on a reused connection.
+                nullable: true
+                properties:
+                  connect:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  dns:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  receive:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  send:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  tls:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  wait:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - connect
+                  - dns
+                  - receive
+                  - send
+                  - tls
+                  - wait
+                type: object
+                x-struct:
+                x-validate:
+              url:
+                description: With query values replaced by `*` unless the request kept its headers and bodies.
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - app_id
+              - duration_ms
+              - error
+              - headers_and_bodies
+              - id
+              - method
+              - mime_type
+              - protocol
+              - request_bytes
+              - response_bytes
+              - started_at
+              - started_at_ms
+              - state
+              - status
+              - timing
+              - url
+            title: SimulatorNetworkRequest
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        reset:
+          description: "The capture was cleared, or `cursor` is not this capture's: drop the requests you kept."
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - cursor
+        - headers_and_bodies
+        - more
+        - paused
+        - requests
+        - reset
+      title: SimulatorNetworkRequests
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorNetworkSettings:
+      additionalProperties: false
+      properties:
+        headers_and_bodies:
+          type: boolean
+          x-struct:
+          x-validate:
+        paused:
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - headers_and_bodies
+        - paused
+      title: SimulatorNetworkSettings
+      type: object
+      x-struct:
+      x-validate:
+    UpdateSimulatorNetwork:
+      additionalProperties: false
+      properties:
+        headers_and_bodies:
+          description: Keeps headers and bodies (up to 1 MB each) of the requests that start from now on, and their URLs' query values. Authorization and cookie headers stay hidden.
+          type: boolean
+          x-struct:
+          x-validate:
+        paused:
+          description: Stops recording until set back to false.
+          type: boolean
+          x-struct:
+          x-validate:
+      title: UpdateSimulatorNetwork
+      type: object
+      x-struct:
+      x-validate:
   securitySchemes:
     authorization:
       scheme: bearer
@@ -96621,6 +97359,1067 @@ paths:
       summary: Exchange the current credential for a cache token.
       tags:
         - Cache
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network:
+    patch:
+      callbacks: {}
+      description: Pauses or resumes recording, and keeps or drops headers and bodies for the requests that start from now on. A value left out stays as it is.
+      operationId: updateSimulatorNetwork
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                headers_and_bodies:
+                  description: Keeps headers and bodies (up to 1 MB each) of the requests that start from now on, and their URLs' query values. Authorization and cookie headers stay hidden.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                paused:
+                  description: Stops recording until set back to false.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+              title: UpdateSimulatorNetwork
+              type: object
+              x-struct:
+              x-validate:
+        description: Settings
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  headers_and_bodies:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  paused:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - headers_and_bodies
+                  - paused
+                title: SimulatorNetworkSettings
+                type: object
+                x-struct:
+                x-validate:
+          description: Settings
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Change what a simulator's network capture records.
+      tags:
+        - Sandbox simulators
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network/har:
+    post:
+      callbacks: {}
+      description: Writes the requests as an HTTP Archive and returns where to download it. A capture past about 200 MB loses its oldest requests. The file is deleted soon after its URL expires.
+      operationId: exportSimulatorNetworkHar
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  expires_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  mime_type:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  size_bytes:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  url:
+                    description: Where to download the HAR file until `expires_at`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - expires_at
+                  - mime_type
+                  - size_bytes
+                  - url
+                title: SimulatorNetworkHar
+                type: object
+                x-struct:
+                x-validate:
+          description: HAR file
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Export a simulator's network requests as a HAR file.
+      tags:
+        - Sandbox simulators
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network/requests:
+    delete:
+      callbacks: {}
+      description: Deletes the requests recorded so far. Recording goes on.
+      operationId: clearSimulatorNetwork
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  cleared:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - cleared
+                title: SimulatorNetworkCleared
+                type: object
+                x-struct:
+                x-validate:
+          description: Cleared
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Clear a simulator's network requests.
+      tags:
+        - Sandbox simulators
+    get:
+      callbacks: {}
+      description: "Lists the HTTP(S) requests the simulator's apps made through URLSession, recorded from the simulator's start: the newest ones, or with `cursor` only those recorded since the last call. A request appears `pending` while it runs and again once it ended, so keep the last of each `id`. Recording keeps the method, the URL with query values hidden, the status, timing and sizes; turn on headers and bodies with `updateSimulatorNetwork`. Safari, Apple's apps, Flutter's networking and raw sockets are not recorded. iOS simulators only."
+      operationId: listSimulatorNetworkRequests
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: cursor
+          required: false
+          schema:
+            description: The `cursor` the last call answered, to get only what was recorded since. Omitted, the newest requests.
+            maxLength: 64
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  cursor:
+                    description: Pass it as `cursor` to get only what was recorded since.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  headers_and_bodies:
+                    description: Requests that start now keep their headers and bodies, not only their metadata.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  more:
+                    description: More requests are past `cursor` already; ask again at once.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  paused:
+                    description: Recording is paused.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  requests:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        app_id:
+                          description: The bundle identifier of the app that made it.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        duration_ms:
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        error:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        headers_and_bodies:
+                          description: It was recorded with its headers and bodies, which getting it returns.
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        id:
+                          description: Names the request to get it with its headers and bodies.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        method:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        mime_type:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        protocol:
+                          description: Such as `h2` or `http/1.1`.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        request_bytes:
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        response_bytes:
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        started_at:
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        started_at_ms:
+                          description: When it started, in milliseconds since the Unix epoch, to order requests within a second.
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        state:
+                          description: '`failed` got no response, `error` says why.'
+                          enum:
+                            - pending
+                            - complete
+                            - failed
+                          type: string
+                          x-struct:
+                          x-validate:
+                        status:
+                          description: The HTTP status.
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        timing:
+                          additionalProperties: false
+                          description: Milliseconds in each phase; null when it did not happen, such as on a reused connection.
+                          nullable: true
+                          properties:
+                            connect:
+                              nullable: true
+                              type: integer
+                              x-struct:
+                              x-validate:
+                            dns:
+                              nullable: true
+                              type: integer
+                              x-struct:
+                              x-validate:
+                            receive:
+                              nullable: true
+                              type: integer
+                              x-struct:
+                              x-validate:
+                            send:
+                              nullable: true
+                              type: integer
+                              x-struct:
+                              x-validate:
+                            tls:
+                              nullable: true
+                              type: integer
+                              x-struct:
+                              x-validate:
+                            wait:
+                              nullable: true
+                              type: integer
+                              x-struct:
+                              x-validate:
+                          required:
+                            - connect
+                            - dns
+                            - receive
+                            - send
+                            - tls
+                            - wait
+                          type: object
+                          x-struct:
+                          x-validate:
+                        url:
+                          description: With query values replaced by `*` unless the request kept its headers and bodies.
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - app_id
+                        - duration_ms
+                        - error
+                        - headers_and_bodies
+                        - id
+                        - method
+                        - mime_type
+                        - protocol
+                        - request_bytes
+                        - response_bytes
+                        - started_at
+                        - started_at_ms
+                        - state
+                        - status
+                        - timing
+                        - url
+                      title: SimulatorNetworkRequest
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  reset:
+                    description: "The capture was cleared, or `cursor` is not this capture's: drop the requests you kept."
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - cursor
+                  - headers_and_bodies
+                  - more
+                  - paused
+                  - requests
+                  - reset
+                title: SimulatorNetworkRequests
+                type: object
+                x-struct:
+                x-validate:
+          description: Requests
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: List a simulator's network requests.
+      tags:
+        - Sandbox simulators
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network/requests/{request_id}:
+    get:
+      callbacks: {}
+      description: Returns one request with its headers and its bodies as base64 (each up to 300 KB here, the whole body up to 1 MB in the HAR), when it was recorded with headers and bodies.
+      operationId: getSimulatorNetworkRequest
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: request_id
+          required: true
+          schema:
+            description: The request's `id` from the list.
+            maxLength: 64
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  app_id:
+                    description: The bundle identifier of the app that made it.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  duration_ms:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  error:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  headers_and_bodies:
+                    description: It was recorded with its headers and bodies, which getting it returns.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  id:
+                    description: Names the request to get it with its headers and bodies.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  method:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  mime_type:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  protocol:
+                    description: Such as `h2` or `http/1.1`.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  request_body:
+                    additionalProperties: false
+                    nullable: true
+                    properties:
+                      base64:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      mime_type:
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      size:
+                        description: The whole body's size in bytes.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      truncated:
+                        description: "`base64` holds only the body's first bytes."
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                    required:
+                      - base64
+                      - mime_type
+                      - size
+                      - truncated
+                    title: SimulatorNetworkBody
+                    type: object
+                    x-struct:
+                    x-validate:
+                  request_bytes:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  request_headers:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        value:
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - value
+                      title: SimulatorNetworkHeader
+                      type: object
+                      x-struct:
+                      x-validate:
+                    nullable: true
+                    type: array
+                    x-struct:
+                    x-validate:
+                  response_body:
+                    additionalProperties: false
+                    nullable: true
+                    properties:
+                      base64:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      mime_type:
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      size:
+                        description: The whole body's size in bytes.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      truncated:
+                        description: "`base64` holds only the body's first bytes."
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                    required:
+                      - base64
+                      - mime_type
+                      - size
+                      - truncated
+                    title: SimulatorNetworkBody
+                    type: object
+                    x-struct:
+                    x-validate:
+                  response_bytes:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  response_headers:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        value:
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - value
+                      title: SimulatorNetworkHeader
+                      type: object
+                      x-struct:
+                      x-validate:
+                    nullable: true
+                    type: array
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  started_at_ms:
+                    description: When it started, in milliseconds since the Unix epoch, to order requests within a second.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: '`failed` got no response, `error` says why.'
+                    enum:
+                      - pending
+                      - complete
+                      - failed
+                    type: string
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: The HTTP status.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  timing:
+                    additionalProperties: false
+                    description: Milliseconds in each phase; null when it did not happen, such as on a reused connection.
+                    nullable: true
+                    properties:
+                      connect:
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      dns:
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      receive:
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      send:
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      tls:
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      wait:
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - connect
+                      - dns
+                      - receive
+                      - send
+                      - tls
+                      - wait
+                    type: object
+                    x-struct:
+                    x-validate:
+                  url:
+                    description: With query values replaced by `*` unless the request kept its headers and bodies.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - app_id
+                  - duration_ms
+                  - error
+                  - headers_and_bodies
+                  - id
+                  - method
+                  - mime_type
+                  - protocol
+                  - request_body
+                  - request_bytes
+                  - request_headers
+                  - response_body
+                  - response_bytes
+                  - response_headers
+                  - started_at
+                  - started_at_ms
+                  - state
+                  - status
+                  - timing
+                  - url
+                title: SimulatorNetworkRequestDetail
+                type: object
+                x-struct:
+                x-validate:
+          description: Request
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: simctl or the simulator's helper failed (`simulator_failed`)
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Get a simulator's network request.
+      tags:
+        - Sandbox simulators
 security:
   - authorization: []
   - cookie: []

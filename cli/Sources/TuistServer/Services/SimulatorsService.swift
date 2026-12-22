@@ -31,6 +31,10 @@ public typealias ServerSimulatorClipboard = Components.Schemas.SimulatorClipboar
 public typealias ServerSimulatorPrivacyChange = Operations.setSimulatorPrivacy.Input.Body.jsonPayload
 public typealias ServerSimulatorPrivacy = Components.Schemas.SimulatorPrivacy
 public typealias ServerSimulatorApps = Components.Schemas.SimulatorApps
+public typealias ServerSimulatorNetworkRequests = Components.Schemas.SimulatorNetworkRequests
+public typealias ServerSimulatorNetworkRequest = Components.Schemas.SimulatorNetworkRequestDetail
+public typealias ServerSimulatorNetworkSettings = Components.Schemas.SimulatorNetworkSettings
+public typealias ServerSimulatorNetworkHar = Components.Schemas.SimulatorNetworkHar
 
 /// The cloud simulator API (`/api/accounts/:account_handle/sandboxes/simulators`): iOS simulators on the account's
 /// own Macs and Android emulators on its Linux sandboxes, driven by their ID. Errors are `SandboxesServiceError`s, as
@@ -93,6 +97,23 @@ public protocol SimulatorsServicing: Sendable {
         -> ServerSimulatorCrashes
     func getSimulatorCrash(accountHandle: String, serverURL: URL, simulatorID: String, name: String) async throws
         -> ServerSimulatorCrash
+    /// The requests the simulator's apps made past `cursor`, all the newest without one.
+    func listSimulatorNetworkRequests(accountHandle: String, serverURL: URL, simulatorID: String, cursor: String?)
+        async throws -> ServerSimulatorNetworkRequests
+    func getSimulatorNetworkRequest(accountHandle: String, serverURL: URL, simulatorID: String, requestID: String)
+        async throws -> ServerSimulatorNetworkRequest
+    /// Pauses or resumes recording and keeps or drops headers and bodies; nil leaves a switch as it is.
+    func updateSimulatorNetwork(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String,
+        paused: Bool?,
+        headersAndBodies: Bool?
+    ) async throws -> ServerSimulatorNetworkSettings
+    func clearSimulatorNetwork(accountHandle: String, serverURL: URL, simulatorID: String) async throws
+    /// Exports the newest requests as an HTTP Archive and answers where to download it from.
+    func exportSimulatorNetworkHar(accountHandle: String, serverURL: URL, simulatorID: String) async throws
+        -> ServerSimulatorNetworkHar
     func startSimulatorRecording(accountHandle: String, serverURL: URL, simulatorID: String) async throws
         -> ServerSimulatorRecording
     /// Starts the simulator's live view and answers the WebSocket to watch and drive it through.
@@ -770,6 +791,133 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
     ) async throws -> ServerSimulatorApps {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).listSimulatorApps(.init(
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .unprocessableContent(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func listSimulatorNetworkRequests(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String,
+        cursor: String?
+    ) async throws -> ServerSimulatorNetworkRequests {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).listSimulatorNetworkRequests(.init(
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID),
+                query: .init(cursor: cursor)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .unprocessableContent(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func getSimulatorNetworkRequest(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String,
+        requestID: String
+    ) async throws -> ServerSimulatorNetworkRequest {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).getSimulatorNetworkRequest(.init(
+                path: .init(account_handle: accountHandle, request_id: requestID, simulator_id: simulatorID)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .unprocessableContent(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func updateSimulatorNetwork(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String,
+        paused: Bool?,
+        headersAndBodies: Bool?
+    ) async throws -> ServerSimulatorNetworkSettings {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).updateSimulatorNetwork(.init(
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID),
+                body: .json(.init(headers_and_bodies: headersAndBodies, paused: paused))
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .unprocessableContent(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func clearSimulatorNetwork(accountHandle: String, serverURL: URL, simulatorID: String) async throws {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).clearSimulatorNetwork(.init(
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID)
+            ))
+        }
+        switch response {
+        case .ok: return
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .unprocessableContent(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func exportSimulatorNetworkHar(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String
+    ) async throws -> ServerSimulatorNetworkHar {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).exportSimulatorNetworkHar(.init(
                 path: .init(account_handle: accountHandle, simulator_id: simulatorID)
             ))
         }
