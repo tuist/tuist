@@ -1,7 +1,11 @@
 //! Dynamically loaded function table for the wrapped upstream CAS plugin
 //! (Xcode's libToolchainCASPlugin).
 
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use crate::types::*;
 
@@ -15,6 +19,7 @@ macro_rules! upstream_table {
         #[allow(dead_code)]
         pub struct Upstream {
             _lib: libloading::Library,
+            pub path: String,
             $( pub $name: unsafe extern "C" fn($($arg),*) -> $ret, )+
             $( pub $opt_name: Option<unsafe extern "C" fn($($opt_arg),*) -> $opt_ret>, )+
         }
@@ -34,7 +39,7 @@ macro_rules! upstream_table {
                         .map(|s| *s)
                         .ok();
                 )+
-                Ok(Self { _lib: lib, $( $name, )+ $( $opt_name, )+ })
+                Ok(Self { _lib: lib, path: path.to_string(), $( $name, )+ $( $opt_name, )+ })
             }
         }
     };
@@ -80,7 +85,54 @@ upstream_table! {
     }
 }
 
+/// Symlink in a store's directory to the library the last build opened it with.
+const LIBRARY_LINK: &str = "tuist-upstream";
+
+/// The library the last build in `store` recorded. A single `readlink`, because
+/// the proxy asks on its request threads, where an `open` could block.
+pub(crate) fn recorded_library(store: &Path) -> Option<PathBuf> {
+    std::fs::read_link(store.join(LIBRARY_LINK)).ok()
+}
+
+/// Records the library this process opened `store` with, for the proxy to open
+/// it with too. Xcode versions keep their stores in files of their own (26's
+/// library reads `v8.data`, 27's `data.v1`), so a proxy on another version's
+/// library finds none of a build's outputs and the build none of the proxy's.
+/// Best effort: without the link the proxy uses its own Xcode's library.
+pub(crate) fn record_library(store: &Path, library: &str) {
+    // `/Applications/Xcode.app` is often a link moved from version to version.
+    let library = std::fs::canonicalize(library).unwrap_or_else(|_| library.into());
+    if recorded_library(store).as_ref() == Some(&library) {
+        return;
+    }
+    static STAGED: AtomicU64 = AtomicU64::new(0);
+    let staged = store.join(format!(
+        "{LIBRARY_LINK}.{}-{}",
+        std::process::id(),
+        STAGED.fetch_add(1, Ordering::Relaxed)
+    ));
+    let recorded = std::os::unix::fs::symlink(&library, &staged)
+        .and_then(|()| std::fs::rename(&staged, store.join(LIBRARY_LINK)));
+    if let Err(error) = recorded {
+        let _ = std::fs::remove_file(&staged);
+        crate::log_line(&format!("could not record the library of {}: {error}", store.display()));
+    }
+}
+
 impl Upstream {
+    /// The library at `path`, loaded once per process and never unloaded.
+    pub(crate) fn shared(path: &str) -> Result<&'static Upstream, String> {
+        static LOADED: Mutex<Option<HashMap<String, &'static Upstream>>> = Mutex::new(None);
+        let mut loaded = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
+        let loaded = loaded.get_or_insert_with(HashMap::new);
+        if let Some(up) = loaded.get(path) {
+            return Ok(up);
+        }
+        let up: &'static Upstream = Box::leak(Box::new(unsafe { Upstream::load(path)? }));
+        loaded.insert(path.to_string(), up);
+        Ok(up)
+    }
+
     /// The caller must keep the upstream CAS handle and digest memory valid.
     pub(crate) unsafe fn print_digest(&self, cas: llcas_cas_t, digest: llcas_digest_t) -> Option<String> {
         let mut printed = std::ptr::null_mut();

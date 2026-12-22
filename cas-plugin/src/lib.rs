@@ -781,6 +781,9 @@ pub unsafe extern "C" fn llcas_cas_create(
         .as_ref()
         .and_then(|p| p.to_str().ok())
         .map(std::path::PathBuf::from);
+    if let Some(dir) = &cas_dir {
+        upstream::record_library(dir, &up.path);
+    }
     let store_key = cas_dir
         .as_deref()
         .map(|dir| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));

@@ -276,6 +276,8 @@ This reduces how much is downloaded and uploaded, not how much is recompiled. A 
 
 To enable caching in your CI environment, you need to run the same command as in local environments: `tuist setup cache`.
 
+If the job selects an Xcode version, with `xcode-select` or `DEVELOPER_DIR`, do it before `tuist setup cache`. Xcode 26 and Xcode 27 store compilation outputs in different formats, and without this order some Tuist versions get no remote cache hits or uploads.
+
 For authentication, you can use either <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link> (recommended for supported CI providers) or an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> via the `TUIST_TOKEN` environment variable.
 
 An example workflow for GitHub Actions using OIDC authentication:
