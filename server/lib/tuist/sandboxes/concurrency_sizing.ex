@@ -2,8 +2,9 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
   @moduledoc """
   Growth-only sandbox limits for paid accounts that opt in
   (`FeatureFlags.sandbox_concurrency_growth_enabled?/1`), one budget per
-  platform as `Tuist.Sandboxes.Concurrency` admits them. It follows
-  `Tuist.Runners.ConcurrencySizing`'s rules.
+  platform as `Tuist.Sandboxes.Concurrency` admits them, and the iOS
+  simulator limit (`:simulators`, which `Tuist.Sandboxes.Simulators`
+  admits). It follows `Tuist.Runners.ConcurrencySizing`'s rules.
 
   The daily mode grows a limit to the second-highest daily peak of fourteen
   completed UTC days (`Analytics.daily_peaks/3`, the dashboard's concurrency
@@ -27,18 +28,23 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
   alias Tuist.Repo
   alias Tuist.Sandboxes.Analytics
   alias Tuist.Sandboxes.Concurrency
+  alias Tuist.Sandboxes.Simulators
 
   require Logger
 
   @columns %{
     linux: %{vcpus: :sandbox_vcpus_limit, memory_gb: :sandbox_memory_gb_limit},
-    darwin: %{vcpus: :sandbox_macos_vcpus_limit}
+    darwin: %{vcpus: :sandbox_macos_vcpus_limit},
+    simulators: %{simulators: :simulator_concurrency_limit}
   }
-  # One unit: the smallest Linux shape, and half a Mac host.
-  @quanta %{linux: %{vcpus: 4, memory_gb: 8}, darwin: %{vcpus: 8}}
-  @fast_growth %{linux: %{vcpus: 128, memory_gb: 256}, darwin: %{vcpus: 64}}
-  # The Mac fleet bounds the macOS ceiling: raise it after adding hosts.
-  @ceilings %{linux: %{vcpus: 256, memory_gb: 512}, darwin: %{vcpus: 96}}
+  @platforms Map.keys(@columns)
+  # One unit: the smallest Linux shape, half a Mac host, and a simulator Mac.
+  @quanta %{linux: %{vcpus: 4, memory_gb: 8}, darwin: %{vcpus: 8}, simulators: %{simulators: 4}}
+  @fast_growth %{linux: %{vcpus: 128, memory_gb: 256}, darwin: %{vcpus: 64}, simulators: %{simulators: 16}}
+  # The Mac fleet bounds the macOS ceiling: raise it after adding hosts. The
+  # simulator ceiling is half of Helm `sandboxes.simulatorsMacCap`'s 8 Macs
+  # (32 simulators): raise it with that cap.
+  @ceilings %{linux: %{vcpus: 256, memory_gb: 512}, darwin: %{vcpus: 96}, simulators: %{simulators: 16}}
   @hourly_budget 5
   @refusal_window_seconds 15 * 60
   @refusal_retention_days 7
@@ -63,7 +69,7 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
     |> Repo.all()
     |> Enum.filter(&eligible?/1)
     |> Enum.each(fn account ->
-      for platform <- [:linux, :darwin], do: grow(account, platform, mode, now)
+      for platform <- @platforms, do: grow(account, platform, mode, now)
     end)
 
     :ok
@@ -76,7 +82,7 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
   takes, so growth never overwrites a newer operator edit.
   """
   def grow(%Account{} = account, platform, mode, now \\ DateTime.utc_now())
-      when platform in [:linux, :darwin] and mode in [:daily, :refused] do
+      when platform in @platforms and mode in [:daily, :refused] do
     # The ClickHouse replay runs outside the lock; it is demand evidence,
     # not a limit to write over a newer one.
     demand = if mode == :daily, do: recurring_demand(account.id, platform, now)
@@ -130,6 +136,23 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
   defp limits(account, platform),
     do: Map.new(@columns[platform], fn {resource, column} -> {resource, Map.fetch!(account, column)} end)
 
+  # A refused simulator create is not retried for the caller, so a client
+  # retrying in a loop leaves a refusal per attempt: what runs now plus at
+  # most one more Mac's worth.
+  defp refused_demand(account_id, :simulators, now) do
+    refused =
+      Repo.aggregate(
+        from(r in "sandbox_limit_refusals",
+          where:
+            r.account_id == ^account_id and r.platform == "simulators" and
+              r.refused_at >= ^DateTime.add(now, -@refusal_window_seconds, :second)
+        ),
+        :count
+      )
+
+    if refused > 0, do: %{simulators: Simulators.in_use(account_id) + min(refused, @quanta.simulators.simulators)}
+  end
+
   # What runs now plus every request still waiting. A target at or under the
   # limit (something paused since) grows nothing.
   defp refused_demand(account_id, platform, now) do
@@ -171,6 +194,7 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
       case platform do
         :linux -> %{vcpus: peaks.vcpus, memory_gb: peaks.memory_gb}
         :darwin -> %{vcpus: peaks.macos_vcpus}
+        :simulators -> %{simulators: peaks.simulators}
       end
 
     demand =
@@ -253,4 +277,5 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
 
   defp describe(%{vcpus: vcpus, memory_gb: memory_gb}), do: "#{vcpus} vCPU/#{memory_gb} GB"
   defp describe(%{vcpus: vcpus}), do: "#{vcpus} vCPU"
+  defp describe(%{simulators: simulators}), do: "#{simulators} simulators"
 end

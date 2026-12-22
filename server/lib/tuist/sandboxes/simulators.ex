@@ -12,9 +12,12 @@ defmodule Tuist.Sandboxes.Simulators do
   boots another host for the account. Hosts never hold two accounts' simulators: simulators are
   processes of the VM, and the VM is the only boundary between accounts.
 
-  The hosts are ordinary sandboxes of the account (`purpose: :agent`), so
-  they count against its limits and are billed like any sandbox of their
-  platform. A simulator idle for `idle_seconds/0` is deleted (`reap/0`), and
+  The hosts are ordinary sandboxes of the account (`purpose: :agent`). An
+  emulator's host counts against the account's Linux limits. A Mac does not
+  count against its macOS limit: the account runs at most
+  `simulator_concurrency_limit` iOS simulators at once (`in_use/1`), and a
+  create past it answers `{:simulator_limit, limit}` at once. Simulators are
+  billed as simulators (`Tuist.Sandboxes.Analytics.billable_usage/4`). A simulator idle for `idle_seconds/0` is deleted (`reap/0`), and
   a host left with no simulator is deleted with its last one.
   """
   import Ecto.Query
@@ -98,6 +101,9 @@ defmodule Tuist.Sandboxes.Simulators do
   # Every create looks for a host under this lock, so two creates do not
   # both take the last slot of a Mac. Booting a new Mac happens outside it.
   @lock_namespace 7304
+  # The key of the lock above that counts the fleet's Macs; an account's
+  # key is its id, which starts at 1.
+  @fleet_lock_key 0
   @capacity_wait_ms 25_000
   # The Mac ports simulators' live views serve on, one each.
   @view_ports 3300..3399
@@ -106,7 +112,7 @@ defmodule Tuist.Sandboxes.Simulators do
   @view_watched_seconds 300
   # The codes of a create the fleet, the account's limits or its allowance
   # had no room for, which `record_create/4` counts as refused, not failed.
-  @refusal_codes ~w(fleet_busy no_node allowance_exhausted account_limit member_limit rate_limited)
+  @refusal_codes ~w(fleet_busy no_node allowance_exhausted account_limit member_limit simulator_limit rate_limited)
   @nil_uuid "00000000-0000-0000-0000-000000000000"
 
   # The devices the dashboard offers to create, newest first. iOS: the
@@ -195,18 +201,84 @@ defmodule Tuist.Sandboxes.Simulators do
     opts = Keyword.put_new_lazy(opts, :started_at, fn -> System.monotonic_time(:millisecond) end)
 
     simulator =
-      Repo.insert!(
-        struct!(
-          %Simulator{
-            account_id: account && account.id,
-            platform: platform,
-            device_type: device_type,
-            last_active_at: now()
-          },
-          Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
-        )
+      struct!(
+        %Simulator{
+          id: Ecto.UUID.generate(),
+          account_id: account && account.id,
+          platform: platform,
+          device_type: device_type,
+          last_active_at: now()
+        },
+        Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
       )
 
+    with {:ok, simulator} <- insert(account, simulator, opts), do: start(account, simulator, opts)
+  end
+
+  # A warm simulator has no account to count against.
+  defp insert(nil, simulator, _opts), do: {:ok, Repo.insert!(simulator)}
+
+  defp insert(account, %Simulator{platform: platform} = simulator, opts) do
+    result =
+      Repo.transaction(fn ->
+        case room(account.id, platform) do
+          :ok -> Repo.insert!(simulator)
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    with {:error, {:simulator_limit, _limit}} <- result do
+      record_refusal(account.id, simulator.id)
+      record_create(simulator, "", result, opts)
+    end
+
+    result
+  end
+
+  # The account runs at most `simulator_concurrency_limit` iOS simulators,
+  # counted under its create lock, which every simulator of the account
+  # takes until its row is inserted or claimed, so racing creates don't both
+  # take the last one. Emulators count against the Linux limits through
+  # their hosts instead. `except` is a warm simulator being claimed, already
+  # moved to the account in the same transaction.
+  defp room(account_id, platform, except \\ nil)
+
+  defp room(account_id, :ios, except) do
+    Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
+    limit = Repo.one!(from(a in Account, where: a.id == ^account_id, select: a.simulator_concurrency_limit))
+    held = live(account_id)
+    held = if except, do: where(held, [s], s.id != ^except), else: held
+
+    if Repo.aggregate(held, :count) < limit, do: :ok, else: {:error, {:simulator_limit, limit}}
+  end
+
+  defp room(_account_id, _platform, _except), do: :ok
+
+  defp live(account_id),
+    do: from(s in Simulator, where: s.account_id == ^account_id and s.platform == :ios and s.state in [:creating, :ready])
+
+  @doc "How many iOS simulators the account runs, as its `simulator_concurrency_limit` counts them."
+  def in_use(account_id), do: Repo.aggregate(live(account_id), :count)
+
+  # The demand `Tuist.Sandboxes.ConcurrencySizing` grows the limit for. A
+  # refused create leaves nothing to retry, so each one is its own request.
+  defp record_refusal(account_id, simulator_id) do
+    now = DateTime.utc_now()
+
+    Repo.insert_all("sandbox_limit_refusals", [
+      %{
+        account_id: account_id,
+        platform: "simulators",
+        request_key: "simulator:" <> simulator_id,
+        cpu_milli: 0,
+        memory_mb: 0,
+        first_refused_at: now,
+        refused_at: now
+      }
+    ])
+  end
+
+  defp start(account, simulator, opts) do
     task = Task.Supervisor.async_nolink(Tuist.Sandboxes.Tasks, fn -> boot(account, simulator, opts) end)
 
     case Task.yield(task, Keyword.get(opts, :wait_ms, :infinity)) || Task.ignore(task) do
@@ -283,25 +355,33 @@ defmodule Tuist.Sandboxes.Simulators do
 
   defp runtime_supported(_platform, _runtime), do: {:error, {:invalid_input, "Only iOS simulators take a `runtime`."}}
 
+  # A claimed simulator counts against the account's limit like a booted
+  # one; at the limit the claim rolls back and the create answers it.
   defp adopt(account, warm, host, creator) do
     Sandboxes.adopt(account, host, creator, fn ->
-      moved =
-        Repo.update_all(
-          from(s in Simulator, where: s.id == ^warm.id and is_nil(s.account_id), select: s),
-          set: [
-            account_id: account.id,
-            created_by_user_id: creator[:created_by_user_id],
-            created_by_account_token_id: creator[:created_by_account_token_id],
-            last_active_at: now(),
-            updated_at: now()
-          ]
-        )
-
-      case moved do
-        {1, [simulator]} -> {:ok, simulator}
-        {0, _} -> {:error, :simulator_not_found}
-      end
+      with {:ok, simulator} <- move_warm(account, warm, creator),
+           :ok <- room(account.id, simulator.platform, simulator.id),
+           do: {:ok, simulator}
     end)
+  end
+
+  defp move_warm(account, warm, creator) do
+    moved =
+      Repo.update_all(
+        from(s in Simulator, where: s.id == ^warm.id and is_nil(s.account_id), select: s),
+        set: [
+          account_id: account.id,
+          created_by_user_id: creator[:created_by_user_id],
+          created_by_account_token_id: creator[:created_by_account_token_id],
+          last_active_at: now(),
+          updated_at: now()
+        ]
+      )
+
+    case moved do
+      {1, [simulator]} -> {:ok, simulator}
+      {0, _} -> {:error, :simulator_not_found}
+    end
   end
 
   @doc """
@@ -330,7 +410,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
     for %Simulator{state: :ready} = simulator <- surplus, do: remove(simulator)
 
-    for _ <- 1..(size - length(kept))//1, mac_room(platform) == :ok do
+    for _ <- 1..(size - length(kept))//1, fleet_room(platform) == :ok do
       create_cold(nil, platform, default_device(platform), wait_ms: 0)
     end
 
@@ -1190,8 +1270,8 @@ defmodule Tuist.Sandboxes.Simulators do
   # owns; a claim moves both to the account. Both clauses answer the
   # simulator with its slot and how it got it (`record_create/4`).
   defp reserve(nil, %Simulator{platform: platform} = simulator, _opts) do
-    with :ok <- mac_room(platform),
-         {:ok, host} <- Sandboxes.create_unowned_sandbox(host_attrs(platform)),
+    with {:ok, host} <-
+           Sandboxes.create_unowned_sandbox(host_attrs(platform), before_insert: fn -> fleet_room(platform) end),
          {:ok, simulator} <-
            simulator
            |> Ecto.Changeset.change(
@@ -1211,11 +1291,12 @@ defmodule Tuist.Sandboxes.Simulators do
         {:ok, simulator, "packed"}
 
       {:error, :no_slot} ->
-        wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
-
-        with :ok <- mac_room(platform),
-             {:ok, host} <-
-               Sandboxes.create_sandbox(account, host_attrs(platform), capacity_wait_ms: wait, simulator_host: true),
+        with {:ok, host} <-
+               Sandboxes.create_sandbox(account, host_attrs(platform),
+                 capacity_wait_ms: Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms),
+                 simulator_host: true,
+                 before_insert: fn -> fleet_room(platform) end
+               ),
              {:ok, simulator} <- take_slot(simulator, host) do
           {:ok, simulator, new_host_source(account)}
         end
@@ -1224,25 +1305,29 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # Simulator Macs, warm ones included, hold at most
   # `Environment.simulators_mac_cap/0` of the rack's macOS slots, so they
-  # never take more from CI (Marek's decision, 2026-12-21: 8 of 76). Two
-  # creates racing for the last one can both boot.
-  defp mac_room(:ios) do
-    cap = Environment.simulators_mac_cap()
+  # never take more from CI (Marek's decision, 2026-12-21: 8 of 76).
+  # Counted under the fleet's lock, held in the transaction that inserts the
+  # Mac (`before_insert:`), so creates racing for the last one don't both
+  # boot. Without a cap there is nothing to count, and no lock.
+  defp fleet_room(:ios) do
+    case Environment.simulators_mac_cap() do
+      nil ->
+        :ok
 
-    held =
-      cap &&
-        Repo.aggregate(
-          from(h in Sandbox,
-            where:
-              h.simulator_host and h.platform == :darwin and h.state in ^@host_states and is_nil(h.delete_requested_at)
-          ),
-          :count
-        )
-
-    if is_nil(cap) or held < cap, do: :ok, else: {:error, :no_capacity}
+      cap ->
+        Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, @fleet_lock_key])
+        if Repo.aggregate(macs(), :count) < cap, do: :ok, else: {:error, :no_capacity}
+    end
   end
 
-  defp mac_room(_platform), do: :ok
+  defp fleet_room(_platform), do: :ok
+
+  # Simulator Macs that hold or take simulators.
+  defp macs do
+    from(h in Sandbox,
+      where: h.simulator_host and h.platform == :darwin and h.state in ^@host_states and is_nil(h.delete_requested_at)
+    )
+  end
 
   defp host_attrs(platform), do: Map.put(host_shape(platform), :lifetime_seconds, Sandbox.max_lifetime_seconds())
 

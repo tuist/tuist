@@ -61,6 +61,29 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     assert Concurrency.usage(account.id, :darwin) == %{vcpus: 16}
   end
 
+  test "cloud simulators' Macs use the simulator limit, not the macOS budget, and paid plans raise both" do
+    account = account_fixture()
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_macos_vcpus_limit: 8})
+
+    for _ <- 1..2,
+        do: sandbox_fixture(account: account, platform: :darwin, vcpus: 8, memory_mb: 8192, simulator_host: true)
+
+    assert Concurrency.usage(account.id, :darwin) == %{vcpus: 0}
+    assert :ok = Concurrency.check(account.id, %Sandbox{platform: :darwin, vcpus: 8, simulator_host: true})
+    assert :ok = Concurrency.check(account.id, %Sandbox{platform: :darwin, vcpus: 8})
+
+    # An Android emulator's host still uses the Linux budget.
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1})
+    sandbox_fixture(account: account, vcpus: 4, memory_mb: 8192, simulator_host: true)
+
+    assert {:error, :sandbox_concurrency_limit} =
+             Concurrency.check(account.id, %Sandbox{platform: :linux, vcpus: 4, memory_mb: 8192, simulator_host: true})
+
+    assert Repo.reload!(account).simulator_concurrency_limit == 4
+    Concurrency.raise_to_plan_defaults(account, :pro)
+    assert %{simulator_concurrency_limit: 8, sandbox_macos_vcpus_limit: 48} = Repo.reload!(account)
+  end
+
   test "each Mac counts its vCPUs but at least half a host, and paused Macs count nothing" do
     account = account_fixture()
     # The paid default: six half-host Macs.

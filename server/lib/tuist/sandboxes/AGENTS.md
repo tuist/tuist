@@ -1152,7 +1152,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `:sandbox_concurrency_limit`) or macOS vCPUs, each Mac at least half a
   16-vCPU host (`sandbox_macos_vcpus_limit`, `:sandbox_macos_concurrency_limit`;
   16 on Air, 48 on paid plans, raised by `Tuist.Billing` like runner limits).
-  Paid accounts with the `sandbox_concurrency_growth` flag grow both, never
+  Cloud iOS simulators' Macs (`simulator_host`) charge neither: their
+  simulators count against `simulator_concurrency_limit` instead (see Cloud
+  simulators). Android emulator hosts charge the Linux budget.
+  Paid accounts with the `sandbox_concurrency_growth` flag grow all three, never
   shrink them (`Tuist.Sandboxes.ConcurrencySizing`, `ConcurrencySizingWorker`):
   hourly from the second-highest of fourteen days' peaks
   (`Analytics.daily_peaks/3`) and every five minutes from refusals at the
@@ -1943,9 +1946,28 @@ socket, the poller and the caller share a replica:
   Simulator Macs, warm ones included, hold at most Helm
   `sandboxes.simulatorsMacCap` of the rack's macOS slots (8 of 76 in
   production, Marek's decision, 2026-12-21); a create that needs another
-  Mac past it answers `fleet_busy`, and the pool stops refilling. The count
-  is not taken under a lock, so creates racing for the last Mac can
-  overshoot it by one each.
+  Mac past it answers `fleet_busy`, and the pool stops refilling. The
+  count runs under the advisory lock above (key 0) in the transaction that
+  inserts the Mac (`before_insert:` of `Sandboxes.create_sandbox/3` and
+  `create_unowned_sandbox/2`), so racing creates don't overshoot it.
+  An account runs at most `accounts.simulator_concurrency_limit` iOS
+  simulators at once (`creating` or `ready`), its own limit rather than the
+  macOS vCPU one: 4 (one Mac) on the free plan and 8 on paid plans, raised
+  by `Concurrency.raise_to_plan_defaults/2`, set in the ops account page,
+  and grown for paid accounts with the `sandbox_concurrency_growth` flag by
+  `ConcurrencySizing`'s `:simulators` platform (daily from
+  `Analytics.daily_peaks/3`'s `simulators`, and by at most one Mac from
+  the last 15 minutes' refusals, however many, since a client retrying in a
+  loop leaves one per attempt; ceiling 16, half the fleet cap). Marek's
+  decision for GA, which opens simulators to free-plan accounts,
+  2026-12-22: free accounts get one Mac, paid ones more, growing like
+  runner limits. Every create counts,
+  packing onto a running Mac or claiming a warm one included, under the
+  account's lock above in the transaction that inserts or claims the
+  simulator; past it the create answers `simulator_limit` (429) at once
+  without waiting, since only a delete frees one. Competitors also cap by
+  device count per plan (Appetize, Limrun, AWS Device Farm), raised on
+  request.
   Every create past input validation and the flag check records one outcome
   (`record_create/4`), since a failed row is reaped 5 minutes later and
   host `sandbox_events` time only the VM: a row in ClickHouse
@@ -1955,7 +1977,8 @@ socket, the poller and the caller share a replica:
   code}` and the ready-only histogram
   `tuist_sandboxes_simulators_create_duration_milliseconds`. `outcome` is
   `ready`, `failed` or `refused` (`fleet_busy`, `no_node`,
-  `allowance_exhausted`, `account_limit`, `member_limit`, `rate_limited`;
+  `allowance_exhausted`, `account_limit`, `member_limit`, `simulator_limit`,
+  `rate_limited`;
   `@refusal_codes`). `boot_source` is `warm` (a claim), `packed` (a slot on
   the account's running host), `cold` (a new host, waits for room
   included), `refill` (a warm pool boot, account 0) or empty (refused before
@@ -1974,7 +1997,7 @@ socket, the poller and the caller share a replica:
   ```sql
   SELECT platform, boot_source, count() AS creates,
          countIf(outcome = 'ready') / countIf(error_code NOT IN
-           ('allowance_exhausted', 'account_limit', 'member_limit', 'rate_limited')) AS success_rate,
+           ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited')) AS success_rate,
          quantileExactIf(0.5)(duration_ms, outcome = 'ready') AS p50_ms,
          quantileExactIf(0.95)(duration_ms, outcome = 'ready') AS p95_ms
   FROM simulator_creates

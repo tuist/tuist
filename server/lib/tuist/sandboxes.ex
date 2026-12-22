@@ -972,6 +972,12 @@ defmodule Tuist.Sandboxes do
   `id:` gives the sandbox a known id, so a caller that loses the answer
   finds what it created.
 
+  `before_insert:` runs under the account's admission lock
+  (`Concurrency.admit/3`), in the transaction that inserts the row, and its
+  `{:error, reason}` refuses the create without a row: a caller's own
+  count, such as cloud simulators' Macs, then stays true until the row
+  exists.
+
   `prefer_nodes:` names nodes a template boot tries first when they have
   room, such as the nodes holding the session repository's checkout
   (`Capacity.place/3`).
@@ -1040,7 +1046,7 @@ defmodule Tuist.Sandboxes do
          true <- not allowance_exhausted?(account, requested) || {:error, :allowance_exhausted},
          {:ok, sandbox} <-
            Concurrency.retry_at_limit(deadline, fn ->
-             Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end)
+             Concurrency.admit(account_id, requested, fn -> checked_insert(changeset, opts) end)
            end) do
       created_at = NaiveDateTime.utc_now()
 
@@ -1078,9 +1084,10 @@ defmodule Tuist.Sandboxes do
   its row and answers `:no_capacity`, leaving the room to customers.
   Nobody reaches it through the API, MCP or dashboard, which all look
   sandboxes up by account, and it records no events or usage until
-  `adopt/4` gives it one, so Tuist covers its idle time.
+  `adopt/4` gives it one, so Tuist covers its idle time. `before_insert:`
+  works as in `create_sandbox/3`, in the transaction that inserts the row.
   """
-  def create_unowned_sandbox(attrs) when is_map(attrs) do
+  def create_unowned_sandbox(attrs, opts \\ []) when is_map(attrs) do
     attrs = platform_defaults(attrs)
 
     # A Mac boots the bundle template of its Xcode and macOS release, as
@@ -1088,7 +1095,7 @@ defmodule Tuist.Sandboxes do
     # host answered `no_template` (production, 2026-12-21).
     with {:ok, attrs} <- if(attrs[:platform] == :darwin, do: boot_template(nil, attrs, nil), else: {:ok, attrs}),
          changeset = Sandbox.create_changeset(%Sandbox{id: Ecto.UUID.generate(), simulator_host: true}, attrs),
-         {:ok, sandbox} <- Repo.insert(changeset) do
+         {:ok, sandbox} <- insert_unowned(changeset, opts) do
       result = boot(sandbox, nil)
 
       if result == {:error, :no_capacity},
@@ -1096,6 +1103,20 @@ defmodule Tuist.Sandboxes do
 
       result
     end
+  end
+
+  defp insert_unowned(changeset, opts) do
+    Repo.transaction(fn ->
+      case checked_insert(changeset, opts) do
+        {:ok, sandbox} -> sandbox
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  # Inserts the row once the caller's `before_insert:` allows it.
+  defp checked_insert(changeset, opts) do
+    with :ok <- Keyword.get(opts, :before_insert, fn -> :ok end).(), do: Repo.insert(changeset)
   end
 
   @doc """

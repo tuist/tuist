@@ -593,6 +593,17 @@ defmodule Tuist.SandboxesTest do
       assert Repo.all(from(s in Sandbox, where: is_nil(s.account_id), select: s.id)) == [sandbox.id]
     end
 
+    test "a before_insert refusal answers the create without a row or a placement" do
+      account = account_fixture()
+      reject(Capacity, :place, 1)
+      refuse = fn -> {:error, :fleet_full} end
+      attrs = %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16}
+
+      assert {:error, :fleet_full} = Sandboxes.create_sandbox(account, attrs, before_insert: refuse)
+      assert {:error, :fleet_full} = Sandboxes.create_unowned_sandbox(attrs, before_insert: refuse)
+      refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id or is_nil(s.account_id)))
+    end
+
     test "an unowned Mac boots the bundle template of its Xcode and macOS release" do
       stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
         [%{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}]

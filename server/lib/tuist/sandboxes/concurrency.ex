@@ -13,6 +13,9 @@ defmodule Tuist.Sandboxes.Concurrency do
   half a host (`macos_vcpus/1`): a rack host has 16 vCPUs and runs at most two
   VMs, so a Mac of fewer vCPUs still takes one of its two slots. Memory is not
   limited separately, since every Mac shape fits in half a host's memory.
+  Cloud iOS simulators' Macs (`simulator_host`) never count against it: the
+  account's simulators have a limit of their own,
+  `simulator_concurrency_limit`, which `Tuist.Sandboxes.Simulators` admits.
 
   The account row serializes the usage check and reservation across web replicas
   and nodes. Only database work belongs inside `admit/3`; boot, resize and resume
@@ -44,7 +47,7 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   require Logger
 
-  @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit]
+  @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit, :simulator_concurrency_limit]
   @busy_wait_ms 3_000
   @busy_poll_ms 50
   @limit_poll_ms 2_000
@@ -58,6 +61,9 @@ defmodule Tuist.Sandboxes.Concurrency do
   # two of today's 8-vCPU Macs on Air, six on the paid plans. The column's
   # database default is Air's.
   @paid_macos_vcpus 48
+  # Two Macs of four iOS simulators; the column's database default, the
+  # free plan's, is one.
+  @paid_simulators 8
   @paid_plans [:pro, :enterprise]
 
   def change_limits(account, attrs \\ %{}) do
@@ -67,9 +73,11 @@ defmodule Tuist.Sandboxes.Concurrency do
     |> validate_number(:sandbox_vcpus_limit, greater_than: 0)
     |> validate_number(:sandbox_memory_gb_limit, greater_than: 0)
     |> validate_number(:sandbox_macos_vcpus_limit, greater_than: 0)
+    |> validate_number(:simulator_concurrency_limit, greater_than: 0)
     |> check_constraint(:sandbox_vcpus_limit, name: :accounts_sandbox_vcpus_limit_positive)
     |> check_constraint(:sandbox_memory_gb_limit, name: :accounts_sandbox_memory_gb_limit_positive)
     |> check_constraint(:sandbox_macos_vcpus_limit, name: :accounts_sandbox_macos_vcpus_limit_positive)
+    |> check_constraint(:simulator_concurrency_limit, name: :accounts_simulator_concurrency_limit_positive)
   end
 
   # Used only by the operator UI, never by account settings/API changesets.
@@ -113,7 +121,8 @@ defmodule Tuist.Sandboxes.Concurrency do
   end
 
   @doc """
-  Raises `account`'s macOS sandbox limit to at least `plan`'s default. Never
+  Raises `account`'s macOS sandbox and simulator limits to at least
+  `plan`'s defaults. Never
   lowers it, so a downgrade keeps what the account had, as runner limits do
   (`Tuist.Runners.Concurrency.raise_to_plan_defaults/2`).
   """
@@ -121,6 +130,11 @@ defmodule Tuist.Sandboxes.Concurrency do
     Repo.update_all(
       from(a in Account, where: a.id == ^account_id and a.sandbox_macos_vcpus_limit < ^@paid_macos_vcpus),
       set: [sandbox_macos_vcpus_limit: @paid_macos_vcpus]
+    )
+
+    Repo.update_all(
+      from(a in Account, where: a.id == ^account_id and a.simulator_concurrency_limit < ^@paid_simulators),
+      set: [simulator_concurrency_limit: @paid_simulators]
     )
 
     :ok
@@ -142,7 +156,7 @@ defmodule Tuist.Sandboxes.Concurrency do
     charged =
       Repo.all(
         from s in running(account_id),
-          where: s.platform == ^platform,
+          where: s.platform == ^platform and not (s.platform == :darwin and s.simulator_host),
           select: %{
             platform: s.platform,
             vcpus: s.vcpus,
@@ -245,6 +259,8 @@ defmodule Tuist.Sandboxes.Concurrency do
       check_member_limits(account, requested, Map.get(requested, :created_by_user_id))
     end
   end
+
+  defp check_account_limits(_account, %{platform: :darwin, simulator_host: true}), do: :ok
 
   defp check_account_limits(account, %{platform: :darwin} = requested) do
     if over_macos?(usage(account.id, :darwin), requested, account.sandbox_macos_vcpus_limit),

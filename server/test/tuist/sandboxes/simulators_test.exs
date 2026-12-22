@@ -33,7 +33,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"} = attrs
       # Billed only once simulators are (`Pricing.simulators_billing_started?/0`).
       assert opts[:simulator_host]
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+      boot_mac(account, opts)
     end)
 
     # The create script answers the clone's UDID, whether it got a resident
@@ -78,18 +78,71 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert host_id == simulator.sandbox_id
   end
 
-  test "packs an account's simulators onto its Macs, four to a Mac, and never onto another account's" do
+  test "packs an account's simulators four to a Mac, never onto another account's, up to its simulator limit" do
     account = AccountsFixtures.account_fixture()
     other = AccountsFixtures.account_fixture()
 
-    simulators = for _ <- 1..5, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
+    simulators = for _ <- 1..4, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
     {:ok, others} = Simulators.create(other, "iPhone 18 Pro")
 
-    hosts = simulators |> Enum.frequencies_by(& &1.sandbox_id) |> Map.values() |> Enum.sort()
-    assert hosts == [1, 4]
+    assert [mac] = simulators |> Enum.map(& &1.sandbox_id) |> Enum.uniq()
     assert Enum.all?(simulators, &(&1.state == :ready and is_binary(&1.device_id)))
-    refute others.sandbox_id in Enum.map(simulators, & &1.sandbox_id)
+    refute others.sandbox_id == mac
     assert Repo.get!(Sandbox, others.sandbox_id).account_id == other.id
+
+    # Four simulators by default: the fifth answers at once and says what to do.
+    ref = TuistTestSupport.TelemetryCapture.attach_event_handlers([[:tuist, :sandboxes, :simulators, :create]])
+    assert {:error, {:simulator_limit, 4} = refused} = Simulators.create(account, "iPhone 18 Pro")
+
+    assert_received {[:tuist, :sandboxes, :simulators, :create], ^ref, _measurements,
+                     %{boot_source: "", outcome: "refused", code: "simulator_limit"}}
+
+    assert %{status: :too_many_requests, code: "simulator_limit", message: message} = Query.error(refused)
+    assert message =~ "running the 4 iOS simulators its simulator limit allows. Delete a simulator"
+    assert "simulator_limit" in Query.error_codes()
+    assert Repo.aggregate(from(s in Simulator, where: s.account_id == ^account.id), :count) == 4
+
+    # Recorded as demand for the limit to grow by.
+    assert Repo.aggregate(
+             from(r in "sandbox_limit_refusals", where: r.account_id == ^account.id and r.platform == "simulators"),
+             :count
+           ) == 1
+
+    # A failed simulator holds no room.
+    Repo.update_all(from(s in Simulator, where: s.id == ^hd(simulators).id), set: [state: :failed])
+    assert {:ok, _} = Simulators.create(account, "iPhone 18 Pro")
+
+    # A larger limit gives the account another Mac.
+    {:ok, account} = Concurrency.update_limits(account, %{simulator_concurrency_limit: 8})
+    assert {:ok, sixth} = Simulators.create(account, "iPhone 18 Pro")
+    refute sixth.sandbox_id == mac
+  end
+
+  test "creates of one account racing for its last simulators never run more than its limit" do
+    account = AccountsFixtures.account_fixture()
+
+    results =
+      1..7
+      |> Enum.map(fn _ -> Task.async(fn -> Simulators.create(account, "iPhone 18 Pro") end) end)
+      |> Enum.map(&Task.await(&1, 10_000))
+
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 4
+    assert Enum.count(results, &(&1 == {:error, {:simulator_limit, 4}})) == 3
+    assert Simulators.in_use(account.id) == 4
+  end
+
+  test "creates of many accounts racing for the last Macs under the cap boot no more than it" do
+    stub(Tuist.Environment, :simulators_mac_cap, fn -> 2 end)
+    accounts = for _ <- 1..6, do: AccountsFixtures.account_fixture()
+
+    results =
+      accounts
+      |> Enum.map(&Task.async(fn -> Simulators.create(&1, "iPhone 18 Pro") end))
+      |> Enum.map(&Task.await(&1, 10_000))
+
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 2
+    assert Enum.count(results, &(&1 == {:error, :no_capacity})) == 4
+    assert Repo.aggregate(from(s in Sandbox, where: s.simulator_host and s.platform == :darwin), :count) == 2
   end
 
   test "an account out of free minutes can't add a simulator to its running Mac" do
@@ -613,7 +666,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     stub(Tuist.Environment, :simulators_android_warm, fn -> 1 end)
 
     # A warm host boots for no account, and its emulator's command with it.
-    stub(Sandboxes, :create_unowned_sandbox, fn attrs ->
+    stub(Sandboxes, :create_unowned_sandbox, fn attrs, _opts ->
       assert %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16} = attrs
       send(test_pid, :warm_host_booted)
       host = sandbox_fixture(platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, simulator_host: true)
@@ -726,16 +779,16 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     test_pid = self()
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
 
-    stub(Sandboxes, :create_unowned_sandbox, fn attrs ->
+    stub(Sandboxes, :create_unowned_sandbox, fn attrs, opts ->
       assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2"} = attrs
-      host = sandbox_fixture(platform: :darwin, template: "macos", simulator_host: true)
-      Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [account_id: nil])
-      {:ok, %{host | account_id: nil}}
+      boot_mac(nil, opts)
     end)
 
-    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
-      send(test_pid, :mac_booted)
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
+      with {:ok, _mac} = booted <- boot_mac(account, opts) do
+        send(test_pid, :mac_booted)
+        booted
+      end
     end)
 
     # The pool's Mac boots for no account, with an iPhone booted on it.
@@ -757,10 +810,19 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     packed = for _ <- 1..3, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
     assert Enum.all?(packed, &(&1.sandbox_id == mac_id))
     assert Repo.get!(Simulator, next.id).account_id == nil
+
+    # A claimed simulator counts toward the account's limit, so at the
+    # default of four the fifth claims none, and the warm Mac stays in the
+    # pool.
+    assert {:error, {:simulator_limit, 4}} = Simulators.create(account, "iPhone 18 Pro")
+    assert Repo.get!(Simulator, next.id).account_id == nil
+
+    {:ok, account} = Concurrency.update_limits(account, %{simulator_concurrency_limit: 8})
     assert {:ok, %{id: fifth}} = Simulators.create(account, "iPhone 18 Pro")
     assert fifth == next.id
     refute_received :mac_booted
 
+    # The refused fifth is recorded too, before it placed anything.
     SimulatorCreate.Buffer.flush()
 
     assert ClickHouseRepo.all(
@@ -769,7 +831,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                order_by: c.inserted_at,
                select: c.boot_source
              )
-           ) == ["warm", "packed", "packed", "packed", "warm"]
+           ) == ["warm", "packed", "packed", "packed", "", "warm"]
   end
 
   test "a create that names a runtime gets that runtime, claiming only a warm simulator on it" do
@@ -777,11 +839,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     test_pid = self()
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
 
-    stub(Sandboxes, :create_unowned_sandbox, fn _attrs ->
-      host = sandbox_fixture(platform: :darwin, template: "macos", simulator_host: true)
-      Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [account_id: nil])
-      {:ok, %{host | account_id: nil}}
-    end)
+    stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
 
     stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
       send(test_pid, :mac_booted)
@@ -842,7 +900,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     other = AccountsFixtures.account_fixture()
     stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
-    reject(&Sandboxes.create_unowned_sandbox/1)
+    reject(&Sandboxes.create_unowned_sandbox/2)
 
     assert {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
     # Its Mac still has room for the account's next.
@@ -862,9 +920,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     ref = TuistTestSupport.TelemetryCapture.attach_event_handlers([[:tuist, :sandboxes, :simulators, :create]])
 
     # A new Mac takes a while to boot, which the time to ready includes.
-    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
       Process.sleep(50)
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+      boot_mac(account, opts)
     end)
 
     {:ok, _cold} = Simulators.create(account, "iPhone 18 Pro")
@@ -968,6 +1026,28 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert_received {[:tuist, :sandboxes, :simulators, :create], ^ref, %{duration: _},
                      %{platform: :ios, boot_source: "", outcome: "refused", code: "allowance_exhausted"}}
+  end
+
+  # As `Sandboxes.create_sandbox/3` and `create_unowned_sandbox/2` do, a Mac
+  # is inserted in the transaction its `before_insert:` check runs in. A
+  # warm one (no account) belongs to nobody.
+  defp boot_mac(account, opts) do
+    Repo.transaction(fn ->
+      case Keyword.get(opts, :before_insert, fn -> :ok end).() do
+        :ok ->
+          owner = account || AccountsFixtures.account_fixture()
+          host = sandbox_fixture(account: owner, platform: :darwin, template: "macos", simulator_host: true)
+          if account, do: host, else: unowned(host)
+
+        {:error, reason} ->
+          Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp unowned(host) do
+    Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [account_id: nil])
+    %{host | account_id: nil}
   end
 
   defp await_warm(attempts \\ 100) do

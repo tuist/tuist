@@ -73,6 +73,8 @@ defmodule Tuist.Accounts.Account do
     field :sandbox_vcpus_limit, :integer, default: 32
     field :sandbox_memory_gb_limit, :integer, default: 64
     field :sandbox_macos_vcpus_limit, :integer, default: 16
+    # How many cloud iOS simulators run at once (`Tuist.Sandboxes.Simulators`).
+    field :simulator_concurrency_limit, :integer, default: 4
     # How many running sandboxes each member may hold, when the limit is on
     # (`Tuist.Sandboxes.Concurrency`).
     field :sandbox_member_limit_enabled, :boolean, default: false

@@ -1142,6 +1142,15 @@ defmodule Tuist.Sandboxes.Query do
       {:too_many_requests, "account_limit",
        "The account is running all the Macs its macOS sandbox limit allows. Creates and resumes wait up to #{div(capacity_wait_ms(), 1000)} seconds for one to stop before this answer unless `wait_for_capacity` is false, so retrying right away only repeats that wait: pause or delete a Mac the account no longer needs first; paused and archived Macs don't count. A paid plan raises the limit, and so does writing to contact@tuist.dev. Linux sandboxes have a limit of their own."}
 
+  # A simulator create at the limit doesn't wait: only a delete frees one
+  # (`Simulators.create/3`).
+  defp describe({:simulator_limit, limit}) do
+    simulators = if limit == 1, do: "1 iOS simulator", else: "#{limit} iOS simulators"
+
+    {:too_many_requests, "simulator_limit",
+     "The account is running the #{simulators} its simulator limit allows. Delete a simulator the account no longer needs, then create again; retrying does not help until one is deleted, and simulators idle for #{div(Simulators.idle_seconds(), 60)} minutes are deleted on their own. A paid plan raises the limit, which then grows with use, and so does writing to contact@tuist.dev. Simulators have a limit of their own and do not use the account's macOS sandbox limit."}
+  end
+
   defp describe(:sandbox_member_concurrency_limit),
     do:
       {:too_many_requests, "member_limit",
@@ -1433,7 +1442,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_restore_failed archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error requires_persistent)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy simulator_limit host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_restore_failed archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error requires_persistent)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another

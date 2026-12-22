@@ -157,19 +157,30 @@ defmodule Tuist.Sandboxes.Analytics do
   @doc """
   The peak of what each platform's limit counts on each UTC day from
   `start_date` to `end_date` included, as the dashboard's concurrency charts
-  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs, one
-  value per day. `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
+  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs other
+  than simulators', and `simulators` for iOS simulators, one value per day.
+  `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
   """
   def daily_peaks(account_id, %Date{} = start_date, %Date{} = end_date) when is_integer(account_id) do
     start_dt = DateTime.new!(start_date, ~T[00:00:00], "Etc/UTC")
     end_dt = end_date |> Date.add(1) |> DateTime.new!(~T[00:00:00], "Etc/UTC")
+    buckets = buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day)
+
+    simulators =
+      account_id
+      |> simulator_runs(start_dt, end_dt)
+      |> Enum.filter(&(&1.platform == :darwin))
+      |> clip(start_dt, end_dt)
+      |> peaks(buckets, & &1.devices)
 
     account_id
     |> lifecycle_events(start_dt, end_dt)
     |> Enum.chunk_by(& &1.sandbox_id)
     |> sessions(end_dt)
     |> clip(start_dt, end_dt)
-    |> concurrency(buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day))
+    |> Enum.reject(&(&1.simulator_host? and &1.platform == :darwin))
+    |> concurrency(buckets)
+    |> Map.put(:simulators, simulators)
   end
 
   @doc """

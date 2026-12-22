@@ -77,7 +77,7 @@
     "panels": [
       {
         "datasource": "$datasource",
-        "description": "Ready creates over all customer creates in the dashboard's time range, by platform. Warm pool refills are left out, and so are refusals that are the account's own (allowance_exhausted, account_limit, member_limit, rate_limited); fleet_busy and no_node refusals count against it. Set the range to 7 days for the GA reading. Exact numbers: ClickHouse simulator_creates (see sandboxes AGENTS.md).",
+        "description": "Ready creates over all customer creates in the dashboard's time range, by platform. Warm pool refills are left out, and so are refusals that are the account's own (allowance_exhausted, account_limit, member_limit, simulator_limit, rate_limited); fleet_busy and no_node refusals count against it. Set the range to 7 days for the GA reading. Exact numbers: ClickHouse simulator_creates (see sandboxes AGENTS.md).",
         "gridPos": {
           "h": 5,
           "w": 6,
@@ -91,7 +91,7 @@
           {
             "datasource": "$datasource",
             "editorMode": "code",
-            "expr": "sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", outcome=\"ready\"}[$__range])) / sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", code!~\"allowance_exhausted|account_limit|member_limit|rate_limited\"}[$__range]))",
+            "expr": "sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", outcome=\"ready\"}[$__range])) / sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", code!~\"allowance_exhausted|account_limit|member_limit|simulator_limit|rate_limited\"}[$__range]))",
             "refId": "A",
             "instant": true,
             "range": false,
