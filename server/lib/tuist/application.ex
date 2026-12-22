@@ -393,6 +393,7 @@ defmodule Tuist.Application do
           {Task.Supervisor, name: Tuist.MCP.Events.VerificationSupervisor, max_children: 100},
           {Task.Supervisor, name: Tuist.MCP.Events.DeliverySupervisor, max_children: 20},
           {Finch, name: Tuist.Finch, pools: finch_pools()},
+          {Finch, name: Tuist.TransferFinch, pools: transfer_finch_pools()},
           {Cachex, [:tuist, []]},
           Supervisor.child_spec({Cachex, [:license, []]}, id: :license),
           Supervisor.child_spec({Cachex, [:display, []]}, id: :display),
@@ -676,6 +677,30 @@ defmodule Tuist.Application do
 
       Map.merge(base_pools, additional_pools)
     end
+  end
+
+  # `Tuist.Storage.upload/3` streams objects of up to gigabytes, such as sandbox
+  # archives copied to account storage, as parts of up to 32 MiB. A TLS
+  # connection's sender process keeps the last parts it encrypted until its
+  # next garbage collection, which a sender that goes on sending only small
+  # requests, or none, does not reach. Spread over `Tuist.Finch`'s busy
+  # pools, one archive copy left up to 64 MiB in each connection it touched,
+  # 1.7 to 3 GiB in all, and OOM-killed servers at their 4 GiB limit
+  # (production, December 2026). Here parts share no connection with other
+  # traffic, and a connection collects them by hibernating once idle for a
+  # second.
+  defp transfer_finch_pools do
+    Map.new(finch_pools(), fn {origin, opts} ->
+      conn_opts = Keyword.get(opts, :conn_opts, [])
+      transport_opts = Keyword.get(conn_opts, :transport_opts, [])
+
+      {origin,
+       Keyword.merge(opts,
+         size: 32,
+         count: 1,
+         conn_opts: Keyword.put(conn_opts, :transport_opts, Keyword.put(transport_opts, :hibernate_after, 1_000))
+       )}
+    end)
   end
 
   defp apns_pool_opts do

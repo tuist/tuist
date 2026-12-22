@@ -1841,6 +1841,46 @@ defmodule Tuist.StorageTest do
       assert http_opts == [receive_timeout: 30_000, pool_timeout: 5_000]
     end
 
+    test "streamed uploads reach the HTTP client through the transfer pool" do
+      # Given
+      stub_s3_config(%{})
+      test_pid = self()
+
+      :persistent_term.put(__MODULE__.FakeHttpClient, fn method, url, _body, _headers, http_opts ->
+        send(test_pid, {:http_request, method, http_opts})
+
+        cond do
+          method == :put ->
+            {:ok, %{status_code: 200, headers: [{"etag", ~s("part")}], body: ""}}
+
+          String.contains?(url, "uploadId=") ->
+            {:ok,
+             %{
+               status_code: 200,
+               headers: [],
+               body: "<CompleteMultipartUploadResult><ETag>e</ETag></CompleteMultipartUploadResult>"
+             }}
+
+          true ->
+            {:ok,
+             %{
+               status_code: 200,
+               headers: [],
+               body: "<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>"
+             }}
+        end
+      end)
+
+      # When
+      Storage.upload([String.duplicate("a", 5 * 1024 * 1024)], "key", :test)
+
+      # Then
+      for expected_method <- [:post, :put, :post] do
+        assert_received {:http_request, ^expected_method, http_opts}
+        assert Keyword.fetch!(http_opts, :finch) == Tuist.TransferFinch
+      end
+    end
+
     test "keeps HTTP options already present in the ExAws config" do
       # Given
       stub_s3_config(%{http_opts: [receive_timeout: 1, pool_max_idle_time: 10_000]})

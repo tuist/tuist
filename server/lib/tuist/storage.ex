@@ -269,9 +269,11 @@ defmodule Tuist.Storage do
       :s3 ->
         {config, bucket_name} = s3_config_and_bucket(actor)
 
+        # Its parts go through their own pool (`Tuist.Application`'s
+        # `transfer_finch_pools/0`), so the connections that keep them stay few.
         source
         |> ExAws.S3.upload(bucket_name, object_key)
-        |> ExAws.request!(config)
+        |> ExAws.request!(with_http_opts(config, finch: Tuist.TransferFinch))
     end
   end
 
