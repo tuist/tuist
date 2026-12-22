@@ -149,6 +149,10 @@ postgresql:
     tag: "17.12-standard-bookworm"
   database: mdm
   owner: mdm
+  # NanoMDM and NanoDEP verify the server against CNPG's `<cluster>-ca`
+  # (verify-full) instead of accepting any certificate. Revert: false, one
+  # deploy.
+  clientTLS: true
   storageSize: 5Gi
   storageClass: ""
   parameters: {}

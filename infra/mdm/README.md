@@ -15,7 +15,7 @@ converged by the operator SSH bootstrap (`infra/macos-host-bootstrap`).
 | scepserver | `ghcr.io/tuist/scepserver` (built from `infra/mdm/scep`) | SCEP CA issuing per-device MDM identity certificates |
 | nanodep (depserver + depsyncer) | `ghcr.io/micromdm/nanodep` | ABM device-enrollment API: token exchange, DEP profile assignment, continuous sync/auto-assign |
 | mdm-enroller | `ghcr.io/tuist/mdm-enroller` (built from `infra/mdm/enroller`) | Serves the enrollment profile and bootstrap pkg; reacts to nanomdm's webhook by enqueuing the on-enroll command sequence |
-| Postgres | CNPG cluster in the same namespace | Storage for nanomdm + nanodep (schemas vendored in the chart, applied at initdb) |
+| Postgres | CNPG cluster in the same namespace | Storage for nanomdm + nanodep (schemas vendored in the chart, applied at initdb). They connect with `sslmode=verify-full` against the cluster's CA (`postgresql.clientTLS`; revert: false, one deploy) |
 
 Deployed by `.github/workflows/mdm-deployment.yml` from
 `infra/helm/mdm` into the production cluster, namespace `mdm`.

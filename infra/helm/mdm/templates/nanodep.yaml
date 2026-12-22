@@ -52,6 +52,12 @@ spec:
               port: http
           resources:
             {{- toYaml .Values.nanodep.resources | nindent 12 }}
+          {{- if .Values.postgresql.clientTLS }}
+          volumeMounts:
+            {{- include "mdm.pgCAVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "mdm.pgCAVolume" . | nindent 8 }}
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -134,4 +140,10 @@ spec:
             {{- include "mdm.storageDSNEnv" (dict "root" . "name" "STORAGE_DSN") | nindent 12 }}
           resources:
             {{- toYaml .Values.nanodep.resources | nindent 12 }}
+          {{- if .Values.postgresql.clientTLS }}
+          volumeMounts:
+            {{- include "mdm.pgCAVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "mdm.pgCAVolume" . | nindent 8 }}
+          {{- end }}
 {{- end }}
