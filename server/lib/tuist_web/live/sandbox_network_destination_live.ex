@@ -41,7 +41,14 @@ defmodule TuistWeb.SandboxNetworkDestinationLive do
     %{sandboxes: sandboxes, connections: connections} =
       EgressLog.destination_detail(account.id, destination, period)
 
-    names = sandbox_names(account.id, sandboxes |> Enum.map(& &1.sandbox_id) |> Enum.uniq())
+    first_reached = account.id |> EgressLog.first_reached([destination]) |> Map.get(destination)
+
+    names =
+      sandbox_names(
+        account.id,
+        Enum.uniq(Enum.map(sandboxes, & &1.sandbox_id) ++ if(first_reached, do: [first_reached.sandbox_id], else: []))
+      )
+
     chart = EgressLog.attempts_over_time(account.id, period, destination: destination)
     tab = if params["tab"] in ["sandboxes", "connections"], do: params["tab"], else: "overview"
     page = SandboxNetworkLive.parse_page(params["page"])
@@ -59,6 +66,7 @@ defmodule TuistWeb.SandboxNetworkDestinationLive do
        preset: preset,
        period: period,
        chart: chart,
+       first_reached: first_reached && Map.put(first_reached, :name, Map.get(names, first_reached.sandbox_id)),
        has_connections?: connections != [],
        tab: tab,
        page: page,

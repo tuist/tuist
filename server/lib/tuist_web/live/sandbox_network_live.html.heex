@@ -250,7 +250,16 @@
         row_navigate={fn row -> destination_path(@selected_account, row.destination, @uri) end}
       >
         <:col :let={row} label={dgettext("dashboard_sandboxes", "Destination")}>
-          <.text_cell label={row.destination} />
+          <div data-part="cell" data-type="text" data-destination>
+            <span data-part="label">{row.destination}</span>
+            <.badge
+              :if={row.new}
+              label={dgettext("dashboard_sandboxes", "New")}
+              color="attention"
+              style="light-fill"
+              size="small"
+            />
+          </div>
         </:col>
         <:col :let={row} label={dgettext("dashboard_sandboxes", "Outcomes")}>
           <div data-part="cell" data-type="badge" data-outcomes>
@@ -271,6 +280,9 @@
         </:col>
         <:col :let={row} label={dgettext("dashboard_sandboxes", "Last seen")}>
           <.text_cell label={relative(row.last_seen)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "First reached")}>
+          <.text_cell label={relative(row.first_reached)} />
         </:col>
         <:empty_state>
           <.table_empty_state

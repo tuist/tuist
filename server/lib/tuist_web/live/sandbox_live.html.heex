@@ -368,7 +368,54 @@
           phx-click="enforce_suggested"
         />
       </div>
-      <.table id="sandbox-egress-log" rows={(@egress_log && @egress_log.records) || []}>
+      <.alert
+        :if={not is_nil(@egress_log) and @egress_log.new_destinations != []}
+        id="sandbox-egress-new"
+        data-part="egress-new"
+        type="secondary"
+        status="warning"
+        size="large"
+        title={
+          dngettext(
+            "dashboard_sandboxes",
+            "%{count} new destination",
+            "%{count} new destinations",
+            length(@egress_log.new_destinations)
+          )
+        }
+      >
+        <span>
+          {dgettext(
+            "dashboard_sandboxes",
+            "No sandbox in this account reached these before this one was created:"
+          )}
+        </span>
+        <span :for={{destination, index} <- Enum.with_index(@egress_log.new_destinations)}>
+          <.link navigate={
+            TuistWeb.SandboxNetworkLive.destination_path(@selected_account, destination, %URI{})
+          }>{destination}</.link>{if index < length(@egress_log.new_destinations) - 1,
+            do: ","}
+        </span>
+      </.alert>
+      <.table
+        id="sandbox-egress-log"
+        rows={(@egress_log && @egress_log.records) || []}
+        row_key={
+          fn record ->
+            Enum.join(
+              [
+                record.kind,
+                record.host,
+                record.addr,
+                record.port,
+                record.protocol,
+                record.verdict
+              ],
+              "-"
+            )
+          end
+        }
+      >
         <:col :let={record} label={dgettext("dashboard_sandboxes", "Destination")}>
           <.text_cell label={destination(record)} />
         </:col>
@@ -377,7 +424,16 @@
         </:col>
         <:col :let={record} label={dgettext("dashboard_sandboxes", "Verdict")}>
           <% badge = verdict_badge(record.verdict) %>
-          <.badge_cell label={badge.label} color={badge.color} style="light-fill" />
+          <div data-part="cell" data-type="badge" data-verdict>
+            <.badge label={badge.label} color={badge.color} style="light-fill" size="small" />
+            <.badge
+              :if={record.new}
+              label={dgettext("dashboard_sandboxes", "New")}
+              color="attention"
+              style="light-fill"
+              size="small"
+            />
+          </div>
         </:col>
         <:col :let={record} label={dgettext("dashboard_sandboxes", "Count")}>
           <.text_cell label={Integer.to_string(record.count)} />

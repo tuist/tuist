@@ -4,6 +4,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
   import Ecto.Query
   import ExUnit.CaptureLog
+  import OpenApiSpex.TestAssertions, only: [assert_schema: 3]
   import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
@@ -33,6 +34,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistWeb.API.Spec
   alias TuistWeb.Authentication
   alias TuistWeb.SandboxNodeWebSock
 
@@ -4252,6 +4254,46 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert %{"code" => "rate_limited"} = json_response(conn, :too_many_requests)
       assert get_resp_header(conn, "retry-after") == ["30"]
       assert Repo.reload!(sandbox).egress == nil
+    end
+
+    test "names the log's new destinations, in the shape the schema publishes", %{conn: conn, account: account} do
+      now = DateTime.utc_now()
+      older = sandbox_fixture(account: account, node_name: "node-a", inserted_at: DateTime.add(now, -20, :day))
+      sandbox = sandbox_fixture(account: account, node_name: "node-a", inserted_at: DateTime.add(now, -1, :hour))
+
+      lookup = fn host, at ->
+        ms = DateTime.to_unix(at, :millisecond)
+
+        %{
+          "kind" => "dns",
+          "host" => host,
+          "verdict" => "allowed",
+          "count" => 1,
+          "first_seen_ms" => ms,
+          "last_seen_ms" => ms
+        }
+      end
+
+      :ok =
+        Sandboxes.EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{"sandbox_id" => older.id, "records" => [lookup.("github.com", DateTime.add(now, -10, :day))]},
+            %{"sandbox_id" => sandbox.id, "records" => [lookup.("github.com", now), lookup.("telemetry.example", now)]}
+          ]
+        })
+
+      response =
+        conn
+        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/egress/log")
+        |> json_response(:ok)
+
+      assert_schema(response, "SandboxEgressLog", Spec.spec())
+      assert response["new_destinations"] == ["telemetry.example"]
+
+      assert Map.new(response["records"], &{&1["host"], &1["new"]}) == %{
+               "github.com" => false,
+               "telemetry.example" => true
+             }
     end
   end
 

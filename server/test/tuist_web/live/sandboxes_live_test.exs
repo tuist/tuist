@@ -770,6 +770,65 @@ defmodule TuistWeb.SandboxesLiveTest do
       end
     end
 
+    test "a sandbox's Network card names the destinations no sandbox in the account reached before", %{
+      conn: conn,
+      account: account
+    } do
+      now = DateTime.utc_now()
+      older = sandbox_fixture(account: account, node_name: "node-a", inserted_at: DateTime.add(now, -20, :day))
+
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          node_name: "node-a",
+          inserted_at: DateTime.add(now, -1, :hour),
+          egress: %{"cidrs" => [], "domains" => ["github.com"], "mode" => "observe"}
+        )
+
+      lookup = fn host, at ->
+        ms = DateTime.to_unix(at, :millisecond)
+
+        %{
+          "kind" => "dns",
+          "host" => host,
+          "verdict" => "observed",
+          "count" => 1,
+          "first_seen_ms" => ms,
+          "last_seen_ms" => ms
+        }
+      end
+
+      :ok =
+        EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{"sandbox_id" => older.id, "records" => [lookup.("github.com", DateTime.add(now, -10, :day))]},
+            %{
+              "sandbox_id" => sandbox.id,
+              "records" => [lookup.("github.com", now), lookup.("telemetry.example", now)]
+            }
+          ]
+        })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
+
+      assert has_element?(lv, "#sandbox-egress-new", "1 new destination")
+      assert has_element?(lv, "#sandbox-egress-new a[href$='/sandboxes/network/telemetry.example']")
+      refute has_element?(lv, "#sandbox-egress-new", "github.com")
+
+      # Only telemetry.example's row carries the New badge.
+      new_rows =
+        lv
+        |> element("#sandbox-egress-log")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.find("tbody tr")
+        |> Enum.map(&Floki.text/1)
+        |> Enum.filter(&(&1 =~ "New"))
+
+      assert [row] = new_rows
+      assert row =~ "telemetry.example"
+    end
+
     test "a macOS sandbox's Screen tab streams its screen as it opens", %{conn: conn, account: account} do
       stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
       # simstream already serves, so opening the view runs one status check.

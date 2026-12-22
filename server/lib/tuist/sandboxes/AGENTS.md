@@ -693,7 +693,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `account_traffic/2` and `destination_detail/3` feed the account's
   Network page and its destination pages (`SandboxNetworkLive`,
   `SandboxNetworkDestinationLive`), which counts a name's lookups, not the
-  connections that followed them, so nothing is counted twice. `create_call/3` sends the node the policy plus the
+  connections that followed them, so nothing is counted twice. A destination
+  is new for a sandbox when the account first reached it (`first_reached/2`)
+  at or after the sandbox's creation, judged only once the account's log
+  starts a week before that; it reads `proj_by_account_destination`, so keep
+  names and bare addresses in separate queries (ClickHouse skips the
+  projection for their `or`). `create_call/3` sends the node the policy plus the
   hosts of `tuist_env/2` for that node (the app URL and the cache endpoint),
   so `tuist` and the cache always work; every Linux create, restores
   included, goes through it. Port URLs and SSH ride vsock and need nothing.

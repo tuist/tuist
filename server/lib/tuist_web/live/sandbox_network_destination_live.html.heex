@@ -34,6 +34,14 @@
         </:actions>
       </.date_picker>
     </div>
+    <span :if={@first_reached} data-part="first-reached" id="sandbox-network-first-reached">
+      {dgettext("dashboard_sandboxes", "First reached %{when} by",
+        when: relative(@first_reached.at)
+      )}
+      <.link navigate={~p"/#{@selected_account.name}/sandboxes/#{@first_reached.sandbox_id}"}>
+        {@first_reached.name || @first_reached.sandbox_id}
+      </.link>
+    </span>
     <span data-part="subtitle">
       {dgettext(
         "dashboard_sandboxes",

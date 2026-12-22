@@ -3054,6 +3054,116 @@ defmodule Tuist.SandboxesTest do
     end
   end
 
+  describe "new destinations" do
+    # `older` started 20 days ago and reached a few destinations 10 days ago,
+    # so the account's log starts well over a week before `fresh`, created an
+    # hour ago.
+    setup do
+      account = account_fixture()
+      now = DateTime.utc_now()
+      ms = fn at -> DateTime.to_unix(at, :millisecond) end
+      ago = fn amount, unit -> DateTime.add(now, -amount, unit) end
+
+      older = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(20, :day))
+      fresh = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(1, :hour))
+
+      record = fn kind, destination, verdict, at ->
+        base = %{
+          "kind" => kind,
+          "verdict" => verdict,
+          "count" => 1,
+          "first_seen_ms" => ms.(at),
+          "last_seen_ms" => ms.(at)
+        }
+
+        case kind do
+          "dns" -> Map.put(base, "host", destination)
+          "connection" -> Map.merge(base, %{"addr" => destination, "port" => 443, "protocol" => "tcp"})
+        end
+      end
+
+      ingest = fn sandbox, records ->
+        :ok =
+          Sandboxes.EgressLog.ingest("node-a", %{"sandboxes" => [%{"sandbox_id" => sandbox.id, "records" => records}]})
+      end
+
+      ingest.(older, [
+        record.("dns", "github.com", "allowed", ago.(10, :day)),
+        # Refused, but still a first reach.
+        record.("dns", "blocked.test", "denied", ago.(10, :day)),
+        # Reached by `older` an hour before `fresh` was created, and only after it.
+        record.("dns", "recent.test", "allowed", ago.(2, :hour)),
+        record.("dns", "late.test", "allowed", ago.(30, :minute))
+      ])
+
+      ingest.(fresh, [
+        record.("dns", "github.com", "allowed", ago.(5, :minute)),
+        # The connection after github.com's lookup: keyed by the name, not its never-seen address.
+        "connection"
+        |> record.("140.82.121.4", "allowed", ago.(5, :minute))
+        |> Map.put("host", "github.com"),
+        record.("dns", "blocked.test", "allowed", ago.(5, :minute)),
+        record.("dns", "recent.test", "allowed", ago.(5, :minute)),
+        record.("dns", "late.test", "allowed", ago.(5, :minute)),
+        record.("dns", "telemetry.example", "observed", ago.(5, :minute)),
+        # A bare address no lookup named.
+        record.("connection", "203.0.113.73", "denied", ago.(5, :minute))
+      ])
+
+      %{account: account, older: older, fresh: fresh, record: record, ingest: ingest, ago: ago}
+    end
+
+    test "flags what no sandbox in the account reached before the sandbox was created", %{fresh: fresh} do
+      log = Sandboxes.EgressLog.traffic(fresh)
+      flags = Map.new(log.records, &{{&1.kind, &1.host || &1.addr}, &1.new})
+
+      assert flags == %{
+               {"dns", "github.com"} => false,
+               {"connection", "github.com"} => false,
+               {"dns", "blocked.test"} => false,
+               {"dns", "recent.test"} => false,
+               {"dns", "late.test"} => true,
+               {"dns", "telemetry.example"} => true,
+               {"connection", "203.0.113.73"} => true
+             }
+
+      assert Enum.sort(log.new_destinations) == ["203.0.113.73", "late.test", "telemetry.example"]
+
+      github = Enum.find(log.records, &(&1.kind == "dns" and &1.host == "github.com"))
+      assert DateTime.diff(fresh.inserted_at, github.account_first_seen, :day) >= 9
+    end
+
+    test "says nothing until the account's log goes back a week before the sandbox", %{
+      record: record,
+      ingest: ingest,
+      ago: ago
+    } do
+      account = account_fixture()
+      started = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(3, :day))
+      fresh = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(1, :hour))
+      ingest.(started, [record.("dns", "github.com", "allowed", ago.(3, :day))])
+      ingest.(fresh, [record.("dns", "telemetry.example", "allowed", ago.(5, :minute))])
+
+      assert %{records: [%{new: nil}], new_destinations: []} = Sandboxes.EgressLog.traffic(fresh)
+    end
+
+    test "marks the account's destinations first reached in the last week", %{account: account, ago: ago} do
+      rows = Sandboxes.EgressLog.account_traffic(account.id, {ago.(1, :day), DateTime.utc_now()})
+
+      assert Map.new(rows, &{&1.destination, &1.new}) == %{
+               "github.com" => false,
+               "blocked.test" => false,
+               "recent.test" => true,
+               "late.test" => true,
+               "telemetry.example" => true,
+               "203.0.113.73" => true
+             }
+
+      assert %{"github.com" => %{at: at}} = Sandboxes.EgressLog.first_reached(account.id, ["github.com"])
+      assert DateTime.diff(DateTime.utc_now(), at, :day) >= 9
+    end
+  end
+
   # Resume admission budgets only a node it can see, so these tests, which
   # mock the node's commands, make it visible with nothing to budget against.
   defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)

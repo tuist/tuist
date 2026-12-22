@@ -76,6 +76,15 @@
       color: var(--noora-surface-label-secondary);
       font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
     }
+
+    & > [data-part="first-reached"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+
+      & a {
+        color: inherit;
+      }
+    }
   }
 
   & [data-part="widgets"] {
@@ -516,6 +525,27 @@
       justify-content: flex-end;
       gap: var(--noora-spacing-4);
     }
+  }
+
+  & [data-part="egress-new"] {
+    margin-bottom: var(--noora-spacing-5);
+
+    & [data-part="description"] {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-2);
+    }
+
+    & a {
+      color: var(--noora-surface-label-primary);
+      font-weight: var(--noora-font-weight-medium);
+    }
+  }
+
+  & #sandbox-egress-log [data-verdict] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-2);
   }
 
   & [data-part="egress-log-header"] {

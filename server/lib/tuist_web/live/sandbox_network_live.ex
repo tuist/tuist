@@ -25,7 +25,7 @@ defmodule TuistWeb.SandboxNetworkLive do
   alias TuistWeb.Utilities.Query
 
   @outcomes ~w(denied observed allowed)
-  @sorts ~w(attempts sandboxes last_seen destination)
+  @sorts ~w(attempts sandboxes last_seen first_reached destination)
   @page_size 25
   # `sandbox_egress_events` keeps 30 days.
   @retention_days 30
@@ -368,11 +368,14 @@ defmodule TuistWeb.SandboxNetworkLive do
     Enum.all?(filters, fn
       %{id: "outcome", operator: :==, value: value} when not is_nil(value) -> Map.has_key?(row.outcomes, value)
       %{id: "outcome", operator: :!=, value: value} when not is_nil(value) -> not Map.has_key?(row.outcomes, value)
+      %{id: "first_reached", operator: :==, value: "new"} -> row.new
+      %{id: "first_reached", operator: :!=, value: "new"} -> not row.new
       _filter -> true
     end)
   end
 
-  defp sort(rows, "last_seen", order), do: Enum.sort_by(rows, & &1.last_seen, {String.to_existing_atom(order), DateTime})
+  defp sort(rows, field, order) when field in ["last_seen", "first_reached"],
+    do: Enum.sort_by(rows, &Map.fetch!(&1, String.to_existing_atom(field)), {String.to_existing_atom(order), DateTime})
 
   defp sort(rows, field, order),
     do: Enum.sort_by(rows, &Map.fetch!(&1, String.to_existing_atom(field)), String.to_existing_atom(order))
@@ -385,6 +388,7 @@ defmodule TuistWeb.SandboxNetworkLive do
       {"attempts", dgettext("dashboard_sandboxes", "Attempts")},
       {"sandboxes", dgettext("dashboard_sandboxes", "Sandboxes")},
       {"last_seen", dgettext("dashboard_sandboxes", "Last seen")},
+      {"first_reached", dgettext("dashboard_sandboxes", "First reached")},
       {"destination", dgettext("dashboard_sandboxes", "Destination")}
     ]
   end
@@ -439,6 +443,19 @@ defmodule TuistWeb.SandboxNetworkLive do
         options: @outcomes,
         options_display_names: Map.new(@outcomes, &{&1, SandboxLive.verdict_badge(&1).label}),
         options_badge_colors: Map.new(@outcomes, &{&1, SandboxLive.verdict_badge(&1).color}),
+        operator: :==,
+        value: nil
+      },
+      # New: first reached by the account in the last 7 days (`EgressLog.account_traffic/2`).
+      %Filter.Filter{
+        id: "first_reached",
+        field: :first_reached,
+        display_name: dgettext("dashboard_sandboxes", "First reached"),
+        searchable: false,
+        type: :option,
+        options: ["new"],
+        options_display_names: %{"new" => dgettext("dashboard_sandboxes", "In the last 7 days")},
+        options_badge_colors: %{"new" => "attention"},
         operator: :==,
         value: nil
       }

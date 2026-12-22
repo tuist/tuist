@@ -775,7 +775,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxEgressLog do
   @impl EMCP.Tool
   def description,
     do:
-      "Read what a sandbox with an egress policy looked up and connected to (default the last 24 hours, `since` up to 30 days back), by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. `suggested_egress` is the policy plus what observe mode let through, ready for `update_sandbox_egress`; review its names, which the sandbox's own code chose. Requires guest access, like `start_sandbox_command`."
+      "Read what a sandbox with an egress policy looked up and connected to (default the last 24 hours, `since` up to 30 days back), by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. `suggested_egress` is the policy plus what observe mode let through, ready for `update_sandbox_egress`; review its names, which the sandbox's own code chose. `new_destinations` lists the names and addresses no sandbox in the account had reached before this sandbox was created (each record says so in `new`): tell the user about every one of them, and don't add one to an allowlist without asking. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:egress_log, conn, args)
 end

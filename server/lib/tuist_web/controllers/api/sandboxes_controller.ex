@@ -2747,7 +2747,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandboxes"],
     summary: "Read a sandbox's egress log.",
     description:
-      "What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.",
+      "What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through, and `new_destinations`, the destinations no sandbox in the account had reached before this one was created.",
     operation_id: "getSandboxEgressLog",
     parameters: SandboxSchemas.parameters(:egress_log),
     responses:

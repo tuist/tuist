@@ -458,7 +458,18 @@ defmodule Tuist.Sandboxes.Schemas do
         description: "Lookups, or new connections, at most 20 a second per verdict."
       },
       first_seen: timestamp(),
-      last_seen: timestamp()
+      last_seen: timestamp(),
+      account_first_seen: %{
+        timestamp()
+        | description:
+            "When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes."
+      },
+      new:
+        nullable.(%Schema{
+          type: :boolean,
+          description:
+            "Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation."
+        })
     })
   end
 
@@ -879,6 +890,17 @@ defmodule Tuist.Sandboxes.Schemas do
           | nullable: true,
             description:
               "The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy."
+        },
+        history_since: %{
+          timestamp()
+          | nullable: true,
+            description: "When the account's egress log starts (at most 30 days back); null without one."
+        },
+        new_destinations: %Schema{
+          type: :array,
+          items: %Schema{type: :string},
+          description:
+            "The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them."
         }
       })
       | description: "What a sandbox with an egress policy looked up and connected to."

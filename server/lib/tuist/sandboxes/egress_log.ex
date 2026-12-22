@@ -29,6 +29,9 @@ defmodule Tuist.Sandboxes.EgressLog do
   @max_records 20_000
   @default_window_hours 24
   @max_records_read 500
+  # How much of the account's log must come before the moment a destination
+  # is judged new. With less, every destination would look new.
+  @new_history_days 7
 
   @doc """
   Stores an `egress_log` frame from `node_name`. Records of sandboxes the
@@ -134,6 +137,13 @@ defmodule Tuist.Sandboxes.EgressLog do
   500 destinations. Also returns `suggested_egress`: the sandbox's policy
   plus what observe mode let through, which enforcing would then allow,
   the busiest first as far as a policy has room (`Egress.max_entries/0`).
+
+  Each record also has `account_first_seen`, when any sandbox of the account
+  first reached its destination (`first_reached/2`), and `new`: whether that
+  was at or after the sandbox's creation, so no sandbox in the account had
+  reached it before. `new` is nil, and `new_destinations` empty, when the
+  account's log (`history_since`) starts less than 7 days before the
+  sandbox's creation.
   """
   def traffic(%Sandbox{} = sandbox, opts \\ []) do
     since = Keyword.get_lazy(opts, :since, fn -> DateTime.add(DateTime.utc_now(), -@default_window_hours, :hour) end)
@@ -162,8 +172,86 @@ defmodule Tuist.Sandboxes.EgressLog do
       |> ClickHouseRepo.all()
       |> Enum.map(&present/1)
 
-    %{since: since, records: records, suggested_egress: suggestion(sandbox.egress, records)}
+    history_since = history_since(sandbox.account_id)
+    first_reached = first_reached(sandbox.account_id, records |> Enum.map(&record_destination/1) |> Enum.uniq())
+
+    records =
+      Enum.map(records, fn record ->
+        # A record is in the log, so its destination was reached; the
+        # fallback only covers a lookup that expired from the log.
+        first_seen = get_in(first_reached, [record_destination(record), :at]) || record.first_seen
+
+        Map.merge(record, %{
+          account_first_seen: first_seen,
+          new: new?(first_seen, sandbox.inserted_at, history_since)
+        })
+      end)
+
+    %{
+      since: since,
+      records: records,
+      suggested_egress: suggestion(sandbox.egress, records),
+      history_since: history_since,
+      new_destinations: for(%{new: true} = record <- records, uniq: true, do: record_destination(record))
+    }
   end
+
+  @doc """
+  When the account's sandboxes first reached each of `destinations`, as far
+  back as the log goes (30 days): `%{destination => %{at, sandbox_id}}`.
+  Keys as in `account_traffic/2`; a destination the log doesn't hold is
+  missing. A lookup counts as reaching a name even when the policy refused
+  it, so a blocked attempt is a first reach too.
+  """
+  def first_reached(_account_id, []), do: %{}
+
+  def first_reached(account_id, destinations) do
+    # Names and bare addresses in two queries: ClickHouse uses
+    # `proj_by_account_destination` for each, but not for their `or`.
+    names =
+      from(e in SandboxEgressEvent,
+        where: e.account_id == ^account_id and e.kind == "dns" and e.host in ^destinations,
+        group_by: e.host,
+        select: {e.host, min(e.first_seen), fragment("toString(argMin(?, ?))", e.sandbox_id, e.first_seen)}
+      )
+
+    addresses =
+      from(e in SandboxEgressEvent,
+        where: e.account_id == ^account_id and e.host == "" and e.addr in ^destinations,
+        group_by: e.addr,
+        select: {e.addr, min(e.first_seen), fragment("toString(argMin(?, ?))", e.sandbox_id, e.first_seen)}
+      )
+
+    for query <- [addresses, names],
+        {destination, at, sandbox_id} <- ClickHouseRepo.all(query),
+        into: %{},
+        do: {destination, %{at: to_utc(at), sandbox_id: sandbox_id}}
+  end
+
+  @doc "When the account's egress log starts, or nil without one."
+  def history_since(account_id) do
+    case ClickHouseRepo.one(
+           from(e in SandboxEgressEvent,
+             where: e.account_id == ^account_id,
+             select: {count(), min(e.first_seen)}
+           )
+         ) do
+      {0, _min} -> nil
+      {_count, at} -> to_utc(at)
+    end
+  end
+
+  # New when first reached at or after `reference`, judged only with a week of
+  # the account's log before `reference`.
+  defp new?(_first_seen, _reference, nil), do: nil
+
+  defp new?(first_seen, reference, history_since) do
+    if DateTime.after?(history_since, DateTime.add(reference, -@new_history_days, :day)),
+      do: nil,
+      else: not DateTime.before?(first_seen, reference)
+  end
+
+  defp record_destination(record), do: record.host || record.addr
 
   @doc """
   The account's sandbox traffic in `{start_at, end_at}`, one row per destination:
@@ -174,8 +262,28 @@ defmodule Tuist.Sandboxes.EgressLog do
   lookup named; an attempt is a lookup of the name or a connection to the
   bare address, so a name isn't counted twice for its lookups and the
   connections that followed them.
+
+  Each row also has `first_reached`, when any of the account's sandboxes
+  first reached it (`first_reached/2`), and `new`: whether that was in the
+  last 7 days with at least 7 days of the account's log before it.
   """
   def account_traffic(account_id, {start_at, end_at}) do
+    rows = account_traffic_rows(account_id, {start_at, end_at})
+    history_since = history_since(account_id)
+    first_reached = first_reached(account_id, Enum.map(rows, & &1.destination))
+    new_since = DateTime.add(DateTime.utc_now(), -@new_history_days, :day)
+
+    Enum.map(rows, fn row ->
+      first_seen = get_in(first_reached, [row.destination, :at]) || row.last_seen
+
+      Map.merge(row, %{
+        first_reached: first_seen,
+        new: not DateTime.before?(first_seen, new_since) and new?(first_seen, first_seen, history_since) == true
+      })
+    end)
+  end
+
+  defp account_traffic_rows(account_id, {start_at, end_at}) do
     from(e in SandboxEgressEvent,
       where:
         e.account_id == ^account_id and e.last_seen >= ^start_at and e.last_seen <= ^end_at and
