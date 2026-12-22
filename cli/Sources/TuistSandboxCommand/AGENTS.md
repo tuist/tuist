@@ -127,8 +127,9 @@
   write the `offset` it continues, which the server uses to act once. Never
   retry them without those. A 503 whose code says waiting won't help
   (`host_replaced`, `archive_unavailable`, `snapshot_not_saved`, and
-  `archived_image_downloading` and `archived_image_no_room`, which take 10
-  minutes or more and whose messages ask not to retry in a loop) is final.
+  `archived_image_downloading`, `archived_image_no_room` and
+  `archive_restore_failed`, which take 10 minutes or more and whose
+  messages ask not to retry in a loop) is final.
   Retries come within 5 seconds: the server already
   waits up to 25 seconds for the host in each start. While they wait, the
   server's reason is repeated on stderr about once a minute. `exec` exits

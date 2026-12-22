@@ -288,11 +288,12 @@ struct SandboxRemote {
     }
 
     /// 503 codes (`Tuist.Sandboxes.Query.error/1`) that this command's wait doesn't resolve: the sandbox's Mac was
-    /// replaced, its archive or snapshot can't be reached, or the macOS image it was archived on is still downloading
-    /// (10 to 60 minutes) or has no Mac with room for it. The server's message asks the caller not to retry those in
-    /// a loop.
+    /// replaced, its archive or snapshot can't be reached, the macOS image it was archived on is still downloading
+    /// (10 to 60 minutes) or has no Mac with room for it, or its restore just failed on a Mac and the server holds the
+    /// next one for 10 minutes. The server's message asks the caller not to retry those in a loop.
     static let finalUnavailableCodes: Set<String> = [
         "host_replaced", "archive_unavailable", "snapshot_not_saved", "archived_image_downloading", "archived_image_no_room",
+        "archive_restore_failed",
     ]
 
     /// A dropped connection, an undecodable chunk or a server-side 5xx. A refusal, such as a 404 for a command that is
