@@ -622,7 +622,7 @@ defmodule TuistWeb.API.RunnersController do
            cached_checkout: %Schema{
              type: :boolean,
              description:
-               "Whether the job checks out from the repository's cached copy on the runner hosts. Defaults to true."
+               "Whether the job checks out from the repository's cached copy on the runner hosts. Defaults to true. Ignored when checkout is false: such a job never uses a cached copy."
            },
            checkout: %Schema{
              type: :boolean,
