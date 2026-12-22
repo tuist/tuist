@@ -505,17 +505,23 @@ server:
       maxSurge: 0
       maxUnavailable: 1
 
-  # The BEAM uses about 1.3Gi at rest. A 384Mi request let the scheduler pack
-  # both replicas onto one ~7.5Gi md-0 worker during a rollout, which
-  # ran out of memory on 2026-12-05 and took staging down for 4 minutes.
-  # Request what the server uses, and prefer one replica per node.
+  # A server pod uses about 1.45Gi at rest: about 1Gi for the BEAM (690Mi of
+  # Erlang data, 206Mi of it loaded code) and about 0.45Gi for the two warm
+  # Chromium browsers that render Open Graph images. Production pods sit at
+  # 1.6 to 2Gi. A 1536Mi limit left under 100Mi for load, so the top-of-minute
+  # Oban burst OOM-killed a pod every few hours, often with its peer a minute
+  # later (six kills per pod on 2026-12-22). A `tuist rpc` or remote
+  # shell adds about 80Mi while it runs. A 384Mi request let the scheduler
+  # pack both replicas onto one md-0 worker during a rollout, which ran out
+  # of memory on 2026-12-05 and took staging down for 4 minutes. Request
+  # what the server uses, and prefer one replica per node.
   resources:
     requests:
       cpu: "250m"
-      memory: "1Gi"
+      memory: "1536Mi"
     limits:
       cpu: "1000m"
-      memory: "1536Mi"
+      memory: "3Gi"
   affinity:
     podAntiAffinity:
       preferredDuringSchedulingIgnoredDuringExecution:
