@@ -1947,6 +1947,15 @@ socket, the poller and the caller share a replica:
   and never returns to the pool. Never give a warm row an account before a
   claim. A warm simulator is replaced after an hour, since an emulator's
   command ends six hours after boot.
+  With an iOS pool, each simulator Mac also keeps one spare iPhone
+  (`refill_spares/0`): a warm Mac boots a second one, and an account's Mac
+  boots a new one after a claim once nobody used its simulators for a
+  minute, since a boot next to a live view stalled the stream for up to
+  0.6 s (2026-12-22). An iOS create takes that spare first, then packs. The
+  spare is a row without an account on a Mac that may have one, so it is
+  not billed, listed or counted, does not keep the Mac, and makes way for
+  the account's fourth simulator. Code that means "the pool" must check the
+  Mac's account, not the simulator's.
   Simulator Macs, warm ones included, hold at most Helm
   `sandboxes.simulatorsMacCap` of the rack's macOS slots (8 of 76 in
   production, Marek's decision, 2026-12-21); a create that needs another
@@ -1983,9 +1992,10 @@ socket, the poller and the caller share a replica:
   `ready`, `failed` or `refused` (`fleet_busy`, `no_node`,
   `allowance_exhausted`, `account_limit`, `member_limit`, `simulator_limit`,
   `rate_limited`;
-  `@refusal_codes`). `boot_source` is `warm` (a claim), `packed` (a slot on
+  `@refusal_codes`). `boot_source` is `warm` (a claim), `spare` (a claim of
+  the spare on the account's Mac), `packed` (a slot on
   the account's running host), `cold` (a new host, waits for room
-  included), `refill` (a warm pool boot, account 0) or empty (refused before
+  included), `refill` (a warm pool or spare boot, account 0) or empty (refused before
   placing, and creates `reap/0` finds stuck, recorded as `internal_error`
   `:create_lost`). `duration_ms` runs from the create call to ready or
   failure, also for one answered `creating`; `host_simulators` is how many

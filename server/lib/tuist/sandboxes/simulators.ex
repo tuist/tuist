@@ -48,6 +48,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.SimulatorActivity
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
+  alias Tuist.Sandboxes.Tasks
   alias Tuist.Sandboxes.Uploads
 
   require Logger
@@ -115,6 +116,12 @@ defmodule Tuist.Sandboxes.Simulators do
   # The Mac ports simulators' resident helpers take actions on, one each.
   @helper_ports 3400..3499
   @view_watched_seconds 300
+  # A Mac boots a spare only once none of its account's simulators was used
+  # for this long: next to a live view, a boot stalled the stream for up to
+  # 0.6 s and left 4% of its frames over 50 ms apart, while up to three idle
+  # simulators changed nothing (8 vCPU / 24 GiB, iOS 27.3, 2026-12-22). Over
+  # the 30 s between the gateway's checks of an open view.
+  @quiet_seconds 60
   # The codes of a create the fleet, the account's limits or its allowance
   # had no room for, which `record_create/4` counts as refused, not failed.
   @refusal_codes ~w(fleet_busy no_node allowance_exhausted account_limit member_limit simulator_limit rate_limited)
@@ -188,18 +195,19 @@ defmodule Tuist.Sandboxes.Simulators do
     with :ok <- runtime_supported(platform, opts[:runtime]),
          :ok <- platform_enabled(account, platform),
          :ok <- allowance(account, %Simulator{account_id: account.id, platform: platform, device_type: device_type}, opts) do
-      # An iOS simulator packs onto the account's running Mac first, which
-      # clones a device there in seconds and holds no new slot; a warm Mac
-      # comes next. An emulator always has a host of its own.
-      if platform == :ios and host_with_slot(account.id, :ios) do
-        create_cold(account, platform, device_type, opts)
-      else
-        case claim_warm(account, platform, device_type, opts) do
-          {:ok, simulator} -> {:ok, simulator}
-          :none -> create_cold(account, platform, device_type, opts)
-        end
-      end
+      # An iOS simulator takes the spare booted on the account's Mac first,
+      # then packs onto that Mac, which boots a device but holds no new slot;
+      # a warm Mac comes next. An emulator always has a host of its own.
+      with :none <- claim_spare(account, platform, device_type, opts),
+           :none <- claim_warm_host(account, platform, device_type, opts),
+           do: create_cold(account, platform, device_type, opts)
     end
+  end
+
+  defp claim_warm_host(account, platform, device_type, opts) do
+    if platform == :ios and host_with_slot(account.id, :ios),
+      do: :none,
+      else: claim_warm(account, platform, device_type, opts)
   end
 
   defp create_cold(account, platform, device_type, opts) do
@@ -284,7 +292,7 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   defp start(account, simulator, opts) do
-    task = Task.Supervisor.async_nolink(Tuist.Sandboxes.Tasks, fn -> boot(account, simulator, opts) end)
+    task = Task.Supervisor.async_nolink(Tasks, fn -> boot(account, simulator, opts) end)
 
     case Task.yield(task, Keyword.get(opts, :wait_ms, :infinity)) || Task.ignore(task) do
       {:ok, {:ok, ready}} ->
@@ -343,6 +351,53 @@ defmodule Tuist.Sandboxes.Simulators do
     end)
   end
 
+  # Takes the spare simulator (`refill_spares/0`) of a Mac the account
+  # already has, which costs no Mac and answers at once. Any refusal leaves
+  # the create to pack, which answers the account's limit as it always did.
+  defp claim_spare(%Account{} = account, :ios, device_type, opts) do
+    creator = Map.new(Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id]))
+
+    claimed =
+      Repo.transaction(fn ->
+        Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account.id])
+
+        spares =
+          Repo.all(
+            from(s in Simulator,
+              join: h in Sandbox,
+              on: h.id == s.sandbox_id,
+              where: is_nil(s.account_id) and s.state == :ready and s.device_type == ^device_type,
+              where: h.account_id == ^account.id and h.state == :running and is_nil(h.delete_requested_at),
+              where: ^runtime_matches(opts[:runtime]),
+              select: {s, h}
+            )
+          )
+
+        with {spare, host} <- Enum.find(spares, :none, fn {_, host} -> owned_on(host.id) < max_per_host(:ios) end),
+             {:ok, simulator} <- move_warm(account, spare, creator),
+             :ok <- room(account.id, :ios, simulator.id) do
+          {simulator, host}
+        else
+          _none_or_refused -> Repo.rollback(:none)
+        end
+      end)
+
+    case claimed do
+      {:ok, {simulator, host}} ->
+        Events.record(host, "simulator_started")
+        record_create(simulator, "spare", {:ok, simulator}, opts)
+        {:ok, simulator}
+
+      {:error, :none} ->
+        :none
+    end
+  end
+
+  defp claim_spare(_account, _platform, _device_type, _opts), do: :none
+
+  defp owned_on(host_id),
+    do: Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^host_id and not is_nil(s.account_id)), :count)
+
   # A create that names a runtime takes only a warm simulator on it.
   defp runtime_matches(nil), do: dynamic(true)
   defp runtime_matches(runtime), do: dynamic([s], s.runtime == ^runtime)
@@ -400,17 +455,22 @@ defmodule Tuist.Sandboxes.Simulators do
   room, so at peak they leave the room to customers' creates, and a warm
   Mac counts toward the Mac cap (`Tuist.Environment.simulators_mac_cap/0`).
   Runs every minute after `reap/0`, which recycles warm simulators older
-  than #{div(@warm_max_age_seconds, 60)} minutes.
+  than #{div(@warm_max_age_seconds, 60)} minutes. With an iOS pool, every simulator Mac
+  also keeps a spare iPhone booted for its account's next create.
   """
   def refill_warm do
     refill_warm(:android, Environment.simulators_android_warm())
     refill_warm(:ios, Environment.simulators_ios_warm())
+    if Environment.simulators_ios_warm() > 0, do: refill_spares()
+    :ok
   end
 
   defp refill_warm(platform, size) do
     {kept, surplus} =
       from([s] in warm(platform), where: s.state in [:creating, :ready], order_by: [desc: s.inserted_at])
       |> Repo.all()
+      # A warm Mac holds a spare too, and removing either removes the Mac.
+      |> Enum.uniq_by(&(&1.sandbox_id || &1.id))
       |> Enum.split(size)
 
     for %Simulator{state: :ready} = simulator <- surplus, do: remove(simulator)
@@ -422,13 +482,88 @@ defmodule Tuist.Sandboxes.Simulators do
     :ok
   end
 
-  # The warm pool's simulators of the platform, which no account owns yet,
+  # Boots a second iPhone on each warm Mac, before anyone watches it, and one
+  # on an account's Mac that lost its spare once that Mac is quiet
+  # (`@quiet_seconds`). A spare has no account until `claim_spare/4`, so it
+  # is not billed, listed or counted against the account's limit, and does
+  # not keep its Mac (`delete_empty_host/1`). It fills one of the Mac's
+  # slots, and gives way when the account's own simulators need it.
+  defp refill_spares do
+    quiet_since = DateTime.add(now(), -@quiet_seconds, :second)
+
+    from(h in macs(),
+      join: s in Simulator,
+      on: s.sandbox_id == h.id,
+      where: h.state == :running,
+      group_by: h.id,
+      select:
+        {h,
+         %{
+           owned: filter(count(s.id), not is_nil(s.account_id)),
+           spares: filter(count(s.id), is_nil(s.account_id)),
+           creating: filter(count(s.id), s.state == :creating),
+           used: filter(count(s.id), not is_nil(s.account_id) and s.last_active_at > ^quiet_since)
+         }}
+    )
+    |> Repo.all()
+    |> Enum.each(fn
+      {%Sandbox{account_id: nil} = host, %{spares: 1, creating: 0}} -> boot_spare(host)
+      {%Sandbox{account_id: nil}, _full_or_booting} -> :ok
+      {host, %{spares: 0, creating: 0, used: 0, owned: owned}} when owned > 0 -> boot_spare(host)
+      {host, _held} -> drop_crowding_spare(host.id)
+    end)
+  end
+
+  defp boot_spare(%Sandbox{} = host) do
+    {:ok, spare} =
+      Repo.transaction(fn ->
+        if host.account_id,
+          do: Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
+
+        held = Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^host.id), :count)
+
+        if held in 1..(max_per_host(:ios) - 1) and Repo.exists?(from(h in macs(), where: h.id == ^host.id)) do
+          Repo.insert!(%Simulator{
+            platform: :ios,
+            device_type: default_device(:ios),
+            sandbox_id: host.id,
+            helper_port: free_helper_port(host.id),
+            last_active_at: now()
+          })
+        end
+      end)
+
+    if spare do
+      opts = [started_at: System.monotonic_time(:millisecond)]
+      {:ok, _pid} = Task.Supervisor.start_child(Tasks, fn -> boot_on_host(spare, "refill", opts) end)
+    end
+
+    :ok
+  end
+
+  # The account's simulators come before the spare: one past the Mac's slots
+  # takes the spare's place. The row goes first, so a create claiming the
+  # spare meanwhile either keeps it or finds none.
+  defp drop_crowding_spare(host_id) do
+    held = from(s in Simulator, where: s.sandbox_id == ^host_id)
+
+    with true <- Repo.aggregate(held, :count) > max_per_host(:ios),
+         %Simulator{} = spare <-
+           Repo.one(from(s in held, where: is_nil(s.account_id) and s.state == :ready, limit: 1)),
+         {1, _} <- Repo.delete_all(from(s in Simulator, where: s.id == ^spare.id and is_nil(s.account_id))) do
+      delete_device(Repo.get!(Sandbox, host_id), spare)
+    else
+      _nothing_to_drop -> :ok
+    end
+  end
+
+  # The warm pool's simulators of the platform, on hosts no account owns yet,
   # with their hosts while they have one.
   defp warm(platform) do
     from(s in Simulator,
       left_join: h in Sandbox,
       on: h.id == s.sandbox_id,
-      where: is_nil(s.account_id) and s.platform == ^platform
+      where: is_nil(s.account_id) and is_nil(h.account_id) and s.platform == ^platform
     )
   end
 
@@ -503,9 +638,8 @@ defmodule Tuist.Sandboxes.Simulators do
              helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
            )
            |> Repo.update() do
-      # Billed from here; a warm one's host has no account, so records
-      # nothing until it is claimed.
-      Events.record(host, "simulator_started")
+      # Billed from here; a warm one or a spare is billed once claimed.
+      if ready.account_id, do: Events.record(host, "simulator_started")
       record_create(ready, boot_source, {:ok, ready}, opts)
       {:ok, ready}
     else
@@ -1121,9 +1255,9 @@ defmodule Tuist.Sandboxes.Simulators do
   # telemetry for `Tuist.Sandboxes.PromExPlugin`. A refusal is a create the
   # fleet, the account's limits or its allowance had no room for; any other
   # error is a failure. `boot_source` is how it got its slot: `warm` (claimed
-  # from the warm pool), `packed` (onto the account's running host), `cold`
-  # (a new host), `refill` (a warm pool boot) or empty (refused before
-  # placing). `duration_ms` runs from the create call, so a create that
+  # from the warm pool), `spare` (claimed on the account's running Mac),
+  # `packed` (booted on the account's running host), `cold` (a new host),
+  # `refill` (a warm pool or spare boot) or empty (refused before placing). `duration_ms` runs from the create call, so a create that
   # answered `creating` is timed to when it got ready or failed.
   defp record_create(%Simulator{} = simulator, boot_source, result, opts) do
     {outcome, code, message, simulator, host_simulators} = create_outcome(simulator, result)
@@ -1154,10 +1288,12 @@ defmodule Tuist.Sandboxes.Simulators do
     })
   end
 
-  # A ready create also answers how many ready simulators its host holds.
+  # A ready create also answers how many ready simulators its host holds,
+  # without the spare an account has not claimed.
   defp create_outcome(_simulator, {:ok, ready}) do
-    held = Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^ready.sandbox_id and s.state == :ready), :count)
-    {"ready", "", "", ready, held}
+    held = from(s in Simulator, where: s.sandbox_id == ^ready.sandbox_id and s.state == :ready)
+    held = if ready.account_id, do: where(held, [s], s.account_id == ^ready.account_id), else: held
+    {"ready", "", "", ready, Repo.aggregate(held, :count)}
   end
 
   defp create_outcome(simulator, {:error, reason}) do
@@ -1262,7 +1398,7 @@ defmodule Tuist.Sandboxes.Simulators do
           (s.state == :failed and s.updated_at < ^stuck)
       )
 
-    from(s in Simulator, where: ^reaped)
+    from(s in Simulator, left_join: h in Sandbox, on: h.id == s.sandbox_id, where: ^reaped)
     |> Repo.all()
     |> Enum.each(fn simulator ->
       # A create whose task went, such as with a server restart, never
@@ -1282,7 +1418,7 @@ defmodule Tuist.Sandboxes.Simulators do
   @doc """
   How densely simulators fill their hosts now, per platform and pool
   (`:account` or `:warm`): the hosts that hold simulators and the ready
-  simulators on them. A Mac earns more as CI than one simulator does, so
+  simulators on them, without the spares of accounts' Macs. A Mac earns more as CI than one simulator does, so
   iOS pays only with about 2.5 simulators per Mac (Marek's decision C,
   2026-12-22); `Tuist.Sandboxes.PromExPlugin` publishes these for it.
   """
@@ -1291,12 +1427,12 @@ defmodule Tuist.Sandboxes.Simulators do
       join: h in Sandbox,
       on: h.id == s.sandbox_id,
       where: h.state in ^@host_states and is_nil(h.delete_requested_at),
-      group_by: [s.platform, is_nil(s.account_id)],
+      group_by: [s.platform, is_nil(h.account_id)],
       select: %{
         platform: s.platform,
-        warm: is_nil(s.account_id),
+        warm: is_nil(h.account_id),
         hosts: count(h.id, :distinct),
-        simulators: filter(count(s.id), s.state == :ready)
+        simulators: filter(count(s.id), s.state == :ready and (not is_nil(s.account_id) or is_nil(h.account_id)))
       }
     )
     |> Repo.all()
@@ -1305,18 +1441,20 @@ defmodule Tuist.Sandboxes.Simulators do
     end)
   end
 
-  # Ready simulators idle too long. The warm pool's emulators wait unused
-  # until claimed, and are replaced once old.
+  # Ready simulators idle too long. The warm pool's wait unused until
+  # claimed, and are replaced once old. A spare on an account's Mac goes with
+  # that Mac, however it ended.
   defp expired do
     idle = DateTime.add(now(), -@idle_seconds, :second)
 
     recycle = DateTime.add(now(), -@warm_max_age_seconds, :second)
 
     dynamic(
-      [s],
+      [s, h],
       s.state == :ready and
         ((not is_nil(s.account_id) and s.last_active_at < ^idle) or
-           (is_nil(s.account_id) and s.inserted_at < ^recycle))
+           (is_nil(s.account_id) and is_nil(h.account_id) and s.inserted_at < ^recycle) or
+           (is_nil(s.account_id) and h.state not in ^@host_states))
     )
   end
 
@@ -1342,6 +1480,7 @@ defmodule Tuist.Sandboxes.Simulators do
   defp reserve(account, %Simulator{platform: platform} = simulator, opts) do
     case take_slot(simulator, nil) do
       {:ok, simulator} ->
+        if platform == :ios, do: drop_crowding_spare(simulator.sandbox_id)
         {:ok, simulator, "packed"}
 
       # The slot is taken in the transaction that inserts the Mac, so the
@@ -1447,49 +1586,67 @@ defmodule Tuist.Sandboxes.Simulators do
   defp remove(%Simulator{} = simulator) do
     host = simulator.sandbox_id && Repo.get(Sandbox, simulator.sandbox_id)
 
-    if host && simulator.device_id && host.state in @host_states do
-      case Devices.delete(host, simulator.device_id, simulator.id) do
-        {:ok, _} ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning("sandboxes: simulator device not deleted (#{simulator.id})",
-            sandbox_id: simulator.sandbox_id,
-            reason: inspect(reason)
-          )
-      end
-    end
+    if host && simulator.device_id && host.state in @host_states, do: delete_device(host, simulator)
 
     # Read as deleted, since a view may have opened after the caller loaded it.
     {_, deleted} =
       Repo.delete_all(
-        from(s in Simulator, where: s.id == ^simulator.id, select: %{view_port: s.view_port, state: s.state})
+        from(s in Simulator,
+          where: s.id == ^simulator.id,
+          select: %{view_port: s.view_port, state: s.state, account_id: s.account_id}
+        )
       )
+
+    # A warm Mac goes whole, with its spare: the pool replaces Macs.
+    if host && is_nil(host.account_id),
+      do: Repo.delete_all(from(s in Simulator, where: s.sandbox_id == ^host.id and is_nil(s.account_id)))
 
     if host, do: release(host, deleted)
   end
 
+  defp delete_device(host, simulator) do
+    case Devices.delete(host, simulator.device_id, simulator.id) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: simulator device not deleted (#{simulator.id})",
+          sandbox_id: host.id,
+          reason: inspect(reason)
+        )
+    end
+  end
+
   defp release(host, deleted) do
-    # Only the call that deleted a ready one ends its billing.
-    for %{state: :ready} <- deleted, do: Events.record(host, "simulator_stopped")
+    # Only the call that deleted a ready one ends its billing, which a spare
+    # never started.
+    for %{state: :ready, account_id: id} when not is_nil(id) <- deleted, do: Events.record(host, "simulator_stopped")
     # Another simulator on the Mac can take the port later; it gets a fresh exposure.
     for %{view_port: port} <- deleted, port, do: Ports.unexpose(host, port)
     delete_empty_host(host)
   end
 
-  # The host's last simulator takes the host with it. Checked and marked under
+  # The host's last simulator takes the host with it, and a spare the account
+  # never claimed goes too. Checked and marked under
   # the create lock, so a create taking a slot on it either comes first and
   # keeps the host, or comes after and boots a new one.
   defp delete_empty_host(%Sandbox{} = host) do
     {:ok, empty?} =
       Repo.transaction(fn ->
-        # An unowned (warm) host takes no other simulator, so needs no lock.
+        # No create takes a slot on an unowned (warm) host, so it needs no lock.
         if host.account_id,
           do: Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
 
-        empty? = not Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^host.id))
+        held = from(s in Simulator, where: s.sandbox_id == ^host.id)
+        # Read again, since a claim may have moved the host to an account.
+        owned? = Repo.exists?(from(h in Sandbox, where: h.id == ^host.id and not is_nil(h.account_id)))
+        empty? = not Repo.exists?(if(owned?, do: where(held, [s], not is_nil(s.account_id)), else: held))
         # `host_with_slot/2` passes over a host whose delete was asked for.
-        if empty?, do: Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])
+        if empty? do
+          Repo.delete_all(held)
+          Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])
+        end
+
         empty?
       end)
 
