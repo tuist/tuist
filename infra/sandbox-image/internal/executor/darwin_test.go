@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +128,53 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 		}
 	})
 
+	t.Run("resolves Bazel's Xcode and SDK variables", func(t *testing.T) {
+		entries, _ := filepath.Glob("/Applications/Xcode_*.app")
+		if len(entries) == 0 {
+			t.Skip("no versioned Xcode")
+		}
+		app := entries[len(entries)-1]
+		version := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(app), "Xcode_"), ".app")
+		variables := []*re.Command_EnvironmentVariable{
+			// Bazel's form: version and build, unrelated to the app's name.
+			{Name: "XCODE_VERSION_OVERRIDE", Value: version + ".0.99Z999"},
+			{Name: "APPLE_SDK_PLATFORM", Value: "MacOSX"},
+			{Name: "APPLE_SDK_VERSION_OVERRIDE", Value: "1.0"},
+		}
+		script := `test "$DEVELOPER_DIR" = "` + app + `/Contents/Developer" && test -d "$SDKROOT" && case "$SDKROOT" in "` + app + `"/*) ;; *) exit 3;; esac && test -s "$(getconf DARWIN_USER_TEMP_DIR)xcrun_db" && xcrun clang -x c -c /dev/null -o out`
+		_, code, _, err := runConfined(request{}, script, nil, variables...)
+		if err != nil || code != 0 {
+			t.Fatalf("exit %d: %v", code, err)
+		}
+		_, _, _, err = runConfined(request{}, "true", nil, &re.Command_EnvironmentVariable{Name: "XCODE_VERSION_OVERRIDE", Value: "1.2.3.1A1"})
+		if err == nil || !strings.Contains(err.Error(), "not installed") {
+			t.Fatalf("an Xcode that is not installed ran: %v", err)
+		}
+	})
+
+	t.Run("never seeds an Xcode the action chose", func(t *testing.T) {
+		// Seeding runs the Xcode's tools as root.
+		fake := "/private/var/tuist-rbe-probe/Fake.app/Contents/Developer"
+		if err := os.MkdirAll(fake+"/usr/bin", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker := "/private/var/tuist-rbe-probe/ran-as-root"
+		_ = os.Remove(marker)
+		tool := "#!/bin/sh\n[ \"$(id -u)\" = 0 ] && touch " + marker + "\nexit 1\n"
+		for _, name := range []string{"xcodebuild", "xcrun"} {
+			if err := os.WriteFile(fake+"/usr/bin/"+name, []byte(tool), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, _, _, err := runConfined(request{}, "true", nil, &re.Command_EnvironmentVariable{Name: "DEVELOPER_DIR", Value: fake})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("root ran a tool of the action's DEVELOPER_DIR")
+		}
+	})
+
 	t.Run("refuses actions once draining", func(t *testing.T) {
 		drain()
 		defer os.Remove(darwinDrain)
@@ -138,7 +186,9 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 
 // runConfined runs script as a macOS action; it returns its UID, exit code
 // and cleanup error.
-func runConfined(r request, script string, extra *re.Platform_Property) (int, int32, error, error) {
+func runConfined(r request, script string, extra *re.Platform_Property, env ...*re.Command_EnvironmentVariable) (int, int32, error, error) {
+	env = append(env, &re.Command_EnvironmentVariable{Name: "PATH", Value: "/usr/bin:/bin:/usr/sbin:/sbin"})
+	slices.SortFunc(env, func(a, b *re.Command_EnvironmentVariable) int { return strings.Compare(a.Name, b.Name) })
 	cas := loopbackCAS{blobs: map[string][]byte{}}
 	properties := []*re.Platform_Property{{Name: "Arch", Value: "arm64"}, {Name: "OSFamily", Value: "Darwin"}}
 	if extra != nil {
@@ -146,7 +196,7 @@ func runConfined(r request, script string, extra *re.Platform_Property) (int, in
 	}
 	command := cas.putMessage(&re.Command{
 		Arguments:            []string{"/bin/sh", "-c", script},
-		EnvironmentVariables: []*re.Command_EnvironmentVariable{{Name: "PATH", Value: "/usr/bin:/bin:/usr/sbin:/sbin"}},
+		EnvironmentVariables: env,
 		OutputPaths:          []string{"out"},
 	})
 	action := cas.putMessage(&re.Action{CommandDigest: command, InputRootDigest: cas.putMessage(&re.Directory{}), Platform: &re.Platform{Properties: properties}})
