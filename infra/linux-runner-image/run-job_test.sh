@@ -278,8 +278,8 @@ set +e
 provider_rc=$?
 set -e
 test "${provider_rc}" = 7
-printf -- '--docker-teardown after\n--volume-teardown after\n' | cmp - "${teardown}/calls"
-echo "ok: a job with cache volumes routed hands them back after its Docker cache"
+printf -- '--checkout during\n--docker-teardown after\n--volume-teardown after\n--checkout-export after\n' | cmp - "${teardown}/calls"
+echo "ok: an API job with cache volumes routed mounts its cached checkout first, then hands its volumes back after its Docker cache and exports its checkout"
 
 # A Bitrise build gets the routing in the job env file its step reads, since
 # what the agent passes through to a build is not documented.

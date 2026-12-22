@@ -348,3 +348,64 @@ func TestCloneTokenIsScopedToTheRepositoryOrigin(t *testing.T) {
 		t.Errorf("job environment carries a credential:\n%s", script)
 	}
 }
+
+func TestKeepsAMountedCachedCheckoutAndFetchesIntoIt(t *testing.T) {
+	repo, first, second := repository(t)
+	// The host's master: a depth-1 clone at an older default-branch commit, its
+	// origin the repository's normalized URL, missing a file it held no LFS
+	// object for.
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	for _, args := range [][]string{
+		{"init", "--quiet", checkout},
+		{"-C", checkout, "remote", "add", "origin", "https://forge.example.com/acme/app"},
+		{"-C", checkout, "fetch", "--quiet", "--depth=1", "file://" + repo, first},
+		{"-C", checkout, "checkout", "--quiet", "--detach", first},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "master-marker"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(checkout, "file.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fakeServer{}
+	server := httptest.NewServer(f.handler())
+	defer server.Close()
+	j := job{
+		WorkflowJobID: 4000000000000002, RepositoryURL: "file://" + repo, Ref: "refs/heads/main", CommitSHA: second,
+		Script:    `git rev-parse HEAD; cat file.txt; git remote get-url origin; echo "checkout=$TUIST_JOB_CHECKOUT"`,
+		ReportURL: server.URL + "/jobs", ReportToken: "report-token",
+	}
+	cfg := config{buildsDir: t.TempDir(), checkoutDir: checkout, flushInterval: 50 * time.Millisecond}
+	if err := run(context.Background(), j, cfg); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	log := f.log()
+	for _, want := range []string{"Using the cached checkout", second, "second", "file://" + repo, "checkout=" + checkout} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(checkout, ".git", "master-marker")); err != nil {
+		t.Errorf("the cached checkout was replaced: %v", err)
+	}
+	if f.finish["exit_status"] != float64(0) {
+		t.Errorf("finish = %v", f.finish)
+	}
+}
+
+func TestAJobWithoutACachedCheckoutClonesIntoAnEmptyDirectory(t *testing.T) {
+	repo, _, second := repository(t)
+	f := &fakeServer{}
+	runJob(t, f, job{RepositoryURL: "file://" + repo, CommitSHA: second, Script: `echo "checkout=$TUIST_JOB_CHECKOUT"`})
+
+	log := f.log()
+	if strings.Contains(log, "Using the cached checkout") || !strings.Contains(log, "/job-4000000000000001") {
+		t.Errorf("log:\n%s", log)
+	}
+}

@@ -630,3 +630,11 @@ that one commit), fetches the bundle instead of cloning and never logs its URL,
 masks secret values, streams logs with Buildkite-style timestamp markers and
 stops the process group on cancel or timeout. Job outcomes exit 0. Validate with
 `GOWORK=off go test -race ./...` from `job-runner/` and `api-dispatch_test.sh`.
+On Linux, with cache volumes routed, `run-job.sh` first mounts the repository's
+cached checkout (`tuist-cache-volume --checkout`) at `<builds>/checkout`, which
+it names as the job runner's `--checkout-dir`, and runs `--checkout-export`
+after the job. The job runner keeps a mounted checkout (a `.git` directory
+there), points its origin at the job's URL and fetches into it; without one it
+clears the directory and clones as before. The script gets the path as
+`TUIST_JOB_CHECKOUT`. The server decides whether the job gets a checkout and
+whether its export may move the master (`CacheVolumes.allocate_checkout/1`).

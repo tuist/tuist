@@ -35,8 +35,9 @@ awk '/^if \[ -s "\$\{JIT_PATH\}.gitlab.json" \]/ {exit} {print}' run-job.sh |
 # unsetting it, post_job tears down that runner's real Docker and cache volumes.
 TUIST_RUNNER_JIT_PATH="${JIT_OUTPUT_PATH}" env -u TUIST_DOCKER_CACHE -u TUIST_CACHE_VOLUME_URL bash "${fixtures}/run.sh"
 grep -q -- "--job-file ${JIT_OUTPUT_PATH}.api-job.json" "${JIT_OUTPUT_PATH}.observed"
+grep -q -- "--checkout-dir /home/runner/work/checkout" "${JIT_OUTPUT_PATH}.observed"
 grep -q "http://kura-local:4000" "${JIT_OUTPUT_PATH}.observed"
-echo "ok: run-job.sh hands the staged job to the executor with the cache endpoint"
+echo "ok: run-job.sh hands the staged job to the executor with the cache endpoint and its checkout directory"
 
 awk '/      if ! api_job=/ {copying=1} copying && /      jit=/ {exit} copying {print}' ../runner-image/dispatch-poll.sh |
   sed -e "s|/tmp/dispatch.json|${fixtures}/dispatch.json|g" \

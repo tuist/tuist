@@ -2,8 +2,9 @@
 //
 // The server hands the claiming VM one job: a repository, a commit and a
 // Bash script. This program checks the commit out (from the repository, or
-// from the Git bundle the job's source URL serves when it has one), runs the
-// script, streams
+// from the Git bundle the job's source URL serves when it has one), into the
+// cached checkout run-job.sh mounted at the checkout directory when there is
+// one, runs the script, streams
 // its masked output to the job-scoped report endpoints and reports the exit
 // status. Job outcomes exit 0, like tuist-gitlab-runner, because the
 // runners-controller reads a non-zero exit as a runner death.
@@ -59,7 +60,11 @@ type job struct {
 }
 
 type config struct {
-	buildsDir     string
+	buildsDir string
+	// checkoutDir is where the job is checked out, by default
+	// <buildsDir>/job-<id>. run-job.sh names it when it mounts a cached checkout
+	// there first.
+	checkoutDir   string
 	resultFile    string
 	flushInterval time.Duration
 }
@@ -67,6 +72,7 @@ type config struct {
 func main() {
 	jobFile := flag.String("job-file", "", "Path to the staged job.")
 	buildsDir := flag.String("builds-dir", "/home/runner/work", "Directory the repository is checked out under.")
+	checkoutDir := flag.String("checkout-dir", "", "Directory the repository is checked out in. Defaults to <builds-dir>/job-<id>.")
 	resultFile := flag.String("result-file", "", "Where to write succeeded, failed or canceled once the job ends.")
 	flag.Parse()
 
@@ -79,7 +85,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
-	if err := run(ctx, j, config{buildsDir: *buildsDir, resultFile: *resultFile, flushInterval: 2 * time.Second}); err != nil {
+	if err := run(ctx, j, config{buildsDir: *buildsDir, checkoutDir: *checkoutDir, resultFile: *resultFile, flushInterval: 2 * time.Second}); err != nil {
 		fmt.Fprintln(os.Stderr, "tuist-job-runner:", err)
 		os.Exit(1)
 	}
@@ -177,7 +183,10 @@ func execute(ctx context.Context, j job, cfg config, log *jobLog, cancel <-chan 
 	deadline := time.Now().Add(timeout)
 
 	fmt.Fprintf(log, "Running %s on Tuist Runners\n", displayName(j))
-	checkout := filepath.Join(cfg.buildsDir, "job-"+strconv.FormatInt(j.WorkflowJobID, 10))
+	checkout := cfg.checkoutDir
+	if checkout == "" {
+		checkout = filepath.Join(cfg.buildsDir, "job-"+strconv.FormatInt(j.WorkflowJobID, 10))
+	}
 	fmt.Fprintf(log, "Checking out %s at %s\n", j.RepositoryURL, j.CommitSHA)
 	if err := checkoutUnlessCancelled(ctx, j, checkout, log, deadline, cancel); err != nil {
 		select {
@@ -204,7 +213,7 @@ func execute(ctx context.Context, j job, cfg config, log *jobLog, cancel <-chan 
 
 	cmd := exec.Command("bash", "--login", script.Name())
 	cmd.Dir = checkout
-	cmd.Env = jobEnvironment(j)
+	cmd.Env = append(jobEnvironment(j), "TUIST_JOB_CHECKOUT="+checkout)
 	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -280,13 +289,14 @@ func checkoutUnlessCancelled(ctx context.Context, j job, dir string, log io.Writ
 
 // checkoutRepository fetches only the job's commit. Servers that refuse
 // fetching an unadvertised SHA get the ref instead, which must contain it.
+//
+// A cached checkout mounted at dir (a clone of the host's master, at a recent
+// default-branch commit) is kept, so the fetch sends only what changed since
+// that commit. Without one, dir is cleared and starts empty.
 func checkoutRepository(ctx context.Context, j job, dir string, log io.Writer, deadline time.Time) error {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
-	if err := os.RemoveAll(dir); err != nil {
-		return errors.New("the checkout directory could not be cleared")
-	}
 	gitEnv := cloneEnvironment(j)
 	git := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", args...)
@@ -296,13 +306,25 @@ func checkoutRepository(ctx context.Context, j job, dir string, log io.Writer, d
 		return cmd.Run()
 	}
 
-	if err := git("init", "--quiet", dir); err != nil {
-		return errors.New("git init failed")
-	}
-	// Tools that name the repository from its remote, as Tuist does for the
-	// builds it reports, find it even when the commit comes from a bundle.
-	if err := git("-C", dir, "remote", "add", "origin", j.RepositoryURL); err != nil {
-		return errors.New("the remote could not be added")
+	if cachedCheckout(dir) {
+		fmt.Fprintln(log, "Using the cached checkout")
+		// The master's origin is the repository's normalized URL; fetch from the
+		// one the job names.
+		if err := git("-C", dir, "remote", "set-url", "origin", j.RepositoryURL); err != nil {
+			return errors.New("the remote could not be set")
+		}
+	} else {
+		if err := os.RemoveAll(dir); err != nil {
+			return errors.New("the checkout directory could not be cleared")
+		}
+		if err := git("init", "--quiet", dir); err != nil {
+			return errors.New("git init failed")
+		}
+		// Tools that name the repository from its remote, as Tuist does for the
+		// builds it reports, find it even when the commit comes from a bundle.
+		if err := git("-C", dir, "remote", "add", "origin", j.RepositoryURL); err != nil {
+			return errors.New("the remote could not be added")
+		}
 	}
 	if j.SourceURL != "" {
 		if err := fetchBundle(ctx, j, dir, git); err != nil {
@@ -317,10 +339,17 @@ func checkoutRepository(ctx context.Context, j job, dir string, log io.Writer, d
 			return errors.New("the ref could not be fetched")
 		}
 	}
-	if err := git("-C", dir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", j.CommitSHA); err != nil {
+	// --force: a cached checkout's tree leaves out the LFS files its host lacks.
+	if err := git("-C", dir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", "--detach", j.CommitSHA); err != nil {
 		return errors.New("the commit could not be checked out")
 	}
 	return nil
+}
+
+// cachedCheckout reports whether run-job.sh mounted a cached checkout at dir.
+func cachedCheckout(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err == nil && info.IsDir()
 }
 
 // bundleRef is the one ref of the bundle the CLI uploads for a remote build:
@@ -359,7 +388,12 @@ func fetchBundle(ctx context.Context, j job, dir string, git func(...string) err
 		return errors.New("the source could not be staged")
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, ".git", "shallow"), []byte(j.CommitSHA+"\n"), 0o644); err != nil {
+	shallow, err := os.OpenFile(filepath.Join(dir, ".git", "shallow"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return errors.New("the checkout could not be prepared")
+	}
+	_, err = shallow.WriteString(j.CommitSHA + "\n")
+	if closeErr := shallow.Close(); err != nil || closeErr != nil {
 		return errors.New("the checkout could not be prepared")
 	}
 	if err := git("-C", dir, "fetch", "--quiet", "--no-tags", bundle.Name(), bundleRef); err != nil {

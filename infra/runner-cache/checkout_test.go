@@ -700,7 +700,12 @@ func TestCheckoutTasksAreValidated(t *testing.T) {
 	c, _ := newCheckouts(t)
 	c.queue, c.ready = make(chan string, 1), true
 	for name, mutate := range map[string]func(*CheckoutTask){
-		"other host":            func(t *CheckoutTask) { t.CloneURL = "https://example.com/org/repo" },
+		"plain HTTP":            func(t *CheckoutTask) { t.CloneURL = "http://git.example.com/org/repo" },
+		"credentials":           func(t *CheckoutTask) { t.CloneURL = "https://user:token@git.example.com/org/repo" },
+		"query":                 func(t *CheckoutTask) { t.CloneURL = "https://git.example.com/org/repo?x=1" },
+		"fragment":              func(t *CheckoutTask) { t.CloneURL = "https://git.example.com/org/repo#x" },
+		"parent segment":        func(t *CheckoutTask) { t.CloneURL = "https://git.example.com/org/../repo" },
+		"no path":               func(t *CheckoutTask) { t.CloneURL = "https://git.example.com" },
 		"option branch":         func(t *CheckoutTask) { t.DefaultBranch = "--upload-pack=evil" },
 		"dotted branch":         func(t *CheckoutTask) { t.DefaultBranch = "a..b" },
 		"short commit":          func(t *CheckoutTask) { t.Commit = "abc" },
@@ -718,6 +723,14 @@ func TestCheckoutTasksAreValidated(t *testing.T) {
 		mutate(&task)
 		if c.Enqueue(task) {
 			t.Fatalf("%s accepted", name)
+		}
+	}
+	// API jobs name repositories on any forge.
+	for _, url := range []string{"https://git.example.com/acme/app", "https://git.example.com:8443/group/sub/repo.git"} {
+		task := checkoutTestTask()
+		task.Export, task.CloneURL = c.Incoming("job"), url
+		if !c.validTask(task) {
+			t.Fatalf("%s refused", url)
 		}
 	}
 	first := exportFrom(t, c, "first", checkoutTestCommit, nil)

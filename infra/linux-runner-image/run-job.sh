@@ -179,7 +179,7 @@ CHECKOUT_STATE="${STATE_HOME}/.tuist-checkout.json"
 # whichever CI provider ran it. After the job and outside its billed time; it
 # never affects the exit code. Each step does nothing when the job attached
 # nothing it covers.
-post_job() { # [github]
+post_job() { # [checkout]
   # Clean the job's Docker cache volume and hand it back, or report that a job
   # without one used Docker.
   if [ "${TUIST_DOCKER_CACHE:-}" = "1" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
@@ -191,10 +191,10 @@ post_job() { # [github]
     "${CACHE_VOLUME_BIN}" --volume-teardown || true
   fi
   # Hand the host what the job's checkout added; the host verifies it and
-  # builds the next cached checkout from it. Only GitHub jobs get a checkout
-  # grant, and the state file is job-writable, so other providers skip it
-  # rather than pack a tree the host will refuse.
-  if [ "${1:-}" = github ] && [ -s "${CHECKOUT_STATE}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+  # builds the next cached checkout from it. Only GitHub and API jobs get a
+  # checkout grant, and the state file is job-writable, so other providers skip
+  # it rather than pack a tree the host will refuse.
+  if [ "${1:-}" = checkout ] && [ -s "${CHECKOUT_STATE}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
     "${CACHE_VOLUME_BIN}" --checkout-export || true
   fi
 }
@@ -206,9 +206,20 @@ run_executor() {
 
 if [ -s "${JIT_PATH}.api-job.json" ]; then
   [ -x "${AGENT_BIN}/vitals.sh" ] && "${AGENT_BIN}/vitals.sh" &
+  api_builds="${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}"
+  api_checkout="${api_builds}/checkout"
+  api_export=""
+  # Mount the repository's cached checkout where tuist-job-runner checks out,
+  # so its fetch sends only what changed since the host's master. The host
+  # decides whether there is one; any miss leaves the directory empty and the
+  # job clones as before.
+  if [ -n "${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+    "${CACHE_VOLUME_BIN}" --checkout "${api_checkout}" || true
+    api_export=checkout
+  fi
   run_executor "${AGENT_BIN}/tuist-job-runner" --job-file "${JIT_PATH}.api-job.json" \
-    --builds-dir "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}"
-  post_job
+    --builds-dir "${api_builds}" --checkout-dir "${api_checkout}"
+  post_job ${api_export:+"${api_export}"}
   exit "${rc}"
 fi
 
@@ -569,5 +580,5 @@ fi
 
 wait_executor
 [ -n "${watchdog_pid:-}" ] && kill "${watchdog_pid}" 2>/dev/null || true
-post_job github
+post_job checkout
 exit "${rc}"

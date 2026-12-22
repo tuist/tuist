@@ -37,7 +37,11 @@ const (
 const checkoutRefusedFor = 24 * time.Hour
 
 var checkoutScope = regexp.MustCompile(`^[a-f0-9]{64}$`)
-var checkoutRepository = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
+
+// checkoutRepository is the master's origin: a GitHub repository, or the
+// repository an API job names. Plain HTTPS with no credentials, query or
+// fragment; the host never fetches from it, and jobs set their own credentials.
+var checkoutRepository = regexp.MustCompile(`^https://[a-z0-9][a-z0-9.-]{0,252}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$`)
 var checkoutCommit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 var checkoutBranch = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,255}$`)
 var checkoutUse = regexp.MustCompile(`^[a-f0-9-]{36}$`)
@@ -438,9 +442,21 @@ func (c *Checkouts) discard(task CheckoutTask) {
 	}
 }
 
+func validCloneURL(url string) bool {
+	if len(url) > 2048 || !checkoutRepository.MatchString(url) {
+		return false
+	}
+	for _, segment := range strings.Split(url, "/")[3:] {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Checkouts) validTask(task CheckoutTask) bool {
 	branch := task.DefaultBranch
-	valid := checkoutScope.MatchString(task.Scope) && task.Generation >= 0 && checkoutRepository.MatchString(task.CloneURL) &&
+	valid := checkoutScope.MatchString(task.Scope) && task.Generation >= 0 && validCloneURL(task.CloneURL) &&
 		checkoutBranch.MatchString(branch) && !strings.Contains(branch, "..") && !strings.HasPrefix(branch, "-") &&
 		!strings.HasPrefix(branch, "/") && !strings.HasSuffix(branch, "/") &&
 		(task.Commit == "" || checkoutCommit.MatchString(task.Commit)) && checkoutUse.MatchString(task.Use) && task.BaseGeneration >= 0 &&
