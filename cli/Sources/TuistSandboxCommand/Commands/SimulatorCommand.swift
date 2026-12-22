@@ -117,6 +117,12 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var device: String?
 
+    @Option(
+        name: .long,
+        help: "iOS only: the runtime to run the simulator on, as Xcode names it, such as \"iOS 27.2\". Defaults to the newest the Mac has."
+    )
+    var runtime: String?
+
     @Option(name: .long, help: "A Preview's ID or link to install and launch once the simulator is booted.")
     var preview: String?
 
@@ -130,6 +136,7 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             options: options.values,
             platform: platform.rawValue,
             device: device,
+            runtime: runtime,
             previewID: preview,
             open: open
         )
