@@ -3092,10 +3092,12 @@ sandboxes:
       enabled: true
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
-  # `sandbox_runner_cache` flag. No template placeholder yet, so only
-  # disk-snapshot creates (which cold boot) attach one.
+  # `sandbox_runner_cache` flag. Template shapes carry the cache placeholder,
+  # so a template create attaches one while still restoring from memory
+  # (about 60 ms on staging, 2026-12-21) instead of cold booting from a disk
+  # snapshot. Every daemon reads `cache_placeholder` (sha-fb61557e3e93).
   cacheImagesGiB: 30
-  cacheDriveInTemplate: false
+  cacheDriveInTemplate: true
   # Paused Orbs otherwise pile up on their nodes over a working day; a resume
   # after four hours cold boots from the archive instead.
   archiveAfterHours: 4
