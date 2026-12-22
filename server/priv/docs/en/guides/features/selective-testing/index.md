@@ -63,7 +63,7 @@ Coverage-based selection needs full runs: a run of every test becomes the baseli
 > | Gradle plugin | 0.33.0 or later |
 > | Struo | 4.1.0 or later |
 >
-> In Xcode projects, Swift Testing suites record what each test executed with the `.coverageAttribution` trait of TestCoverageAttribution 0.6.0 or later. An older client ignores the rules: it selects whenever selection is on, so set up full runs yourself, as each project type's guide describes under its manual setup.
+> In Xcode projects, Swift Testing suites record what each test executed with the `.coverageAttribution` trait of TestCoverageAttribution 0.6.0 or later. An older client doesn't fully follow the rules: it ignores the coverage level they choose and, in a generated Xcode project, keeps skipping the targets whose hash already passed even when the rules ask for a full run. Such a run's **Selective Testing** tab says "Set to run every test, but skipped unchanged modules". Update the client, or set up full runs yourself as each project type's guide describes under its manual setup.
 
 ### How rules decide {#how-rules-decide}
 
