@@ -19,7 +19,7 @@ msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:159
 #: lib/tuist_web/live/sandbox_live.html.heex:261
-#: lib/tuist_web/live/simulator_live.html.heex:670
+#: lib/tuist_web/live/simulator_live.html.heex:669
 #: lib/tuist_web/live/simulators_live.html.heex:121
 #, elixir-autogen, elixir-format
 msgid "Cancel"
@@ -1130,8 +1130,8 @@ msgstr ""
 msgid "Creating…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:655
-#: lib/tuist_web/live/simulator_live.html.heex:678
+#: lib/tuist_web/live/simulator_live.html.heex:654
+#: lib/tuist_web/live/simulator_live.html.heex:677
 #, elixir-autogen, elixir-format
 msgid "Delete simulator"
 msgstr ""
@@ -1146,7 +1146,7 @@ msgstr ""
 msgid "The account's newest previews with an iOS simulator build."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:657
+#: lib/tuist_web/live/simulator_live.html.heex:656
 #, elixir-autogen, elixir-format
 msgid "The device and the apps on it are deleted. Anyone watching it loses the live view."
 msgstr ""
@@ -1401,7 +1401,7 @@ msgstr ""
 msgid "Launch preview"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:569
+#: lib/tuist_web/live/simulator_live.html.heex:568
 #, elixir-autogen, elixir-format
 msgid "No previews to launch yet. Share one with tuist share, then launch it here."
 msgstr ""
@@ -1559,12 +1559,12 @@ msgstr ""
 msgid "Booting the simulator… %{seconds} s"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:631
+#: lib/tuist_web/live/simulator_live.html.heex:630
 #, elixir-autogen, elixir-format
 msgid "Run"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:633
+#: lib/tuist_web/live/simulator_live.html.heex:632
 #, elixir-autogen, elixir-format
 msgid "Run %{name}"
 msgstr ""
@@ -1579,7 +1579,7 @@ msgstr ""
 msgid "Apps in"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:578
+#: lib/tuist_web/live/simulator_live.html.heex:577
 #, elixir-autogen, elixir-format
 msgid "No previews match. Try another project or search."
 msgstr ""
