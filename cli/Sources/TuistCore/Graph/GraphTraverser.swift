@@ -25,8 +25,8 @@ public class GraphTraverser: GraphTraversing {
     public var dependencies: [GraphDependency: Set<GraphDependency>] { graph.dependencies }
 
     private let graph: Graph
-    private let conditionCache = ConditionCache()
-    private let conditionalTargets: Set<GraphDependency>
+    private let conditionCache = ShardedGraphCache<PlatformCondition.CombinationResult>()
+    private let conditionIndexCache = ThreadSafe<ConditionIndex?>(nil)
     private let precompiledSwiftMacroExecutablesCache = GraphCache<GraphDependency, Set<String>>()
     private let precompiledDynamicLibrariesAndFrameworksCache = GraphCache<GraphDependency, [GraphDependency]>()
     private let linkableDependenciesCache = GraphCache<LinkableDependenciesKey, Set<GraphDependencyReference>>()
@@ -65,7 +65,6 @@ public class GraphTraverser: GraphTraversing {
 
     public required init(graph: Graph) {
         self.graph = graph
-        conditionalTargets = Self.computeConditionalTargets(graph: graph)
     }
 
     private static func computeConditionalTargets(graph: Graph) -> Set<GraphDependency> {
@@ -2019,68 +2018,142 @@ public class GraphTraverser: GraphTraversing {
             return .condition(nil)
         }
 
-        if !conditionalTargets.contains(rootDependency), !conditionalTargets.contains(transitiveDependency) {
+        let index = conditionIndex()
+        let root = index.dependencies.numbers[rootDependency]
+        let transitive = index.dependencies.numbers[transitiveDependency]
+        let transitiveIsConditional = transitive.map { index.isConditional[$0] }
+            ?? index.conditionalTargets.contains(transitiveDependency)
+        if !transitiveIsConditional,
+           !(root.map { index.isConditional[$0] } ?? index.conditionalTargets.contains(rootDependency))
+        {
             return .condition(nil)
         }
 
-        if let cached = conditionCache[(rootDependency, transitiveDependency)] {
+        // A dependency that is not in the graph has no dependencies to traverse.
+        guard let root else { return .incompatible }
+        return combinedCondition(
+            to: ConditionWalkTarget(
+                number: transitive ?? -1,
+                isConditional: transitiveIsConditional,
+                xcframework: transitiveDependency.xcframeworkDependency
+            ),
+            from: root,
+            index: index
+        )
+    }
+
+    /// The dependency `combinedCondition(to:from:)` resolves conditions to, by number. Dependencies outside the graph get
+    /// -1, which no edge points to.
+    private struct ConditionWalkTarget {
+        let number: Int
+        let isConditional: Bool
+        let xcframework: GraphDependency.XCFramework?
+    }
+
+    /// `combinedCondition(to:from:)` over dependency numbers. The walk visits every dependency below the root, so keying
+    /// its edges and its memo by numbers instead of hashing `GraphDependency` values keeps the shared memo's critical
+    /// sections short when targets are processed concurrently.
+    private func combinedCondition(
+        to transitive: ConditionWalkTarget,
+        from root: Int,
+        index: ConditionIndex
+    ) -> PlatformCondition.CombinationResult {
+        if !transitive.isConditional, !index.isConditional[root] {
+            return .condition(nil)
+        }
+
+        let cacheKey = Self.edgeKey(root, transitive.number)
+        if let cached = conditionCache[cacheKey] {
             return cached
         }
 
-        // if we're at a leaf dependency, there is nothing else to traverse.
-        guard let dependencies = graph.dependencies[rootDependency] else { return .incompatible }
-
+        let dependencies = index.dependencies.children[root]
         let result: PlatformCondition.CombinationResult
-        let xcframework = transitiveDependency.xcframeworkDependency
-        let hasDirectDependency = dependencies.contains(transitiveDependency)
+        let xcframework = transitive.xcframework
+        let hasDirectDependency = dependencies.contains(transitive.number)
+        let directCondition = index.conditions[cacheKey]
 
         // Signature normalization can coalesce direct and transitive XCFramework references.
         // Preserve direct-edge precedence for other dependency kinds.
-        if hasDirectDependency,
-           xcframework == nil || graph.dependencyConditions[(rootDependency, transitiveDependency)] == nil
-        {
-            result = .condition(graph.dependencyConditions[(rootDependency, transitiveDependency)])
+        if hasDirectDependency, xcframework == nil || directCondition == nil {
+            result = .condition(directCondition)
         } else {
             // Capture the filters that could be applied to intermediate dependencies
             // A --> (.ios) B --> C : C should have the .ios filter applied due to B
-            let filters = dependencies.map { node -> PlatformCondition.CombinationResult in
-                let currentCondition = graph.dependencyConditions[(rootDependency, node)]
-                if node == transitiveDependency {
-                    return .condition(currentCondition)
-                }
-                // Dynamic linkers absorb static dependencies; source dynamic targets also link their own frameworks.
-                // Precompiled dynamic frameworks still propagate their dynamic dependencies to the consumer.
-                if hasDirectDependency,
-                   canDependencyLinkStaticProducts(dependency: node),
-                   node.isTarget || xcframework?.linking == .static
-                {
-                    return .incompatible
-                }
-                let transitive = combinedCondition(to: transitiveDependency, from: node)
-                switch transitive {
-                case .incompatible:
-                    return .incompatible
-                case let .condition(.some(condition)):
-                    return condition.intersection(currentCondition)
-                case .condition:
-                    return .condition(currentCondition)
-                }
-            }
-
-            // Union our filters because multiple paths could lead to the same dependency (e.g. AVFoundation)
+            //
+            // Union the filters because multiple paths could lead to the same dependency (e.g. AVFoundation)
             //  A --> (.ios) B --> C
             //  A --> (.macos) D --> C
             // C should have `[.ios, .macos]` set for filters to satisfy both paths
-            let transitiveFilters = filters.compactMap { $0 }
-                .reduce(PlatformCondition.CombinationResult.incompatible) { result, condition in
-                    result.combineWith(condition)
+            var filters = PlatformCondition.CombinationResult.incompatible
+            for node in dependencies {
+                let currentCondition = index.conditions[Self.edgeKey(root, node)]
+                let filter: PlatformCondition.CombinationResult
+                if node == transitive.number {
+                    filter = .condition(currentCondition)
+                } else if hasDirectDependency,
+                          canDependencyLinkStaticProducts(dependency: index.dependencies.dependencies[node]),
+                          index.dependencies.dependencies[node].isTarget || xcframework?.linking == .static
+                {
+                    // Dynamic linkers absorb static dependencies; source dynamic targets also link their own frameworks.
+                    // Precompiled dynamic frameworks still propagate their dynamic dependencies to the consumer.
+                    filter = .incompatible
+                } else {
+                    switch combinedCondition(to: transitive, from: node, index: index) {
+                    case .incompatible:
+                        filter = .incompatible
+                    case let .condition(.some(condition)):
+                        filter = condition.intersection(currentCondition)
+                    case .condition:
+                        filter = .condition(currentCondition)
+                    }
                 }
-
-            result = transitiveFilters
+                filters = filters.combineWith(filter)
+            }
+            result = filters
         }
 
-        conditionCache[(rootDependency, transitiveDependency)] = result
+        conditionCache[cacheKey] = result
         return result
+    }
+
+    private static func edgeKey(_ from: Int, _ to: Int) -> Int {
+        from << 32 | (to & 0xFFFF_FFFF)
+    }
+
+    /// The dependency index plus what `combinedCondition(to:from:)` reads for every dependency it visits, by number.
+    /// It is built on first use: most traversers never resolve a condition, and finding the conditional targets walks
+    /// the graph.
+    private struct ConditionIndex {
+        let dependencies: DependencyIndex
+        let conditionalTargets: Set<GraphDependency>
+        let isConditional: [Bool]
+        let conditions: [Int: PlatformCondition]
+    }
+
+    private func conditionIndex() -> ConditionIndex {
+        conditionIndexCache.mutate { cache in
+            if let cache { return cache }
+            let dependencies = dependencyIndex()
+            let conditionalTargets = Self.computeConditionalTargets(graph: graph)
+            var isConditional = [Bool](repeating: false, count: dependencies.dependencies.count)
+            for dependency in conditionalTargets {
+                if let number = dependencies.numbers[dependency] { isConditional[number] = true }
+            }
+            var conditions: [Int: PlatformCondition] = [:]
+            for (edge, condition) in graph.dependencyConditions {
+                guard let from = dependencies.numbers[edge.from], let to = dependencies.numbers[edge.to] else { continue }
+                conditions[Self.edgeKey(from, to)] = condition
+            }
+            let index = ConditionIndex(
+                dependencies: dependencies,
+                conditionalTargets: conditionalTargets,
+                isConditional: isConditional,
+                conditions: conditions
+            )
+            cache = index
+            return index
+        }
     }
 
     public func externalTargetSupportedPlatforms() -> [GraphTarget: Set<Platform>] {

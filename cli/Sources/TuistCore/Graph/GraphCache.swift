@@ -16,16 +16,22 @@ final class GraphCache<Key: Hashable, Value> {
     }
 }
 
-/// Cache designed to store `PlatformCondition.CombinationResult` for `GraphTraverser`
-typealias ConditionCache = GraphCache<GraphEdge, PlatformCondition.CombinationResult>
+/// A `GraphCache` keyed by integers and split into independently locked shards, for caches that many threads read and
+/// write at once.
+final class ShardedGraphCache<Value> {
+    private static var shardCount: Int { 64 }
+    private let shards = (0 ..< ShardedGraphCache.shardCount).map { _ in ThreadSafe<[Int: Value]>([:]) }
 
-extension ConditionCache {
-    subscript(_ edge: (GraphDependency, GraphDependency)) -> Value? {
+    subscript(_ key: Int) -> Value? {
         get {
-            self[GraphEdge(from: edge.0, to: edge.1)]
+            shards[shard(key)].withValue { $0[key] }
         }
         set {
-            self[GraphEdge(from: edge.0, to: edge.1)] = newValue
+            shards[shard(key)].mutate { $0[key] = newValue }
         }
+    }
+
+    private func shard(_ key: Int) -> Int {
+        Int((UInt(bitPattern: key) &* 0x9E37_79B9_7F4A_7C15) >> 58)
     }
 }
