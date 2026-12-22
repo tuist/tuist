@@ -174,7 +174,11 @@ defmodule TuistWeb.Endpoint do
   # (see `TuistWeb.Plugs.DeflateBodyReader`), and bodies past 1MB share a
   # per-node budget while they are parsed (see `TuistWeb.LargeBodyLimiter`).
   plug TuistWeb.Plugs.BoundedParsersPlug,
-    parsers: [:urlencoded, :multipart, {:json, max_parse_heap_size: 128_000_000}],
+    parsers: [
+      :urlencoded,
+      {:multipart, file_length: 50_000_000},
+      {:json, max_parse_heap_size: 128_000_000}
+    ],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library(),
     body_reader:

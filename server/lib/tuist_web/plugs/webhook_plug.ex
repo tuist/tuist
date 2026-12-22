@@ -39,22 +39,18 @@ defmodule TuistWeb.Plugs.WebhookPlug do
   @impl true
   def init(options) do
     read_timeout = Keyword.get(options, :read_timeout, 15_000)
-    body_length = Keyword.get(options, :body_length)
-
-    parser_options =
-      maybe_put_parser_option(
-        [
-          parsers: [:json],
-          body_reader: {CacheBodyReader, :read_body, []},
-          json_decoder: Phoenix.json_library(),
-          read_timeout: read_timeout
-        ],
-        :length,
-        body_length
-      )
+    # Plug 1.21 lowered the JSON parser's default length from 8MB to 1MB.
+    # Webhooks without `:body_length`, such as Kura's analytics batches, keep 8MB.
+    body_length = Keyword.get(options, :body_length, 8_000_000)
 
     parser_opts =
-      Plug.Parsers.init(parser_options)
+      Plug.Parsers.init(
+        parsers: [:json],
+        body_reader: {CacheBodyReader, :read_body, []},
+        json_decoder: Phoenix.json_library(),
+        read_timeout: read_timeout,
+        length: body_length
+      )
 
     Keyword.put(options, :parser_opts, parser_opts)
   end
@@ -218,9 +214,6 @@ defmodule TuistWeb.Plugs.WebhookPlug do
       |> send_resp(413, "Payload Too Large")
       |> halt()
   end
-
-  defp maybe_put_parser_option(options, _key, nil), do: options
-  defp maybe_put_parser_option(options, key, value), do: Keyword.put(options, key, value)
 
   defp parse_secret!({m, f, a}, _conn), do: apply(m, f, a)
   defp parse_secret!(fun, conn) when is_function(fun, 1), do: fun.(conn)
