@@ -1181,6 +1181,11 @@ defmodule TuistWeb.Router do
         get "/snapshots", SandboxesController, :list_snapshots
         get "/snapshots/:snapshot_id", SandboxesController, :show_snapshot
         delete "/snapshots/:snapshot_id", SandboxesController, :delete_snapshot
+        get "/egress-policies", SandboxesController, :list_egress_policies
+        post "/egress-policies", SandboxesController, :create_egress_policy
+        get "/egress-policies/:policy", SandboxesController, :show_egress_policy
+        patch "/egress-policies/:policy", SandboxesController, :update_egress_policy
+        delete "/egress-policies/:policy", SandboxesController, :delete_egress_policy
         get "/analytics", SandboxesController, :analytics
         get "/usage", SandboxesController, :usage
         get "/simulators", SandboxesController, :index_simulators
@@ -1233,6 +1238,9 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/resume", SandboxesController, :resume
         post "/:sandbox_id/extend", SandboxesController, :extend
         post "/:sandbox_id/view", SandboxesController, :view
+        put "/:sandbox_id/egress", SandboxesController, :update_egress
+        delete "/:sandbox_id/egress", SandboxesController, :open_egress
+        get "/:sandbox_id/egress/log", SandboxesController, :egress_log
         post "/:sandbox_id/archive", SandboxesController, :archive
         post "/:sandbox_id/snapshots", SandboxesController, :create_snapshot
         delete "/:sandbox_id", SandboxesController, :delete
@@ -2286,6 +2294,8 @@ defmodule TuistWeb.Router do
       live "/runners/volumes/:id", RunnerVolumesLive
       live "/sandboxes", SandboxesLive
       live "/sandboxes/instances", SandboxInstancesLive
+      live "/sandboxes/network", SandboxNetworkLive
+      live "/sandboxes/network/:destination", SandboxNetworkDestinationLive
       live "/sandboxes/prebuilds", PrebuildsLive
       live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive

@@ -88,6 +88,11 @@ defmodule TuistWeb.API.SandboxesController do
     :resume,
     :extend,
     :view,
+    :update_egress,
+    :open_egress,
+    :egress_log,
+    :list_egress_policies,
+    :show_egress_policy,
     :delete,
     :archive,
     :list_snapshots,
@@ -2433,6 +2438,203 @@ defmodule TuistWeb.API.SandboxesController do
 
     respond(conn, Query.run(:open_sandbox_view, account, string_keys(params), viewer))
   end
+
+  operation(:update_egress,
+    tags: ["Sandboxes"],
+    summary: "Change a sandbox's egress policy.",
+    description:
+      "Replaces a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`), whose rules it copies, or with rules of its own (`egress`; `null` opens it to the internet). A running sandbox gets the new policy at once and loses its connections to destinations it no longer allows; a paused or archived one gets it when it resumes.",
+    operation_id: "updateSandboxEgress",
+    parameters: @sandbox_parameters,
+    request_body:
+      {"Egress params", "application/json",
+       %{SandboxSchemas.inputs(:update_egress) | title: "UpdateSandboxEgress"}
+       |> Map.update!(:properties, &Map.drop(&1, [:account_handle, :sandbox_id]))
+       |> Map.put(:required, [])},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Sandbox", "application/json", @sandbox_schema},
+        bad_request: {"Invalid params", "application/json", Error},
+        not_found: {"The sandbox or egress policy was not found", "application/json", Error},
+        conflict: {"The sandbox is not running, paused or archived", "application/json", Error},
+        unprocessable_entity: {"The sandbox runs macOS", "application/json", Error},
+        service_unavailable: {"The sandbox's host could not take the change", "application/json", Error}
+      })
+  )
+
+  def update_egress(%{assigns: %{selected_account: account}, body_params: body_params} = conn, params),
+    do:
+      respond(
+        conn,
+        Query.run(
+          :update_egress,
+          account,
+          params |> Map.merge(body_params) |> string_keys(),
+          TuistWeb.Authentication.authenticated_subject(conn)
+        )
+      )
+
+  operation(:open_egress,
+    tags: ["Sandboxes"],
+    summary: "Open a sandbox to the internet.",
+    description: "Removes a Linux sandbox's egress policy, as `PUT .../egress` with `egress: null` does.",
+    operation_id: "openSandboxEgress",
+    parameters: @sandbox_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Sandbox", "application/json", @sandbox_schema},
+        not_found: {"The sandbox was not found", "application/json", Error},
+        conflict: {"The sandbox is not running, paused or archived", "application/json", Error},
+        unprocessable_entity: {"The sandbox runs macOS", "application/json", Error},
+        service_unavailable: {"The sandbox's host could not take the change", "application/json", Error}
+      })
+  )
+
+  def open_egress(%{assigns: %{selected_account: account}} = conn, params),
+    do:
+      respond(
+        conn,
+        Query.run(
+          :update_egress,
+          account,
+          params |> string_keys() |> Map.put("egress", nil),
+          TuistWeb.Authentication.authenticated_subject(conn)
+        )
+      )
+
+  @policy_parameters [
+    account_handle: [in: :path, type: :string, required: true],
+    policy: [in: :path, type: :string, required: true, description: "The egress policy's name or ID."]
+  ]
+  @policy_body_drop [:account_handle, :policy]
+
+  operation(:list_egress_policies,
+    tags: ["Sandboxes"],
+    summary: "List egress policies.",
+    description:
+      "The account's named egress policies, the default first. Linux sandboxes take one by name (`egress_policy`) and copy its rules. Requires an account member.",
+    operation_id: "listSandboxEgressPolicies",
+    parameters: @account_parameters,
+    responses:
+      Map.put(
+        @error_responses,
+        :ok,
+        {"Egress policies", "application/json", SandboxSchemas.response(:list_egress_policies)}
+      )
+  )
+
+  def list_egress_policies(%{assigns: %{selected_account: account}} = conn, _params),
+    do: respond(conn, Query.run(:list_egress_policies, account, %{}))
+
+  operation(:show_egress_policy,
+    tags: ["Sandboxes"],
+    summary: "Get an egress policy.",
+    description: "One of the account's named egress policies, by name or ID. Requires an account member.",
+    operation_id: "getSandboxEgressPolicy",
+    parameters: @policy_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Egress policy", "application/json", SandboxSchemas.egress_policy()},
+        not_found: {"The egress policy was not found", "application/json", Error}
+      })
+  )
+
+  def show_egress_policy(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_egress_policy, account, string_keys(params)))
+
+  operation(:create_egress_policy,
+    tags: ["Sandboxes"],
+    summary: "Create an egress policy.",
+    description:
+      "Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.",
+    operation_id: "createSandboxEgressPolicy",
+    parameters: @account_parameters,
+    request_body:
+      {"Egress policy", "application/json",
+       %{SandboxSchemas.inputs(:create_egress_policy) | title: "CreateSandboxEgressPolicy"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle)), required: true},
+    responses:
+      Map.merge(@error_responses, %{
+        created: {"Egress policy", "application/json", SandboxSchemas.egress_policy()},
+        bad_request: {"Invalid policy", "application/json", Error},
+        conflict: {"The account holds the most policies it may", "application/json", Error}
+      })
+  )
+
+  def create_egress_policy(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_egress_policy, account, string_keys(body), TuistWeb.Authentication.authenticated_subject(conn)) do
+      {:ok, policy} -> conn |> put_status(:created) |> json(policy)
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  operation(:update_egress_policy,
+    tags: ["Sandboxes"],
+    summary: "Update an egress policy.",
+    description:
+      "Changes a named egress policy's name, rules or default flag; only the fields given change. Sandboxes already created keep the rules they copied; only sandboxes created afterwards get the new ones. Requires an account admin.",
+    operation_id: "updateSandboxEgressPolicy",
+    parameters: @policy_parameters,
+    request_body:
+      {"Egress policy", "application/json",
+       %{SandboxSchemas.inputs(:update_egress_policy) | title: "UpdateSandboxEgressPolicy"}
+       |> Map.update!(:properties, &Map.drop(&1, @policy_body_drop))
+       |> Map.update!(:required, &(&1 -- @policy_body_drop)), required: true},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Egress policy", "application/json", SandboxSchemas.egress_policy()},
+        bad_request: {"Invalid policy", "application/json", Error},
+        not_found: {"The egress policy was not found", "application/json", Error}
+      })
+  )
+
+  def update_egress_policy(%{assigns: %{selected_account: account}, body_params: body} = conn, params),
+    do:
+      respond(
+        conn,
+        Query.run(
+          :update_egress_policy,
+          account,
+          params |> Map.merge(body) |> string_keys(),
+          TuistWeb.Authentication.authenticated_subject(conn)
+        )
+      )
+
+  operation(:delete_egress_policy,
+    tags: ["Sandboxes"],
+    summary: "Delete an egress policy.",
+    description:
+      "Deletes a named egress policy. Sandboxes and snapshots created with it keep the rules they copied. Requires an account admin.",
+    operation_id: "deleteSandboxEgressPolicy",
+    parameters: @policy_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"The deleted egress policy", "application/json", SandboxSchemas.egress_policy()},
+        not_found: {"The egress policy was not found", "application/json", Error}
+      })
+  )
+
+  def delete_egress_policy(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:delete_egress_policy, account, string_keys(params)))
+
+  operation(:egress_log,
+    tags: ["Sandboxes"],
+    summary: "Read a sandbox's egress log.",
+    description:
+      "What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.",
+    operation_id: "getSandboxEgressLog",
+    parameters: SandboxSchemas.parameters(:egress_log),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Egress log", "application/json", SandboxSchemas.response(:egress_log)},
+        bad_request: {"Invalid params", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error}
+      })
+  )
+
+  def egress_log(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:egress_log, account, string_keys(params)))
 
   operation(:delete,
     tags: ["Sandboxes"],

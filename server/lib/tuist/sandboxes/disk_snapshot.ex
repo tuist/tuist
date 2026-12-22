@@ -97,6 +97,8 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :guest_grant, :map
     # The source sandbox's egress policy, which sandboxes created from it take.
     field :egress, :map
+    # The named policy that `egress` came from, if any (`EgressPolicies`).
+    field :egress_policy_id, Ecto.UUID
     field :created_by_account_token_id, Ecto.UUID
     # Snapshots with memory (`vcpus` and `memory_mb` fix their shape).
     field :vcpus, :integer
@@ -134,6 +136,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :name,
       :guest_grant,
       :egress,
+      :egress_policy_id,
       :created_by_user_id,
       :created_by_account_token_id,
       :vcpus,

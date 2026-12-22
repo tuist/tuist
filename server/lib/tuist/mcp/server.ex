@@ -97,6 +97,13 @@ defmodule Tuist.MCP.Server do
     Tools.ResumeSandbox,
     Tools.ArchiveSandbox,
     Tools.ExtendSandbox,
+    Tools.UpdateSandboxEgress,
+    Tools.GetSandboxEgressLog,
+    Tools.ListSandboxEgressPolicies,
+    Tools.GetSandboxEgressPolicy,
+    Tools.CreateSandboxEgressPolicy,
+    Tools.UpdateSandboxEgressPolicy,
+    Tools.DeleteSandboxEgressPolicy,
     Tools.ListSandboxDevices,
     Tools.CreateSandboxDevice,
     Tools.BootSandboxDevice,
@@ -278,7 +285,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.140.0",
+      version: "1.141.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

@@ -22,6 +22,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -3469,7 +3470,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn: conn,
       account: account
     } do
-      egress = %{"cidrs" => ["203.0.113.0/24"], "domains" => ["api.example.com"]}
+      egress = %{"cidrs" => ["203.0.113.0/24"], "domains" => ["api.example.com"], "mode" => "enforce"}
       source = sandbox_fixture(account: account, state: :running, node_name: "node-a", egress: egress)
       # The resume after the save goes to a node that enforces the policy.
       stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true}} end)
@@ -3512,6 +3513,37 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:created)
 
       assert Repo.get!(Sandbox, copy_id).egress == egress
+    end
+
+    test "a sandbox created from a snapshot takes its policy's rules as they are now", %{conn: conn, account: account} do
+      {:ok, policy} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}})
+      source = sandbox_fixture(account: account, egress: policy.egress, egress_policy_id: policy.id)
+
+      snapshot =
+        disk_snapshot_fixture(
+          account: account,
+          source_sandbox_id: source.id,
+          expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        )
+
+      snapshot
+      |> Ecto.Changeset.change(egress: policy.egress, egress_policy_id: policy.id, archived_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+      {:ok, _policy} = EgressPolicies.update(policy, %{egress: %{"domains" => ["gitlab.com"]}})
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-abc"}} end)
+      path = ~p"/api/accounts/#{account.name}/sandboxes"
+      policy_id = policy.id
+
+      assert %{"egress" => %{"domains" => ["gitlab.com"]}, "egress_policy_id" => ^policy_id} =
+               conn |> post(path, %{snapshot_id: snapshot.id}) |> json_response(:created)
+
+      # Once the policy is gone, the snapshot's own copy.
+      {:ok, _deleted} = EgressPolicies.delete(Repo.reload!(policy))
+
+      assert %{"egress" => %{"domains" => ["github.com"]}, "egress_policy_id" => nil} =
+               conn |> post(path, %{snapshot_id: snapshot.id}) |> json_response(:created)
     end
 
     test "snapshots a sandbox with its memory, and creates sandboxes of its shape that resume it", %{
@@ -3948,6 +3980,131 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       # Only the fields given change.
       assert %{"member_limit_enabled" => false, "running_sandboxes_per_member" => 2} =
                admin |> as.() |> patch(path, %{member_limit_enabled: false}) |> json_response(:ok)
+    end
+  end
+
+  describe "egress" do
+    setup do
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+      :ok
+    end
+
+    test "members read policies, admins write them, and one is the default at a time", %{conn: conn} do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+      path = ~p"/api/accounts/#{account.name}/sandboxes/egress-policies"
+      as = fn user -> Authentication.put_current_user(conn, user) end
+
+      member |> as.() |> post(path, %{name: "ci", egress: %{}}) |> json_response(:forbidden)
+
+      admin |> as.() |> post(path, %{name: "CI", egress: %{}}) |> json_response(:bad_request)
+
+      assert %{"code" => "invalid_input", "message" => "egress `exa mple.com` in `domains` is not a domain" <> _} =
+               admin
+               |> as.()
+               |> post(path, %{name: "ci", egress: %{domains: ["exa mple.com"]}})
+               |> json_response(:bad_request)
+
+      assert %{"id" => ci_id, "default" => true, "egress" => %{"domains" => ["github.com"], "mode" => "enforce"}} =
+               admin
+               |> as.()
+               |> post(path, %{name: "ci", egress: %{domains: ["GitHub.com"]}, default: true})
+               |> json_response(:created)
+
+      assert %{"code" => "invalid_input", "message" => "name is taken by another policy"} =
+               admin |> as.() |> post(path, %{name: "ci", egress: %{}}) |> json_response(:bad_request)
+
+      # A new default takes over from the old one.
+      assert %{"name" => "offline", "default" => true} =
+               admin |> as.() |> post(path, %{name: "offline", egress: %{}, default: true}) |> json_response(:created)
+
+      assert %{"egress_policies" => [%{"name" => "offline", "default" => true}, %{"id" => ^ci_id, "default" => false}]} =
+               member |> as.() |> get(path) |> json_response(:ok)
+
+      # By name or ID; only the fields given change.
+      assert %{"id" => ^ci_id, "name" => "ci-github", "egress" => %{"domains" => ["github.com"]}} =
+               admin |> as.() |> patch(path <> "/ci", %{name: "ci-github"}) |> json_response(:ok)
+
+      member |> as.() |> patch(path <> "/#{ci_id}", %{default: true}) |> json_response(:forbidden)
+      member |> as.() |> delete(path <> "/#{ci_id}") |> json_response(:forbidden)
+      assert %{"name" => "ci-github"} = member |> as.() |> get(path <> "/#{ci_id}") |> json_response(:ok)
+
+      admin |> as.() |> delete(path <> "/ci-github") |> json_response(:ok)
+      member |> as.() |> get(path <> "/ci-github") |> json_response(:not_found)
+    end
+
+    test "a create takes the named policy, else its own egress, else the account's default", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, default} =
+        EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}, default: true})
+
+      {:ok, offline} = EgressPolicies.create(account.id, %{name: "offline", egress: %{"mode" => "observe"}})
+      path = ~p"/api/accounts/#{account.name}/sandboxes"
+      default_id = default.id
+      offline_id = offline.id
+
+      assert %{"egress" => %{"domains" => ["github.com"]}, "egress_policy_id" => ^default_id} =
+               conn |> post(path, %{}) |> json_response(:created)
+
+      assert %{"egress" => %{"domains" => [], "mode" => "observe"}, "egress_policy_id" => ^offline_id} =
+               conn |> post(path, %{egress_policy: "offline"}) |> json_response(:created)
+
+      assert %{"egress" => %{"domains" => ["pypi.org"]}, "egress_policy_id" => nil} =
+               conn |> post(path, %{egress: %{domains: ["pypi.org"]}}) |> json_response(:created)
+
+      assert %{"egress" => nil, "egress_policy_id" => nil} = conn |> post(path, %{egress: nil}) |> json_response(:created)
+
+      conn |> post(path, %{egress_policy: "missing"}) |> json_response(:not_found)
+
+      assert %{"code" => "invalid_input"} =
+               conn |> post(path, %{egress_policy: "ci", egress: nil}) |> json_response(:bad_request)
+    end
+
+    test "editing or deleting a policy leaves the sandboxes created from it alone", %{conn: conn, account: account} do
+      {:ok, policy} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}})
+      policies = ~p"/api/accounts/#{account.name}/sandboxes/egress-policies"
+
+      %{"id" => id} =
+        conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{egress_policy: "ci"}) |> json_response(:created)
+
+      conn |> patch(policies <> "/ci", %{egress: %{domains: ["gitlab.com"]}}) |> json_response(:ok)
+      assert %Sandbox{egress: %{"domains" => ["github.com"]}, egress_policy_id: policy_id} = Repo.get!(Sandbox, id)
+      assert policy_id == policy.id
+
+      conn |> delete(policies <> "/ci") |> json_response(:ok)
+      assert %Sandbox{egress: %{"domains" => ["github.com"]}, egress_policy_id: nil} = Repo.get!(Sandbox, id)
+    end
+
+    test "changes a sandbox's policy and reads its log", %{conn: conn, account: account} do
+      {:ok, policy} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}})
+      policy_id = policy.id
+      sandbox = sandbox_fixture(account: account, state: :archived, node_name: nil)
+      path = ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/egress"
+
+      assert %{"code" => "invalid_input"} = conn |> put(path, %{}) |> json_response(:bad_request)
+
+      assert %{"egress" => %{"domains" => ["github.com"]}, "egress_policy_id" => ^policy_id} =
+               conn |> put(path, %{egress_policy: "ci"}) |> json_response(:ok)
+
+      # Rules of its own stop following the policy.
+      assert %{"egress" => %{"cidrs" => ["203.0.113.0/24"], "mode" => "observe"}, "egress_policy_id" => nil} =
+               conn |> put(path, %{egress: %{cidrs: ["203.0.113.7/24"], mode: "observe"}}) |> json_response(:ok)
+
+      assert %{"egress" => nil} = conn |> put(path, %{egress: nil}) |> json_response(:ok)
+
+      conn |> put(path, %{egress: %{}}) |> json_response(:ok)
+      assert %{"egress" => nil} = conn |> delete(path) |> json_response(:ok)
+
+      assert %{"records" => [], "suggested_egress" => nil, "since" => _} =
+               conn |> get(path <> "/log") |> json_response(:ok)
+
+      assert %{"code" => "invalid_input"} = conn |> get(path <> "/log?since=yesterday") |> json_response(:bad_request)
     end
   end
 end

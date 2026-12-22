@@ -111,6 +111,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       name: Keyword.get(opts, :name),
       labels: Keyword.get(opts, :labels),
       egress: Keyword.get(opts, :egress),
+      egress_policy_id: Keyword.get(opts, :egress_policy_id),
       simulator_host: Keyword.get(opts, :simulator_host, false),
       created_by_user_id: Keyword.get(opts, :created_by_user_id),
       template: Keyword.get(opts, :template, "default"),

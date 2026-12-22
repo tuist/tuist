@@ -650,11 +650,29 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   builds older than 90 minutes with their builder and failed rows after an
   hour.
 - Egress allowlists (`Sandbox.egress`, `Egress`): a Linux create may take
-  `egress` (`cidrs`, `domains`; `{}` is no internet), normalized by the
-  changeset; nothing changes it after create yet. Placement (`Capacity.place/3`,
-  `place_on_node/2`) takes only nodes whose hello says `egress`, and a resume
+  `egress` (`cidrs`, `domains`, `mode` `enforce`|`observe`; `{}` is no
+  internet), normalized by the changeset. A create may instead name one of
+  the account's policies (`egress_policy`, `EgressPolicies`); without either
+  key it takes the account's default policy, if any (`Query.egress_policy/4`).
+  The sandbox copies the rules into `egress` and records `egress_policy_id`,
+  so editing a policy changes only later sandboxes, and deleting one nils the
+  ID and keeps the copies. A create from a snapshot takes its policy's rules
+  as they are then, or the snapshot's copy once the policy is gone. Darwin
+  refuses both keys. `Sandboxes.update_egress/4` changes a policy under the
+  sandbox's lock: a running sandbox's node gets `set_egress` first (only
+  nodes whose hello says `egress_changes`), paused and archived ones are
+  stored and get it on resume. Placement (`Capacity.place/3`,
+  `place_on_node/2`) takes only nodes whose hello says `egress`, observe
+  policies only nodes saying `egress_changes`, and a resume
   on a connected node that stopped saying it is refused (`egress_unsupported`)
-  rather than run open. `create_call/3` sends the node the policy plus the
+  rather than run open. Nodes send `egress_log` frames about every 15 s;
+  `EgressLog.ingest/2` drops records for sandboxes the node doesn't host and
+  writes `sandbox_egress_events` (ClickHouse, 30-day TTL); `EgressLog.traffic/2`
+  sums them for the API, MCP and dashboard and suggests an enforcing policy;
+  `account_traffic/2` and `destination_detail/3` feed the account's
+  Network page and its destination pages (`SandboxNetworkLive`,
+  `SandboxNetworkDestinationLive`), which counts a name's lookups, not the
+  connections that followed them, so nothing is counted twice. `create_call/3` sends the node the policy plus the
   hosts of `tuist_env/2` for that node (the app URL and the cache endpoint),
   so `tuist` and the cache always work; every Linux create, restores
   included, goes through it. Port URLs and SSH ride vsock and need nothing.

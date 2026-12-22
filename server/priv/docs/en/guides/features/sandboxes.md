@@ -433,21 +433,56 @@ An Xcode can be offered on more than one macOS release, so the Xcode alone doesn
 
 ## Restrict network access {#egress}
 
-A Linux sandbox reaches the internet by default. To limit what it can reach, give it an egress allowlist when you create it: IPv4 addresses or CIDRs, and domains. An empty allowlist turns the internet off.
+A Linux sandbox reaches the internet by default. To limit what it can reach, give it an egress allowlist: IPv4 addresses or CIDRs, and domains. An empty allowlist turns the internet off.
 
-| Where | How |
-| --- | --- |
-| CLI | `tuist sandbox create --egress-allow api.github.com --egress-allow '*.githubusercontent.com' --egress-allow 203.0.113.0/24`, or `--no-internet` |
-| API and MCP `create_sandbox` | `"egress": {"domains": ["api.github.com", "*.githubusercontent.com"], "cidrs": ["203.0.113.0/24"]}`, or `"egress": {}` |
+| Task | CLI | API | MCP |
+| --- | --- | --- | --- |
+| Create a sandbox with an allowlist | `tuist sandbox create --egress-allow api.github.com --egress-allow '*.githubusercontent.com' --egress-allow 203.0.113.0/24`, or `--no-internet` | `POST .../sandboxes` with `"egress": {"domains": ["api.github.com", "*.githubusercontent.com"], "cidrs": ["203.0.113.0/24"]}`, or `"egress": {}` | `create_sandbox` with `egress` |
+| Change a sandbox's allowlist | `tuist sandbox egress set <sandbox-id> --allow github.com` (or `--no-internet`) | `PUT .../sandboxes/{sandbox_id}/egress` with `{"egress": {...}}` | `update_sandbox_egress` |
+| Open a sandbox to the internet | `tuist sandbox egress open <sandbox-id>` | `DELETE .../sandboxes/{sandbox_id}/egress` | `update_sandbox_egress` with `egress: null` |
+| Read what it reached | `tuist sandbox egress log <sandbox-id>` (`--since-hours`) | `GET .../sandboxes/{sandbox_id}/egress/log` (`since`) | `get_sandbox_egress_log` |
+
+In the dashboard, **Sandboxes → Network** covers all of the account's sandboxes with an allowlist, in a date range of up to 30 days. Its **Overview** tab charts attempts over time by outcome (blocked, would block or allowed) above the account's [policies](#egress-policies). Its **Destinations** tab lists every destination, 25 a page, each with the attempts of every outcome it had (blocked, would block or allowed) and the sandboxes behind it, which you can search, filter by outcome and sort. A destination's page charts its own attempts by outcome and lists the sandboxes that reached it and, for a name, the addresses and ports they connected to. A sandbox's own page shows its allowlist, a form to change it, and its traffic over the last 24 hours.
 
 - **A domain is an exact name or `*.` and a domain.** `api.github.com` allows that name only. `*.githubusercontent.com` allows `githubusercontent.com` and its subdomains, such as `raw.githubusercontent.com`. The sandbox resolves names through its host, which answers only allowed names and lets the sandbox reach the addresses it answered with, until those answers expire.
 - **Everything else is refused.** A connection to another address fails at once, and a lookup of another name answers that the name doesn't exist, so the name never leaves the host.
 - **Tuist keeps working.** The sandbox always reaches the Tuist server and your account's cache, so `tuist` commands and the Tuist cache work whatever the allowlist says. [Port URLs](#https-ports) and [SSH](#ssh) reach the sandbox through its host, not its network, so they keep working too.
-- **An allowlist can't be changed after the sandbox is created yet.** It stays through pauses, resumes and archives. To change it, create a new sandbox.
-- **[Snapshots](#snapshots) carry it.** A sandbox created from a snapshot takes the allowlist of the sandbox the snapshot was taken of, and a create from a snapshot can't pass its own.
-- **Allow everything your work fetches.** Package managers reach several hosts, such as a registry and its CDN. Run the work once with the internet on and note what it reaches, or start from `--no-internet` and add what fails.
+- **A change applies at once.** A running sandbox gets the new allowlist within seconds and loses its open connections to destinations it no longer allows. A paused or archived one gets it when it resumes. The allowlist stays through pauses, resumes and archives.
+- **[Snapshots](#snapshots) carry it.** A sandbox created from a snapshot takes the allowlist the sandbox had when the snapshot was taken, and a create from a snapshot can't pass its own.
 - **IPv4 only.** Sandboxes have no IPv6 address. An allowlist takes up to 500 entries.
 - **macOS sandboxes don't take an allowlist yet.**
+
+### Build the allowlist in observe mode {#egress-observe}
+
+Package managers and build tools reach more hosts than you'd guess, such as a registry and its CDN. Observe mode finds them: the sandbox keeps its internet, and its log marks what the allowlist would have blocked.
+
+1. Create the sandbox with `--egress-observe` (API and MCP: `"mode": "observe"` in `egress`), with an allowlist or `--no-internet`. Or switch a running one with `tuist sandbox egress set <sandbox-id> --observe`.
+2. Run the work once.
+3. Run `tuist sandbox egress log <sandbox-id>`. It lists each name the sandbox looked up and each address it connected to, as `allowed`, `would block` or `denied`, and prints the `tuist sandbox egress set` command that enforces everything it reached. In the dashboard, **Enforce what it reached** does the same. The API and MCP answer it as `suggested_egress`.
+
+- **The log records connections, not their content.** It keeps the name or address, port, protocol, verdict and a count, and never what was sent.
+- **The log covers sandboxes with an allowlist**, enforced or observed, and is kept for 30 days. Lookups and connections show up about 15 seconds after they happen.
+
+### Reuse allowlists as policies {#egress-policies}
+
+A policy is a named allowlist that any Linux sandbox in your account can take, such as `ci-github` for the hosts your CI work needs. One policy can be the account's default, which a Linux sandbox created with the API, MCP or CLI gets unless its create names another policy or its own allowlist. Sandboxes that Tuist creates for agent sessions and Amp orbs don't follow the default yet.
+
+| Task | CLI | API | MCP |
+| --- | --- | --- | --- |
+| List policies | `tuist sandbox egress policies list` | `GET .../sandboxes/egress-policies` | `list_sandbox_egress_policies` |
+| Create a policy | `tuist sandbox egress policies create ci-github --allow api.github.com --allow '*.githubusercontent.com'` (`--no-internet`, `--observe`, `--default`) | `POST .../sandboxes/egress-policies` with `name`, `egress` and `default` | `create_sandbox_egress_policy` |
+| Change a policy | `tuist sandbox egress policies update ci-github --allow github.com` (`--default`, `--no-default`, `--name`) | `PATCH .../sandboxes/egress-policies/{policy}` | `update_sandbox_egress_policy` |
+| Delete a policy | `tuist sandbox egress policies delete ci-github` | `DELETE .../sandboxes/egress-policies/{policy}` | `delete_sandbox_egress_policy` |
+| Create a sandbox with a policy | `tuist sandbox create --egress-policy ci-github` | `POST .../sandboxes` with `"egress_policy": "ci-github"` | `create_sandbox` with `egress_policy` |
+| Switch a sandbox to a policy | `tuist sandbox egress set <sandbox-id> --policy ci-github` | `PUT .../sandboxes/{sandbox_id}/egress` with `{"egress_policy": "ci-github"}` | `update_sandbox_egress` with `egress_policy` |
+
+In the dashboard, **Sandboxes → Network** lists the policies, and administrators create, edit and delete them there. A sandbox's page shows the policy it follows, and its **Change access** form picks another one.
+
+- **A sandbox copies the policy's rules when it gets them.** Editing a policy changes only sandboxes created or switched to it afterwards, so running work never changes under you. Deleting a policy leaves the sandboxes that used it with their rules.
+- **Snapshots follow the policy.** A sandbox created from a snapshot of a sandbox that followed a policy gets that policy's rules as they are when you create it, or the snapshot's copy once the policy is deleted.
+- **Rules of a sandbox's own end the link.** Changing a sandbox's allowlist directly means it no longer follows a policy.
+- **Only administrators create, change and delete policies.** Members can list them and give them to their sandboxes. Names are lowercase letters, digits and dashes, and an account holds up to 100 policies.
+- **`"egress": null` keeps the internet** on a create in the API, even when the account has a default policy. macOS sandboxes don't follow the default.
 
 ## Persistent sandboxes {#persistent}
 
@@ -543,7 +578,7 @@ Compare total charges for the same workload, including running sandbox usage, pr
 
 - Each sandbox is its own virtual machine with its own kernel. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
 - Sandboxes run on dedicated machines Tuist manages, the same fleet as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>.
-- A sandbox can reach the internet unless you give it an [egress allowlist](#egress), which limits a Linux sandbox to the addresses and domains you name, or turns its internet off. Treat what an agent can access from it the way you would treat a CI job.
+- A sandbox can reach the internet unless you or your account's [default policy](#egress-policies) give it an [egress allowlist](#egress), which limits a Linux sandbox to the addresses and domains you name, or turns its internet off. Treat what an agent can access from it the way you would treat a CI job.
 - Sandboxes can't reach each other, the hosts they run on, or Tuist's internal services.
 
 ### Encryption {#security-encryption}

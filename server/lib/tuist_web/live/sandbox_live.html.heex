@@ -171,6 +171,229 @@
   </.card>
 
   <.card
+    :if={@sandbox.platform == :linux and @selected_tab == "overview"}
+    id="sandbox-network-card"
+    title={dgettext("dashboard_sandboxes", "Network")}
+    icon="world"
+  >
+    <:actions>
+      <.button
+        :if={
+          @can_manage and can_change_egress?(@sandbox) and
+            not @egress_editing?
+        }
+        id="sandbox-egress-edit"
+        variant="secondary"
+        size="medium"
+        label={
+          if @sandbox.egress,
+            do: dgettext("dashboard_sandboxes", "Change access"),
+            else: dgettext("dashboard_sandboxes", "Restrict access")
+        }
+        disabled={not is_nil(@pending)}
+        phx-click="edit_egress"
+      />
+      <.button
+        :if={
+          @can_manage and can_change_egress?(@sandbox) and
+            not is_nil(@sandbox.egress) and not @egress_editing?
+        }
+        id="sandbox-egress-open"
+        variant="secondary"
+        size="medium"
+        label={dgettext("dashboard_sandboxes", "Open to the internet")}
+        disabled={not is_nil(@pending)}
+        phx-click="open_egress"
+      />
+    </:actions>
+    <.card_section>
+      <div data-part="egress-summary">
+        <span data-part="label">{egress_summary(@sandbox.egress)}</span>
+        <.badge
+          :if={egress_policy_name(@sandbox, @egress_policies)}
+          label={
+            dgettext("dashboard_sandboxes", "Policy: %{name}",
+              name: egress_policy_name(@sandbox, @egress_policies)
+            )
+          }
+          color="information"
+          style="light-fill"
+          size="small"
+        />
+        <.badge
+          :if={observing?(@sandbox)}
+          label={dgettext("dashboard_sandboxes", "Allow and log")}
+          color="warning"
+          style="light-fill"
+          size="small"
+        />
+      </div>
+      <div
+        :if={@sandbox.egress not in [nil, %{}] and not @egress_editing?}
+        data-part="egress-entries"
+      >
+        <span
+          :for={
+            entry <-
+              String.split(Tuist.Sandboxes.Egress.entries(@sandbox.egress), "\n", trim: true)
+          }
+          data-part="entry"
+        >
+          {entry}
+        </span>
+      </div>
+      <p data-part="egress-hint">
+        {dgettext(
+          "dashboard_sandboxes",
+          "Tuist, the cache, port URLs and SSH always work, whatever the sandbox can reach."
+        )}
+      </p>
+      <.form
+        :if={@egress_editing?}
+        for={%{}}
+        as={:egress}
+        id="sandbox-egress-form"
+        data-part="egress-form"
+        phx-submit="save_egress"
+      >
+        <div :if={@egress_policies != []} data-part="egress-mode">
+          <.label
+            label={dgettext("dashboard_sandboxes", "Policy")}
+            for="sandbox-egress-policy"
+          />
+          <.select
+            id="sandbox-egress-policy"
+            name="egress[policy]"
+            value={@egress_policy_choice}
+            label={dgettext("dashboard_sandboxes", "Custom")}
+            on_value_change="pick_egress_policy"
+          >
+            <:item value="custom" label={dgettext("dashboard_sandboxes", "Custom")} />
+            <:item :for={policy <- @egress_policies} value={policy.id} label={policy.name} />
+          </.select>
+          <.hint_text
+            :if={@egress_policy_choice != "custom"}
+            label={
+              @egress_error ||
+                dgettext(
+                  "dashboard_sandboxes",
+                  "The sandbox gets the policy's rules as they are now. Later edits to the policy don't change it."
+                )
+            }
+            variant={if @egress_error, do: "destructive", else: "default"}
+          />
+        </div>
+        <.text_area
+          :if={@egress_policy_choice == "custom"}
+          id="sandbox-egress-entries"
+          name="egress[entries]"
+          label={dgettext("dashboard_sandboxes", "Allowed destinations")}
+          label_tooltip={
+            dgettext(
+              "dashboard_sandboxes",
+              "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
+            )
+          }
+          error={@egress_error}
+          rows={6}
+          max_length={20_000}
+          show_character_count={false}
+          value={Tuist.Sandboxes.Egress.entries(@sandbox.egress)}
+          placeholder={"api.github.com\n*.githubusercontent.com"}
+        />
+        <div :if={@egress_policy_choice == "custom"} data-part="egress-mode">
+          <.label
+            label={dgettext("dashboard_sandboxes", "Outside the list")}
+            for="sandbox-egress-mode"
+          />
+          <.select
+            id="sandbox-egress-mode"
+            name="egress[mode]"
+            value={
+              if is_nil(@sandbox.egress) or Tuist.Sandboxes.Egress.observe?(@sandbox.egress),
+                do: "observe",
+                else: "enforce"
+            }
+            label={dgettext("dashboard_sandboxes", "Block")}
+          >
+            <:item value="enforce" label={dgettext("dashboard_sandboxes", "Block")} />
+            <:item value="observe" label={dgettext("dashboard_sandboxes", "Allow and log")} />
+          </.select>
+        </div>
+        <div data-part="actions">
+          <.button
+            type="button"
+            variant="secondary"
+            size="medium"
+            label={dgettext("dashboard_sandboxes", "Cancel")}
+            phx-click="cancel_egress"
+          />
+          <.button
+            type="submit"
+            variant="primary"
+            size="medium"
+            label={
+              if match?({:egress, _}, @pending),
+                do: dgettext("dashboard_sandboxes", "Applying…"),
+                else: dgettext("dashboard_sandboxes", "Apply")
+            }
+            disabled={not is_nil(@pending)}
+          />
+        </div>
+      </.form>
+    </.card_section>
+    <.card_section :if={
+      not is_nil(@sandbox.egress) or (not is_nil(@egress_log) and @egress_log.records != [])
+    }>
+      <div data-part="egress-log-header">
+        <span data-part="title">{dgettext("dashboard_sandboxes", "Traffic in the last 24 hours")}</span>
+        <.button
+          :if={
+            @can_manage and can_change_egress?(@sandbox) and
+              observing?(@sandbox) and
+              not is_nil(@egress_log) and not is_nil(@egress_log.suggested_egress)
+          }
+          id="sandbox-egress-enforce"
+          variant="primary"
+          size="medium"
+          label={dgettext("dashboard_sandboxes", "Enforce what it reached")}
+          disabled={not is_nil(@pending)}
+          phx-click="enforce_suggested"
+        />
+      </div>
+      <.table id="sandbox-egress-log" rows={(@egress_log && @egress_log.records) || []}>
+        <:col :let={record} label={dgettext("dashboard_sandboxes", "Destination")}>
+          <.text_cell label={destination(record)} />
+        </:col>
+        <:col :let={record} label={dgettext("dashboard_sandboxes", "Type")}>
+          <.text_cell label={traffic_kind(record)} />
+        </:col>
+        <:col :let={record} label={dgettext("dashboard_sandboxes", "Verdict")}>
+          <% badge = verdict_badge(record.verdict) %>
+          <.badge_cell label={badge.label} color={badge.color} style="light-fill" />
+        </:col>
+        <:col :let={record} label={dgettext("dashboard_sandboxes", "Count")}>
+          <.text_cell label={Integer.to_string(record.count)} />
+        </:col>
+        <:col :let={record} label={dgettext("dashboard_sandboxes", "Last seen")}>
+          <.text_cell label={relative_time(record.last_seen)} />
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            title={dgettext("dashboard_sandboxes", "No traffic yet")}
+            subtitle={
+              dgettext(
+                "dashboard_sandboxes",
+                "Lookups and connections show up here about 15 seconds after they happen."
+              )
+            }
+          />
+        </:empty_state>
+      </.table>
+    </.card_section>
+  </.card>
+
+  <.card
     :if={@selected_tab == "screen"}
     id="sandbox-screen-card"
     title={dgettext("dashboard_sandboxes", "Screen")}

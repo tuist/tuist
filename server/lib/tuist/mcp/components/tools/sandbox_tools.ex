@@ -70,7 +70,14 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # Prebuilds keep their script's output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
   # is a member action.
-  @admin_actions [:list_prebuilds, :show_prebuild, :update_settings]
+  @admin_actions [
+    :list_prebuilds,
+    :show_prebuild,
+    :update_settings,
+    :create_egress_policy,
+    :update_egress_policy,
+    :delete_egress_policy
+  ]
 
   # Figures the dashboard shows anyone who may see the account's sandboxes
   # (`:sandboxes_read`), which also lets operators read them through Atlas,
@@ -130,6 +137,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   defp admin_access(_action, _conn, _account), do: :ok
 
   defp admin_message(:update_settings), do: "Changing the account's sandbox settings requires an account administrator."
+
+  defp admin_message(action) when action in [:create_egress_policy, :update_egress_policy, :delete_egress_policy],
+    do: "Changing the account's egress policies requires an account administrator."
+
   defp admin_message(_action), do: "Prebuilds require an account administrator."
 
   # A repository Mac's cache proxy signs in for its creator. One created for a
@@ -190,6 +201,14 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
 
   defp run(action, account, args, _conn) when is_map_key(@simulator_tools, action) do
     Query.run({:simulator, @simulator_tools[action]}, account, args)
+  end
+
+  defp run(:update_egress, account, args, conn) do
+    Query.run(:update_egress, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
+  defp run(action, account, args, conn) when action in [:create_egress_policy, :update_egress_policy] do
+    Query.run(action, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
   defp run(:update_settings, account, args, conn) do
@@ -588,7 +607,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateSandboxSettings do
   @impl EMCP.Tool
   def description,
     do:
-      "Turn an account's per-member limit on running sandboxes on or off (`member_limit_enabled`) and set it (`running_sandboxes_per_member`, Linux and macOS together), and limit reaching inside a sandbox (commands, files, ports, devices) to its creator (`creator_only_access`). Only the fields given change. Requires an account administrator."
+      "Turn an account's per-member limit on running sandboxes on or off (`member_limit_enabled`) and set it (`running_sandboxes_per_member`, Linux and macOS together), limit reaching inside a sandbox (commands, files, ports, devices) to its creator (`creator_only_access`). Only the fields given change. Egress policies have their own tools (`list_sandbox_egress_policies`). Requires an account administrator."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_settings, conn, args)
 end
@@ -698,6 +717,42 @@ defmodule Tuist.MCP.Components.Tools.ExtendSandbox do
       "Start a sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours), so it keeps running past its `expires_at`. Call it before a command that may outlast `expires_at`: when a lifetime ends, running commands are cancelled and the sandbox is paused and archived, keeping its files; resuming one starts a new lifetime. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:extend, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateSandboxEgress do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "update_sandbox_egress",
+    title: "Update Sandbox Egress",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:update_egress)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.sandbox())
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Replace a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`, by name or ID, from `list_sandbox_egress_policies`), whose rules it copies, or with rules of its own in `egress` (`cidrs`, `domains` and `mode`; `{}` is no internet; null opens it to the internet). A running sandbox gets it at once and loses its connections to destinations it no longer allows; a paused or archived one when it resumes. To build an allowlist, set `mode: observe`, run the work, then read `get_sandbox_egress_log` and apply its `suggested_egress`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_egress, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxEgressLog do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_egress_log",
+    title: "Get Sandbox Egress Log",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:egress_log)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:egress_log))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read what a sandbox with an egress policy looked up and connected to (default the last 24 hours, `since` up to 30 days back), by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. `suggested_egress` is the policy plus what observe mode let through, ready for `update_sandbox_egress`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:egress_log, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.ArchiveSandbox do
@@ -1352,4 +1407,93 @@ defmodule Tuist.MCP.Components.Tools.RunSandboxCommand do
       "Run a short command in a sandbox, resuming it first, and return its exit code and the last 64 KiB of stdout and stderr once it ends, such as `git status`, `xcodebuild -version` or `xcrun simctl list devices booted`. A command still running after `timeout_seconds` (default 30, at most 40, less any time the sandbox took to resume) is cancelled and returned with `timed_out: true`; builds and test runs take longer, so start those with `start_sandbox_command`. It runs like `start_sandbox_command` does: `/bin/bash -l` in `cwd`, or a program with `args`, with the same Tuist credential. Every run is logged, never the command. Requires an account member whose own cache access covers what the sandbox's commands may hold (an account administrator always), and an administrator for a sandbox that serves an integration (an agent environment or Amp Orb); otherwise it answers `forbidden`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:run_command, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSandboxEgressPolicies do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_sandbox_egress_policies",
+    title: "List Sandbox Egress Policies",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_egress_policies)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_egress_policies))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the account's named egress policies, the default first. A Linux sandbox takes one with `egress_policy` on `create_sandbox` or `update_sandbox_egress` and copies its rules; the default one goes to Linux sandboxes created with the API, MCP or CLI that name no policy. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_egress_policies, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxEgressPolicy do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_egress_policy",
+    title: "Get Sandbox Egress Policy",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:show_egress_policy)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:show_egress_policy))
+
+  @impl EMCP.Tool
+  def description,
+    do: "Read one of the account's named egress policies by name or ID (`policy`). Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:show_egress_policy, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateSandboxEgressPolicy do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_sandbox_egress_policy",
+    title: "Create Sandbox Egress Policy",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_egress_policy)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_egress_policy))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create a named egress policy: `name` (lowercase letters, digits and dashes), `egress` (`cidrs`, `domains`, `mode` `enforce` or `observe`; `{}` is no internet) and optionally `default: true`, which makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none. Confirm with the user first. Requires an account administrator."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_egress_policy, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateSandboxEgressPolicy do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "update_sandbox_egress_policy",
+    title: "Update Sandbox Egress Policy",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:update_egress_policy)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:update_egress_policy))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Change a named egress policy (`policy`, by name or ID): its `name`, `egress` or `default`. Only the fields given change. Sandboxes already created keep the rules they copied; only sandboxes created afterwards get the new ones. Confirm with the user first. Requires an account administrator."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_egress_policy, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteSandboxEgressPolicy do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_sandbox_egress_policy",
+    title: "Delete Sandbox Egress Policy",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_egress_policy)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_egress_policy))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Delete a named egress policy (`policy`, by name or ID). Sandboxes and snapshots created with it keep the rules they copied. Confirm with the user first. Requires an account administrator."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_egress_policy, conn, args)
 end

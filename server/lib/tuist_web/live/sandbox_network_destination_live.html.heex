@@ -1,0 +1,210 @@
+<div id="sandbox-network-destination">
+  <.button
+    navigate={back_path(@selected_account, @uri)}
+    variant="secondary"
+    size="medium"
+    label={dgettext("dashboard_sandboxes", "Network")}
+    data-part="back-button"
+  >
+    <:icon_left><.arrow_left /></:icon_left>
+  </.button>
+
+  <div data-part="page-header">
+    <div data-part="title-row">
+      <h1 data-part="title">{@destination}</h1>
+      <.date_picker
+        id="sandbox-network-destination-date-range-picker"
+        name="traffic-date-range"
+        presets={date_presets()}
+        selected_preset={@preset}
+        period={@period}
+        on_period_change="date_range_changed"
+        min={oldest_date()}
+        max={Date.utc_today()}
+      >
+        <:actions>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Apply")}
+            phx-click={
+              JS.dispatch("phx:date-picker-apply",
+                detail: %{id: "sandbox-network-destination-date-range-picker"}
+              )
+            }
+          />
+        </:actions>
+      </.date_picker>
+    </div>
+    <span data-part="subtitle">
+      {dgettext(
+        "dashboard_sandboxes",
+        "Attempts count each lookup of the name, or each new connection to an address no lookup named."
+      )}
+    </span>
+  </div>
+
+  <.tab_menu_horizontal data-part="tabs">
+    <.tab_menu_horizontal_item
+      id="sandbox-network-destination-tab-overview"
+      label={dgettext("dashboard_sandboxes", "Overview")}
+      selected={@tab == "overview"}
+      patch={tab_patch(@uri, "overview")}
+      replace={true}
+    />
+    <.tab_menu_horizontal_item
+      id="sandbox-network-destination-tab-sandboxes"
+      label={dgettext("dashboard_sandboxes", "Sandboxes")}
+      selected={@tab == "sandboxes"}
+      patch={tab_patch(@uri, "sandboxes")}
+      replace={true}
+    />
+    <.tab_menu_horizontal_item
+      :if={@has_connections?}
+      id="sandbox-network-destination-tab-connections"
+      label={dgettext("dashboard_sandboxes", "Connections")}
+      selected={@tab == "connections"}
+      patch={tab_patch(@uri, "connections")}
+      replace={true}
+    />
+  </.tab_menu_horizontal>
+
+  <.card
+    :if={@tab == "overview"}
+    id="sandbox-network-destination-attempts"
+    title={dgettext("dashboard_sandboxes", "Attempts")}
+    icon="chart_arcs"
+  >
+    <div data-part="widgets">
+      <.widget
+        :for={verdict <- outcomes()}
+        id={"sandbox-network-destination-#{verdict}"}
+        title={verdict_badge(verdict).label}
+        legend_color={legend_color(verdict)}
+        value={TuistWeb.CldrHelpers.format_number(attempts(@chart, verdict))}
+        description={outcome_description(verdict)}
+      />
+    </div>
+    <.card_section
+      :if={Enum.any?(@chart.denied ++ @chart.observed ++ @chart.allowed, &(&1 > 0))}
+      data-part="attempts-chart-section"
+    >
+      <.chart
+        id="sandbox-network-destination-attempts-chart"
+        type="bar"
+        labels={@chart.dates}
+        extra_options={attempts_chart_options(@chart)}
+        series={attempts_series(@chart)}
+        y_axis_min={0}
+        grid_lines
+      />
+    </.card_section>
+  </.card>
+
+  <.card
+    :if={@tab == "sandboxes"}
+    id="sandbox-network-destination-sandboxes"
+    title={dgettext("dashboard_sandboxes", "Sandboxes")}
+    icon="stack_2"
+  >
+    <.card_section data-part="table-section">
+      <.table
+        id="sandbox-network-destination-sandboxes-table"
+        rows={@rows}
+        row_key={fn row -> "#{row.verdict}-#{row.sandbox_id}" end}
+        row_navigate={fn row -> ~p"/#{@selected_account.name}/sandboxes/#{row.sandbox_id}" end}
+      >
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Sandbox")}>
+          <.text_cell label={row.name || row.sandbox_id} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Outcome")}>
+          <% badge = verdict_badge(row.verdict) %>
+          <.badge_cell label={badge.label} color={badge.color} style="light-fill" />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Attempts")}>
+          <.text_cell label={TuistWeb.CldrHelpers.format_number(row.attempts)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Last seen")}>
+          <.text_cell label={relative(row.last_seen)} />
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            title={dgettext("dashboard_sandboxes", "No traffic in this period")}
+            subtitle={
+              dgettext("dashboard_sandboxes", "Pick a longer period to see older traffic.")
+            }
+          />
+        </:empty_state>
+      </.table>
+      <div :if={@page > 1 or @has_next_page?} data-part="pagination">
+        <.button
+          variant="secondary"
+          label={dgettext("dashboard_sandboxes", "Prev")}
+          disabled={@page <= 1}
+          patch={page_patch(@uri, @page - 1)}
+        >
+          <:icon_left><.chevron_left /></:icon_left>
+        </.button>
+        <.button
+          variant="secondary"
+          label={dgettext("dashboard_sandboxes", "Next")}
+          disabled={!@has_next_page?}
+          patch={page_patch(@uri, @page + 1)}
+        >
+          <:icon_right><.chevron_right /></:icon_right>
+        </.button>
+      </div>
+    </.card_section>
+  </.card>
+
+  <.card
+    :if={@tab == "connections"}
+    id="sandbox-network-destination-connections"
+    title={dgettext("dashboard_sandboxes", "Connections")}
+    icon="world"
+  >
+    <.card_section data-part="table-section">
+      <.table
+        id="sandbox-network-destination-connections-table"
+        rows={@rows}
+        row_key={fn row -> "#{row.verdict}-#{row.addr}-#{row.port}-#{row.protocol}" end}
+      >
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Address")}>
+          <.text_cell label={address(row)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Protocol")}>
+          <.text_cell label={String.upcase(row.protocol)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Outcome")}>
+          <% badge = verdict_badge(row.verdict) %>
+          <.badge_cell label={badge.label} color={badge.color} style="light-fill" />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Connections")}>
+          <.text_cell label={TuistWeb.CldrHelpers.format_number(row.connections)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Sandboxes")}>
+          <.text_cell label={TuistWeb.CldrHelpers.format_number(row.sandboxes)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Last seen")}>
+          <.text_cell label={relative(row.last_seen)} />
+        </:col>
+      </.table>
+      <div :if={@page > 1 or @has_next_page?} data-part="pagination">
+        <.button
+          variant="secondary"
+          label={dgettext("dashboard_sandboxes", "Prev")}
+          disabled={@page <= 1}
+          patch={page_patch(@uri, @page - 1)}
+        >
+          <:icon_left><.chevron_left /></:icon_left>
+        </.button>
+        <.button
+          variant="secondary"
+          label={dgettext("dashboard_sandboxes", "Next")}
+          disabled={!@has_next_page?}
+          patch={page_patch(@uri, @page + 1)}
+        >
+          <:icon_right><.chevron_right /></:icon_right>
+        </.button>
+      </div>
+    </.card_section>
+  </.card>
+</div>

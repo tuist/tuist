@@ -450,7 +450,11 @@ defmodule Tuist.SandboxesTest do
                })
 
       # Stored normalized: the network of the CIDR, lowercase names.
-      assert stored == %{"cidrs" => ["10.1.0.0/16"], "domains" => ["api.example.com", "*.example.org"]}
+      assert stored == %{
+               "cidrs" => ["10.1.0.0/16"],
+               "domains" => ["api.example.com", "*.example.org"],
+               "mode" => "enforce"
+             }
 
       for bad <- [
             %{"cidrs" => ["example.com"]},
@@ -458,6 +462,7 @@ defmodule Tuist.SandboxesTest do
             %{"domains" => ["exa mple.com"]},
             %{"domains" => ["*"]},
             %{"ports" => [443]},
+            %{"mode" => "log"},
             %{"domains" => List.duplicate("a.example.com", Tuist.Sandboxes.Egress.max_entries() + 1)}
           ] do
         assert {:error, %Ecto.Changeset{errors: [egress: _]}} = Sandboxes.create_sandbox(account, %{egress: bad})
@@ -2762,6 +2767,128 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{last_active_at: ^quiet_since} = Repo.reload!(mac)
       assert %Sandbox{last_active_at: active_at} = Repo.reload!(orb)
       assert DateTime.after?(active_at, quiet_since)
+    end
+  end
+
+  describe "update_egress/3" do
+    test "gives a running sandbox's node the new policy with the Tuist hosts, then stores it" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", egress: %{"cidrs" => [], "domains" => []})
+      app_host = URI.parse(Tuist.Environment.app_url()).host
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true, egress_changes: true}} end)
+
+      expect(Nodes, :call, fn "node-a", "set_egress", %{sandbox_id: id, egress: egress}, _opts ->
+        assert id == sandbox.id
+        assert egress.domains -- [app_host] == ["api.example.com"]
+        assert egress.mode == "observe"
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %Sandbox{egress: stored}} =
+               Sandboxes.update_egress(sandbox, %{"domains" => ["API.example.com"], "mode" => "observe"}, nil)
+
+      assert stored == %{"cidrs" => [], "domains" => ["api.example.com"], "mode" => "observe"}
+      assert Repo.reload!(sandbox).egress == stored
+
+      # null opens it: the node gets no policy.
+      expect(Nodes, :call, fn "node-a", "set_egress", %{egress: nil}, _opts -> {:ok, %{}} end)
+      assert {:ok, %Sandbox{egress: nil}} = Sandboxes.update_egress(sandbox, nil, nil)
+    end
+
+    test "keeps the stored policy when the node can't take the change" do
+      policy = %{"cidrs" => [], "domains" => [], "mode" => "enforce"}
+      sandbox = sandbox_fixture(state: :paused, node_name: "node-a", egress: policy)
+
+      # A node that predates changes would keep enforcing its old copy.
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true}} end)
+      assert {:error, :egress_change_unsupported} = Sandboxes.update_egress(sandbox, nil, nil)
+
+      stub(Nodes, :lookup, fn "node-a" -> {:error, :not_found} end)
+      assert {:error, :node_unavailable} = Sandboxes.update_egress(sandbox, nil, nil)
+      assert Repo.reload!(sandbox).egress == policy
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true, egress_changes: true}} end)
+      expect(Nodes, :call, fn "node-a", "set_egress", _args, _opts -> {:error, "iptables-restore failed"} end)
+      assert {:error, {:egress_change_failed, "iptables-restore failed"}} = Sandboxes.update_egress(sandbox, nil, nil)
+      assert Repo.reload!(sandbox).egress == policy
+    end
+
+    test "stores an archived sandbox's policy for its restore, and refuses macOS and bad policies" do
+      archived = sandbox_fixture(state: :archived, node_name: nil)
+      reject(&Nodes.call/4)
+      assert {:ok, %Sandbox{egress: %{"domains" => []}}} = Sandboxes.update_egress(archived, %{}, nil)
+
+      assert {:error, {:invalid_input, "`egress` " <> _}} = Sandboxes.update_egress(archived, %{"mode" => "log"}, nil)
+      assert {:error, :egress_linux_only} = Sandboxes.update_egress(sandbox_fixture(platform: :darwin), %{}, nil)
+      assert {:error, {:invalid_state, :error}} = Sandboxes.update_egress(sandbox_fixture(state: :error), %{}, nil)
+    end
+  end
+
+  describe "EgressLog.ingest/2" do
+    test "stores a node's records of its own sandboxes and reads them back by destination" do
+      sandbox =
+        sandbox_fixture(
+          state: :running,
+          node_name: "node-a",
+          egress: %{"cidrs" => [], "domains" => ["a.test"], "mode" => "observe"}
+        )
+
+      elsewhere = sandbox_fixture(state: :running, node_name: "node-b")
+      now = System.system_time(:millisecond)
+      record = fn attrs -> Map.merge(%{"count" => 1, "first_seen_ms" => now - 1000, "last_seen_ms" => now}, attrs) end
+
+      :ok =
+        Sandboxes.EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{
+              "sandbox_id" => sandbox.id,
+              "records" => [
+                record.(%{"kind" => "dns", "host" => "a.test", "verdict" => "allowed", "count" => 3}),
+                record.(%{"kind" => "dns", "host" => "registry.npmjs.org", "verdict" => "observed"}),
+                record.(%{"kind" => "dns", "host" => "registry.npmjs.org", "verdict" => "observed", "count" => 2}),
+                record.(%{
+                  "kind" => "connection",
+                  "addr" => "198.51.100.7",
+                  "port" => 443,
+                  "protocol" => "tcp",
+                  "verdict" => "observed"
+                }),
+                record.(%{
+                  "kind" => "connection",
+                  "addr" => "203.0.113.9",
+                  "port" => 22,
+                  "protocol" => "tcp",
+                  "verdict" => "denied"
+                }),
+                record.(%{"kind" => "dns", "host" => "x.test", "verdict" => "maybe"}),
+                record.(%{"kind" => "dns", "host" => "y.test", "verdict" => "denied", "count" => 0})
+              ]
+            },
+            # Another node's sandbox: this node can't speak for it.
+            %{
+              "sandbox_id" => elsewhere.id,
+              "records" => [record.(%{"kind" => "dns", "host" => "z.test", "verdict" => "denied"})]
+            }
+          ]
+        })
+
+      %{records: records, suggested_egress: suggested} = Sandboxes.EgressLog.traffic(sandbox)
+      summary = Enum.map(records, &{&1.verdict, &1.host || &1.addr, &1.count})
+
+      # Refused first, then the busiest; the two npm rows are summed.
+      assert summary == [
+               {"denied", "203.0.113.9", 1},
+               {"observed", "registry.npmjs.org", 3},
+               {"observed", "198.51.100.7", 1},
+               {"allowed", "a.test", 3}
+             ]
+
+      assert suggested == %{
+               "cidrs" => ["198.51.100.7/32"],
+               "domains" => ["a.test", "registry.npmjs.org"],
+               "mode" => "enforce"
+             }
+
+      assert %{records: []} = Sandboxes.EgressLog.traffic(elsewhere)
     end
   end
 

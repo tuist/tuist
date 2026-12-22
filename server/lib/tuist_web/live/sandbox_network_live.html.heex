@@ -1,0 +1,455 @@
+<div id="sandbox-network">
+  <div data-part="page-header">
+    <h1 data-part="title">{dgettext("dashboard_sandboxes", "Network")}</h1>
+    <span data-part="subtitle">
+      {dgettext(
+        "dashboard_sandboxes",
+        "The policies that set what your Linux sandboxes may reach, and what they looked up and connected to."
+      )}
+    </span>
+  </div>
+
+  <.tab_menu_horizontal data-part="tabs">
+    <.tab_menu_horizontal_item
+      id="sandbox-network-tab-overview"
+      label={dgettext("dashboard_sandboxes", "Overview")}
+      selected={@tab == "overview"}
+      patch={tab_patch(@uri, "overview")}
+      replace={true}
+    />
+    <.tab_menu_horizontal_item
+      id="sandbox-network-tab-destinations"
+      label={dgettext("dashboard_sandboxes", "Destinations")}
+      selected={@tab == "destinations"}
+      patch={tab_patch(@uri, "destinations")}
+      replace={true}
+    />
+  </.tab_menu_horizontal>
+
+  <.card
+    :if={@tab == "overview"}
+    id="sandbox-network-traffic"
+    title={dgettext("dashboard_sandboxes", "Traffic")}
+    icon="world"
+  >
+    <:actions>
+      <.date_picker
+        id="sandbox-network-date-range-picker"
+        name="traffic-date-range"
+        presets={date_presets()}
+        selected_preset={@preset}
+        period={@period}
+        on_period_change="date_range_changed"
+        min={oldest_date()}
+        max={Date.utc_today()}
+      >
+        <:actions>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Apply")}
+            phx-click={
+              JS.dispatch("phx:date-picker-apply",
+                detail: %{id: "sandbox-network-date-range-picker"}
+              )
+            }
+          />
+        </:actions>
+      </.date_picker>
+    </:actions>
+    <.card_section data-part="attempts-chart-section">
+      <.chart
+        :if={Enum.any?(@chart.denied ++ @chart.observed ++ @chart.allowed, &(&1 > 0))}
+        id="sandbox-network-attempts-chart"
+        type="bar"
+        labels={@chart.dates}
+        extra_options={attempts_chart_options(@chart)}
+        series={attempts_series(@chart)}
+        y_axis_min={0}
+        grid_lines
+      />
+      <.table_empty_state
+        :if={Enum.all?(@chart.denied ++ @chart.observed ++ @chart.allowed, &(&1 == 0))}
+        title={dgettext("dashboard_sandboxes", "No traffic in this period")}
+        subtitle={
+          dgettext(
+            "dashboard_sandboxes",
+            "Sandboxes show up here once they have an egress policy. Pick Allow and log to log traffic without blocking anything."
+          )
+        }
+      />
+    </.card_section>
+  </.card>
+
+  <.card
+    :if={@tab == "overview"}
+    id="sandbox-egress-policies"
+    title={dgettext("dashboard_sandboxes", "Policies")}
+    icon="lock"
+  >
+    <:actions>
+      <.button
+        :if={@can_manage_policies}
+        id="sandbox-egress-policy-new"
+        label={dgettext("dashboard_sandboxes", "New policy")}
+        variant="secondary"
+        size="medium"
+        phx-click="new_policy"
+      />
+    </:actions>
+    <.card_section>
+      <.table id="sandbox-egress-policies-table" rows={@policies} row_key={&"policy-#{&1.id}"}>
+        <:col :let={policy} label={dgettext("dashboard_sandboxes", "Name")}>
+          <div data-part="cell" data-type="badge" data-policy-name>
+            <span data-part="name">{policy.name}</span>
+            <.badge
+              :if={policy.default}
+              label={dgettext("dashboard_sandboxes", "Default")}
+              color="information"
+              style="light-fill"
+              size="small"
+            />
+          </div>
+        </:col>
+        <:col :let={policy} label={dgettext("dashboard_sandboxes", "Allows")}>
+          <.text_cell label={policy_summary(policy.egress)} />
+        </:col>
+        <:col :let={policy} label={dgettext("dashboard_sandboxes", "Outside the list")}>
+          <.badge_cell
+            label={
+              if Tuist.Sandboxes.Egress.observe?(policy.egress),
+                do: dgettext("dashboard_sandboxes", "Allow and log"),
+                else: dgettext("dashboard_sandboxes", "Block")
+            }
+            color={
+              if Tuist.Sandboxes.Egress.observe?(policy.egress),
+                do: "warning",
+                else: "destructive"
+            }
+            style="light-fill"
+          />
+        </:col>
+        <:col :let={policy} label={dgettext("dashboard_sandboxes", "Updated")}>
+          <.text_cell label={relative(policy.updated_at)} />
+        </:col>
+        <:col :let={policy} :if={@can_manage_policies} label="">
+          <.button_cell>
+            <:button>
+              <.dropdown id={"sandbox-egress-policy-actions-#{policy.id}"} icon_only>
+                <:icon><.dots_vertical /></:icon>
+                <.menu_item
+                  label={dgettext("dashboard_sandboxes", "Edit")}
+                  value="edit"
+                  on_click="edit_policy"
+                  phx-value-id={policy.id}
+                >
+                  <:icon><.pencil /></:icon>
+                </.menu_item>
+                <.menu_item
+                  label={dgettext("dashboard_sandboxes", "Delete")}
+                  value="delete"
+                  on_click="request_delete_policy"
+                  phx-value-id={policy.id}
+                >
+                  <:icon><.trash /></:icon>
+                </.menu_item>
+              </.dropdown>
+            </:button>
+          </.button_cell>
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            title={dgettext("dashboard_sandboxes", "No policies yet")}
+            subtitle={
+              dgettext(
+                "dashboard_sandboxes",
+                "A policy names the destinations sandboxes may reach. Pick one when you create a sandbox, or make one the default."
+              )
+            }
+          />
+        </:empty_state>
+      </.table>
+    </.card_section>
+  </.card>
+
+  <.card
+    :if={@tab == "destinations"}
+    id="sandbox-network-destinations"
+    title={dgettext("dashboard_sandboxes", "Destinations")}
+    icon="world"
+  >
+    <:actions>
+      <.date_picker
+        id="sandbox-network-date-range-picker"
+        name="traffic-date-range"
+        presets={date_presets()}
+        selected_preset={@preset}
+        period={@period}
+        on_period_change="date_range_changed"
+        min={oldest_date()}
+        max={Date.utc_today()}
+      >
+        <:actions>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Apply")}
+            phx-click={
+              JS.dispatch("phx:date-picker-apply",
+                detail: %{id: "sandbox-network-date-range-picker"}
+              )
+            }
+          />
+        </:actions>
+      </.date_picker>
+    </:actions>
+    <.card_section data-part="table-section">
+      <div data-part="table-toolbar">
+        <.form for={%{}} id="sandbox-network-search-form" phx-change="search" phx-submit="search">
+          <.text_input
+            type="search"
+            id="sandbox-network-search"
+            name="search"
+            placeholder={dgettext("dashboard_sandboxes", "Search destinations...")}
+            show_suffix={false}
+            data-part="search"
+            value={@search}
+            phx-debounce="200"
+          />
+        </.form>
+        <.filter_dropdown
+          id="sandbox-network-filter-dropdown"
+          label={dgettext("dashboard_sandboxes", "Filter")}
+          all_used_label={dgettext("dashboard_sandboxes", "All filters in use")}
+          available_filters={@available_filters}
+          active_filters={@active_filters}
+        />
+        <.dropdown
+          id="sandbox-network-sort-by-dropdown"
+          label={sort_label(@sort_by)}
+          secondary_text={dgettext("dashboard_sandboxes", "Sort by:")}
+        >
+          <.menu_item
+            :for={{column, label} <- sort_options()}
+            value={column}
+            label={label}
+            patch={sort_patch(assigns, column)}
+            selected={@sort_by == column}
+          />
+        </.dropdown>
+      </div>
+      <div :if={Enum.any?(@active_filters)} data-part="active-filters">
+        <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_sandboxes", "Clear filters")}
+        />
+      </div>
+      <.table
+        id="sandbox-network-table"
+        rows={@rows}
+        row_key={fn row -> "destination-#{row.destination}" end}
+        row_navigate={fn row -> destination_path(@selected_account, row.destination, @uri) end}
+      >
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Destination")}>
+          <.text_cell label={row.destination} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Outcomes")}>
+          <div data-part="cell" data-type="badge" data-outcomes>
+            <.badge
+              :for={{verdict, attempts} <- row_outcomes(row.outcomes)}
+              label={"#{verdict_badge(verdict).label} #{TuistWeb.CldrHelpers.format_number(attempts)}"}
+              color={verdict_badge(verdict).color}
+              style="light-fill"
+              size="small"
+            />
+          </div>
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Sandboxes")}>
+          <.text_cell label={TuistWeb.CldrHelpers.format_number(row.sandboxes)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Attempts")}>
+          <.text_cell label={TuistWeb.CldrHelpers.format_number(row.attempts)} />
+        </:col>
+        <:col :let={row} label={dgettext("dashboard_sandboxes", "Last seen")}>
+          <.text_cell label={relative(row.last_seen)} />
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            title={dgettext("dashboard_sandboxes", "No traffic in this period")}
+            subtitle={
+              dgettext(
+                "dashboard_sandboxes",
+                "Sandboxes show up here once they have an egress policy. Pick Allow and log to log traffic without blocking anything."
+              )
+            }
+          />
+        </:empty_state>
+      </.table>
+      <div :if={@page > 1 or @has_next_page?} data-part="pagination">
+        <.button
+          variant="secondary"
+          label={dgettext("dashboard_sandboxes", "Prev")}
+          disabled={@page <= 1}
+          patch={page_patch(assigns, @page - 1)}
+        >
+          <:icon_left><.chevron_left /></:icon_left>
+        </.button>
+        <.button
+          variant="secondary"
+          label={dgettext("dashboard_sandboxes", "Next")}
+          disabled={!@has_next_page?}
+          patch={page_patch(assigns, @page + 1)}
+        >
+          <:icon_right><.chevron_right /></:icon_right>
+        </.button>
+      </div>
+    </.card_section>
+  </.card>
+
+  <.modal
+    :if={@can_manage_policies}
+    id={@policy_modal_id}
+    title={
+      if @policy_form.policy,
+        do: dgettext("dashboard_sandboxes", "Edit policy"),
+        else: dgettext("dashboard_sandboxes", "New policy")
+    }
+    on_dismiss="dismiss_policy_modal"
+  >
+    <:trigger><span hidden></span></:trigger>
+    <.content_divider />
+    <.form
+      :if={@policy_form.open?}
+      for={%{}}
+      as={:policy}
+      id="sandbox-egress-policy-form"
+      data-part="policy-form"
+      phx-submit="save_policy"
+    >
+      <.alert
+        :if={@policy_form.error}
+        status="error"
+        type="secondary"
+        size="small"
+        title={@policy_form.error}
+      />
+      <.text_input
+        type="basic"
+        id="sandbox-egress-policy-name"
+        name="policy[name]"
+        label={dgettext("dashboard_sandboxes", "Name")}
+        value={@policy_form.name}
+        placeholder="ci-github"
+        autocomplete="off"
+      />
+      <.text_area
+        id="sandbox-egress-policy-entries"
+        name="policy[entries]"
+        label={dgettext("dashboard_sandboxes", "Allowed destinations")}
+        label_tooltip={
+          dgettext(
+            "dashboard_sandboxes",
+            "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
+          )
+        }
+        rows={6}
+        max_length={20_000}
+        show_character_count={false}
+        value={@policy_form.entries}
+        placeholder={"api.github.com\n*.githubusercontent.com"}
+      />
+      <div data-part="egress-mode">
+        <.label
+          label={dgettext("dashboard_sandboxes", "Outside the list")}
+          for="sandbox-egress-policy-mode"
+        />
+        <.select
+          id="sandbox-egress-policy-mode"
+          name="policy[mode]"
+          value={@policy_form.mode}
+          label={dgettext("dashboard_sandboxes", "Block")}
+        >
+          <:item value="enforce" label={dgettext("dashboard_sandboxes", "Block")} />
+          <:item value="observe" label={dgettext("dashboard_sandboxes", "Allow and log")} />
+        </.select>
+      </div>
+      <.checkbox
+        id="sandbox-egress-policy-default"
+        name="policy[default]"
+        value="true"
+        checked={@policy_form.default}
+        label={dgettext("dashboard_sandboxes", "Default for new sandboxes")}
+        tooltip={
+          dgettext(
+            "dashboard_sandboxes",
+            "Linux sandboxes created with the API, MCP or CLI get this policy unless they set their own. Agent sessions don't."
+          )
+        }
+      />
+      <p data-part="hint">
+        {dgettext(
+          "dashboard_sandboxes",
+          "Changes apply to sandboxes created afterwards. Tuist, the cache, port URLs and SSH always work."
+        )}
+      </p>
+    </.form>
+    <.content_divider />
+    <:footer>
+      <.modal_footer>
+        <:action>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Cancel")}
+            variant="secondary"
+            phx-click="dismiss_policy_modal"
+          />
+        </:action>
+        <:action>
+          <.button
+            id="sandbox-egress-policy-save"
+            type="submit"
+            form="sandbox-egress-policy-form"
+            label={
+              if @policy_form.policy,
+                do: dgettext("dashboard_sandboxes", "Save changes"),
+                else: dgettext("dashboard_sandboxes", "Create policy")
+            }
+            variant="primary"
+          />
+        </:action>
+      </.modal_footer>
+    </:footer>
+  </.modal>
+
+  <.modal
+    :if={@can_manage_policies}
+    id={@delete_policy_modal_id}
+    title={dgettext("dashboard_sandboxes", "Delete policy")}
+    description={
+      dgettext(
+        "dashboard_sandboxes",
+        "Delete %{name}? Sandboxes and snapshots that use it keep their current rules.",
+        name: (@deleting_policy && @deleting_policy.name) || ""
+      )
+    }
+    on_dismiss="cancel_delete_policy"
+  >
+    <:trigger><span hidden></span></:trigger>
+    <.content_divider />
+    <:footer>
+      <.modal_footer>
+        <:action>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Cancel")}
+            variant="secondary"
+            phx-click="cancel_delete_policy"
+          />
+        </:action>
+        <:action>
+          <.button
+            id="sandbox-egress-policy-delete-confirm"
+            label={dgettext("dashboard_sandboxes", "Delete policy")}
+            variant="destructive"
+            phx-click="confirm_delete_policy"
+          />
+        </:action>
+      </.modal_footer>
+    </:footer>
+  </.modal>
+</div>

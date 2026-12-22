@@ -154,6 +154,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
         :name,
         :guest_grant,
         :egress,
+        :egress_policy_id,
         :created_by_user_id,
         :created_by_account_token_id,
         :memory

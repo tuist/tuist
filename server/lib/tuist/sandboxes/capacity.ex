@@ -75,6 +75,7 @@ defmodule Tuist.Sandboxes.Capacity do
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshotCopy
+  alias Tuist.Sandboxes.Egress
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
@@ -1559,9 +1560,12 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   # A sandbox with an egress policy (`Tuist.Sandboxes.Egress`) runs only on
-  # a node whose daemon enforces it.
+  # a node whose daemon enforces it, and an observe policy only on one that
+  # also observes (`egress_changes`).
   defp enforces_egress?(_node, %Sandbox{egress: nil}), do: true
-  defp enforces_egress?(node, _sandbox), do: Map.get(node, :egress) == true
+
+  defp enforces_egress?(node, %Sandbox{egress: egress}),
+    do: Map.get(node, :egress) == true and (not Egress.observe?(egress) or Map.get(node, :egress_changes) == true)
 
   @doc """
   `place/1` restricted to the nodes that hold a copy of the disk snapshot a

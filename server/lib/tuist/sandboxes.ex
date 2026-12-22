@@ -4905,13 +4905,82 @@ defmodule Tuist.Sandboxes do
   # names their hosts too (`Tuist.Sandboxes.Egress`).
   defp with_egress(args, node_name) do
     case Map.pop(args, :egress_sandbox) do
-      {nil, args} ->
-        args
+      {nil, args} -> args
+      {sandbox, args} -> Map.put(args, :egress, node_egress(%{sandbox | node_name: node_name}, sandbox.egress))
+    end
+  end
 
-      {sandbox, args} ->
-        sandbox = Repo.preload(%{sandbox | node_name: node_name}, :account)
-        urls = sandbox.account |> tuist_env(sandbox) |> Map.values()
-        Map.put(args, :egress, Egress.node_policy(sandbox.egress, urls))
+  defp node_egress(_sandbox, nil), do: nil
+
+  defp node_egress(sandbox, egress) do
+    sandbox = Repo.preload(sandbox, :account)
+    urls = sandbox.account |> tuist_env(sandbox) |> Map.values()
+    Egress.node_policy(egress, urls)
+  end
+
+  @doc """
+  Replaces a Linux sandbox's egress policy (`Tuist.Sandboxes.Egress`; nil
+  opens it) under its lock. A running sandbox's guest gets it at once and
+  loses the connections it no longer allows; a paused one on its node gets
+  it at its next resume, through the node, which keeps the policy; an
+  archived one restores with it. `policy_id` names the egress policy
+  (`EgressPolicies`) the rules were copied from, nil for rules of its own.
+  Refused on macOS and for a sandbox on a node that is away or predates
+  changes (`egress_changes`). `actor` is logged with the change.
+  """
+  def update_egress(%Sandbox{id: id}, egress, actor, policy_id \\ nil) do
+    with {:ok, egress} <- normalize_egress(egress) do
+      with_sandbox_lock(id, fn -> with_fresh(id, &do_update_egress(&1, egress, actor, policy_id)) end)
+    end
+  end
+
+  defp normalize_egress(egress) do
+    case Egress.normalize(egress) do
+      {:ok, egress} -> {:ok, egress}
+      {:error, message} -> {:error, {:invalid_input, "`egress` #{message}"}}
+    end
+  end
+
+  defp do_update_egress(%Sandbox{platform: :darwin}, _egress, _actor, _policy_id), do: {:error, :egress_linux_only}
+
+  defp do_update_egress(%Sandbox{state: state}, _egress, _actor, _policy_id)
+       when state not in [:running, :paused, :archived], do: {:error, {:invalid_state, state}}
+
+  defp do_update_egress(%Sandbox{egress: egress} = sandbox, egress, _actor, policy_id) do
+    if sandbox.egress_policy_id == policy_id,
+      do: {:ok, sandbox},
+      else: sandbox |> Ecto.Changeset.change(egress_policy_id: policy_id) |> Repo.update()
+  end
+
+  defp do_update_egress(sandbox, egress, actor, policy_id) do
+    with :ok <- set_node_egress(sandbox, egress),
+         {:ok, updated} <- sandbox |> Ecto.Changeset.change(egress: egress, egress_policy_id: policy_id) |> Repo.update() do
+      Logger.info(
+        "sandboxes: egress policy of sandbox #{sandbox.id} changed from #{inspect(sandbox.egress)} to #{inspect(egress)}#{if actor, do: " by #{guest_actor(actor, nil)}"}"
+      )
+
+      {:ok, updated}
+    end
+  end
+
+  # An archived sandbox's node no longer holds it: its restore sends the
+  # policy the row has (`create_call/3`).
+  defp set_node_egress(%Sandbox{node_name: nil}, _egress), do: :ok
+  defp set_node_egress(%Sandbox{state: :archived}, _egress), do: :ok
+
+  defp set_node_egress(sandbox, egress) do
+    case Nodes.lookup(sandbox.node_name) do
+      {:ok, _pid, %{egress_changes: true}} ->
+        case node_call(sandbox, "set_egress", %{sandbox_id: sandbox.id, egress: node_egress(sandbox, egress)}, []) do
+          {:ok, _data} -> :ok
+          {:error, reason} -> {:error, {:egress_change_failed, reason}}
+        end
+
+      {:ok, _pid, _node} ->
+        {:error, :egress_change_unsupported}
+
+      _away ->
+        {:error, :node_unavailable}
     end
   end
 

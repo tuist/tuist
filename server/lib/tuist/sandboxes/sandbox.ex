@@ -157,6 +157,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :guest_grant, :map
     # What the guest may reach (`Tuist.Sandboxes.Egress`); nil is open.
     field :egress, :map
+    # The named policy (`Tuist.Sandboxes.EgressPolicies`) `egress` was copied
+    # from, nil for a policy of its own or a deleted one.
+    field :egress_policy_id, Ecto.UUID
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
     # Set when a paused sandbox's archive was uploaded and its jail kept on
@@ -325,6 +328,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :labels,
       :guest_grant,
       :egress,
+      :egress_policy_id,
       :created_by_user_id,
       :created_by_account_token_id
     ])

@@ -216,6 +216,13 @@ defmodule Tuist.Sandboxes.Schemas do
             description:
               "What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create."
         },
+        egress_policy_id: %Schema{
+          type: :string,
+          format: "uuid",
+          nullable: true,
+          description:
+            "The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards."
+        },
         error_message: %Schema{type: :string, nullable: true},
         inserted_at: %Schema{type: :string, format: "date-time"},
         updated_at: %Schema{type: :string, format: "date-time"}
@@ -292,14 +299,20 @@ defmodule Tuist.Sandboxes.Schemas do
     |> Map.put(:os_version, os_version())
     |> Map.put(:egress, %{
       egress()
-      | description:
-          "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most #{Egress.max_entries()} entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it."
+      | nullable: true,
+        description:
+          "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most #{Egress.max_entries()} entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it."
+    })
+    |> Map.put(:egress_policy, %Schema{
+      type: :string,
+      description:
+        "Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards."
     })
     |> Map.put(:snapshot_id, %Schema{
       type: :string,
       format: "uuid",
       description:
-        "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+        "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
     })
     |> Map.put(:repository, %Schema{
       type: :string,
@@ -328,6 +341,13 @@ defmodule Tuist.Sandboxes.Schemas do
         egress()
         | nullable: true,
           description: "The egress policy of the sandbox it was taken of, which its sandboxes take; null for open."
+      },
+      egress_policy_id: %Schema{
+        type: :string,
+        format: "uuid",
+        nullable: true,
+        description:
+          "The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted."
       },
       status: %Schema{
         type: :string,
@@ -360,6 +380,8 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp policy_ref, do: %Schema{type: :string, minLength: 1, description: "The egress policy's name or ID."}
+
   defp name,
     do: %Schema{
       type: :string,
@@ -381,11 +403,64 @@ defmodule Tuist.Sandboxes.Schemas do
           type: :array,
           items: %Schema{type: :string},
           description: "Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains."
+        },
+        mode: %Schema{
+          type: :string,
+          enum: ["enforce", "observe"],
+          description:
+            "`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`)."
         }
       },
       required: [],
       additionalProperties: false
     }
+
+  @doc "A named egress policy of the account (`Query.egress_policy/1`)."
+  def egress_policy do
+    object("SandboxEgressPolicy", %{
+      id: uuid(),
+      name: %Schema{type: :string, description: "Its name, unique in the account, such as `ci-github`."},
+      egress: %{egress() | description: "Its rules, which sandboxes created with it copy."},
+      default: %Schema{
+        type: :boolean,
+        description:
+          "Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account."
+      },
+      created_at: timestamp(),
+      updated_at: timestamp()
+    })
+  end
+
+  defp egress_record do
+    nullable = fn schema -> %{schema | nullable: true} end
+
+    object("SandboxEgressRecord", %{
+      kind: %Schema{
+        type: :string,
+        enum: ["dns", "connection"],
+        description: "`dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`."
+      },
+      host:
+        nullable.(%Schema{
+          type: :string,
+          description: "The name looked up, or for a connection the name the sandbox last resolved `addr` from."
+        }),
+      addr: nullable.(%Schema{type: :string, description: "The IPv4 address a connection went to."}),
+      port: nullable.(%Schema{type: :integer}),
+      protocol: nullable.(%Schema{type: :string, description: "`tcp`, `udp` or `icmp`."}),
+      verdict: %Schema{
+        type: :string,
+        enum: ["allowed", "denied", "observed"],
+        description: "`observed` is traffic the policy refuses that observe mode let through."
+      },
+      count: %Schema{
+        type: :integer,
+        description: "Lookups, or new connections, at most 20 a second per verdict."
+      },
+      first_seen: timestamp(),
+      last_seen: timestamp()
+    })
+  end
 
   defp labels,
     do: %Schema{
@@ -723,6 +798,33 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
   def response(action) when action in [:settings, :update_settings], do: settings()
+  def response(:update_egress), do: sandbox()
+
+  def response(:list_egress_policies), do: object("SandboxEgressPolicies", %{egress_policies: array(egress_policy())})
+
+  def response(action)
+      when action in [:show_egress_policy, :create_egress_policy, :update_egress_policy, :delete_egress_policy],
+      do: egress_policy()
+
+  def response(:egress_log) do
+    %{
+      object("SandboxEgressLog", %{
+        since: timestamp(),
+        records: %Schema{
+          type: :array,
+          items: egress_record(),
+          description: "By destination and verdict: refused first, then the busiest, at most 500."
+        },
+        suggested_egress: %{
+          egress()
+          | nullable: true,
+            description:
+              "The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy."
+        }
+      })
+      | description: "What a sandbox with an egress policy looked up and connected to."
+    }
+  end
 
   def response(:analytics) do
     resources = fn title -> object(title, %{vcpus: integer(), memory_gb: number()}) end
@@ -1093,6 +1195,61 @@ defmodule Tuist.Sandboxes.Schemas do
   defp fields(:usage), do: %{}
 
   defp fields(:create), do: create()
+
+  defp fields(:update_egress) do
+    %{
+      sandbox_id: uuid(),
+      egress: %{
+        egress()
+        | nullable: true,
+          description:
+            "The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`."
+      },
+      egress_policy: %Schema{
+        type: :string,
+        description:
+          "One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`."
+      }
+    }
+  end
+
+  defp fields(:list_egress_policies), do: %{}
+
+  defp fields(action) when action in [:show_egress_policy, :delete_egress_policy], do: %{policy: policy_ref()}
+
+  defp fields(:create_egress_policy) do
+    %{
+      name: %Schema{
+        type: :string,
+        pattern: "^[a-z0-9][a-z0-9-]{0,62}$",
+        description: "Lowercase letters, digits and dashes, unique in the account, such as `ci-github`."
+      },
+      egress: %{egress() | description: "Its rules."},
+      default: %Schema{
+        type: :boolean,
+        description:
+          "Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default."
+      }
+    }
+  end
+
+  defp fields(:update_egress_policy) do
+    :create_egress_policy
+    |> fields()
+    |> Map.put(:policy, policy_ref())
+    |> Map.update!(:egress, &%{&1 | description: "Its new rules. Sandboxes already created keep theirs."})
+    |> Map.update!(:default, &%{&1 | description: "Whether it is the default; true replaces the previous default."})
+  end
+
+  defp fields(:egress_log) do
+    %{
+      sandbox_id: uuid(),
+      since: %{
+        timestamp()
+        | description: "The oldest traffic to read, at most 30 days back. Omitted, the last 24 hours."
+      }
+    }
+  end
 
   defp fields(:extend) do
     %{
@@ -1620,6 +1777,11 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(action) when action in [:read_command, :cancel_command], do: [:account_handle, :sandbox_id, :command_id]
 
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
+  defp required(:update_egress), do: [:account_handle, :sandbox_id]
+  defp required(:list_egress_policies), do: [:account_handle]
+  defp required(action) when action in [:show_egress_policy, :delete_egress_policy], do: [:account_handle, :policy]
+  defp required(:create_egress_policy), do: [:account_handle, :name, :egress]
+  defp required(:update_egress_policy), do: [:account_handle, :policy]
   defp required(:device_input), do: [:account_handle, :sandbox_id, :input]
   defp required(action) when action in [:expose_port, :unexpose_port], do: [:account_handle, :sandbox_id, :port]
   defp required(_action), do: [:account_handle, :sandbox_id]

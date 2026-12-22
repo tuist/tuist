@@ -727,7 +727,14 @@ defmodule Tuist.Sandboxes.Analytics do
 
   defp within?(at, start_dt, end_dt), do: not DateTime.before?(at, start_dt) and DateTime.before?(at, end_dt)
 
-  defp buckets(start_dt, end_dt, :day) do
+  @doc """
+  The chart buckets of `start_dt`..`end_dt`, a day or an hour each, as
+  `%{date, start, end}`: `date` labels the chart, `start` and `end` bound
+  what falls in it (`bucket_index/2`).
+  """
+  def buckets(start_dt, end_dt, bucket)
+
+  def buckets(start_dt, end_dt, :day) do
     start_dt
     |> DateTime.to_date()
     |> Date.range(DateTime.to_date(end_dt))
@@ -737,7 +744,7 @@ defmodule Tuist.Sandboxes.Analytics do
     end)
   end
 
-  defp buckets(start_dt, end_dt, :hour) do
+  def buckets(start_dt, end_dt, :hour) do
     floor_end = floor_to_hour(end_dt)
 
     start_dt
@@ -747,7 +754,8 @@ defmodule Tuist.Sandboxes.Analytics do
     |> Enum.map(&%{date: &1, start: &1, end: DateTime.add(&1, 1, :hour)})
   end
 
-  defp bucket_index(buckets, at) do
+  @doc "The index of the bucket `at` falls in, or `nil` outside them all."
+  def bucket_index(buckets, at) do
     Enum.find_index(buckets, &within?(at, &1.start, &1.end))
   end
 

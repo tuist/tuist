@@ -2,41 +2,51 @@ defmodule Tuist.Sandboxes.Egress do
   @moduledoc """
   A Linux sandbox's egress policy: what its guest may reach over the network.
   It is stored on the sandbox (`egress`) as `%{"cidrs" => [...], "domains" =>
-  [...]}`, nil for open. Both lists empty is no internet. A domain is an exact
-  name or `*.` and a suffix, matching the suffix and its subdomains. The node
-  enforces it (`infra/sandboxd/AGENTS.md`, "Egress"); only nodes that say
-  `egress` in their hello take a sandbox with one.
+  [...], "mode" => "enforce" | "observe"}`, nil for open. Both lists empty is
+  no internet. A domain is an exact name or `*.` and a suffix, matching the
+  suffix and its subdomains. `observe` lets everything through and logs what
+  `enforce` (the default, and what a stored policy without `mode` means) would
+  have refused (`Tuist.Sandboxes.EgressLog`). The node enforces it
+  (`infra/sandboxd/AGENTS.md`, "Egress"); only nodes that say `egress` in
+  their hello take a sandbox with one, and only those that say
+  `egress_changes` take an observe policy or a change
+  (`Tuist.Sandboxes.update_egress/3`).
 
   Whatever the policy, the guest reaches the Tuist URL and the cache endpoint
   its commands get (`Tuist.Sandboxes.tuist_env/2`), so `tuist` and the cache
   keep working: `node_policy/3` adds their hosts to what the node receives.
   Port URLs and SSH reach the guest through the node, never its network, so a
-  policy leaves them alone. A sandbox's policy can't be changed after create
-  yet, and a
-  sandbox created from a snapshot takes the snapshot's, which took its
-  source's.
+  policy leaves them alone. A sandbox created from a snapshot takes the
+  snapshot's, which took its source's. An account's named policies
+  (`Tuist.Sandboxes.EgressPolicies`) hold rules in this shape that sandboxes
+  copy, and one of them can be the default for its new sandboxes.
   """
 
   # sandboxd's `egress.MaxEntries` is 512; the Tuist hosts fit in the rest.
   @max_entries 500
   @label ~r/\A[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\z/
+  @modes ~w(enforce observe)
 
   def max_entries, do: @max_entries
 
   @doc """
-  Validates and normalizes a policy from a create: a map with `cidrs` and
-  `domains`, either optional. nil is open.
+  Validates and normalizes a policy from a create or change: a map with
+  `cidrs`, `domains` and `mode`, each optional. nil is open.
   """
   def normalize(nil), do: {:ok, nil}
 
   def normalize(%{} = egress) do
     cidrs = Map.get(egress, "cidrs", Map.get(egress, :cidrs, []))
     domains = Map.get(egress, "domains", Map.get(egress, :domains, []))
-    extra = egress |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(["cidrs", "domains"])
+    mode = Map.get(egress, "mode", Map.get(egress, :mode)) || "enforce"
+    extra = egress |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(["cidrs", "domains", "mode"])
 
     cond do
       extra != [] ->
-        {:error, "takes only `cidrs` and `domains`"}
+        {:error, "takes only `cidrs`, `domains` and `mode`"}
+
+      mode not in @modes ->
+        {:error, "`mode` must be `enforce` or `observe`"}
 
       not (is_list(cidrs) and is_list(domains)) ->
         {:error, "`cidrs` and `domains` must be lists of strings"}
@@ -47,12 +57,34 @@ defmodule Tuist.Sandboxes.Egress do
       true ->
         with {:ok, cidrs} <- map_all(cidrs, &cidr/1),
              {:ok, domains} <- map_all(domains, &domain/1) do
-          {:ok, %{"cidrs" => Enum.uniq(cidrs), "domains" => Enum.uniq(domains)}}
+          {:ok, %{"cidrs" => Enum.uniq(cidrs), "domains" => Enum.uniq(domains), "mode" => mode}}
         end
     end
   end
 
-  def normalize(_egress), do: {:error, "must be an object with `cidrs` and `domains`"}
+  def normalize(_egress), do: {:error, "must be an object with `cidrs`, `domains` and `mode`"}
+
+  @doc """
+  A policy from the dashboard's form: `text` holds its destinations, one or
+  more per line, separated by whitespace or commas; IPv4 addresses and CIDRs
+  go to `cidrs`, the rest to `domains`. No destinations is no internet.
+  """
+  def from_entries(text, mode) when is_binary(text) do
+    {cidrs, domains} =
+      text
+      |> String.split(~r/[\s,]+/, trim: true)
+      |> Enum.split_with(&Regex.match?(~r/\A[0-9.]+(\/[0-9]+)?\z/, &1))
+
+    normalize(%{"cidrs" => cidrs, "domains" => domains, "mode" => mode})
+  end
+
+  @doc "The destinations of `egress`, one per line, for the dashboard's form."
+  def entries(nil), do: ""
+  def entries(%{} = egress), do: Enum.join(Map.get(egress, "domains", []) ++ Map.get(egress, "cidrs", []), "\n")
+
+  @doc "Whether `egress` only observes. A policy stored without `mode` enforces."
+  def observe?(%{"mode" => "observe"}), do: true
+  def observe?(_egress), do: false
 
   defp map_all(values, fun) do
     values
@@ -123,9 +155,13 @@ defmodule Tuist.Sandboxes.Egress do
       |> Enum.reject(&(&1 in [nil, ""]))
       |> Enum.split_with(&match?({:ok, {_, _, _, _}}, :inet.parse_strict_address(String.to_charlist(&1))))
 
-    %{
+    policy = %{
       cidrs: Enum.uniq(Map.get(egress, "cidrs", []) ++ Enum.map(ips, &(&1 <> "/32"))),
       domains: Enum.uniq(Map.get(egress, "domains", []) ++ Enum.map(names, &String.downcase/1))
     }
+
+    # Only an observe policy names its mode, so a node that predates modes
+    # never receives one it would ignore (`Capacity` keeps them apart).
+    if observe?(egress), do: Map.put(policy, :mode, "observe"), else: policy
   end
 end

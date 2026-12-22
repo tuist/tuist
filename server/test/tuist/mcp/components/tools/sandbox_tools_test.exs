@@ -13,6 +13,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.CancelSandboxCommand
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.CreateSandboxDevice
+  alias Tuist.MCP.Components.Tools.CreateSandboxEgressPolicy
   alias Tuist.MCP.Components.Tools.CreateSandboxSnapshot
   alias Tuist.MCP.Components.Tools.CreateSimulator
   alias Tuist.MCP.Components.Tools.DeleteSandbox
@@ -29,6 +30,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
   alias Tuist.MCP.Components.Tools.ListPrebuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
+  alias Tuist.MCP.Components.Tools.ListSandboxEgressPolicies
   alias Tuist.MCP.Components.Tools.ListSandboxes
   alias Tuist.MCP.Components.Tools.ListSandboxSnapshots
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
@@ -101,6 +103,29 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
              UpdateSandboxSettings.call(conn, %{"account_handle" => account.name, "running_sandboxes_per_member" => nil})
 
     assert text =~ "code: invalid_input"
+  end
+
+  test "members list egress policies; only admins create them", %{account: account, conn: conn} do
+    args = %{"account_handle" => account.name, "name" => "ci", "egress" => %{"domains" => ["github.com"]}}
+
+    stub(Tuist.Authorization, :authorize, fn
+      :sandboxes_write, :subject, %{id: id} when id == account.id -> :ok
+      _action, :subject, _account -> {:error, :forbidden}
+    end)
+
+    assert %{"isError" => true, "content" => [%{"text" => "Changing the account's egress policies requires" <> _}]} =
+             CreateSandboxEgressPolicy.call(conn, args)
+
+    assert %{"structuredContent" => %{"egress_policies" => []}} =
+             ListSandboxEgressPolicies.call(conn, %{"account_handle" => account.name})
+
+    stub(Tuist.Authorization, :authorize, fn _action, :subject, %{id: id} when id == account.id -> :ok end)
+
+    assert %{"structuredContent" => %{"name" => "ci", "default" => false, "egress" => %{"domains" => ["github.com"]}}} =
+             CreateSandboxEgressPolicy.call(conn, args)
+
+    assert %{"structuredContent" => %{"egress_policies" => [%{"name" => "ci"}]}} =
+             ListSandboxEgressPolicies.call(conn, %{"account_handle" => account.name})
   end
 
   test "prebuild tools return retained metadata and output with account authorization", %{

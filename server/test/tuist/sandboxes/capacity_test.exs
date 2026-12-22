@@ -169,6 +169,13 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
       enforcing = connect(node_name(), template, %{egress: true})
       assert {:ok, ^enforcing} = Capacity.place(new_sandbox(template, egress: policy))
+
+      # Only a node that observes takes an observe policy: one that predates
+      # modes would enforce it.
+      observing = Map.put(policy, "mode", "observe")
+      assert {:error, :no_node} = Capacity.place_on_node(new_sandbox(template, egress: observing), [enforcing])
+      changing = connect(node_name(), template, %{egress: true, egress_changes: true})
+      assert {:ok, ^changing} = Capacity.place(new_sandbox(template, egress: observing))
     end
 
     test "place/3 takes a preferred node with room over a freer one, and passes over a full one", %{template: template} do

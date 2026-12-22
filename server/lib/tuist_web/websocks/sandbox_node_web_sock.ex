@@ -90,7 +90,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
       cache_grants_from_archive: false,
       account_images: false,
       exec_holds: false,
-      egress: false
+      egress: false,
+      egress_changes: false
     }
   end
 
@@ -181,6 +182,11 @@ defmodule TuistWeb.SandboxNodeWebSock do
   defp handle_frame("report", frame, state) do
     state = put_info(state, merge_info(state.info, frame))
     :ok = Sandboxes.reconcile_node_report(state.node_name, frame)
+    {:ok, state}
+  end
+
+  defp handle_frame("egress_log", frame, state) do
+    :ok = Sandboxes.EgressLog.ingest(state.node_name, frame)
     {:ok, state}
   end
 
@@ -444,6 +450,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:account_images, frame["account_images"], &(&1 == true))
     |> maybe_merge(:exec_holds, frame["exec_holds"], &(&1 == true))
     |> maybe_merge(:egress, frame["egress"], &(&1 == true))
+    |> maybe_merge(:egress_changes, frame["egress_changes"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
     |> maybe_merge(:port_relay_endpoint, frame["port_relay_endpoint"], &port_relay_endpoint/1)
     |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)

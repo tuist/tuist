@@ -11,6 +11,8 @@ defmodule TuistWeb.SandboxesLiveTest do
   alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.EgressLog
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.RepositorySnapshotBuild
@@ -534,7 +536,178 @@ defmodule TuistWeb.SandboxesLiveTest do
     end
   end
 
+  describe "network" do
+    test "sums the account's traffic by verdict and destination, and lists the sandboxes behind one", %{
+      conn: conn,
+      account: account
+    } do
+      first = sandbox_fixture(account: account, name: "builder", state: :running, node_name: "node-a")
+      second = sandbox_fixture(account: account, name: "reviewer", state: :running, node_name: "node-a")
+      other_account = sandbox_fixture(state: :running, node_name: "node-a")
+      now = System.system_time(:millisecond)
+
+      record = fn host, verdict, count ->
+        %{
+          "kind" => "dns",
+          "host" => host,
+          "verdict" => verdict,
+          "count" => count,
+          "first_seen_ms" => now,
+          "last_seen_ms" => now
+        }
+      end
+
+      :ok =
+        EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{
+              "sandbox_id" => first.id,
+              "records" => [
+                record.("tracker.test", "denied", 7),
+                record.("github.com", "allowed", 30),
+                record.("github.com", "observed", 10),
+                # The connection that followed a lookup isn't a second attempt.
+                %{
+                  "kind" => "connection",
+                  "host" => "github.com",
+                  "addr" => "140.82.121.4",
+                  "port" => 443,
+                  "protocol" => "tcp",
+                  "verdict" => "allowed",
+                  "count" => 40,
+                  "first_seen_ms" => now,
+                  "last_seen_ms" => now
+                }
+              ]
+            },
+            %{"sandbox_id" => second.id, "records" => [record.("tracker.test", "denied", 5)]},
+            %{"sandbox_id" => other_account.id, "records" => [record.("elsewhere.test", "denied", 99)]}
+          ]
+        })
+
+      # Overview charts attempts by outcome; the table is its own tab.
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network")
+      refute has_element?(lv, "#sandbox-network-table")
+      assert has_element?(lv, "#sandbox-network-attempts-chart")
+      %{period: period} = TuistWeb.SandboxNetworkLive.date_range(%{})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network?tab=destinations")
+
+      rows =
+        lv
+        |> element("#sandbox-network-table")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.find("tbody tr")
+        |> Enum.map(fn row ->
+          row |> Floki.find("td") |> Enum.map(&(&1 |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ")))
+        end)
+
+      # One row per destination with each outcome's attempts, busiest first;
+      # the connection after github.com's lookup isn't a second attempt;
+      # other accounts stay out.
+      assert [
+               ["github.com", "Would block 10 Allowed 30", "1", "40" | _],
+               ["tracker.test", "Blocked 12", "2", "12" | _]
+             ] = rows
+
+      # The chart counts attempts the same way, in the current hour's bar.
+      chart = EgressLog.attempts_over_time(account.id, period)
+      assert length(chart.dates) in 24..26
+      assert {List.last(chart.denied), List.last(chart.observed), List.last(chart.allowed)} == {12, 10, 30}
+      assert Enum.sum(chart.denied ++ chart.observed ++ chart.allowed) == 52
+
+      github = EgressLog.attempts_over_time(account.id, period, destination: "github.com")
+      assert {Enum.sum(github.denied), Enum.sum(github.observed), Enum.sum(github.allowed)} == {0, 10, 30}
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          "/#{account.name}/sandboxes/network?tab=destinations&filter_outcome_op=%3D%3D&filter_outcome_val=allowed"
+        )
+
+      assert has_element?(lv, "#sandbox-network-table", "github.com")
+      refute has_element?(lv, "#sandbox-network-table", "tracker.test")
+
+      {:ok, lv, _html} =
+        live(conn, "/#{account.name}/sandboxes/network?tab=destinations&sort_by=sandboxes&sort_order=desc")
+
+      assert lv |> element("#sandbox-network-table tbody tr:first-child") |> render() =~ "tracker.test"
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network/github.com")
+      assert lv |> element("#sandbox-network-destination-allowed") |> render() =~ ">30<"
+      assert lv |> element("#sandbox-network-destination-denied") |> render() =~ ">0<"
+      refute has_element?(lv, "#sandbox-network-destination-sandboxes-table")
+
+      lv |> element("#sandbox-network-destination-tab-sandboxes") |> render_click()
+      assert has_element?(lv, "#sandbox-network-destination-sandboxes-table", "builder")
+      refute has_element?(lv, "#sandbox-network-destination-sandboxes-table", "reviewer")
+
+      lv |> element("#sandbox-network-destination-tab-connections") |> render_click()
+      assert has_element?(lv, "#sandbox-network-destination-connections-table", "140.82.121.4:443")
+
+      # tracker.test was only looked up, so it has no Connections tab.
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network/tracker.test")
+      refute has_element?(lv, "#sandbox-network-destination-tab-connections")
+    end
+
+    test "admins create, edit and delete egress policies; members only read them", %{conn: conn, account: account} do
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network")
+      lv |> element("#sandbox-egress-policy-new") |> render_click()
+      # The modal's form renders through a portal, which selectors don't reach.
+      save = &render_submit(lv, "save_policy", %{"policy" => &1})
+
+      assert save.(%{"name" => "Bad Name", "entries" => "github.com"}) =~ "must be lowercase letters"
+      save.(%{"name" => "ci", "entries" => "GitHub.com\n*.npmjs.org", "mode" => "observe", "default" => "true"})
+
+      assert {:ok, %{egress: %{"domains" => ["github.com", "*.npmjs.org"], "mode" => "observe"}, default: true} = policy} =
+               EgressPolicies.get(account.id, "ci")
+
+      assert has_element?(lv, "#sandbox-egress-policies-table", "Default")
+      assert has_element?(lv, "#sandbox-egress-policies-table", "2 destinations")
+
+      render_click(lv, "edit_policy", %{"id" => policy.id})
+      save.(%{"name" => "ci", "entries" => "", "default" => "false"})
+
+      assert {:ok, %{egress: %{"domains" => [], "mode" => "enforce"}, default: false}} =
+               EgressPolicies.get(account.id, "ci")
+
+      assert has_element?(lv, "#sandbox-egress-policies-table", "No internet")
+
+      member = log_in_with_role(conn, account, :user)
+      {:ok, member_lv, _html} = live(member, ~p"/#{account.name}/sandboxes/network")
+      assert has_element?(member_lv, "#sandbox-egress-policies-table", "ci")
+      refute has_element?(member_lv, "#sandbox-egress-policy-new")
+
+      # Its writes are refused, whatever the page shows.
+      Process.flag(:trap_exit, true)
+      catch_exit(render_click(member_lv, "request_delete_policy", %{"id" => policy.id}))
+
+      render_click(lv, "request_delete_policy", %{"id" => policy.id})
+      render_click(lv, "confirm_delete_policy")
+      assert {:error, :egress_policy_not_found} = EgressPolicies.get(account.id, "ci")
+      refute has_element?(lv, "#sandbox-egress-policies-table [data-policy-name]")
+    end
+  end
+
   describe "sandbox" do
+    test "a sandbox's Network card applies a policy and shows that it follows it", %{conn: conn, account: account} do
+      {:ok, policy} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}})
+      sandbox = sandbox_fixture(account: account, state: :archived, node_name: nil)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
+      lv |> element("#sandbox-egress-edit") |> render_click()
+      render_hook(lv, "pick_egress_policy", %{"value" => [policy.id]})
+      refute has_element?(lv, "#sandbox-egress-entries")
+
+      lv |> form("#sandbox-egress-form", egress: %{policy: policy.id}) |> render_submit()
+      render_async(lv)
+
+      assert %Sandbox{egress: %{"domains" => ["github.com"]}, egress_policy_id: policy_id} = Repo.reload!(sandbox)
+      assert policy_id == policy.id
+      assert has_element?(lv, "#sandbox-network-card", "Policy: ci")
+    end
+
     test "a macOS sandbox's Screen tab streams its screen as it opens", %{conn: conn, account: account} do
       stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
       # simstream already serves, so opening the view runs one status check.

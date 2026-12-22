@@ -21,6 +21,9 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.EgressLog
+  alias Tuist.Sandboxes.EgressPolicies
+  alias Tuist.Sandboxes.EgressPolicy
   alias Tuist.Sandboxes.Names
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Pricing
@@ -150,6 +153,29 @@ defmodule Tuist.Sandboxes.Query do
          :ok <- not_simulator_host(found),
          {:ok, extended} <- Sandboxes.extend(found, params["lifetime_seconds"]) do
       {:ok, sandbox(extended)}
+    end
+  end
+
+  def run(:list_egress_policies, account, _params),
+    do: {:ok, %{egress_policies: Enum.map(EgressPolicies.list(account.id), &egress_policy/1)}}
+
+  def run(:show_egress_policy, account, params) do
+    with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]), do: {:ok, egress_policy(policy)}
+  end
+
+  def run(:delete_egress_policy, account, params) do
+    with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]),
+         {:ok, _deleted} <- EgressPolicies.delete(policy) do
+      Logger.info("sandboxes: egress policy #{policy.name} of account #{account.id} deleted")
+      {:ok, egress_policy(policy)}
+    end
+  end
+
+  # What the sandbox looked up and connected to (`EgressLog.traffic/2`).
+  def run(:egress_log, account, params) do
+    with {:ok, found} <- find(account, params),
+         {:ok, since} <- egress_log_since(params["since"]) do
+      {:ok, found |> EgressLog.traffic(since: since) |> Map.put(:since, since)}
     end
   end
 
@@ -442,6 +468,55 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The whole new policy, of its own (`egress`; null opens the sandbox) or
+  # copied from a named one (`egress_policy`). `actor` is logged.
+  def run(:update_egress, account, %{"egress_policy" => ref} = params, actor) when is_binary(ref) do
+    with :ok <- one_egress(params),
+         {:ok, policy} <- EgressPolicies.get(account.id, ref),
+         {:ok, found} <- find(account, params),
+         {:ok, updated} <- Sandboxes.update_egress(found, policy.egress, actor, policy.id) do
+      {:ok, sandbox(updated)}
+    end
+  end
+
+  def run(:update_egress, account, %{"egress" => egress} = params, actor) do
+    with {:ok, found} <- find(account, params),
+         {:ok, updated} <- Sandboxes.update_egress(found, egress, actor) do
+      {:ok, sandbox(updated)}
+    end
+  end
+
+  def run(:update_egress, _account, _params, _actor),
+    do:
+      {:error,
+       {:invalid_input,
+        "Pass `egress_policy`, the name of one of the account's egress policies, or `egress`, the sandbox's whole new policy, null to open it."}}
+
+  def run(:create_egress_policy, account, params, actor) do
+    attrs = Map.take(params, ["name", "egress", "default"])
+
+    with {:ok, policy} <- account.id |> EgressPolicies.create(attrs, creator_user_id(actor)) |> policy_result() do
+      Logger.info(
+        "sandboxes: egress policy #{policy.name} of account #{account.id} created by #{Sandboxes.guest_actor(actor, nil)}"
+      )
+
+      {:ok, egress_policy(policy)}
+    end
+  end
+
+  # Only the fields given change; sandboxes already created keep their copy.
+  def run(:update_egress_policy, account, params, actor) do
+    with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]),
+         {:ok, updated} <-
+           policy |> EgressPolicies.update(Map.take(params, ["name", "egress", "default"])) |> policy_result() do
+      Logger.info(
+        "sandboxes: egress policy #{policy.name} of account #{account.id} changed by #{Sandboxes.guest_actor(actor, nil)}"
+      )
+
+      {:ok, egress_policy(updated)}
+    end
+  end
+
   # Only the fields given change; `running_sandboxes_per_member: null`
   # clears the number, which only an account with the limit off may do.
   def run(:update_settings, account, params, actor) do
@@ -601,6 +676,7 @@ defmodule Tuist.Sandboxes.Query do
                name: params["name"],
                guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
                egress: found.egress,
+               egress_policy_id: found.egress_policy_id,
                created_by_user_id: creator_user_id(created_by),
                created_by_account_token_id: creator_token_id(created_by),
                memory: params["memory"] == true
@@ -685,6 +761,7 @@ defmodule Tuist.Sandboxes.Query do
          attrs = if(attrs[:name], do: attrs, else: Map.put(attrs, :name, Names.generate(account))),
          {:ok, user_snapshot} <- snapshot_source(account, params, created_by),
          :ok <- snapshot_egress(user_snapshot, params),
+         :ok <- one_egress(params),
          {:ok, source} <-
            if(user_snapshot,
              do: {:ok, nil},
@@ -696,6 +773,7 @@ defmodule Tuist.Sandboxes.Query do
          attrs =
            if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template, :workspace_gb])), else: attrs),
          attrs = if(user_snapshot, do: from_snapshot(attrs, user_snapshot), else: attrs),
+         {:ok, attrs} <- egress_policy(account, attrs, params, user_snapshot),
          {:ok, created} <-
            account
            |> Sandboxes.create_sandbox(attrs,
@@ -835,26 +913,105 @@ defmodule Tuist.Sandboxes.Query do
   # A sandbox created from a snapshot, however the create named it, runs the
   # snapshot's egress policy (`from_snapshot/2`), so one asked for is refused
   # rather than ignored.
-  defp snapshot_egress(%DiskSnapshot{}, %{"egress" => egress}) when not is_nil(egress),
-    do:
-      {:error,
-       {:invalid_input,
-        "A sandbox created from a snapshot runs the egress policy of the sandbox the snapshot was taken of: leave out `egress`."}}
+  defp snapshot_egress(%DiskSnapshot{}, params)
+       when is_map_key(params, "egress_policy") or
+              (is_map_key(params, "egress") and not is_nil(:erlang.map_get("egress", params))),
+       do:
+         {:error,
+          {:invalid_input,
+           "A sandbox created from a snapshot runs the egress policy of the sandbox the snapshot was taken of: leave out `egress` and `egress_policy`."}}
 
   defp snapshot_egress(_user_snapshot, _params), do: :ok
 
+  @egress_log_days 30
+
+  defp egress_log_since(nil), do: {:ok, DateTime.add(DateTime.utc_now(), -24, :hour)}
+
+  defp egress_log_since(since) when is_binary(since) do
+    oldest = DateTime.add(DateTime.utc_now(), -@egress_log_days, :day)
+
+    case DateTime.from_iso8601(since) do
+      {:ok, at, _offset} -> {:ok, Enum.max([at, oldest], DateTime)}
+      _ -> {:error, {:invalid_input, "`since` must be an ISO 8601 date and time."}}
+    end
+  end
+
+  defp egress_log_since(_since), do: {:error, {:invalid_input, "`since` must be an ISO 8601 date and time."}}
+
+  # A Linux create takes the named policy it asks for (`egress_policy`), else
+  # its own `egress` (null asks for the open internet), else the account's
+  # default policy. It copies the policy's rules, so a later edit of the
+  # policy reaches only sandboxes created after it. A snapshot's sandboxes
+  # take the snapshot's policy (`from_snapshot/2`), and macOS sandboxes take
+  # none yet.
+  defp egress_policy(account, attrs, %{"egress_policy" => ref}, nil) when is_binary(ref) do
+    if darwin?(attrs) do
+      {:error, :egress_linux_only}
+    else
+      with {:ok, %EgressPolicy{} = policy} <- EgressPolicies.get(account.id, ref),
+           do: {:ok, Map.merge(attrs, %{egress: policy.egress, egress_policy_id: policy.id})}
+    end
+  end
+
+  defp egress_policy(account, attrs, params, nil) do
+    with false <- darwin?(attrs) or Map.has_key?(params, "egress"),
+         %EgressPolicy{} = policy <- EgressPolicies.default(account.id) do
+      {:ok, Map.merge(attrs, %{egress: policy.egress, egress_policy_id: policy.id})}
+    else
+      _none -> {:ok, attrs}
+    end
+  end
+
+  defp egress_policy(_account, attrs, _params, _user_snapshot), do: {:ok, attrs}
+
+  # A create or change names its policy one way.
+  defp one_egress(%{"egress_policy" => ref, "egress" => _egress}) when is_binary(ref),
+    do: {:error, {:invalid_input, "Pass `egress_policy` or `egress`, not both."}}
+
+  defp one_egress(_params), do: :ok
+
+  defp policy_result({:ok, %EgressPolicy{} = policy}), do: {:ok, policy}
+
+  defp policy_result({:error, %Ecto.Changeset{} = changeset}),
+    do: {:error, {:invalid_input, changeset_message(changeset)}}
+
+  defp policy_result({:error, reason}), do: {:error, reason}
+
+  @doc "The public shape of a named egress policy (`Schemas.egress_policy/0`)."
+  def egress_policy(%EgressPolicy{} = policy) do
+    %{
+      id: policy.id,
+      name: policy.name,
+      egress: policy.egress,
+      default: policy.default,
+      created_at: policy.inserted_at,
+      updated_at: policy.updated_at
+    }
+  end
+
+  defp darwin?(attrs), do: Map.get(Sandboxes.platform_defaults(attrs), :platform) in [:darwin, "darwin"]
+
   # A sandbox created from a snapshot holds what the snapshot's guest held,
-  # so its guest grant is the snapshot's, which the caller must cover, and
-  # its egress policy is the snapshot's, so a copy never reaches more than
-  # its source could.
+  # so its guest grant is the snapshot's, which the caller must cover. Its
+  # egress is the snapshot's: the named policy the source followed, as that
+  # policy reads now, or the snapshot's own copy once the policy is gone.
   defp from_snapshot(attrs, %DiskSnapshot{} = found) do
-    Map.merge(attrs, %{
+    egress =
+      with id when is_binary(id) <- found.egress_policy_id,
+           {:ok, policy} <- EgressPolicies.get(found.account_id, id) do
+        %{egress: policy.egress, egress_policy_id: policy.id}
+      else
+        _ -> %{egress: found.egress, egress_policy_id: nil}
+      end
+
+    attrs
+    |> Map.merge(%{
       platform: found.platform,
       template: found.template,
       workspace_gb: found.workspace_gb,
-      guest_grant: found.guest_grant,
-      egress: found.egress
+      guest_grant: found.guest_grant
     })
+    |> Map.merge(egress)
   end
 
   # Creating a sandbox from a snapshot reaches what its source's guest held,
@@ -888,6 +1045,7 @@ defmodule Tuist.Sandboxes.Query do
       template: found.template,
       workspace_gb: found.workspace_gb,
       egress: found.egress,
+      egress_policy_id: found.egress_policy_id,
       status: snapshot_status(found),
       size_bytes: found.archive_bytes || found.disk_bytes,
       memory: DiskSnapshot.memory?(found),
@@ -955,6 +1113,12 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
   defp describe(:snapshot_not_found), do: {:not_found, "not_found", "Snapshot not found."}
+  defp describe(:egress_policy_not_found), do: {:not_found, "not_found", "Egress policy not found."}
+
+  defp describe(:egress_policy_limit),
+    do:
+      {:conflict, "egress_policy_limit",
+       "The account holds #{EgressPolicies.max_per_account()} egress policies, the most it may. Delete one first."}
 
   defp describe(:snapshot_not_ready),
     do: {:conflict, "snapshot_not_ready", "The snapshot is still being saved. Retry once its status is `ready`."}
@@ -1434,6 +1598,22 @@ defmodule Tuist.Sandboxes.Query do
       {:conflict, "sandbox_busy",
        "The sandbox has a running exec or a worker, and is paused only once they end. Retry after they finish."}
 
+  defp describe(:egress_linux_only),
+    do: {:unprocessable_entity, "egress_linux_only", "Only Linux sandboxes take an egress policy for now."}
+
+  defp describe(:egress_change_unsupported),
+    do:
+      {:service_unavailable, "node_rejected",
+       "The sandbox's host predates egress policy changes. Pause and archive the sandbox, change its policy, and resume it on an up-to-date host."}
+
+  defp describe(:node_unavailable),
+    do: {:service_unavailable, "node_unavailable", "The sandbox's host is not connected. Retry in a few minutes."}
+
+  defp describe({:egress_change_failed, reason}),
+    do:
+      {:service_unavailable, "egress_change_failed",
+       "The sandbox's host could not apply the policy (#{if is_binary(reason), do: reason, else: inspect(reason)}). The sandbox keeps its previous policy."}
+
   # Only while a node's daemon is rolled back below egress support.
   defp describe(:egress_unsupported),
     do:
@@ -1448,7 +1628,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy simulator_limit host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_restore_failed archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error requires_persistent)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit egress_policy_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy simulator_limit host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_restore_failed archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error requires_persistent)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another
@@ -1528,6 +1708,7 @@ defmodule Tuist.Sandboxes.Query do
     |> Map.put(:status, status(sandbox))
     |> Map.put(:labels, sandbox.labels || %{})
     |> Map.put(:egress, sandbox.egress)
+    |> Map.put(:egress_policy_id, sandbox.egress_policy_id)
     |> Map.put(:guaranteed_vcpus, Sandbox.vcpus(Sandbox.guaranteed_cpu_milli(sandbox)))
   end
 

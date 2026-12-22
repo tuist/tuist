@@ -33,6 +33,7 @@ defmodule Tuist.Application do
   alias Tuist.RemoteExecution.Action, as: RemoteExecutionAction
   alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
   alias Tuist.Sandboxes.Commands, as: SandboxCommands
+  alias Tuist.Sandboxes.SandboxEgressEvent
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.UsageEvent, as: SandboxUsageEvent
@@ -379,6 +380,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(CASEvent.Buffer, id: CASEvent.Buffer),
           Supervisor.child_spec(SandboxEvent.Buffer, id: SandboxEvent.Buffer),
           Supervisor.child_spec(SimulatorCreate.Buffer, id: SimulatorCreate.Buffer),
+          Supervisor.child_spec(SandboxEgressEvent.Buffer, id: SandboxEgressEvent.Buffer),
           Supervisor.child_spec(SandboxUsageEvent.Buffer, id: SandboxUsageEvent.Buffer),
           Supervisor.child_spec(RemoteExecutionUsageEvent.Buffer, id: RemoteExecutionUsageEvent.Buffer),
           Supervisor.child_spec(RemoteExecutionAction.Buffer, id: RemoteExecutionAction.Buffer),

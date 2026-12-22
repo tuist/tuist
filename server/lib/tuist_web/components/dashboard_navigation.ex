@@ -46,6 +46,7 @@ defmodule TuistWeb.DashboardNavigation do
           "box_model_2",
           [
             item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2"),
+            item(dgettext("dashboard_sandboxes", "Network"), root <> "/sandboxes/network", "world"),
             item(
               dgettext("dashboard_sandboxes", "Prebuilds"),
               root <> "/sandboxes/prebuilds",

@@ -54,6 +54,8 @@
 #sandbox,
 #sandbox-instances,
 #simulators,
+#sandbox-network,
+#sandbox-network-destination,
 #prebuilds {
   display: flex;
   flex-direction: column;
@@ -460,4 +462,155 @@
       }
     }
   }
+}
+
+/* The Network card: the sandbox's egress policy, a form to change it and the
+   traffic its node reported. */
+#sandbox-network-card {
+  & [data-part="egress-summary"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > [data-part="label"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    }
+  }
+
+  & [data-part="egress-entries"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-3);
+    margin-top: var(--noora-spacing-5);
+
+    & > [data-part="entry"] {
+      border: 1px solid var(--noora-surface-border-primary);
+      border-radius: var(--noora-radius-2);
+      background: var(--noora-surface-background-secondary);
+      padding: var(--noora-spacing-1) var(--noora-spacing-3);
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-code-small);
+    }
+  }
+
+  & [data-part="egress-hint"] {
+    margin: var(--noora-spacing-5) 0 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  & [data-part="egress-form"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+    margin-top: var(--noora-spacing-6);
+
+    & > .noora-checkbox {
+      align-self: flex-start;
+    }
+
+    & > [data-part="actions"] {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--noora-spacing-4);
+    }
+  }
+
+  & [data-part="egress-log-header"] {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+    margin-bottom: var(--noora-spacing-5);
+
+    & > [data-part="title"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-large);
+    }
+  }
+}
+
+/* The account's Network page: its traffic over time above its destinations. */
+#sandbox-network,
+#sandbox-network-destination {
+  & [data-part="attempts-chart-section"] .noora-chart {
+    height: 220px;
+  }
+}
+
+#sandbox-network #sandbox-network-table [data-outcomes] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noora-spacing-2);
+}
+
+/* One destination of the Network page: its outcomes as stats, then tables. */
+#sandbox-network-destination {
+  & > [data-part="back-button"] {
+    align-self: flex-start;
+  }
+
+  & [data-part="title-row"] {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--noora-spacing-6);
+
+    & > [data-part="title"] {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+/* The Network page's policies: a name with its Default badge, and a menu of
+   actions at the row's end. */
+#sandbox-egress-policies-table {
+  & [data-policy-name] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+
+    & > [data-part="name"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    }
+  }
+
+  & td:last-child > [data-part="cell"][data-type="button"] {
+    justify-content: flex-end;
+    width: 100%;
+  }
+}
+
+#sandbox-egress-policy-modal {
+  & > [data-part="positioner"] > [data-part="content"] {
+    width: min(520px, 90vw);
+    max-width: 520px;
+  }
+
+  & [data-part="policy-form"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+    padding: var(--noora-spacing-7) var(--noora-spacing-4);
+
+    & > [data-part="hint"] {
+      margin: 0;
+      color: var(--noora-surface-label-tertiary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+    }
+  }
+}
+
+/* The "Outside the list" dropdown of the sandbox page's and the Network
+   page's egress forms, with its label above it. */
+[data-part="egress-mode"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-3);
 }
