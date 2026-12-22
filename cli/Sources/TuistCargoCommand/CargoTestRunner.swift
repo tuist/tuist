@@ -20,7 +20,7 @@ import TOMLDecoder
 /// skip list would outgrow: quarantined tests are reported as ignored, tests coverage-based selection skips as
 /// filtered out. A binary it can't attribute to a workspace target, a custom harness, the merged doctest binary
 /// rustdoc starts and harness options it doesn't take run unchanged.
-enum CargoTestRunner {
+enum CargoTestRunner { // swiftlint:disable:this type_body_length
     static let planVariable = "TUIST_CARGO_TEST_PLAN"
     static let nextVariable = "TUIST_CARGO_TEST_NEXT"
     static let runnerVariable = "TUIST_CARGO_TEST_RUNNER_VARIABLE"
@@ -266,6 +266,7 @@ enum CargoTestRunner {
 
     /// What `parse` reads, and the result libtest printed for the test, such as `ok` or `ignored, <reason>`.
     static func parseLine(stdout: String, name: String) -> (display: String?, captured: String?, raw: String, result: String?) {
+        // swiftlint:disable:previous large_tuple
         guard let running = stdout.range(of: "\nrunning 1 test\n") ?? (stdout.hasPrefix("running 1 test\n")
             ? stdout.range(of: "running 1 test\n") : nil)
         else { return (nil, nil, stdout, nil) }
