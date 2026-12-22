@@ -19,8 +19,10 @@ name: Cloud Simulators Probe
 # the file or running it from a branch fails at `create`. Every run creates
 # billed simulators on the `tuist` account.
 #
-# A failed run posts to the Slack incoming webhook in the secret
-# SIMULATORS_PROBE_SLACK_WEBHOOK_URL.
+# notify-failure.yml sends a failed run to the Amp CI failure listener, which
+# starts a fix thread. GitHub starts no workflow_run for the post-deploy run,
+# since the deploy dispatches it with GITHUB_TOKEN; a breakage it finds is sent
+# when the next hourly run fails.
 
 on:
   workflow_dispatch:
@@ -63,6 +65,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts/simulators-probe
       - name: Probe
+        # Ends before the job's timeout, which would cancel the run instead of
+        # failing it, and notify-failure.yml doesn't send cancelled runs.
+        timeout-minutes: 28
         env:
           TUIST_URL: https://tuist.dev
           ACCOUNT: tuist
@@ -71,14 +76,3 @@ jobs:
           DEVICE: ${{ matrix.platform == 'ios' && inputs.ios_device || '' }}
           CREATE_TIMEOUT_SECONDS: "900"
         run: node .github/scripts/simulators-probe/probe.mjs
-      - name: Alert
-        # A job that hits its timeout is cancelled, not failed.
-        if: failure() || cancelled()
-        env:
-          WEBHOOK: ${{ secrets.SIMULATORS_PROBE_SLACK_WEBHOOK_URL }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          [ -n "$WEBHOOK" ] || { echo "::warning::SIMULATORS_PROBE_SLACK_WEBHOOK_URL is not set; no alert sent"; exit 0; }
-          jq -n --arg text "Cloud simulators probe failed in production ($PLATFORM): $RUN_URL" '{text: $text}' |
-            curl -sf -o /dev/null -X POST -H 'Content-Type: application/json' --data @- "$WEBHOOK"

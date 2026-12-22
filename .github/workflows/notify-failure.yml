@@ -10,6 +10,7 @@ on:
       - CLI Canary Release
       - CLI Promote to Stable
       - CLI Release Candidate
+      - Cloud Simulators Probe
       - Cloudflare IP Ranges
       - CNPG Restore Drill
       - Container Image Scan

@@ -746,8 +746,9 @@ removed. Keep the registry proxy, the resolve retry and the
 ## Cloud simulators probe
 
 `workflows/simulators-probe.yml` drives an iOS simulator and an Android emulator
-end to end in production, hourly and after every production deploy, and posts
-failures to Slack. Its scripts live in `scripts/simulators-probe/`.
+end to end in production, hourly and after every production deploy.
+`workflows/notify-failure.yml` sends failures to the Amp CI failure listener.
+Its scripts live in `scripts/simulators-probe/`.
 
 - It signs in with its GitHub identity token. The server grants sandbox access
   only to that file on main (`TuistWeb.API.OIDCController`), so rename the file

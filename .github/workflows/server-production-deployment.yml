@@ -1190,7 +1190,7 @@ jobs:
         run: .github/scripts/runner-image-line-probes.sh
 
   # Checks cloud simulators end to end on what this deploy shipped
-  # (simulators-probe.yml, which alerts by itself). It follows every deploy
+  # (simulators-probe.yml, which says how failures alert). It follows every deploy
   # rather than `macos_line_probes`: a runner image release pins the runner
   # lines, so its deploy moves the simulator Macs' template and no line. A
   # device type the warm pool does not hold boots cold, on the new template.
