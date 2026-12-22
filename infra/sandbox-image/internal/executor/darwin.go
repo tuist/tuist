@@ -70,7 +70,6 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 		_ = finish()
 		return nil, err
 	}
-	seedXcrun(developer, folders, uid)
 	profile := seatbeltProfile(home, folders)
 	w.Root = filepath.Join(home, "root")
 	w.Darwin = true
@@ -80,9 +79,12 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 		cmd.Args = append([]string{"/usr/bin/sandbox-exec", "-p", profile, cmd.Path}, cmd.Args[1:]...)
 		cmd.Path = "/usr/bin/sandbox-exec"
 		cmd.Env = withDefault(cmd.Env, "HOME", home)
-		if developer != "" {
-			cmd.Env = withDefault(cmd.Env, "DEVELOPER_DIR", developer)
+		env, actionDeveloper, err := appleEnv(cmd.Env, developer)
+		if err != nil {
+			return err
 		}
+		cmd.Env = env
+		seedXcrun(actionDeveloper, folders, uid)
 		return cmd.Start()
 	}
 	return finish, nil
@@ -158,6 +160,89 @@ func userFolders(credential *syscall.Credential) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// appleEnv sets DEVELOPER_DIR and SDKROOT the way Bazel does for an action it
+// runs on a local Mac. Bazel sends only the Xcode and SDK it resolved
+// (XCODE_VERSION_OVERRIDE, APPLE_SDK_PLATFORM, APPLE_SDK_VERSION_OVERRIDE)
+// and leaves the paths to the executor; apple_support's wrapped_clang and
+// rules_swift's worker refuse to run without them. The tuist-xcode-version
+// property (developer) wins over XCODE_VERSION_OVERRIDE, and variables the
+// action sets itself are kept. It returns the installed Xcode the action uses
+// ("" for the selected one, or one the action pointed DEVELOPER_DIR at, which
+// root must never run: seedXcrun runs its tools).
+func appleEnv(env []string, developer string) ([]string, string, error) {
+	get := func(name string) string {
+		for _, v := range env {
+			if value, ok := strings.CutPrefix(v, name+"="); ok {
+				return value
+			}
+		}
+		return ""
+	}
+	trusted := true
+	if dir := get("DEVELOPER_DIR"); dir != "" {
+		developer, trusted = dir, false
+	}
+	if version := get("XCODE_VERSION_OVERRIDE"); developer == "" && version != "" {
+		developer = installedXcode(version)
+		if developer == "" {
+			return nil, "", status.Error(codes.FailedPrecondition, "Xcode "+version+" (XCODE_VERSION_OVERRIDE) is not installed; select an installed one with the tuist-xcode-version platform property")
+		}
+	}
+	if developer != "" {
+		env = withDefault(env, "DEVELOPER_DIR", developer)
+	}
+	if platform := get("APPLE_SDK_PLATFORM"); platform != "" && get("SDKROOT") == "" && !strings.ContainsAny(platform, "/\x00") {
+		dir := developer
+		if dir == "" {
+			out, err := exec.Command("/usr/bin/xcode-select", "-p").Output()
+			if err != nil {
+				return nil, "", err
+			}
+			dir = strings.TrimSpace(string(out))
+		}
+		sdks := filepath.Join(dir, "Platforms", platform+".platform", "Developer", "SDKs")
+		sdk := filepath.Join(sdks, platform+get("APPLE_SDK_VERSION_OVERRIDE")+".sdk")
+		if strings.Contains(get("APPLE_SDK_VERSION_OVERRIDE"), "/") || !exists(sdk) {
+			// Xcode names its SDK with its own minor version too; the
+			// unversioned link is the SDK the Xcode ships.
+			sdk = filepath.Join(sdks, platform+".sdk")
+		}
+		env = withDefault(env, "SDKROOT", sdk)
+	}
+	if !trusted {
+		developer = ""
+	}
+	return env, developer, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// installedXcode returns the Developer directory of the installed Xcode a
+// Bazel version names, such as 27.2, 27.2.0 or 27.2.0.27B52, or "".
+func installedXcode(version string) string {
+	var parts []string
+	for _, p := range strings.Split(version, ".") {
+		if p == "" || strings.Trim(p, "0123456789") != "" || len(parts) == 3 {
+			break
+		}
+		parts = append(parts, p)
+	}
+	for len(parts) >= 2 {
+		developer := "/Applications/Xcode_" + strings.Join(parts, ".") + ".app/Contents/Developer"
+		if info, err := os.Stat(developer); err == nil && info.IsDir() {
+			return developer
+		}
+		if parts[len(parts)-1] != "0" {
+			break
+		}
+		parts = parts[:len(parts)-1]
+	}
+	return ""
 }
 
 // seedXcrun gives the action's user xcrun's lookup cache (xcrun_db in its
