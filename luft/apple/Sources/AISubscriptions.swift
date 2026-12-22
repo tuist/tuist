@@ -329,19 +329,14 @@ private struct AISubscriptionDetails: View {
                 } footer: {
                     Text("Shown in place of \(subscription.type) so you can tell your subscriptions apart.")
                 }
-                .listRowBackground(Noora.backgroundTertiary)
                 Section {
                     information
                 }
-                .listRowBackground(Noora.backgroundTertiary)
                 Section {
                     Button("Disconnect…", role: .destructive) { confirmingDisconnect = true }
                         .disabled(busy)
                 }
-                .listRowBackground(Noora.backgroundTertiary)
             }
-            .scrollContentBackground(.hidden)
-            .background(Noora.backgroundPrimary)
             .navigationTitle(subscription.title)
             .navigationBarTitleDisplayMode(.inline)
         #endif

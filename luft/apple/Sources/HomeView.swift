@@ -24,7 +24,8 @@ struct HomeView: View {
                     }
                     // The full height lets empty states center in the space below the date.
                     .frame(maxWidth: 680, minHeight: max(0, viewport.size.height - 30), alignment: .topLeading)
-                    .padding(.horizontal, 20)
+                    // Lines up with the large title, whose inset differs between iPhones.
+                    .scenePadding(.horizontal)
                     .padding(.top, 6)
                     .padding(.bottom, 24)
                     .frame(maxWidth: .infinity)
@@ -146,10 +147,10 @@ struct HomeView: View {
                 }
             } description: {
                 Text(connect
-                     ? "Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile."
-                     : "Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing.")
+                     ? "Home uses your ChatGPT subscription to prepare your briefing. Connect it in Settings."
+                     : "Your ChatGPT connection stopped working. Reconnect it in Settings to get your briefing.")
             } actions: {
-                Button("Open Profile") {
+                Button("Open Settings") {
                     guard preview == nil else { return }
                     Task { await client.perform("navigate", ["url": "/profile"]) }
                 }.buttonStyle(.borderedProminent)
@@ -162,8 +163,8 @@ struct HomeView: View {
     /// Why a briefing on screen may be out of date.
     private func staleNote(_ data: [String: Any]?, reason: String?, at date: Date) -> LocalizedStringKey? {
         switch reason {
-        case "chatgpt_not_connected": return "Connect ChatGPT in Profile to update this briefing."
-        case "chatgpt_reconnect": return "Reconnect ChatGPT in Profile to update this briefing."
+        case "chatgpt_not_connected": return "Connect ChatGPT in Settings to update this briefing."
+        case "chatgpt_reconnect": return "Reconnect ChatGPT in Settings to update this briefing."
         case "generation_failed": return "This briefing couldn’t be updated. Luft will try again shortly."
         default: break
         }
@@ -176,6 +177,7 @@ struct HomeView: View {
         ContentUnavailableView("Let’s Reconnect", systemImage: "wifi.slash", description: Text("Home will update when you’re connected again."))
     }
 
+    #if os(macOS)
     /// Only the first fetch or an expired briefing needs a placeholder. Refreshes never replace content.
     private var placeholder: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -191,14 +193,8 @@ struct HomeView: View {
 
     private func masthead(_ date: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(date, format: .dateTime.weekday(.wide).month(.wide).day())
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-                #if os(iOS)
-                    Image(systemName: "wind").font(.title2).foregroundStyle(Noora.primary).accessibilityHidden(true)
-                #endif
-            }
+            Text(date, format: .dateTime.weekday(.wide).month(.wide).day())
+                .font(.subheadline).foregroundStyle(.secondary)
             // The toolbar already titles the page Home; a second large title would repeat it.
             Text("The threads worth picking up.")
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -229,13 +225,11 @@ struct HomeView: View {
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
-            .tint(Noora.primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
     }
-
-    #if os(iOS)
+    #else
     private func featuredStory(_ row: [String: Any]) -> some View {
         let (label, symbol, tint): (LocalizedStringKey, String, Color) = switch row["lead_kind"] as? String {
         case "decision": ("Review Decision", "checkmark.circle", Noora.primary)

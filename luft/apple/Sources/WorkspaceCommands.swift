@@ -7,6 +7,7 @@ struct WorkspaceCommands: Commands {
     @FocusedValue(\.compose) private var compose
     @FocusedValue(\.newThread) private var newThread
     @FocusedValue(\.commandPalette) private var commandPalette
+    @FocusedValue(\.find) private var find
     @FocusedBinding(\.showArchivedThreads) private var showArchivedThreads
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
@@ -35,12 +36,18 @@ struct WorkspaceCommands: Commands {
             // anchoring on Services keeps Account Settings… just below Settings….
             CommandGroup(before: .systemServices) {
                 Button("Account Settings…") {
-                    settingsPane = "account"
+                    settingsPane = "accounts"
                     openSettings()
                 }
                 Divider()
             }
         #endif
+        // The open list's search field, as in Mail and Notes.
+        CommandGroup(after: .textEditing) {
+            Button("Find…") { find?.perform() }
+                .keyboardShortcut("f")
+                .disabled(find == nil)
+        }
         SidebarCommands()
         CommandGroup(before: .sidebar) {
             // ⌘K, as in Slack and the Tuist dashboard.

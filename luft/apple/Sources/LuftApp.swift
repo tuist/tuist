@@ -47,6 +47,8 @@ struct LuftApp: App {
                     ShipScreenPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
                     WorkspaceRecoveryPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftToolPreview") {
+                    ToolPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
                     ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview")
                 {

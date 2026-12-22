@@ -174,7 +174,6 @@
                     .tag("organizations")
             }
             .navigationTitle(title)
-            .tint(Color(nsColor: .controlAccentColor))
             .onAppear {
                 // Earlier builds saved "app" and "account".
                 switch pane {

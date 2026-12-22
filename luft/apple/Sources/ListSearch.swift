@@ -8,10 +8,13 @@ struct ListSearch: ViewModifier {
     let kind: String
     @Binding var matches: Set<String>?
     @State private var query = ""
+    @State private var searching = false
 
     func body(content: Content) -> some View {
         content
-            .searchable(text: $query, placement: .toolbar, prompt: Text("Search"))
+            .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: Text("Search"))
+            // Edit ▸ Find… (⌘F) in the menu bar.
+            .focusedSceneValue(\.find, FindAction { searching = true })
             .task(id: query) {
                 let query = query.trimmingCharacters(in: .whitespaces)
                 guard !query.isEmpty else { matches = nil; return }
@@ -32,5 +35,54 @@ struct ListSearch: ViewModifier {
 extension View {
     func listSearch(_ client: AppClient, kind: String, matches: Binding<Set<String>?>) -> some View {
         modifier(ListSearch(client: client, kind: kind, matches: matches))
+    }
+}
+
+struct FindAction {
+    let perform: () -> Void
+}
+
+private struct FindKey: FocusedValueKey {
+    typealias Value = FindAction
+}
+
+extension FocusedValues {
+    /// Moves the keyboard to the open list's search field.
+    var find: FindAction? {
+        get { self[FindKey.self] }
+        set { self[FindKey.self] = newValue }
+    }
+}
+
+/// A list's compose button. On iPhone it shares the bottom bar with the list's search
+/// field, as in Mail and Notes; wider windows and the Mac keep it in the toolbar.
+struct ComposeToolbar: ToolbarContent {
+    let title: LocalizedStringKey
+    let compact: Bool
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+            if compact {
+                if #available(iOS 26, *) {
+                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) { button }
+                } else {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Spacer()
+                        button
+                    }
+                }
+            } else {
+                ToolbarItem(placement: .primaryAction) { button }
+            }
+        #else
+            ToolbarItem(placement: .primaryAction) { button }
+        #endif
+    }
+
+    private var button: some View {
+        Button(title, systemImage: "square.and.pencil", action: action).help(title)
     }
 }

@@ -100,7 +100,7 @@ struct SavedPromptsView: View {
                 if let error {
                     HStack {
                         Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
-                        Button("Retry") { revision += 1 }
+                        Button("Try Again") { revision += 1 }
                     }
                 }
             }
@@ -239,12 +239,10 @@ struct SavedPromptsView: View {
                 if let error {
                     Section {
                         Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
-                        Button("Retry") { revision += 1 }
+                        Button("Try Again") { revision += 1 }
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Noora.backgroundPrimary)
             .navigationTitle(Text("Saved Prompts"))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -457,8 +455,6 @@ struct SavedPromptEditor: View {
             #endif
             if let error { Section { Text(verbatim: error).foregroundStyle(Noora.labelDestructive) } }
         }
-        .scrollContentBackground(.hidden)
-        .background(Noora.backgroundPrimary)
         .disabled(busy)
     }
 
@@ -566,59 +562,52 @@ struct SavedPromptActions: View {
             .accessibilityLabel("Choose a saved prompt")
             .accessibilityIdentifier("pick-saved-prompt")
         #else
-            chips
-        #endif
-    }
-
-    private var chips: some View {
-        HStack(spacing: 0) {
-            Button { select("ship") } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "paperplane")
-                    if let ship = prompts.first(where: { $0.name == "ship" }) {
-                        Text(verbatim: ship.title).lineLimit(1)
-                    } else {
-                        Text("Ship")
+            HStack(spacing: 0) {
+                Button { select("ship") } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "paperplane")
+                        if let ship = prompts.first(where: { $0.name == "ship" }) {
+                            Text(verbatim: ship.title).lineLimit(1)
+                        } else {
+                            Text("Ship")
+                        }
                     }
-                }
-                .frame(maxWidth: 200)
-                .padding(.leading, 16).padding(.trailing, 12)
-                .frame(minHeight: ReplyComposer.target)
-                .contentShape(Rectangle())
-            }
-            .disabled(!prompts.contains { $0.name == "ship" })
-            .accessibilityHint("Adds the Ship prompt to your draft. Nothing is sent automatically.")
-            .accessibilityIdentifier("draft-ship-prompt")
-
-            Rectangle().fill(Noora.border).frame(width: 1, height: 22)
-
-            Menu {
-                ForEach(prompts) { prompt in
-                    Button { select(prompt.name) } label: {
-                        Text(verbatim: prompt.title)
-                        Text(verbatim: "/\(prompt.name)")
-                    }
-                }
-                Divider()
-                Button("Saved Prompts", systemImage: "text.badge.star", action: library)
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: ReplyComposer.target, height: ReplyComposer.target)
+                    .frame(maxWidth: 200)
+                    .padding(.leading, 16).padding(.trailing, 12)
+                    .frame(minHeight: ReplyComposer.target)
                     .contentShape(Rectangle())
+                }
+                .disabled(!prompts.contains { $0.name == "ship" })
+                .accessibilityHint("Adds the Ship prompt to your draft. Nothing is sent automatically.")
+                .accessibilityIdentifier("draft-ship-prompt")
+
+                Rectangle().fill(Noora.border).frame(width: 1, height: 22)
+
+                Menu {
+                    ForEach(prompts) { prompt in
+                        Button { select(prompt.name) } label: {
+                            Text(verbatim: prompt.title)
+                            Text(verbatim: "/\(prompt.name)")
+                        }
+                    }
+                    Divider()
+                    Button("Saved Prompts", systemImage: "text.badge.star", action: library)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: ReplyComposer.target, height: ReplyComposer.target)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose a saved prompt")
+                .accessibilityIdentifier("pick-saved-prompt")
             }
-            .menuStyle(.button)
+            .font(.subheadline.weight(.medium))
             .buttonStyle(.plain)
-            #if os(macOS)
-            .menuIndicator(.hidden)
-            #endif
-            .accessibilityLabel("Choose a saved prompt")
-            .accessibilityIdentifier("pick-saved-prompt")
-        }
-        .font(.subheadline.weight(.medium))
-        .buttonStyle(.plain)
-        .foregroundStyle(Noora.labelPrimary)
-        .fixedSize(horizontal: true, vertical: false)
-        .interactiveGlass(in: Capsule())
+            .foregroundStyle(Noora.labelPrimary)
+            .fixedSize(horizontal: true, vertical: false)
+            .interactiveGlass(in: Capsule())
+        #endif
     }
 }

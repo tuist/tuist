@@ -174,17 +174,13 @@ private struct ModelRouteDetails: View {
                         Label(warning, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(Noora.labelDestructive)
                     }
-                    .listRowBackground(Noora.backgroundTertiary)
                 }
                 Section {
                     choices
                 } footer: {
                     Text(verbatim: footer)
                 }
-                .listRowBackground(Noora.backgroundTertiary)
             }
-            .scrollContentBackground(.hidden)
-            .background(Noora.backgroundPrimary)
             .navigationTitle(route.title)
             .navigationBarTitleDisplayMode(.inline)
         #endif

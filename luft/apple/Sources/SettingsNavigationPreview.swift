@@ -90,13 +90,13 @@
                     )
                     return [:]
                 }
-                if path == "/threads/preview-thread" {
+                let parts = path.split(separator: "/").map(String.init)
+                if parts.count == 2, parts[0] == "threads" {
                     view.navigation = AppNavigation(
-                        tab: .threads, thread_id: "preview-thread", path: path, revision: view.navigation.revision + 1
+                        tab: .threads, thread_id: parts[1], path: path, revision: view.navigation.revision + 1
                     )
                     return [:]
                 }
-                let parts = path.split(separator: "/").map(String.init)
                 if parts.count == 2, parts[0] == "lounges" || parts[0] == "dms" {
                     view.navigation = AppNavigation(
                         tab: parts[0] == "dms" ? .dms : .lounges,
@@ -155,16 +155,31 @@
             case "cached_threads", "threads":
                 return ["available": true, "threads": [
                     ["id": "preview-thread", "title": "Review navigation", "section": "in_progress", "state": "running"],
+                    [
+                        "id": "preview-tools", "title": "Find the slowest build targets", "section": "recent",
+                        "state": "completed", "repository": "tuist/tuist",
+                    ],
+                    ["id": "preview-unavailable", "title": "Thread that can’t load", "section": "recent", "state": "failed"],
                     ["id": "archived-thread", "title": "Previous discussion", "section": "archived"],
                 ], "next_cursor": NSNull()]
             case "cached_thread", "thread":
-                return [
-                    "id": "preview-thread", "title": "Review navigation", "working": false, "state": "completed",
-                    "messages": [[
-                        "id": "preview-message", "role": "assistant",
-                        "content": "Simulated thread — no account or connection.",
-                    ]],
-                ]
+                switch args["id"] as? String {
+                case "preview-unavailable": throw unavailable
+                case "preview-tools": return toolThread
+                default:
+                    return [
+                        "id": "preview-thread", "title": "Review navigation", "working": false, "state": "completed",
+                        "messages": [[
+                            "id": "preview-message", "role": "assistant",
+                            "content": "Simulated thread — no account or connection.",
+                        ]],
+                    ]
+                }
+            case "lounge":
+                guard let id = args["id"] as? String, id != "preview-quiet" else { throw unavailable }
+                return loungeConversation(id)
+            case "lounge_people":
+                return ["people": [["id": 2, "handle": "alex", "online": true], ["id": 3, "handle": "sam", "online": false]]]
             case "snooze_options": return ["options": []]
             case "ai_subscriptions":
                 return subscriptionList(profileID)
@@ -319,6 +334,64 @@
                 ] as [String: Any]
             }
             return ["available": !chatgpt.isEmpty, "routes": shaped]
+        }
+
+        /// A thread with a prompt, tool calls, a plan, Markdown and suggested replies.
+        private static var toolThread: [String: Any] {
+            func tool(_ id: String, _ name: String, _ output: String) -> [String: Any] {
+                [
+                    "id": id, "role": "tool", "content": output, "toolName": name, "toolStatus": "complete",
+                    "toolResult": ["text": output, "preview": output, "raw": output],
+                ]
+            }
+            return [
+                "id": "preview-tools", "title": "Find the slowest build targets", "working": false, "state": "completed",
+                "repository": "tuist/tuist", "branch": "main", "provider": "ChatGPT", "model": "GPT-6 Sol",
+                "goal": "Which targets slow our builds down this week?", "can_ship": true,
+                "suggestions": ["Investigate the cache misses", "Run the tests"],
+                "suggestion_icons": ["Investigate the cache misses": "investigate", "Run the tests": "test"],
+                "messages": [
+                    ["id": "tools-prompt", "role": "user", "content": "Which targets slow our builds down this week?"],
+                    [
+                        "id": "tools-plan", "role": "assistant", "content": "",
+                        "progress": [
+                            "steps": [
+                                ["title": "Read this week’s build runs", "status": "completed"],
+                                ["title": "Rank targets by build time", "status": "completed"],
+                                ["title": "Summarize the slowest", "status": "pending"],
+                            ],
+                            "completed": 2, "total": 3, "active": false,
+                        ],
+                    ],
+                    tool("tools-one", "Bash", "Build succeeded.\n" + String(repeating: "Checked target successfully.\n", count: 12)),
+                    tool("tools-two", "tuist_list_build_runs", "{\"build_runs\": 24}"),
+                    [
+                        "id": "tools-answer", "role": "assistant",
+                        "content": "## Slowest targets\n\n1. **TuistKit** takes 412 s\n2. `TuistServer` takes 188 s\n\nBoth miss the cache.",
+                    ],
+                ],
+            ]
+        }
+
+        private static func loungeConversation(_ id: String) -> [String: Any] {
+            let direct = id == "preview-direct"
+            func message(_ position: Int, _ body: String, mine: Bool) -> [String: Any] {
+                [
+                    "id": "\(id)-\(position)", "position": position, "body": body, "mine": mine,
+                    "author": ["id": mine ? 1 : 2, "handle": mine ? "preview" : "alex", "online": true],
+                    "inserted_at": "2026-12-22T09:0\(position):00Z",
+                ]
+            }
+            return [
+                "id": id, "kind": direct ? "direct" : "lounge", "title": direct ? "alex" : "#releases",
+                "topic": direct ? NSNull() : "What ships next", "members": [["id": 2, "handle": "alex", "online": true]],
+                "last_position": 3, "unread": 0,
+                "messages": [
+                    message(1, "The release candidate is ready.", mine: false),
+                    message(2, "Notes are in `CHANGELOG.md`.", mine: false),
+                    message(3, "Thanks, I’ll review it this morning.", mine: true),
+                ],
+            ]
         }
 
         private static var unavailable: AppClientError {

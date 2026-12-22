@@ -42,7 +42,7 @@ extension AppClient {
             "threads": String(localized: "Threads"),
             "lounges": String(localized: "Lounges"),
             "dms": String(localized: "DMs"),
-            "profile": String(localized: "Profile"),
+            "profile": String(localized: "Settings"),
             "new_conversation": String(localized: "New Thread"),
         ]
         let data = try await call("palette", ["query": query, "labels": labels])

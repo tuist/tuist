@@ -59,6 +59,11 @@ struct AppWorkspace: View {
                     contentColumn
                 } detail: {
                     detailColumn
+                    #if os(macOS)
+                        // Home and the empty states share the lists' and conversations' surface.
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Noora.backgroundPrimary)
+                    #endif
                 }
                 // On the Mac, Jump To lives in the View menu (⌘K); the toolbar keeps one
                 // search field, the open list's.
@@ -80,7 +85,7 @@ struct AppWorkspace: View {
         .onChange(of: client.view.navigation.tab, initial: true) { _, coreTab in
             #if os(macOS)
                 if coreTab == .profile {
-                    settingsPane = "account"
+                    settingsPane = "accounts"
                     openSettings()
                 } else {
                     tab = coreTab
@@ -100,7 +105,7 @@ struct AppWorkspace: View {
         .focusedSceneValue(\.selectTab, client.view.active == nil ? nil : SelectTabAction { selected in
             #if os(macOS)
                 if selected == .profile {
-                    settingsPane = "account"
+                    settingsPane = "accounts"
                     openSettings()
                 } else {
                     tab = selected
@@ -159,7 +164,7 @@ struct AppWorkspace: View {
             }
         }
         #endif
-        .tint(Noora.primary)
+        .brandTint()
         .task { await client.start() }
         .onOpenURL { url in Task { await client.openURL(url) } }
         // App Shortcuts route like links; the core holds them until sign-in.
@@ -224,7 +229,7 @@ struct AppWorkspace: View {
                     // Adding an account pushes sign-in inside this sheet instead of stacking another sheet.
                     IOSSettingsView(client: client, updater: updater)
                         .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("Close") { showingProfile = false } }
+                            ToolbarItem(placement: .cancellationAction) { CloseButton { showingProfile = false } }
                         }
                 }
                 // iOS presents alerts from the frontmost sheet, which a link to Settings opens first.
@@ -382,12 +387,12 @@ struct AppWorkspace: View {
             case .threads:
                 // A new thread opens in the detail column, as a new conversation does in Messages.
                 ThreadsView(
-                    client: client, starting: .constant(false),
+                    client: client, compact: compact,
                     inbox: inboxes.threads(client.view.generation), selection: selection
                 )
             case .lounges, .dms:
                 LoungesView(
-                    client: client, tab: tab.rawValue,
+                    client: client, tab: tab.rawValue, compact: compact,
                     inbox: inboxes.lounges(client.view.generation), selection: selection
                 )
             case .home, .profile:
@@ -405,13 +410,22 @@ struct AppWorkspace: View {
         .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 440)
         #if os(iOS)
             .toolbar {
-                // The sidebar's search, one Back away on iPhone.
-                if horizontalSizeClass == .compact {
+                // Home has no list to search, so it offers the sidebar's search, one Back away on
+                // iPhone. The other sections search their own list.
+                if horizontalSizeClass == .compact, tab == .home {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Search", systemImage: "magnifyingglass") { revealSearch() }
                     }
                 }
             }
+        #endif
+    }
+
+    private var compact: Bool {
+        #if os(iOS)
+            horizontalSizeClass == .compact
+        #else
+            false
         #endif
     }
 
@@ -627,7 +641,7 @@ struct AppWorkspace: View {
                 Divider()
                 Button("Add Account…", systemImage: "person.badge.plus") { addingProfile = true }
                 Button("Account Settings…", systemImage: "person.crop.circle") {
-                    settingsPane = "account"
+                    settingsPane = "accounts"
                     openSettings()
                 }
                 .accessibilityIdentifier("personal-settings")
@@ -692,8 +706,9 @@ struct SettingsSheet: Identifiable {
     }
 }
 
+#if os(iOS)
 /// The selected organization's settings, apart from the person's own in Profile.
-struct OrganizationSettingsView: View {
+private struct OrganizationSettingsView: View {
     let client: AppClient
     let handle: String
     @Environment(\.settingsProfileID) private var profileID
@@ -701,12 +716,9 @@ struct OrganizationSettingsView: View {
 
     var body: some View {
         Form {
-            #if os(iOS)
-                Section {
-                    LabeledContent("Organization", value: "@\(handle)")
-                }
-                .listRowBackground(Noora.backgroundTertiary)
-            #endif
+            Section {
+                LabeledContent("Organization", value: "@\(handle)")
+            }
             Section {
                 // Pushed like MCP Servers, instead of a sheet over the Settings sheet.
                 NavigationLink {
@@ -720,33 +732,20 @@ struct OrganizationSettingsView: View {
                     Form {
                         MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
                             .environment(\.settingsProfileID, profileID)
-                            .listRowBackground(Noora.backgroundTertiary)
                     }
-                    #if os(macOS)
-                    .formStyle(.grouped)
-                    #endif
-                    .scrollContentBackground(.hidden)
-                    .background(Noora.backgroundPrimary)
                     .navigationTitle("MCP Servers")
                 } label: {
                     Label("MCP Servers", systemImage: "server.rack")
                 }
                 .accessibilityIdentifier("organization-mcp-servers")
             }
-            .listRowBackground(Noora.backgroundTertiary)
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
-        .scrollContentBackground(.hidden)
-        .background(Noora.backgroundPrimary)
         .sheet(item: $sheet) { $0.content }
         .navigationTitle("Organization Settings")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
+#endif
 
 /// The lists' data for one signed-in generation. Another account or organization starts
 /// empty ones as it renders, so a list never shows the previous account's rows.
@@ -815,7 +814,7 @@ extension EnvironmentValues {
                 Section {
                     NavigationLink {
                         accounts
-                    } label: { Label("Account", systemImage: "person.crop.circle") }
+                    } label: { Label("Accounts", systemImage: "person.crop.circle") }
                         .accessibilityIdentifier("settings-account")
                 } footer: { Text("Personal settings that follow your account.") }
 
@@ -840,7 +839,7 @@ extension EnvironmentValues {
                 Section {
                     ForEach(client.view.profiles) { profile in
                         NavigationLink {
-                            ProfileView(client: client, updater: updater, addingProfile: .constant(false))
+                            ProfileView(client: client)
                                 .environment(\.settingsProfileID, profile.id)
                                 .id(profile.id)
                         } label: {
@@ -860,7 +859,7 @@ extension EnvironmentValues {
                     .accessibilityIdentifier("add-account")
                 }
             }
-            .navigationTitle("Account")
+            .navigationTitle("Accounts")
         }
 
         private var organizations: some View {
@@ -912,34 +911,21 @@ struct ActivityDetailsSetting: View {
     }
 }
 
-/// The shipping app's Profile page (`app/Sources/TuistProfile/ProfileView.swift`).
-/// Switching accounts and adding profiles live in the account menu: Profile's
-/// navigation bar on iOS and the sidebar footer on macOS.
-struct ProfileView: View {
+#if os(iOS)
+/// One account's settings, pushed from Settings ▸ Accounts. The Mac's are in `SettingsView`.
+private struct ProfileView: View {
     let client: AppClient
-    let updater: PreviewUpdater
     @Environment(\.settingsProfileID) private var profileID
-    @Binding var addingProfile: Bool
     @State private var confirmingDelete = false
     @State private var sheet: SettingsSheet?
 
     var body: some View {
         Form {
-            // Group passes the theme's row surface to every section.
-            Group { sections }.listRowBackground(Noora.backgroundTertiary)
+            sections
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
-        // Grouped rows on the theme's surfaces, like the Threads list.
-        .scrollContentBackground(.hidden)
-        .background(Noora.backgroundPrimary)
         .sheet(item: $sheet) { $0.content }
-        #if os(macOS)
-            .navigationTitle("Your Account")
-        #else
-            .navigationTitle("Account")
-        #endif
+        .navigationTitle("Account")
+        .navigationBarTitleDisplayMode(.inline)
             .alert(
                 Text("Delete \(deletedHandle)?"), isPresented: $confirmingDelete
             ) {
@@ -1018,29 +1004,18 @@ struct ProfileView: View {
             }
         }
 
-        #if os(macOS)
-            // System Settings puts account actions in trailing push buttons.
-            Section {
-                HStack {
-                    Button("Add Account…") { addingProfile = true }
-                    Button("Delete Account…", role: .destructive) { confirmingDelete = true }
-                    Spacer()
-                    Button("Sign Out") { Task { await PushNotifications.shared.signOut(profileID: profileID) } }
-                }
-            }
-        #else
             Section {
                 Button("Sign Out") { Task { await PushNotifications.shared.signOut(profileID: profileID) } }
                     .frame(maxWidth: .infinity)
             }
 
             Section {
-                Button("Delete Account", role: .destructive) { confirmingDelete = true }
+                Button("Delete Account…", role: .destructive) { confirmingDelete = true }
                     .frame(maxWidth: .infinity)
             }
-        #endif
     }
 }
+#endif
 
 /// The GitHub account Tuist checks this profile's repository access with.
 /// Visible data stays fresh: it reloads whenever a browser flow ends.
@@ -1058,7 +1033,7 @@ private struct GitHubConnectionSection: View {
         Section {
             if failed {
                 LabeledContent("GitHub", value: String(localized: "Couldn't load"))
-                Button("Retry") { reload += 1 }
+                Button("Try Again") { reload += 1 }
             } else {
                 if let login {
                     LabeledContent("GitHub", value: "@\(login)")

@@ -100,7 +100,7 @@ struct ReplyComposer: View {
                         Spacer(minLength: 0)
                         Button("Open Settings") { openSettings(for: permission) }
                             .font(.caption.weight(.medium))
-                            .frame(minHeight: 44)
+                            .touchTarget()
                     }
                 }
                 .padding(.horizontal, 12)
@@ -276,12 +276,14 @@ struct ReplyComposer: View {
             #else
                 ZStack {
                     // As big as the field, like Amp's send button.
-                    Circle().fill(Noora.primary).padding((target - field) / 2)
+                    // Gray while there is nothing to send, as in Messages.
+                    Circle().fill(canSend || sending ? AnyShapeStyle(Noora.primary) : AnyShapeStyle(.fill))
+                        .padding((target - field) / 2)
                     if sending {
                         ProgressView().controlSize(.small).tint(Noora.primaryLabel)
                     } else {
                         Image(systemName: "arrow.up").font(.subheadline.weight(.bold))
-                            .foregroundStyle(Noora.primaryLabel)
+                            .foregroundStyle(canSend ? Noora.primaryLabel : Noora.labelSecondary)
                     }
                 }
                 .frame(width: target, height: target)
@@ -293,8 +295,7 @@ struct ReplyComposer: View {
         .buttonBorderShape(.circle)
         .controlSize(.large)
         #else
-        .buttonStyle(.plain)
-        .opacity(canSend || sending ? 1 : 0.35)
+        .buttonStyle(SendButtonStyle())
         #endif
         .disabled(!canSend)
         .keyboardShortcut(.return, modifiers: .command)
@@ -338,6 +339,15 @@ struct ReplyComposer: View {
     }
 }
 
+#if os(iOS)
+    /// Leaves the disabled look to the button's own gray, which `.plain` would fade further.
+    private struct SendButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+        }
+    }
+#endif
+
 struct SuggestedReplies: View {
     let suggestions: [String]
     let icons: [String: String]
@@ -356,15 +366,20 @@ struct SuggestedReplies: View {
                             Text(verbatim: suggestion).lineLimit(1)
                         }
                         .font(.subheadline)
-                        .frame(maxWidth: .infinity)
+                        #if os(iOS)
+                            .frame(maxWidth: .infinity)
+                        #endif
                     }
                     .glassButtonStyle()
                     .controlSize(.large)
                     .buttonBorderShape(.capsule)
                     .foregroundStyle(Noora.labelPrimary)
-                    .containerRelativeFrame(.horizontal)
-                    .compositingGroup()
-                    .clipShape(Capsule())
+                    #if os(iOS)
+                        // One at a time in the space beside Ship and Prompts; the Mac has room for several.
+                        .containerRelativeFrame(.horizontal)
+                        .compositingGroup()
+                        .clipShape(Capsule())
+                    #endif
                     .accessibilityHint("Adds an editable reply. Nothing is sent automatically.")
                 }
             }

@@ -27,7 +27,7 @@ struct SessionDetails: View {
                 form
                     .navigationTitle("Thread Details")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
             }
         #endif
     }
@@ -42,16 +42,7 @@ struct SessionDetails: View {
                     LabeledContent("Original request") { Text(verbatim: goal) }
                 }
                 LabeledContent("Status") {
-                    switch thread.state {
-                    case "queued": Text("Queued")
-                    case "running": Text("Running")
-                    case "completed": Text("Ready to review")
-                    case "failed": Text("Needs attention")
-                    case "workspace_unavailable": Text("Workspace unavailable")
-                    case "resuming_workspace": Text("Resuming workspace")
-                    case "outcome_unknown": Text("Outcome unknown")
-                    default: Text("Unknown")
-                    }
+                    if let state = AppThread.label(forState: thread.state) { Text(verbatim: state) } else { Text("Unknown") }
                 }
                 if thread.section == "archived" {
                     Text("Archived")

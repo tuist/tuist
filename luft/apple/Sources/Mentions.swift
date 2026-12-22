@@ -147,6 +147,8 @@ struct MentionBar: View {
         }
     }
 
+    var isEmpty: Bool { mentions.state.suggestions.isEmpty && hint == nil && note == nil }
+
     /// Instead of suggestions while an `@` is being typed: an organization can
     /// have more people than chips fit, so the person narrows them by name.
     private var hint: String? {

@@ -6,6 +6,7 @@ struct LogInView: View {
     @State private var server = ""
     /// The provider whose button was tapped, so only that one shows progress.
     @State private var provider: String?
+    @ScaledMetric(relativeTo: .body) private var logoSize = 18.0
 
     var body: some View {
         GeometryReader { geometry in
@@ -56,7 +57,7 @@ struct LogInView: View {
                 Button("Cancel Sign-In") { Task { await client.cancelSignIn() } }
                     .buttonStyle(.plain)
                     .font(.subheadline.weight(.medium))
-                    .frame(minHeight: Self.labelHeight)
+                    .touchTarget()
                     .foregroundStyle(Noora.labelSecondary)
             } else {
                 selfHostedButton
@@ -78,7 +79,6 @@ struct LogInView: View {
                 }
             }
             .prominentGlassButtonStyle()
-            .tint(Noora.primary)
             .keyboardShortcut(.defaultAction)
             AppleSignInButton(signingIn: provider == "apple") {
                 signIn(server: "https://luft.work", provider: "apple")
@@ -95,7 +95,7 @@ struct LogInView: View {
         } label: {
             Label("Sign In to a Self-Hosted Server…", systemImage: "server.rack")
                 .font(.subheadline.weight(.medium))
-                .frame(minHeight: Self.labelHeight)
+                .touchTarget()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -106,10 +106,14 @@ struct LogInView: View {
         /// macOS sign-in windows use standard large push buttons in a narrow column.
         static let columnWidth: CGFloat = 280
         static let labelHeight: CGFloat? = nil
+        private let titleFont = Font.body.weight(.medium)
     #else
-        /// iOS keeps 44-point touch targets.
         static let columnWidth: CGFloat = 360
-        static let labelHeight: CGFloat? = 44
+        /// With the button style's 7-point padding, a 44-point button.
+        static let labelHeight: CGFloat? = 30
+        /// Apple's button sets its title at 43% of its height; the others match it.
+        @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 19
+        private var titleFont: Font { .system(size: titleSize, weight: .medium) }
     #endif
 
     private func provider(_ title: LocalizedStringKey, icon: String, id: String) -> some View {
@@ -136,10 +140,10 @@ struct LogInView: View {
                 .renderingMode(icon == "GoogleLogo" ? .original : .template)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 18, height: 18)
+                .frame(width: logoSize, height: logoSize)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.body.weight(.medium))
+                .font(titleFont)
         }
         .frame(maxWidth: .infinity, minHeight: Self.labelHeight)
     }
@@ -162,9 +166,9 @@ private struct AppleSignInButton: View {
         /// As tall as a large push button, which puts the title at the body font's 13 points.
         private let height: CGFloat = 30
     #else
-        /// As tall as the other providers' buttons: their 44-point label plus the button style's padding.
-        @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 56
-        private var height: CGFloat { max(56, scaledHeight) }
+        /// As tall as the other providers' buttons: their label plus the button style's padding.
+        @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 44
+        private var height: CGFloat { max(44, scaledHeight) }
     #endif
 
     var body: some View {
@@ -176,7 +180,7 @@ private struct AppleSignInButton: View {
                     .accessibilityHidden(true)
                 Text("Sign in with Apple")
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.6)
             }
             .font(.system(size: (height * 0.43).rounded(), weight: .medium))
             .padding(.horizontal, height * 0.3)

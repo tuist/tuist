@@ -222,26 +222,19 @@ private struct MCPServerDetails: View {
                 Section {
                     information
                 }
-                .listRowBackground(Noora.backgroundTertiary)
                 if server.requiresSignIn {
                     Section {
                         Button(server.connected ? "Sign In Again" : "Sign In") { Task { await authorize() } }
                             .disabled(busy)
                     }
-                    .listRowBackground(Noora.backgroundTertiary)
                 }
                 Section {
                     Button("Remove Server", role: .destructive) { confirmingRemoval = true }
                         .disabled(busy)
                 }
-                .listRowBackground(Noora.backgroundTertiary)
             }
-            .scrollContentBackground(.hidden)
-            .background(Noora.backgroundPrimary)
             .navigationTitle(server.name)
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
@@ -311,10 +304,8 @@ private struct AddMCPServerSheet: View {
                     Section {
                         TextField("Server URL", text: $url, prompt: Text(verbatim: "https://example.com/mcp"))
                             .autocorrectionDisabled()
-                        #if os(iOS)
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)
-                        #endif
                     } footer: {
                         Text("Luft detects the server’s name and how to connect. If sign-in is needed, it opens in your browser.")
                     }
@@ -323,20 +314,18 @@ private struct AddMCPServerSheet: View {
                     }
                 }
                 .navigationTitle("Add MCP Server")
-                #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                #endif
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                        ToolbarItem(placement: .confirmationAction) {
-                            if saving {
-                                ProgressView()
-                            } else {
-                                Button("Add") { Task { await save() } }
-                                    .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        if saving {
+                            ProgressView()
+                        } else {
+                            Button("Add") { Task { await save() } }
+                                .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
+                }
             }
         #endif
     }
