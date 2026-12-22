@@ -16,7 +16,7 @@
 --   account  the Tuist account handle (default: the project in the pane's folder)
 --   xcode    the Xcode a new Mac boots, such as "26.1.1" (default: the server's)
 --   width    the new pane's share of the row (default 0.42)
---   keys     keys for actions by short name, or false for none. The defaults are Shift-Cmd-U
+--   keys     false by default. Set to true to bind Shift-Cmd-U
 --            and then a letter: O picker, M Mac, L Linux, S simulator, P pause. A table
 --            overrides single keys, such as { sim = "ctrl+alt+s" }.
 
@@ -36,7 +36,7 @@ local DEFAULT_KEYS = {
 -- The package root, two folders above this file, so the actions run the program beside it.
 local ROOT = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/lua/[^/]+/[^/]+$") or "."
 
-M.options = { bin = ROOT .. "/bin/tuist-rex.js", node = "node", width = 0.42, keys = DEFAULT_KEYS }
+M.options = { bin = ROOT .. "/bin/tuist-rex.js", node = "node", width = 0.42, keys = false }
 
 -- The installer records which node to run in paths.lua, since a login shell may not have it on PATH.
 do

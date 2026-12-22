@@ -89,5 +89,5 @@ echo "$rex_note"
 [ -n "$skill_note" ] && echo "$skill_note"
 command -v tuist >/dev/null 2>&1 || echo "Install the Tuist CLI too: https://docs.tuist.dev/en/guides/install-tuist"
 echo
-echo "Sign in once with 'tuist auth login'. In Rex, press Shift-Cmd-U then O, or run Tuist: Sandbox… from the command palette."
+echo "Sign in once with 'tuist auth login'. In Rex, run Tuist: Sandbox… from the command palette."
 echo "Shells reach sandboxes over ssh tuist.run; run 'ssh tuist.run' once to add your SSH key to your Tuist profile."
