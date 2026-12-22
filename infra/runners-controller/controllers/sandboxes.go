@@ -517,12 +517,12 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 
 	plan := planSandboxPreemption(deficits, freeing, candidates)
 	if pool.Spec.OS == "darwin" {
-		var allPods corev1.PodList
 		var reader client.Reader = r.Client
 		if r.APIReader != nil {
 			reader = r.APIReader
 		}
-		if err := reader.List(ctx, &allPods); err != nil {
+		allPods, err := r.clusterPods.list(ctx, reader)
+		if err != nil {
 			return false, err
 		}
 		memory := map[string]int64{}
@@ -531,7 +531,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 				memory[node] = deficit.memory
 			}
 		}
-		plan = planNativeSandboxPreemption(nodes.Items, allPods.Items, memory, candidates, now)
+		plan = planNativeSandboxPreemption(nodes.Items, allPods, memory, candidates, now)
 		if r.reportsSandboxAllocations(pool, fleet) {
 			logWaitingNativeReservations(logger, memory, candidates, plan)
 		}

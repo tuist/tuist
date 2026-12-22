@@ -150,6 +150,10 @@ type AutoscalerReconciler struct {
 	// outside the namespace the manager caches. Nil falls back to Client.
 	APIReader client.Reader
 
+	// clusterPods shares the uncached reads of every Pod in the cluster
+	// among the workers (see cluster_pods.go).
+	clusterPods clusterPods
+
 	// sandboxRetired remembers the runners retired for sandbox growths,
 	// per node, for preemptionSettle (see sandboxes.go).
 	sandboxMu      sync.Mutex

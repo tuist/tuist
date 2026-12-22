@@ -49,12 +49,12 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	}
 	// Include every Pod, not just runners: pending resizes and RuntimeClass
 	// overhead consume scheduling capacity too. This read must be uncached.
-	var pods corev1.PodList
-	if err := reader.List(ctx, &pods); err != nil {
+	pods, err := r.clusterPods.list(ctx, reader)
+	if err != nil {
 		return err
 	}
 	if pool.Spec.OS == "darwin" {
-		return r.publishMacosGrants(ctx, nodes.Items, pods.Items, fleet, observed)
+		return r.publishMacosGrants(ctx, nodes.Items, pods, fleet, observed)
 	}
 	daemons, err := listSandboxDaemons(ctx, reader, r.SandboxesNamespace)
 	if err != nil {
@@ -66,7 +66,7 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	for name, member := range fleet.members {
 		queued[name] = member.queued
 	}
-	avoided, yielded := r.steadySandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet), queued, r.now())
+	avoided, yielded := r.steadySandboxFloorHosts(nodes.Items, pods, daemons, fleetPools(fleet), queued, r.now())
 	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided, yielded))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
@@ -74,7 +74,7 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 			if daemon.node != node.Name {
 				continue
 			}
-			allocation := planSandboxAllocation(node, daemon, pods.Items, fleet)
+			allocation := planSandboxAllocation(node, daemon, pods, fleet)
 			allocation.Avoid = !allocation.Reclaim && avoided[node.Name] != ""
 			allocation.ObservedAt = observed
 			allocation.SiblingMemoryBytes = siblingMemory(daemon, daemons)
