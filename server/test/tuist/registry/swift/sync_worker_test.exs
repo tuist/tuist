@@ -71,8 +71,12 @@ defmodule Tuist.Registry.Swift.SyncWorkerTest do
 
     assert_enqueued(
       worker: Tuist.ReleaseIndex.SyncWorker,
-      args: %{"name" => "apple/swift-argument-parser", "versions" => ["1.2.3"], "pins" => [["1.2.3", "abc"]]}
+      args: %{"provider" => "swiftpm", "name" => "apple/swift-argument-parser"},
+      meta: %{"versions" => ["1.2.3"], "pins" => [["1.2.3", "abc"]]}
     )
+
+    assert [%Oban.Job{args: args}] = all_enqueued(worker: Tuist.ReleaseIndex.SyncWorker)
+    assert args |> Map.keys() |> Enum.sort() == ["name", "provider"]
 
     # A catalog pass enqueues only versions the catalog is missing, so it never
     # asks the release worker to rebuild one that is already published.

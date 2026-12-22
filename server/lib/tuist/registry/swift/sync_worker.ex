@@ -434,8 +434,11 @@ defmodule Tuist.Registry.Swift.SyncWorker do
           KeyNormalizer.valid_source_tag?(tag),
           do: [KeyNormalizer.normalize_version(tag), sha]
 
-    %{provider: "swiftpm", name: full_handle, versions: versions, pins: pins, at: System.system_time(:second)}
-    |> ReleaseIndexWorker.new()
+    # The observation travels in `meta`, which has no index: `args`' GIN index
+    # keeps an entry for every value it has ever held, and `at` alone is new on
+    # every pass.
+    %{provider: "swiftpm", name: full_handle}
+    |> ReleaseIndexWorker.new(meta: %{versions: versions, pins: pins, at: System.system_time(:second)})
     |> Oban.insert!()
 
     :ok
