@@ -13,8 +13,8 @@ use std::{
 use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use rocksdb::{
-    BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB, IteratorMode, Options,
-    ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
+    BlockBasedIndexType, BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB,
+    IteratorMode, Options, ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -39,22 +39,22 @@ use crate::{
     commit_threads::CommitThreads,
     config::Config,
     constants::{
-        ACTION_CACHE_TRUNK_SCAN_FACTOR, BACKFILL_APPLY_GROUP_RECORDS,
-        BACKFILL_INDEX_BUILD_CHUNK_ROWS, BACKFILL_SEQ_STAMP_SLACK_SEQS,
-        CAS_CAPACITY_DEFAULT_DISK_PERCENT, CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS,
-        DESIRED_NEW_SEGMENTS, DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES,
-        MAX_PEER_PAGE_ITEMS, MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES,
-        REAPI_ACTION_CACHE_REFRESH_DAMPING_MS, ROCKSDB_BYTES_PER_SYNC,
-        ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX, ROCKSDB_CF_KEY_VALUE,
-        ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS, ROCKSDB_CF_NAMESPACE_ARTIFACTS,
-        ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX, ROCKSDB_CF_SEGMENT_ARTIFACTS,
-        ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX, ROCKSDB_HARD_PENDING_COMPACTION_BYTES,
-        ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER, ROCKSDB_LEVEL0_STOP_TRIGGER,
-        ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS, ROCKSDB_RECYCLE_LOG_FILE_NUM,
-        ROCKSDB_SOFT_PENDING_COMPACTION_BYTES, ROCKSDB_WAL_BYTES_PER_SYNC,
-        SEGMENT_EVICTION_CANDIDATE_RUN, SEGMENT_EVICTION_MAX_BATCH_BYTES,
-        SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN, SEGMENT_RETIREMENT_HANDOFF_BACKLOG,
-        SYNC_FEED_TRIM_BATCH_ROWS,
+        ACTION_CACHE_KEPT_MIN_FREE_BYTES, ACTION_CACHE_TRUNK_SCAN_FACTOR,
+        BACKFILL_APPLY_GROUP_RECORDS, BACKFILL_INDEX_BUILD_CHUNK_ROWS,
+        BACKFILL_SEQ_STAMP_SLACK_SEQS, CAS_CAPACITY_DEFAULT_DISK_PERCENT,
+        CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS, DESIRED_NEW_SEGMENTS,
+        DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES, MAX_PEER_PAGE_ITEMS,
+        MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES, REAPI_ACTION_CACHE_REFRESH_DAMPING_MS,
+        ROCKSDB_BYTES_PER_SYNC, ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX,
+        ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS,
+        ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX,
+        ROCKSDB_CF_SEGMENT_ARTIFACTS, ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX,
+        ROCKSDB_HARD_PENDING_COMPACTION_BYTES, ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER,
+        ROCKSDB_LEVEL0_STOP_TRIGGER, ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS,
+        ROCKSDB_RECYCLE_LOG_FILE_NUM, ROCKSDB_SOFT_PENDING_COMPACTION_BYTES,
+        ROCKSDB_WAL_BYTES_PER_SYNC, SEGMENT_EVICTION_CANDIDATE_RUN,
+        SEGMENT_EVICTION_MAX_BATCH_BYTES, SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN,
+        SEGMENT_RETIREMENT_HANDOFF_BACKLOG, SYNC_FEED_TRIM_BATCH_ROWS,
     },
     failpoints::{FailpointName, FailpointSet},
     file_cache::{
@@ -81,16 +81,18 @@ use crate::{
     },
     usage::UsageRollup,
     utils::{
-        ACTION_CACHE_BLOB_REF_PREFIX, BACKFILL_IDX_PREFIX, BACKFILL_WM_PREFIX, BackfillIndexRow,
-        BackfillRecordKind, CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
+        ACTION_CACHE_BLOB_REF_PREFIX, ACTION_CACHE_KEPT_AT_PREFIX, ACTION_CACHE_KEPT_ENTRY_PREFIX,
+        BACKFILL_IDX_PREFIX, BACKFILL_WM_PREFIX, BackfillIndexRow, BackfillRecordKind,
+        CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
         action_cache_blob_ref_key, action_cache_blob_ref_prefix, action_cache_index_key,
-        action_cache_index_key_branch, action_cache_index_prefix, action_cache_manifest_hash,
-        artifact_storage_id, artifact_storage_id_in, backfill_cursor, backfill_index_key,
+        action_cache_index_key_branch, action_cache_index_prefix, action_cache_kept_at_key,
+        action_cache_kept_entry_key, action_cache_manifest_hash, artifact_storage_id,
+        artifact_storage_id_in, backfill_cursor, backfill_index_key,
         backfill_index_prefix_upper_bound, backfill_index_value, backfill_meta_key,
         backfill_wm_key, backfill_wm_prefix_upper_bound, chunk_recipe_ref_key,
-        chunk_recipe_ref_prefix, decode_backfill_index_row, decode_backfill_watermark_value,
-        drop_staging_cache_range, encode_backfill_watermark_value, module_key,
-        namespace_artifact_index_key, now_ms, segment_artifact_index_key,
+        chunk_recipe_ref_prefix, decode_action_cache_kept_at_key, decode_backfill_index_row,
+        decode_backfill_watermark_value, drop_staging_cache_range, encode_backfill_watermark_value,
+        module_key, namespace_artifact_index_key, now_ms, segment_artifact_index_key,
         segment_artifact_index_prefix, segment_path, temp_file_path, try_path_size_bytes,
     },
 };
@@ -214,8 +216,12 @@ pub struct Store {
     /// Set while `run_segment_reclamation_worker` runs, so rotations know
     /// there is a worker to hand their retired segments to.
     segment_reclamation_worker_running: AtomicBool,
-    /// Set at shutdown so no eviction writes after the clean-shutdown stamp.
+    /// Set at shutdown so neither eviction nor kept-entry work writes after
+    /// the clean-shutdown stamp.
     segment_reclamation_quiesced: AtomicBool,
+    /// Held by each batch of kept-entry work (mark migration, sweep) while it
+    /// writes, so shutdown can wait for the batch in flight.
+    kept_action_cache_work: Mutex<()>,
     disk_pressure_reclamation: Mutex<PressureReclamation>,
     deferred_capacity_retirements: StdMutex<VecDeque<PressureRetirement>>,
     segment_pins: StdMutex<HashMap<String, Arc<SegmentPin>>>,
@@ -1409,6 +1415,9 @@ struct CascadeProgress {
     /// once per referenced blob in the segment, quadratic in its fanout
     /// (`laws/CascadeLaws.lean` proves the bound and the unchanged outcome).
     kept: HashSet<String>,
+    /// Segment-wide count of entries this eviction marked as kept for the
+    /// first time (`ac_kept/` rows), for `kura_action_cache_cascade_kept_total`.
+    kept_total: usize,
     seen_recipes: HashSet<String>,
     pending_entries: Vec<String>,
     pending_namespaces: HashSet<String>,
@@ -1421,6 +1430,19 @@ struct CascadeProgress {
     /// Read-ahead candidates are dropped at any commit, so nothing is staged
     /// from a read older than the latest landed chunk.
     commits: usize,
+}
+
+/// What one kept-entry sweep did; see
+/// [`Store::sweep_kept_action_cache_entries`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct KeptActionCacheSweep {
+    pub expired: usize,
+    pub republished: usize,
+    pub restored: usize,
+    pub missing: usize,
+    /// The pass stopped early because free disk space fell below
+    /// [`ACTION_CACHE_KEPT_MIN_FREE_BYTES`]; the next pass carries on.
+    pub deferred_low_space: bool,
 }
 
 /// What staging one evicted blob needs. The reference flags only decide
@@ -1648,6 +1670,7 @@ impl Store {
             disk_pressure_notify: Notify::new(),
             segment_reclamation_worker_running: AtomicBool::new(false),
             segment_reclamation_quiesced: AtomicBool::new(false),
+            kept_action_cache_work: Mutex::new(()),
             disk_pressure_reclamation: Mutex::new(PressureReclamation::default()),
             deferred_capacity_retirements: StdMutex::new(VecDeque::new()),
             segment_pins: StdMutex::new(HashMap::new()),
@@ -5033,8 +5056,8 @@ impl Store {
         Ok(())
     }
 
-    /// Stops segment eviction for shutdown and waits, up to `budget`, for
-    /// the chunk in flight to commit, so the clean-shutdown stamp stays the
+    /// Stops segment eviction and kept-entry work for shutdown and waits, up to
+    /// `budget`, for the chunk or batch in flight to commit, so the clean-shutdown stamp stays the
     /// store's last write: a write after it reads as an index-unaware binary
     /// at the next boot and rebuilds the backfill index.
     ///
@@ -5043,7 +5066,7 @@ impl Store {
     /// whose sweep evicts blob by blob) starts without them. Past that the
     /// eviction stops at its next page or chunk; a segment left partly
     /// evicted is already out of the ring and the next boot's orphan sweep
-    /// finishes it. Returns whether eviction stopped in time.
+    /// finishes it. Returns whether both stopped in time.
     pub async fn quiesce_segment_reclamation(&self, budget: Duration) -> bool {
         let now = tokio::time::Instant::now();
         let (finish_by, deadline) = (now + budget / 2, now + budget);
@@ -5077,9 +5100,26 @@ impl Store {
         {
             return false;
         }
-        tokio::time::timeout_at(deadline, self.disk_pressure_reclamation.lock())
-            .await
-            .is_ok()
+        tokio::time::timeout_at(deadline, async {
+            drop(self.disk_pressure_reclamation.lock().await);
+            drop(self.kept_action_cache_work.lock().await);
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Whether shutdown stopped background reclamation; see
+    /// [`Self::quiesce_segment_reclamation`].
+    pub fn segment_reclamation_quiesced(&self) -> bool {
+        self.segment_reclamation_quiesced.load(Ordering::Acquire)
+    }
+
+    /// Admits one batch of kept-entry work, or `None` once shutdown quiesced
+    /// it. The flag is read under the lock shutdown waits on, so an admitted
+    /// batch always commits before the clean-shutdown stamp.
+    fn begin_kept_action_cache_batch(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let batch = self.kept_action_cache_work.try_lock().ok()?;
+        (!self.segment_reclamation_quiesced()).then_some(batch)
     }
 
     /// A supervised, request-independent worker owns pressure cleanup. The
@@ -6036,6 +6076,9 @@ impl Store {
         if saw_entries {
             self.commit_eviction_chunk(batch, &mut removed_artifact_ids, &mut cascade)
                 .await?;
+            self.io
+                .metrics()
+                .record_action_cache_cascade_kept(cascade.kept_total as u64);
             if cascade.total > 0 {
                 self.io
                     .metrics()
@@ -6294,6 +6337,15 @@ impl Store {
                 match action_cache_cascade::step(read) {
                     RowStep::RowOnly => continue,
                     RowStep::Keep => {
+                        let version_ms = entry_manifest.as_ref().map_or(0, manifest_version_ms);
+                        if self.stage_action_cache_kept_mark(
+                            batch,
+                            &entry_id,
+                            version_ms,
+                            now_ms(),
+                        )? {
+                            cascade.kept_total += 1;
+                        }
                         cascade.kept.insert(entry_id);
                         continue;
                     }
@@ -9026,6 +9078,7 @@ impl Store {
                         &action_result_bytes,
                     );
                 }
+                self.stage_action_cache_kept_delete(&mut batch, &manifest.artifact_id)?;
             }
             if manifest.producer == ArtifactProducer::Reapi
                 && is_recipe_key(&manifest.key)
@@ -9618,6 +9671,343 @@ impl Store {
     /// write path regardless, so the cascade is useful from the first eviction.
     fn action_cache_cascade_active(&self) -> bool {
         self.action_cache_eviction_cascade_enabled
+    }
+
+    /// Marks `entry_id`, whose current version is `version_ms`, as kept for
+    /// on-demand backfill at `kept_at_ms`. A mark taken after that version
+    /// stays: the first keep starts the clock, so an entry whose blobs are
+    /// evicted one segment at a time is not kept forever. A mark older than
+    /// the version belongs to a version since replaced, which the sweep would
+    /// only drop, so it is replaced and the new version gets its own clock.
+    /// Returns whether it staged a mark. The caller's chunk memo
+    /// (`CascadeProgress::kept`) stops a second stage before this one commits.
+    fn stage_action_cache_kept_mark(
+        &self,
+        batch: &mut WriteBatch,
+        entry_id: &str,
+        version_ms: u64,
+        kept_at_ms: u64,
+    ) -> Result<bool, String> {
+        // Never older than the version it marks, so a writer region's clock
+        // running ahead cannot make the sweep read it as replaced.
+        let kept_at_ms = kept_at_ms.max(version_ms);
+        let entry_key = action_cache_kept_entry_key(entry_id);
+        if let Some(marked_at) = self.action_cache_kept_since(entry_id)? {
+            if marked_at >= version_ms {
+                return Ok(false);
+            }
+            batch.delete_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                action_cache_kept_at_key(marked_at, entry_id).as_bytes(),
+            );
+        }
+        batch.put_cf(
+            self.cf(ROCKSDB_CF_KEY_VALUE),
+            action_cache_kept_at_key(kept_at_ms, entry_id).as_bytes(),
+            b"",
+        );
+        batch.put_cf(
+            self.cf(ROCKSDB_CF_KEY_VALUE),
+            entry_key.as_bytes(),
+            kept_at_ms.to_string().as_bytes(),
+        );
+        Ok(true)
+    }
+
+    /// Stages the removal of `entry_id`'s kept mark, if it has one. Returns
+    /// whether it had one.
+    fn stage_action_cache_kept_delete(
+        &self,
+        batch: &mut WriteBatch,
+        entry_id: &str,
+    ) -> Result<bool, String> {
+        let entry_key = action_cache_kept_entry_key(entry_id);
+        let Some(kept_at) = self
+            .db
+            .get_pinned_cf(self.cf(ROCKSDB_CF_KEY_VALUE), entry_key.as_bytes())
+            .map_err(|error| format!("failed to read kept action-cache mark: {error}"))?
+        else {
+            return Ok(false);
+        };
+        if let Some(kept_at_ms) = std::str::from_utf8(&kept_at)
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            batch.delete_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                action_cache_kept_at_key(kept_at_ms, entry_id).as_bytes(),
+            );
+        }
+        batch.delete_cf(self.cf(ROCKSDB_CF_KEY_VALUE), entry_key.as_bytes());
+        Ok(true)
+    }
+
+    /// Clears the kept mark of an entry the read-time gate just backfilled:
+    /// its blobs are back, so it is an ordinary entry again and a later
+    /// eviction starts a fresh clock.
+    pub fn clear_action_cache_kept(&self, entry_id: &str) -> Result<(), String> {
+        let mut batch = WriteBatch::default();
+        if self.stage_action_cache_kept_delete(&mut batch, entry_id)? {
+            self.write_batch_sync(batch, "kept action-cache mark clear")?;
+            self.io
+                .metrics()
+                .record_action_cache_kept_resolved("backfilled", 1);
+        }
+        Ok(())
+    }
+
+    /// Whether `entry_id` carries a kept mark, and since when.
+    pub fn action_cache_kept_since(&self, entry_id: &str) -> Result<Option<u64>, String> {
+        Ok(self
+            .db
+            .get_pinned_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                action_cache_kept_entry_key(entry_id).as_bytes(),
+            )
+            .map_err(|error| format!("failed to read kept action-cache mark: {error}"))?
+            .and_then(|value| std::str::from_utf8(&value).ok()?.parse().ok()))
+    }
+
+    /// Resolves every kept mark older than `ttl_ms`, oldest first, in batches
+    /// that each commit before the next is read. Each entry is re-read:
+    /// - gone: the mark was stale (`missing`);
+    /// - replaced by a version newer than the mark (`republished`);
+    /// - every referenced blob present again, by replication or a re-upload
+    ///   rather than the gate (`restored`);
+    /// - otherwise no module lookup pulled it back in time and it is deleted
+    ///   like the read-time gate deletes a dead entry (`expired`).
+    ///
+    /// Each batch reads on from the last mark the previous one resolved, never
+    /// from the start of the keyspace: the marks a batch deletes stay behind
+    /// as tombstones until compaction, and re-seeking over them made a pass
+    /// quadratic in the number of marks it resolved.
+    ///
+    /// With `paced`, every batch first checks free disk space and stops the
+    /// pass below [`ACTION_CACHE_KEPT_MIN_FREE_BYTES`] (the next pass carries
+    /// on), then rests for [`kept_action_cache_rest`], so RocksDB's flushes and
+    /// compactions keep up and serving keeps its page cache and disk.
+    /// A pass also stops when shutdown quiesces background work.
+    ///
+    /// Like `expire_stale_action_cache_entries`, the delete does not hold the
+    /// entry's write lock: a republish that commits between the re-read and
+    /// the delete loses its entry, and the client recomputes and republishes.
+    pub fn sweep_kept_action_cache_entries(
+        &self,
+        now_ms: u64,
+        ttl_ms: u64,
+        paced: bool,
+    ) -> Result<KeptActionCacheSweep, String> {
+        let cutoff_ms = now_ms.saturating_sub(ttl_ms);
+        let upper = format!("{ACTION_CACHE_KEPT_AT_PREFIX}{cutoff_ms:020}/");
+        let mut sweep = KeptActionCacheSweep::default();
+        let mut start = ACTION_CACHE_KEPT_AT_PREFIX.as_bytes().to_vec();
+        loop {
+            if paced && !self.kept_action_cache_work_has_headroom() {
+                sweep.deferred_low_space = true;
+                break;
+            }
+            let Some(admitted) = self.begin_kept_action_cache_batch() else {
+                break;
+            };
+            let batch_started = std::time::Instant::now();
+            let mut options = ReadOptions::default();
+            options.set_iterate_upper_bound(upper.as_bytes().to_vec());
+            options.fill_cache(false);
+            let mut last_key = None;
+            let rows: Vec<(u64, String)> = self
+                .db
+                .iterator_cf_opt(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    options,
+                    IteratorMode::From(&start, rocksdb::Direction::Forward),
+                )
+                .take(crate::constants::ACTION_CACHE_KEPT_SWEEP_BATCH)
+                .map(|item| {
+                    let (key, _) =
+                        item.map_err(|error| format!("failed to read kept marks: {error}"))?;
+                    let row = decode_action_cache_kept_at_key(&key)
+                        .map(|(kept_at, entry)| (kept_at, entry.to_owned()))
+                        .ok_or_else(|| "invalid kept action-cache mark".to_owned())?;
+                    last_key = Some(key);
+                    Ok(row)
+                })
+                .collect::<Result<_, String>>()?;
+            let Some(last_key) = last_key else {
+                break;
+            };
+            let entries = rows.len();
+            start = last_key.into_vec();
+            start.push(0);
+            let mut marks = WriteBatch::default();
+            let mut expired = Vec::new();
+            let mut resolved = KeptActionCacheSweep::default();
+            for (kept_at_ms, entry_id) in rows {
+                marks.delete_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    action_cache_kept_at_key(kept_at_ms, &entry_id).as_bytes(),
+                );
+                marks.delete_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    action_cache_kept_entry_key(&entry_id).as_bytes(),
+                );
+                let Some(manifest) = self.manifest_from_db(&entry_id)? else {
+                    resolved.missing += 1;
+                    continue;
+                };
+                if manifest_version_ms(&manifest) > kept_at_ms {
+                    resolved.republished += 1;
+                    continue;
+                }
+                if let Some(bytes) = self.inline_bytes(&entry_id)?
+                    && self.action_result_outputs_present(&manifest.namespace_id, &bytes)?
+                {
+                    resolved.restored += 1;
+                    continue;
+                }
+                expired.push(manifest);
+            }
+            resolved.expired = expired.len();
+            self.delete_artifact_metadata(&expired)?;
+            self.write_batch_sync(marks, "kept action-cache marks")?;
+            let metrics = self.io.metrics();
+            for (outcome, entries) in [
+                ("expired", resolved.expired),
+                ("republished", resolved.republished),
+                ("restored", resolved.restored),
+                ("missing", resolved.missing),
+            ] {
+                metrics.record_action_cache_kept_resolved(outcome, entries as u64);
+            }
+            sweep.expired += resolved.expired;
+            sweep.republished += resolved.republished;
+            sweep.restored += resolved.restored;
+            sweep.missing += resolved.missing;
+            drop(admitted);
+            if paced {
+                std::thread::sleep(kept_action_cache_rest(batch_started.elapsed(), entries));
+            }
+        }
+        Ok(sweep)
+    }
+
+    /// Counts the entries currently kept and publishes the count as
+    /// `kura_action_cache_kept_entries`. Reads every mark, so it is separate
+    /// from the sweep, which retries often while disk space is short. Returns
+    /// `None` when shutdown interrupts it, so a long count cannot delay exit.
+    pub fn count_kept_action_cache_entries(&self) -> Result<Option<usize>, String> {
+        let kept = self.count_key_value_prefix(ACTION_CACHE_KEPT_ENTRY_PREFIX)?;
+        if let Some(kept) = kept {
+            self.io.metrics().set_action_cache_kept_entries(kept as u64);
+        }
+        Ok(kept)
+    }
+
+    /// Whether the volume has room for kept-entry marks and sweeps: their
+    /// writes and the tombstones they leave grow RocksDB until compaction
+    /// catches up, and RocksDB stops accepting writes when the volume fills.
+    pub fn kept_action_cache_work_has_headroom(&self) -> bool {
+        self.available_segment_disk_bytes()
+            .is_none_or(|available| available >= ACTION_CACHE_KEPT_MIN_FREE_BYTES)
+    }
+
+    fn count_key_value_prefix(&self, prefix: &str) -> Result<Option<usize>, String> {
+        let mut options = ReadOptions::default();
+        let mut upper = prefix.as_bytes().to_vec();
+        *upper.last_mut().expect("prefix is not empty") += 1;
+        options.set_iterate_upper_bound(upper);
+        options.fill_cache(false);
+        let mut rows = self
+            .db
+            .raw_iterator_cf_opt(self.cf(ROCKSDB_CF_KEY_VALUE), options);
+        rows.seek(prefix.as_bytes());
+        let mut count = 0;
+        while rows.valid() {
+            if self.segment_reclamation_quiesced() {
+                return Ok(None);
+            }
+            count += 1;
+            rows.next();
+        }
+        rows.status()
+            .map_err(|error| format!("failed to count {prefix} rows: {error}"))?;
+        Ok(Some(count))
+    }
+
+    /// One page of the one-time migration that marks the entries an earlier
+    /// binary kept without a mark (on-demand backfill shipped before the
+    /// marks did), so the kept sweep also reclaims them. An entry qualifies
+    /// when another region wrote it and a blob it references is missing here.
+    /// Marks get `now_ms`, so those entries still get a full TTL to be read.
+    /// Resumable through a cursor and idempotent: a marked entry is skipped.
+    /// Returns the entries this page marked, for pacing, or `None` once the
+    /// whole manifest keyspace has been walked. Writes nothing once shutdown
+    /// quiesced background work.
+    pub fn mark_unmarked_kept_action_cache_entries_step(
+        &self,
+        now_ms: u64,
+    ) -> Result<Option<usize>, String> {
+        const DONE: &str = "ac_kept/migration/done";
+        const CURSOR: &str = "ac_kept/migration/cursor";
+        const PAGE: usize = 4096;
+        let kv = self.cf(ROCKSDB_CF_KEY_VALUE);
+        let read = |key: &str| {
+            self.db
+                .get_cf(kv, key.as_bytes())
+                .map_err(|error| format!("failed to read kept-mark migration state: {error}"))
+        };
+        if !self.action_cache_on_demand_backfill_enabled || read(DONE)?.is_some() {
+            return Ok(None);
+        }
+        let Some(_admitted) = self.begin_kept_action_cache_batch() else {
+            return Ok(Some(0));
+        };
+        let cursor = read(CURSOR)?.and_then(|value| String::from_utf8(value).ok());
+        let page = self.manifests_page(cursor.as_deref(), PAGE)?;
+        let mut batch = WriteBatch::default();
+        let mut marked = 0;
+        for manifest in &page.manifests {
+            if manifest.producer != ArtifactProducer::Reapi
+                || action_cache_manifest_hash(&manifest.key).is_none()
+                || !self.backfills_on_demand(manifest)
+            {
+                continue;
+            }
+            let Some(bytes) = self.inline_bytes(&manifest.artifact_id)? else {
+                continue;
+            };
+            if !self.action_result_outputs_present(&manifest.namespace_id, &bytes)?
+                && self.stage_action_cache_kept_mark(
+                    &mut batch,
+                    &manifest.artifact_id,
+                    manifest_version_ms(manifest),
+                    now_ms,
+                )?
+            {
+                marked += 1;
+            }
+        }
+        let complete = match &page.next_after {
+            Some(next) => {
+                batch.put_cf(kv, CURSOR.as_bytes(), next.as_bytes());
+                false
+            }
+            None => {
+                batch.put_cf(kv, DONE.as_bytes(), b"");
+                batch.delete_cf(kv, CURSOR.as_bytes());
+                true
+            }
+        };
+        self.write_batch_sync(batch, "kept action-cache mark migration")?;
+        self.io
+            .metrics()
+            .record_action_cache_cascade_kept(marked as u64);
+        if marked > 0 {
+            tracing::info!(
+                marked,
+                "marked action-cache entries kept before kept marks existed"
+            );
+        }
+        Ok((!complete).then_some(marked))
     }
 
     /// Whether an entry another region wrote is backfilled on read instead of
@@ -12956,6 +13346,12 @@ fn rocksdb_column_family_options(
     block_based.set_cache_index_and_filter_blocks(true);
     block_based.set_pin_l0_filter_and_index_blocks_in_cache(true);
     block_based.set_bloom_filter(10.0, false);
+    // One filter per SST grows to 1-2 MiB, more than a whole shard of a small
+    // block cache (512 KiB at 32 MiB), so it was never cached and every lookup
+    // read it again. Partitions of about 4 KiB (`metadata_block_size`) fit.
+    // SSTs written before this keep their whole-file filter until compacted.
+    block_based.set_index_type(BlockBasedIndexType::TwoLevelIndexSearch);
+    block_based.set_partition_filters(true);
     options.set_block_based_table_factory(&block_based);
     options
 }
@@ -13244,6 +13640,16 @@ fn decode_backfill_seq_stamp(bytes: &[u8]) -> Option<(u64, bool)> {
         u64::from_le_bytes(seq.try_into().expect("split at 8")),
         flag[0] != 0,
     ))
+}
+
+/// How long kept-entry work rests after a batch: at least as long as the batch
+/// took, and long enough to stay under [`ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC`].
+///
+/// [`ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC`]: crate::constants::ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC
+pub fn kept_action_cache_rest(took: Duration, entries: usize) -> Duration {
+    let floor = Duration::from_secs(entries as u64)
+        / crate::constants::ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC as u32;
+    took.max(floor.saturating_sub(took))
 }
 
 /// Whether the sequence gap since the last maintenance stamp invalidates a
@@ -14508,6 +14914,7 @@ mod tests {
             },
             action_cache_eviction_cascade_enabled: true,
             action_cache_on_demand_backfill_enabled: true,
+            action_cache_kept_ttl_ms: crate::constants::DEFAULT_ACTION_CACHE_KEPT_TTL_MS,
             file_descriptor_pool_size: 32,
             file_descriptor_acquire_timeout_ms: 5_000,
             drain_completion_timeout_ms: 240_000,
@@ -22346,6 +22753,308 @@ mod tests {
             !evict_blob_under_remote_entry(false).await,
             "with on-demand backfill off the entry cascades with its blob as before"
         );
+    }
+
+    async fn apply_remote_entry(
+        store: &Store,
+        marker: u8,
+        digest: &ReapiDigest,
+        version_ms: u64,
+    ) -> String {
+        let key =
+            crate::utils::action_cache_key(&format!("{}/0", format!("{marker:02x}").repeat(32)));
+        store
+            .apply_replicated_inline_artifact_from_bytes_with(
+                ApplyProvenance {
+                    origin_region: Some("us-east"),
+                    content_sha256: None,
+                    sync_feed_row: false,
+                },
+                ArtifactProducer::Reapi,
+                "acme",
+                &key,
+                "application/octet-stream",
+                &action_result_referencing(&[digest]),
+                version_ms,
+                None,
+                None,
+            )
+            .await
+            .expect("failed to persist the replicated entry");
+        key
+    }
+
+    fn kept_entry_id(store: &Store, key: &str) -> Option<u64> {
+        let manifest = store
+            .manifest_for_key(ArtifactProducer::Reapi, "acme", key)
+            .expect("manifest read failed")
+            .expect("entry exists");
+        store
+            .action_cache_kept_since(&manifest.artifact_id)
+            .expect("kept mark read failed")
+    }
+
+    #[tokio::test]
+    async fn kept_remote_entries_are_deleted_after_the_kept_ttl_unless_served_again() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, store) = temp_store();
+        let digests = [
+            reapi_digest(0xa1, 5),
+            reapi_digest(0xa2, 5),
+            reapi_digest(0xa3, 5),
+        ];
+        let mut blobs = Vec::new();
+        for digest in &digests {
+            blobs.push(persist_reapi_blob(&store, "acme", digest, b"hello").await);
+        }
+        let stale = apply_remote_entry(&store, 0xb1, &digests[0], 1).await;
+        let republished = apply_remote_entry(&store, 0xb2, &digests[1], 1).await;
+        let restored = apply_remote_entry(&store, 0xb3, &digests[2], 1).await;
+        store
+            .backfill_action_cache_blob_refs()
+            .expect("backfill failed");
+        let segment = blobs[0].segment_id.clone().expect("segment-backed blob");
+        assert!(
+            blobs
+                .iter()
+                .all(|blob| blob.segment_id.as_deref() == Some(segment.as_str())),
+            "the three blobs share one segment"
+        );
+        let before = now_ms();
+        store
+            .evict_segment(&segment)
+            .await
+            .expect("eviction failed");
+
+        let marks: Vec<u64> = [&stale, &republished, &restored]
+            .into_iter()
+            .map(|key| kept_entry_id(&store, key).expect("each evicted entry is marked kept"))
+            .collect();
+        assert!(marks.iter().all(|&mark| mark >= before));
+        let first_mark = *marks.iter().min().expect("three marks");
+        let kept_at = *marks.iter().max().expect("three marks");
+
+        let early = store
+            .sweep_kept_action_cache_entries(first_mark + TTL, TTL, false)
+            .expect("sweep failed");
+        assert_eq!(
+            early,
+            KeptActionCacheSweep::default(),
+            "nothing is resolved before the TTL"
+        );
+        let kept_count = || {
+            store
+                .count_kept_action_cache_entries()
+                .expect("count failed")
+        };
+        assert_eq!(kept_count(), Some(3));
+
+        // A newer version replaced one entry; another's blob came back by a re-upload.
+        apply_remote_entry(&store, 0xb2, &digests[1], kept_at + 1).await;
+        persist_reapi_blob(&store, "acme", &digests[2], b"hello").await;
+
+        let swept = store
+            .sweep_kept_action_cache_entries(kept_at + TTL + 1, TTL, false)
+            .expect("sweep failed");
+        assert_eq!(
+            swept,
+            KeptActionCacheSweep {
+                expired: 1,
+                republished: 1,
+                restored: 1,
+                missing: 0,
+                deferred_low_space: false,
+            }
+        );
+        assert_eq!(kept_count(), Some(0));
+        let exists = |key: &str| {
+            store
+                .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", key)
+                .expect("existence check failed")
+        };
+        assert!(
+            !exists(&stale),
+            "an entry nobody backfilled within the TTL is deleted"
+        );
+        assert!(exists(&republished));
+        assert!(exists(&restored));
+        assert_eq!(kept_entry_id(&store, &republished), None);
+        assert_eq!(kept_entry_id(&store, &restored), None);
+    }
+
+    #[tokio::test]
+    async fn a_kept_entry_republished_and_evicted_again_restarts_its_clock() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, store) = temp_store();
+        let first = reapi_digest(0xe1, 5);
+        let blob = persist_reapi_blob(&store, "acme", &first, b"hello").await;
+        let key = apply_remote_entry(&store, 0xf1, &first, 1).await;
+        store
+            .backfill_action_cache_blob_refs()
+            .expect("backfill failed");
+        store
+            .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+            .await
+            .expect("eviction failed");
+        let first_kept = kept_entry_id(&store, &key).expect("the entry is kept");
+
+        // The writer region republishes it with a new output, which this node
+        // also evicts before the first mark expires.
+        let second = reapi_digest(0xe2, 5);
+        let blob = persist_reapi_blob(&store, "acme", &second, b"hello").await;
+        apply_remote_entry(&store, 0xf1, &second, first_kept + 1).await;
+        store
+            .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+            .await
+            .expect("eviction failed");
+        let second_kept = kept_entry_id(&store, &key).expect("the new version is kept");
+        assert!(second_kept > first_kept);
+
+        assert_eq!(
+            store
+                .sweep_kept_action_cache_entries(first_kept + TTL + 1, TTL, false)
+                .expect("sweep failed"),
+            KeptActionCacheSweep::default(),
+            "the first mark's deadline no longer applies"
+        );
+        assert_eq!(
+            store
+                .sweep_kept_action_cache_entries(second_kept + TTL + 1, TTL, false)
+                .expect("sweep failed"),
+            KeptActionCacheSweep {
+                expired: 1,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_paced_kept_sweep_stops_while_free_disk_is_short() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, mut store) = temp_store();
+        let free = Arc::new(std::sync::atomic::AtomicU64::new(
+            ACTION_CACHE_KEPT_MIN_FREE_BYTES - 1,
+        ));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        let key = apply_remote_entry(&store, 0xa7, &reapi_digest(0xa8, 5), 1).await;
+        assert!(
+            store
+                .mark_unmarked_kept_action_cache_entries_step(5)
+                .expect("migration failed")
+                .is_none()
+        );
+        let late = 5 + TTL + 1;
+
+        let short = store
+            .sweep_kept_action_cache_entries(late, TTL, true)
+            .expect("sweep failed");
+        assert!(short.deferred_low_space);
+        assert_eq!(short.expired, 0);
+        assert_eq!(kept_entry_id(&store, &key), Some(5));
+
+        free.store(ACTION_CACHE_KEPT_MIN_FREE_BYTES, Ordering::Release);
+        let swept = store
+            .sweep_kept_action_cache_entries(late, TTL, true)
+            .expect("sweep failed");
+        assert!(!swept.deferred_low_space);
+        assert_eq!(swept.expired, 1);
+    }
+
+    #[tokio::test]
+    async fn quiesced_kept_work_writes_nothing_after_the_shutdown_stamp() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, store) = temp_store();
+        let marked = apply_remote_entry(&store, 0xa1, &reapi_digest(0xa2, 5), 1).await;
+        assert!(
+            store
+                .mark_unmarked_kept_action_cache_entries_step(5)
+                .expect("migration failed")
+                .is_none()
+        );
+        // Have the migration run again, so both kinds of work have writes due.
+        store
+            .db
+            .delete_cf(store.cf(ROCKSDB_CF_KEY_VALUE), b"ac_kept/migration/done")
+            .expect("failed to reset the migration");
+        apply_remote_entry(&store, 0xa3, &reapi_digest(0xa4, 5), 1).await;
+
+        let in_flight = store
+            .begin_kept_action_cache_batch()
+            .expect("work is admitted before shutdown");
+        assert!(
+            !store
+                .quiesce_segment_reclamation(Duration::from_millis(50))
+                .await,
+            "shutdown waits for the batch in flight"
+        );
+        drop(in_flight);
+        assert!(
+            store
+                .quiesce_segment_reclamation(Duration::from_secs(5))
+                .await
+        );
+        store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .expect("stamp");
+        let stamped = store.db.latest_sequence_number();
+
+        assert!(
+            store
+                .mark_unmarked_kept_action_cache_entries_step(6)
+                .expect("migration failed")
+                .is_some(),
+            "an interrupted migration is not complete"
+        );
+        for paced in [true, false] {
+            assert_eq!(
+                store
+                    .sweep_kept_action_cache_entries(5 + TTL + 1, TTL, paced)
+                    .expect("sweep failed"),
+                KeptActionCacheSweep::default()
+            );
+        }
+        assert_eq!(store.db.latest_sequence_number(), stamped);
+        assert_eq!(kept_entry_id(&store, &marked), Some(5));
+    }
+
+    #[tokio::test]
+    async fn kept_mark_migration_marks_only_remote_entries_missing_a_blob() {
+        let (_temp_dir, _config, store) = temp_store();
+        let present = reapi_digest(0xc1, 5);
+        persist_reapi_blob(&store, "acme", &present, b"hello").await;
+        let missing = reapi_digest(0xc2, 5);
+        let remote_dead = apply_remote_entry(&store, 0xd1, &missing, 1).await;
+        let remote_live = apply_remote_entry(&store, 0xd2, &present, 1).await;
+        let local_dead = crate::utils::action_cache_key(&format!("{}/0", "d3".repeat(32)));
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "acme",
+                &local_dead,
+                "application/octet-stream",
+                &action_result_referencing(&[&missing]),
+            )
+            .await
+            .expect("failed to persist the local entry");
+
+        assert!(
+            store
+                .mark_unmarked_kept_action_cache_entries_step(42)
+                .expect("migration failed")
+                .is_none()
+        );
+        assert_eq!(kept_entry_id(&store, &remote_dead), Some(42));
+        assert_eq!(kept_entry_id(&store, &remote_live), None);
+        assert_eq!(kept_entry_id(&store, &local_dead), None);
+        // Done is remembered: a later run marks nothing new.
+        assert!(
+            store
+                .mark_unmarked_kept_action_cache_entries_step(99)
+                .expect("migration failed")
+                .is_none()
+        );
+        assert_eq!(kept_entry_id(&store, &remote_dead), Some(42));
     }
 
     #[tokio::test]

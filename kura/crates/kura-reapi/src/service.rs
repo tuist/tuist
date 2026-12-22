@@ -8351,6 +8351,31 @@ mod tests {
 
         let backfilled_action = [0x44u8; 32];
         let backfilled_key = write_entry(backfilled_action, blob7(kept_blob)).await;
+        // The entry's blob is missing here, so it is marked as kept, as the
+        // eviction cascade marks it when the blob is evicted.
+        assert!(
+            local
+                .state
+                .store
+                .mark_unmarked_kept_action_cache_entries_step(crate::utils::now_ms())
+                .expect("kept-mark migration should run")
+                .is_none()
+        );
+        let backfilled_id = local
+            .state
+            .store
+            .manifest_for_key(ArtifactProducer::Reapi, "ios", &backfilled_key)
+            .expect("manifest read")
+            .expect("entry exists")
+            .artifact_id;
+        let kept_since = |id: &str| {
+            local
+                .state
+                .store
+                .action_cache_kept_since(id)
+                .expect("kept mark read")
+        };
+        assert!(kept_since(&backfilled_id).is_some());
 
         let status = service
             .get_action_result(get(backfilled_action))
@@ -8373,6 +8398,23 @@ mod tests {
             .get_action_result(get(backfilled_action))
             .await
             .expect("the backfilled entry serves");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while kept_since(&backfilled_id).is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "a backfill clears the entry's kept mark"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let rendered = local.state.metrics.render();
+        for line in [
+            "kura_action_cache_on_demand_backfill_total_total{outcome=\"not_module_lookup\"} 1",
+            "kura_action_cache_on_demand_backfill_total_total{outcome=\"queued\"} 1",
+            "kura_action_cache_on_demand_backfill_total_total{outcome=\"backfilled\"} 1",
+            "kura_action_cache_kept_resolved_total_total{outcome=\"backfilled\"} 1",
+        ] {
+            assert!(rendered.contains(line), "missing {line}");
+        }
 
         // Chunked outputs: us-east holds each blob as a recipe and its chunks.
         // A new recipe reuses chunks first uploaded long ago, which the region

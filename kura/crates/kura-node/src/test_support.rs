@@ -67,6 +67,7 @@ where
         },
         action_cache_eviction_cascade_enabled: true,
         action_cache_on_demand_backfill_enabled: true,
+        action_cache_kept_ttl_ms: crate::constants::DEFAULT_ACTION_CACHE_KEPT_TTL_MS,
         file_descriptor_pool_size: 32,
         file_descriptor_acquire_timeout_ms: 5_000,
         drain_completion_timeout_ms: 240_000,
