@@ -57,6 +57,22 @@ func fixture(t *testing.T, handler http.Handler) (*gateway, *httptest.Server, *a
 // "program-token" and, for a public exposure, requests with neither.
 func fixtureWith(t *testing.T, handler http.Handler, public bool) (*gateway, *httptest.Server, *atomic.Int32) {
 	t.Helper()
+	return fixtureOrigins(t, handler, public, false, nil)
+}
+
+// fixtureOrigins's control also takes requests the gateway marks as from
+// another origin when crossOrigin is set, and only without credentials, as
+// the server does for a public exposure with `cross_origin`. It sends every
+// payload it receives to payloads when that is not nil.
+func fixtureOrigins(t *testing.T, handler http.Handler, public, crossOrigin bool, payloads chan<- map[string]string) (*gateway, *httptest.Server, *atomic.Int32) {
+	t.Helper()
+	return fixtureServer(t, handler, public, crossOrigin, false, payloads)
+}
+
+// fixtureServer with legacy plays a server that predates `cross_origin`: it
+// ignores the mark and admits a public exposure's request without confirming.
+func fixtureServer(t *testing.T, handler http.Handler, public, crossOrigin, legacy bool, payloads chan<- map[string]string) (*gateway, *httptest.Server, *atomic.Int32) {
+	t.Helper()
 	guest := httptest.NewUnstartedServer(handler)
 	guest.Listener = ticketListener{guest.Listener}
 	guest.Start()
@@ -92,12 +108,20 @@ func fixtureWith(t *testing.T, handler http.Handler, public bool) (*gateway, *ht
 			_ = json.NewEncoder(w).Encode(admission{Token: "browser-grant"})
 			return
 		}
+		if payloads != nil {
+			payloads <- payload
+		}
 		anonymous := payload["token"] == "" && payload["access_token"] == ""
+		if !legacy && payload["cross_origin"] == "true" && !(public && crossOrigin && anonymous) {
+			w.WriteHeader(401)
+			return
+		}
 		if payload["token"] != "browser-grant" && payload["access_token"] != "program-token" && !(public && anonymous) {
 			w.WriteHeader(401)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(admission{Host: "127.0.0.1", Port: addr.Port, Ticket: "once-only"})
+		confirmed := payload["cross_origin"] == "true" && !legacy
+		_ = json.NewEncoder(w).Encode(admission{Host: "127.0.0.1", Port: addr.Port, Ticket: "once-only", CrossOrigin: confirmed})
 	}))
 	t.Cleanup(control.Close)
 	file := filepath.Join(t.TempDir(), "token")
@@ -442,5 +466,73 @@ func TestTuistPagesOpenWebSocketsWithAGrantOnly(t *testing.T) {
 	res := request(t, server, "GET", "/?tuist_port_grant=browser-grant", http.Header{"Origin": {"https://tuist.example.com"}})
 	if res.StatusCode != 403 {
 		t.Fatalf("plain request from the Tuist origin: %d", res.StatusCode)
+	}
+}
+
+func TestCrossOriginOnlyForOptedInPublicExposures(t *testing.T) {
+	t.Parallel()
+	seen := make(chan *http.Request, 4)
+	guest := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Clone(r.Context())
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(204)
+			return
+		}
+		_, _ = io.WriteString(w, `{"environment":"ok"}`)
+	})
+	// A desktop app's window, carrying every Tuist credential a browser could.
+	headers := http.Header{
+		"Origin":          {"t3code://app"},
+		"Sec-Fetch-Site":  {"cross-site"},
+		"Cookie":          {sessionCookie + "=browser-grant; " + accessCookie + "=program-token; app=own"},
+		accessHeader:      {"program-token"},
+		"Authorization":   {"Bearer guest-secret"},
+		"Accept-Language": {"en"},
+	}
+
+	payloads := make(chan map[string]string, 8)
+	_, server, _ := fixtureOrigins(t, guest, true, true, payloads)
+	for _, method := range []string{"OPTIONS", "GET"} {
+		res := request(t, server, method, "/.well-known/t3/environment?tuist_port_token=program-token", headers)
+		if res.StatusCode >= 300 {
+			t.Fatalf("%s: %d", method, res.StatusCode)
+		}
+		if res.Header.Get("Access-Control-Allow-Origin") != "*" || res.Header.Get("Access-Control-Allow-Methods") == "" {
+			t.Fatalf("%s: guest CORS headers dropped: %v", method, res.Header)
+		}
+		if corp := res.Header.Values("Cross-Origin-Resource-Policy"); len(corp) != 1 || corp[0] != "cross-origin" {
+			t.Fatalf("%s: resource policy %v", method, corp)
+		}
+		if res.Header.Get("X-Frame-Options") != "DENY" || res.Header.Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("%s: security headers lost: %v", method, res.Header)
+		}
+		got := <-seen
+		if got.Header.Get("Cookie") != "app=own" || got.Header.Get(accessHeader) != "" || got.URL.Query().Has(accessParam) || got.Header.Get("Authorization") != "Bearer guest-secret" {
+			t.Fatalf("%s: guest saw %v %s", method, got.Header, got.URL)
+		}
+		payload := <-payloads
+		if payload["cross_origin"] != "true" || payload["token"] != "" || payload["access_token"] != "" {
+			t.Fatalf("%s: control got credentials: %v", method, payload)
+		}
+	}
+
+	// Public without the option, and members with it, refuse other origins
+	// before they reach the guest.
+	for _, public := range []bool{true, false} {
+		_, refusing, _ := fixtureOrigins(t, guest, public, !public, nil)
+		if got := request(t, refusing, "GET", "/.well-known/t3/environment", headers).StatusCode; got != 403 {
+			t.Fatalf("public=%v: %d", public, got)
+		}
+	}
+	_, legacy, _ := fixtureServer(t, guest, true, false, true, nil)
+	if got := request(t, legacy, "GET", "/.well-known/t3/environment", headers).StatusCode; got != 403 {
+		t.Fatalf("unconfirmed by an older server: %d", got)
+	}
+	select {
+	case r := <-seen:
+		t.Fatalf("refused request reached the guest: %s", r.URL)
+	default:
 	}
 }

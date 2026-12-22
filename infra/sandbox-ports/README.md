@@ -45,6 +45,16 @@ as a cloud simulator's live view, stream from an exposure it cannot frame.
 The gateway ignores cookies on that path, checks the grant with control like a
 browser grant (on connect and every 30 seconds), and strips it before
 proxying. Other requests from that origin get 403.
+A public exposure with `cross_origin` (for clients in another origin, such as
+the T3 Code app's window) takes other cross-origin requests too. The gateway
+marks them `cross_origin` and sends control no credential; control refuses
+them unless the exposure is public with the option, before a connect can wake
+the sandbox, and the gateway proxies only once control confirms
+`cross_origin` in its answer, so a server that predates the option refuses
+them. Every 30-second validation carries the mark. Those responses keep the
+application's `Access-Control-*` headers and send
+`Cross-Origin-Resource-Policy: cross-origin`; Tuist cookies and tokens never
+reach the application.
 Keep applications' own authentication enabled, especially serve-sim remote
 authentication; never enable its host-shell features solely because the URL is
 authenticated. URL fragments stay in tab-local storage during interactive

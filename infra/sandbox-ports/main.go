@@ -60,6 +60,8 @@ type admission struct {
 	Reason    string `json:"reason"`
 	SandboxID string `json:"sandbox_id"`
 	ExpiresAt string `json:"expires_at"`
+	// The server confirms it took a request marked as from another origin.
+	CrossOrigin bool `json:"cross_origin"`
 }
 
 func main() {
@@ -198,7 +200,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	site := r.Header.Get("Sec-Fetch-Site")
 	if (origin != "" && origin != "https://"+r.Host) || ((site == "cross-site" || site == "same-site") && !navigation(r)) {
-		http.Error(w, "Cross-origin request denied", 403)
+		g.crossOrigin(w, r, id)
 		return
 	}
 	credential, fromQuery := accessCredential(r)
@@ -263,6 +265,32 @@ func (g *gateway) pageWebSocket(w http.ResponseWriter, r *http.Request, id strin
 		}
 		return
 	}
+	g.proxy(w, r, id, credential, relay)
+}
+
+// crossOrigin serves a request from another origin, such as a desktop app's
+// window, only for a public exposure that opted in with `cross_origin`. It
+// never carries Tuist credentials: the server admits it without any, refuses
+// it before a connect can wake the sandbox, and the periodic validation
+// carries the same mark, so turning the option off closes open streams. The
+// guest application's own CORS headers decide what the other origin reads.
+func (g *gateway) crossOrigin(w http.ResponseWriter, r *http.Request, id string) {
+	credential := map[string]string{"cross_origin": "true"}
+	relay, status, err := g.control(r.Context(), id, "connect", copyValues(credential))
+	if err == nil && !relay.CrossOrigin {
+		// A server that predates `cross_origin` admitted it as any request.
+		err, status = errors.New("cross-origin not confirmed"), 401
+	}
+	if err != nil {
+		if status == 401 {
+			http.Error(w, "Cross-origin request denied", 403)
+		} else {
+			http.Error(w, "Sandbox unavailable. Try again in a moment.", 503)
+		}
+		return
+	}
+	// ReverseProxy adds the guest's headers to these; the response sets its own.
+	w.Header().Del("Cross-Origin-Resource-Policy")
 	g.proxy(w, r, id, credential, relay)
 }
 
@@ -391,6 +419,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id string, crede
 		http.Error(w, "Sandbox unavailable", 503)
 		return
 	}
+	crossOrigin := credential["cross_origin"] == "true"
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
 	// One request, one ticket, one transport: never reuse a connection between
@@ -423,7 +452,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id string, crede
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if _, _, err := g.control(ctx, id, "validate", copyValues(credential)); err != nil {
+				if result, _, err := g.control(ctx, id, "validate", copyValues(credential)); err != nil || (crossOrigin && !result.CrossOrigin) {
 					cancel()
 					return
 				}
@@ -468,12 +497,17 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request, id string, crede
 				c.Domain, c.Secure = "", true
 				res.Header.Add("Set-Cookie", c.String())
 			}
-			for key := range res.Header {
-				if strings.HasPrefix(strings.ToLower(key), "access-control-") {
-					res.Header.Del(key)
+			if !crossOrigin {
+				for key := range res.Header {
+					if strings.HasPrefix(strings.ToLower(key), "access-control-") {
+						res.Header.Del(key)
+					}
 				}
 			}
 			securityHeaders(res.Header)
+			if crossOrigin {
+				res.Header.Set("Cross-Origin-Resource-Policy", "cross-origin")
+			}
 			// ReverseProxy closes its upgraded backend when the request's context
 			// is cancelled; regular streaming bodies observe it through Transport.
 			return nil
