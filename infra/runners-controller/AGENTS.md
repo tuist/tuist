@@ -1459,7 +1459,11 @@ used on its next pass, even one a Pod has just pulled and is still unpacking
 (`error unpacking image: content digest … not found`). The agent releases only
 pins it marked (`dev.tuist.runner-image-prefetch`), when the listing drops the
 image, /data falls five points under `imagePrefetchMinFreePercent`, or that
-value is 0 (`cmd/cache-volumes/image_prefetch.go`).
+value is 0 (`cmd/cache-volumes/image_prefetch.go`). Once an image is pinned, the
+agent also unpacks it into the `kata-qemu` handler's snapshotter (devmapper on
+block-rootfs hosts), which the image's first Pod on the host otherwise spends
+36 to 41 s on, unless the Kata thin pool has under 40% free
+(`cmd/cache-volumes/image_unpack.go`).
 
 The containers:
 

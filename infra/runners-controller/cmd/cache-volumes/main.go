@@ -23,6 +23,7 @@ import (
 	"time"
 
 	imagesapi "github.com/containerd/containerd/api/services/images/v1"
+	containerd "github.com/containerd/containerd/v2/client"
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -514,6 +515,11 @@ func main() {
 	// Without git and git-lfs the worker logs why and retries; the host answers
 	// denied meanwhile, so runners export nothing.
 	go checkouts.Start(context.Background())
+	containerdClient, err := containerd.NewWithConn(runtimeConn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	unpack := &kataUnpack{runtime: a.runtime, images: containerdClient, poolFree: kataPoolFree}
 	// Separate from the job prefetcher, so a missed master never waits behind a
 	// listed one: at most one download of each kind at a time.
 	images := &imagePrefetch{
@@ -525,7 +531,7 @@ func main() {
 			}
 			return 100 * float64(available) / float64(capacity), nil
 		},
-		minFreePercent: float64(*imagePrefetchFree), authFile: *registryAuth, logger: metrics.logger, budget: 10 * time.Minute,
+		minFreePercent: float64(*imagePrefetchFree), authFile: *registryAuth, unpack: unpack.unpack, logger: metrics.logger, budget: 10 * time.Minute,
 	}
 	listed := &listing{url: strings.TrimSuffix(*url, "/authorize") + "/masters", node: *node, tokenPath: *tokenPath, client: client, local: backend.HoldsLineage, restore: backend.PrefetchSpare, checkout: prefetchCheckout(checkouts), images: images, observe: metrics.observe, installed: metrics.installed, logger: metrics.logger, interval: 10 * time.Minute, budget: 10 * time.Minute}
 	go listed.run(context.Background())

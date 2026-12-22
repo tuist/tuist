@@ -57,10 +57,11 @@ RUN set -eu; \
     install -D -m 0755 "/tmp/git-lfs-${GIT_LFS_VERSION}/git-lfs" /out/git-lfs
 
 # The storage agent needs reflink copies, loop devices and ext4 formatting, and
-# git with the pinned git-lfs to build cached checkouts; keep those out of the
+# git with the pinned git-lfs to build cached checkouts, and dmsetup to read the
+# Kata thin pool's free space; keep those out of the
 # controller's distroless runtime.
 FROM debian:bookworm-slim AS cache-volumes
-RUN apt-get update && apt-get install -y --no-install-recommends coreutils util-linux mount e2fsprogs ca-certificates git \
+RUN apt-get update && apt-get install -y --no-install-recommends coreutils util-linux mount e2fsprogs dmsetup ca-certificates git \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*

@@ -25,6 +25,8 @@ type fakeImages struct {
 	pulled  []string
 	handler map[string]string
 	auth    map[string]string
+	// unpacked maps each image handed to unpack to whether it was pinned then.
+	unpacked map[string]bool
 }
 
 func (f *fakeImages) namespaced(ctx context.Context) {
@@ -102,7 +104,7 @@ const (
 )
 
 func newPrefetch(t *testing.T, free float64) (*imagePrefetch, *fakeImages) {
-	f := &fakeImages{t: t, handler: map[string]string{}, auth: map[string]string{}, labels: map[string]map[string]string{
+	f := &fakeImages{t: t, handler: map[string]string{}, auth: map[string]string{}, unpacked: map[string]bool{}, labels: map[string]map[string]string{
 		// Present but unpinned, as the kubelet leaves an image a job pulled.
 		listedB: {},
 		// Pinned by this agent before the list dropped it.
@@ -113,7 +115,11 @@ func newPrefetch(t *testing.T, free float64) (*imagePrefetch, *fakeImages) {
 	return &imagePrefetch{
 		cri: f, containerd: f, minFreePercent: 40, budget: time.Minute,
 		freePercent: func() (float64, error) { return free, nil },
-		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		unpack: func(_ context.Context, ref string) (string, error) {
+			f.unpacked[ref] = f.pinned(ref)
+			return "unpacked", nil
+		},
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}, f
 }
 
@@ -131,6 +137,11 @@ func TestImagePrefetchPullsIntoKataAndPinsWhatIsListed(t *testing.T) {
 		if !f.pinned(ref) || f.labels[ref][prefetchImageLabel] != "true" {
 			t.Errorf("%s labels = %v, want pinned and marked so the kubelet's 6h age GC skips it", ref, f.labels[ref])
 		}
+	}
+	// An image a job left behind may never have been unpacked for Kata, and an
+	// unpinned one can be collected mid-unpack.
+	if len(f.unpacked) != 2 || !f.unpacked[listedA] || !f.unpacked[listedB] {
+		t.Errorf("unpacked (pinned first?) = %v, want both listed images, each already pinned", f.unpacked)
 	}
 	if f.pinned(dropped) || len(f.labels[dropped]) != 0 {
 		t.Errorf("dropped image labels = %v, want the agent's pin released", f.labels[dropped])
@@ -167,6 +178,9 @@ func TestImagePrefetchStopsPullingThenReleasesAsTheDiskFills(t *testing.T) {
 	p.sync(context.Background(), []string{listedA, listedB})
 	if len(f.pulled) != 0 {
 		t.Fatalf("pulled %v at 37%% free, want nothing under the 40%% threshold", f.pulled)
+	}
+	if _, ok := f.unpacked[listedA]; ok {
+		t.Error("unpacked an image it did not pull")
 	}
 	if !f.pinned(listedB) {
 		t.Error("released a listed image within the hysteresis band")

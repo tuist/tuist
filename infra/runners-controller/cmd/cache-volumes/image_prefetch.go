@@ -10,7 +10,7 @@ import (
 	"time"
 
 	imagesapi "github.com/containerd/containerd/api/services/images/v1"
-	"google.golang.org/grpc/metadata"
+	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 
@@ -45,8 +45,10 @@ type imagePrefetch struct {
 	// account image registry, the one image pool Pods name in
 	// imagePullSecrets; empty pulls anonymously.
 	authFile string
-	logger   *slog.Logger
-	budget   time.Duration
+	// unpack readies a pinned image for Kata Pods (kataUnpack.unpack).
+	unpack func(ctx context.Context, ref string) (string, error)
+	logger *slog.Logger
+	budget time.Duration
 }
 
 const (
@@ -65,7 +67,7 @@ const (
 )
 
 func (p *imagePrefetch) ctx(ctx context.Context) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, "containerd-namespace", containerdNamespace)
+	return namespaces.WithNamespace(ctx, containerdNamespace)
 }
 
 // sync pulls and pins refs, most wanted first, and releases the agent's pins
@@ -123,6 +125,20 @@ func (p *imagePrefetch) sync(ctx context.Context, refs []string) {
 			continue
 		}
 		p.decided(ref, map[bool]string{true: "held", false: "pulled"}[present], nil)
+		// Only once pinned: the kubelet can delete an unpinned image mid-unpack.
+		p.unpackPinned(ctx, ref)
+	}
+}
+
+func (p *imagePrefetch) unpackPinned(ctx context.Context, ref string) {
+	ctx, cancel := context.WithTimeout(ctx, p.budget)
+	defer cancel()
+	decision, err := p.unpack(ctx, ref)
+	if err != nil {
+		decision = "unpack_failed"
+	}
+	if decision != "" {
+		p.decided(ref, decision, err)
 	}
 }
 
@@ -149,7 +165,7 @@ func (p *imagePrefetch) present(ctx context.Context, ref string) (bool, error) {
 // pull pulls ref the way a Kata runner Pod's kubelet does, naming the kata-qemu
 // handler. containerd 2.2 picks a pull's snapshotter from its image plugin's
 // runtime_platforms, which our hosts do not set, so the image still lands in
-// overlayfs and the first Pod to run it on the host unpacks it into devmapper.
+// overlayfs and unpack puts it into devmapper.
 func (p *imagePrefetch) pull(ctx context.Context, ref string) error {
 	auth, err := p.auth(ref)
 	if err != nil {
