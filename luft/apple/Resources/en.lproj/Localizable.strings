@@ -111,6 +111,9 @@
 "On-device transcription is unavailable for this language or device. You can still type your reply." = "On-device transcription is unavailable for this language or device. You can still type your reply.";
 "The microphone is unavailable. Try again when your audio device is connected." = "The microphone is unavailable. Try again when your audio device is connected.";
 "Lounges" = "Lounges";
+"Plugins" = "Plugins";
+"Nothing Here Yet" = "Nothing Here Yet";
+"This plugin only has a name and an icon. Ask in a thread to change or delete it." = "This plugin only has a name and an icon. Ask in a thread to change or delete it.";
 "DMs" = "DMs";
 "New Lounge" = "New Lounge";
 "New Message" = "New Message";
@@ -238,11 +241,12 @@
 "No Thread Selected" = "No Thread Selected";
 "No Conversation Selected" = "No Conversation Selected";
 "Jump To…" = "Jump To…";
-"Jump to a thread, lounge or DM" = "Jump to a thread, lounge or DM";
+"Jump to a thread, lounge, DM or plugin" = "Jump to a thread, lounge, DM or plugin";
 "No matches" = "No matches";
 "Untitled" = "Untitled";
 "Thread" = "Thread";
 "Lounge" = "Lounge";
+"Plugin" = "Plugin";
 "DM" = "DM";
 "Action" = "Action";
 "Add attachments" = "Add attachments";

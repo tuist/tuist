@@ -19,6 +19,13 @@ struct AppWorkspace: View {
     @State private var openConversations: [AppNavigation.Tab: String] = [:]
     /// The latest pick sent for each tab; until it lands, the core's older state doesn't move it.
     @State private var conversationRequests: [AppNavigation.Tab: UUID] = [:]
+    /// The plugin showing instead of the tab, by id. The core has no plugin route yet, so any
+    /// navigation this view didn't send itself, such as a link or New Thread, closes it.
+    @State private var openPlugin: String?
+    /// Navigation sent from here and not answered yet, and the revision the last answer landed on.
+    @State private var sending = 0
+    @State private var sentRevision: UInt64 = 0
+    @AppStorage("plugins-expanded") private var pluginsExpanded = true
     /// Which columns show. Every section shares one split view, so hiding the sidebar lasts
     /// across sections and account switches.
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -65,6 +72,17 @@ struct AppWorkspace: View {
                         .background(Noora.backgroundPrimary)
                     #endif
                 }
+                // Here rather than on the sidebar, which leaves the screen on iPhone while a plugin shows.
+                .task(id: "\(scenePhase == .active)/\(client.homeOnline)") {
+                    guard scenePhase == .active else { return }
+                    await client.followPlugins()
+                }
+                .onChange(of: client.plugins) { _, _ in
+                    // Someone deleted the open plugin.
+                    guard openPlugin != nil, plugin == nil else { return }
+                    openPlugin = nil
+                    if compact { preferredColumn = .sidebar }
+                }
                 // On the Mac, Jump To lives in the View menu (⌘K); the toolbar keeps one
                 // search field, the open list's.
                 .id(client.view.generation)
@@ -77,7 +95,7 @@ struct AppWorkspace: View {
         #endif
         .onChange(of: tab) { _, tab in
             if tab != client.view.navigation.tab {
-                Task { await client.perform("select_tab", ["tab": tab.rawValue]) }
+                Task { await send("select_tab", ["tab": tab.rawValue]) }
             }
         }
         // Deep links, notification taps and profile switches change the tab in the core.
@@ -103,6 +121,7 @@ struct AppWorkspace: View {
         .onChange(of: client.view.navigation.lounge_id, initial: true) { _, _ in followCore(.lounges) }
         .onChange(of: client.view.navigation.dm_id, initial: true) { _, _ in followCore(.dms) }
         .focusedSceneValue(\.selectTab, client.view.active == nil ? nil : SelectTabAction { selected in
+            if selected != .profile { openPlugin = nil }
             #if os(macOS)
                 if selected == .profile {
                     settingsPane = "accounts"
@@ -141,7 +160,7 @@ struct AppWorkspace: View {
                         .ignoresSafeArea()
                         .onTapGesture { showingPalette = false }
                         .accessibilityHidden(true)
-                    CommandPalette(client: client, close: { showingPalette = false })
+                    CommandPalette(client: client, openPlugin: { openPlugin = $0 }, close: { showingPalette = false })
                         .padding(.top, 72)
                         .padding(.horizontal, 16)
                         .accessibilityAddTraits(.isModal)
@@ -246,6 +265,7 @@ struct AppWorkspace: View {
         #endif
             .onChange(of: client.view.generation) { _, _ in
                 addingProfile = false
+                openPlugin = nil
                 #if os(iOS)
                     // A sign-in or account switch can land on Settings in the same update.
                     showingProfile = client.view.navigation.tab == .profile
@@ -253,8 +273,9 @@ struct AppWorkspace: View {
                     showingProfile = false
                 #endif
             }
-            .onChange(of: client.view.navigation.revision) { _, _ in
+            .onChange(of: client.view.navigation.revision) { _, revision in
                 addingProfile = false
+                if sending == 0, revision != sentRevision { openPlugin = nil }
             }
             .modifier(ErrorAlert(client: client, hidden: showingProfile))
         #if os(macOS)
@@ -271,17 +292,22 @@ struct AppWorkspace: View {
     }
 
     private var sidebarList: some View {
-        List(selection: Binding<AppNavigation.Tab?>(
+        List(selection: Binding<SidebarItem?>(
             get: {
                 #if os(iOS)
                     // Back on iPhone deselects the section row, as in Settings and Mail.
                     if horizontalSizeClass == .compact, preferredColumn == .sidebar { return nil }
                 #endif
-                return tab
+                return plugin.map { .plugin($0.id) } ?? .section(tab)
             },
             set: { selected in
-                guard let selected else { return }
-                tab = selected
+                switch selected {
+                case let .section(selected):
+                    openPlugin = nil
+                    tab = selected
+                case let .plugin(id): openPlugin = id
+                case nil: return
+                }
                 #if os(iOS)
                     preferredColumn = .content
                 #endif
@@ -347,15 +373,17 @@ struct AppWorkspace: View {
                 Text("Local settings preview")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Label("Home", systemImage: "house").tag(AppNavigation.Tab.home)
-            Label("Threads", systemImage: "bubble.left.and.bubble.right").tag(AppNavigation.Tab.threads)
-            Label("Lounges", systemImage: "number").tag(AppNavigation.Tab.lounges)
-            Label("DMs", systemImage: "bubble.left.and.text.bubble.right").tag(AppNavigation.Tab.dms)
+            Label("Home", systemImage: "house").tag(SidebarItem.section(.home))
+            Label("Threads", systemImage: "bubble.left.and.bubble.right").tag(SidebarItem.section(.threads))
+            Label("Lounges", systemImage: "number").tag(SidebarItem.section(.lounges))
+            Label("DMs", systemImage: "bubble.left.and.text.bubble.right").tag(SidebarItem.section(.dms))
+            pluginRows
         #else
-            NavigationLink(value: AppNavigation.Tab.home) { Label("Home", systemImage: "house") }
-            NavigationLink(value: AppNavigation.Tab.threads) { Label("Threads", systemImage: "bubble.left.and.bubble.right") }
-            NavigationLink(value: AppNavigation.Tab.lounges) { Label("Lounges", systemImage: "number") }
-            NavigationLink(value: AppNavigation.Tab.dms) { Label("DMs", systemImage: "bubble.left.and.text.bubble.right") }
+            NavigationLink(value: SidebarItem.section(.home)) { Label("Home", systemImage: "house") }
+            NavigationLink(value: SidebarItem.section(.threads)) { Label("Threads", systemImage: "bubble.left.and.bubble.right") }
+            NavigationLink(value: SidebarItem.section(.lounges)) { Label("Lounges", systemImage: "number") }
+            NavigationLink(value: SidebarItem.section(.dms)) { Label("DMs", systemImage: "bubble.left.and.text.bubble.right") }
+            pluginRows
             if updater.update != nil {
                 // A newer preview waits here instead of interrupting with an alert.
                 Section { updateButton }
@@ -367,6 +395,45 @@ struct AppWorkspace: View {
                         .listRowBackground(Color.clear)
                 }
             #endif
+        #endif
+    }
+
+    /// An organization can have dozens, so the group collapses and stays that way.
+    @ViewBuilder private var pluginRows: some View {
+        if !client.plugins.isEmpty {
+            Section(isExpanded: $pluginsExpanded) {
+                ForEach(client.plugins) { plugin in
+                    let label = Label { Text(verbatim: plugin.name) } icon: { Image(systemName: plugin.symbol) }
+                    #if os(macOS)
+                        // The narrow column can cut a long name short.
+                        label.lineLimit(1).help(Text(verbatim: plugin.name)).tag(SidebarItem.plugin(plugin.id))
+                    #else
+                        NavigationLink(value: SidebarItem.plugin(plugin.id)) { label }
+                    #endif
+                }
+            } header: {
+                Text("Plugins")
+            }
+        }
+    }
+
+    /// The open plugin, while the organization still has it.
+    private var plugin: AppPlugin? {
+        openPlugin.flatMap { id in client.plugins.first { $0.id == id } }
+    }
+
+    /// Plugins have no screen of their own yet, so say how to change one.
+    private func pluginPage(_ plugin: AppPlugin) -> some View {
+        ContentUnavailableView {
+            Label("Nothing Here Yet", systemImage: plugin.symbol)
+        } description: {
+            Text("This plugin only has a name and an icon. Ask in a thread to change or delete it.")
+        } actions: {
+            Button("New Thread") { client.startConversation() }
+        }
+        .navigationTitle(Text(verbatim: plugin.name))
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
@@ -383,28 +450,14 @@ struct AppWorkspace: View {
     /// column stays out of the way beside them.
     @ViewBuilder private var contentColumn: some View {
         Group {
-            switch tab {
-            case .threads:
-                // A new thread opens in the detail column, as a new conversation does in Messages.
-                ThreadsView(
-                    client: client, compact: compact,
-                    inbox: inboxes.threads(client.view.generation), selection: selection
-                )
-            case .lounges, .dms:
-                LoungesView(
-                    client: client, tab: tab.rawValue, compact: compact,
-                    inbox: inboxes.lounges(client.view.generation), selection: selection
-                )
-            case .home, .profile:
-                #if os(iOS)
-                    if horizontalSizeClass == .compact {
-                        sectionPage
-                    } else {
-                        emptyContentColumn
-                    }
-                #else
+            if let plugin {
+                if compact {
+                    pluginPage(plugin)
+                } else {
                     emptyContentColumn
-                #endif
+                }
+            } else {
+                sectionColumn
             }
         }
         .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 440)
@@ -412,13 +465,39 @@ struct AppWorkspace: View {
             .toolbar {
                 // Home has no list to search, so it offers the sidebar's search, one Back away on
                 // iPhone. The other sections search their own list.
-                if horizontalSizeClass == .compact, tab == .home {
+                if compact, plugin == nil, tab == .home {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Search", systemImage: "magnifyingglass") { revealSearch() }
                     }
                 }
             }
         #endif
+    }
+
+    @ViewBuilder private var sectionColumn: some View {
+        switch tab {
+        case .threads:
+            // A new thread opens in the detail column, as a new conversation does in Messages.
+            ThreadsView(
+                client: client, compact: compact,
+                inbox: inboxes.threads(client.view.generation), selection: selection
+            )
+        case .lounges, .dms:
+            LoungesView(
+                client: client, tab: tab.rawValue, compact: compact,
+                inbox: inboxes.lounges(client.view.generation), selection: selection
+            )
+        case .home, .profile:
+            #if os(iOS)
+                if horizontalSizeClass == .compact {
+                    sectionPage
+                } else {
+                    emptyContentColumn
+                }
+            #else
+                emptyContentColumn
+            #endif
+        }
     }
 
     private var compact: Bool {
@@ -433,11 +512,19 @@ struct AppWorkspace: View {
         Color.clear
             .navigationSplitViewColumnWidth(0)
             // The window keeps the section's name instead of falling back to the app's.
-            .navigationTitle(tab.title)
+            .navigationTitle(plugin.map { Text(verbatim: $0.name) } ?? Text(tab.title))
             .accessibilityHidden(true)
     }
 
     @ViewBuilder private var detailColumn: some View {
+        if let plugin, !compact {
+            NavigationStack { pluginPage(plugin) }.id(plugin.id)
+        } else {
+            sectionDetail
+        }
+    }
+
+    @ViewBuilder private var sectionDetail: some View {
         switch tab {
         case .threads, .lounges, .dms:
             openConversation
@@ -534,13 +621,16 @@ struct AppWorkspace: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 } else {
-                    ForEach(searchResults, id: \.url) { item in
+                    ForEach(searchResults, id: \.key) { item in
                         // Keep the query and results so Back restores the search context.
                         Button {
                             if item.id == "new_conversation" {
                                 client.startConversation()
-                            } else {
-                                Task { await client.perform("navigate", ["url": item.url]) }
+                            } else if item.kind == "plugin" {
+                                openPlugin = item.id
+                                preferredColumn = .content
+                            } else if let url = item.url {
+                                Task { await client.perform("navigate", ["url": url]) }
                             }
                         } label: {
                             Label {
@@ -549,7 +639,7 @@ struct AppWorkspace: View {
                                         .foregroundStyle(.primary)
                                     Text(item.kindLabel).font(.caption).foregroundStyle(.secondary)
                                 }
-                            } icon: { Image(systemName: item.icon) }
+                            } icon: { Image(systemName: item.symbol) }
                         }
                         .badge(item.unread ?? 0)
                     }
@@ -582,9 +672,9 @@ struct AppWorkspace: View {
         conversationRequests[tab] = request
         Task {
             if let id {
-                await client.perform("navigate", ["url": "/\(tab.rawValue)/\(id)"])
+                await send("navigate", ["url": "/\(tab.rawValue)/\(id)"])
             } else if client.view.navigation.tab == tab {
-                await client.perform("navigation_back")
+                await send("navigation_back")
             }
             // Landed or failed: from now on the tab shows what the core says.
             if conversationRequests[tab] == request {
@@ -592,6 +682,14 @@ struct AppWorkspace: View {
                 followCore(tab)
             }
         }
+    }
+
+    /// Navigates for a pick made here. Its answer can land after the person has gone on to a plugin.
+    private func send(_ operation: String, _ args: [String: Any] = [:]) async {
+        sending += 1
+        await client.perform(operation, args)
+        sentRevision = client.view.navigation.revision
+        sending -= 1
     }
 
     /// Shows the core's open conversation in a tab, unless a newer pick made here is still on its way.
@@ -692,6 +790,12 @@ struct AppWorkspace: View {
         guard let active = client.view.active, !active.rejected else { return nil }
         return client.view.accounts.first { $0.profile_id == active.id && $0.selected && !$0.personal }
     }
+}
+
+/// What the sidebar selects.
+private enum SidebarItem: Hashable {
+    case section(AppNavigation.Tab)
+    case plugin(String)
 }
 
 /// A sheet a settings section opens. The settings form presents it rather than the section:

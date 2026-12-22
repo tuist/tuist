@@ -147,11 +147,18 @@
                 let destinations = ["home", "threads", "lounges", "dms", "profile"].map {
                     ["kind": "destination", "id": $0, "title": labels[$0] ?? $0, "url": "/\($0)"]
                 }
-                let items = destinations + [
+                let found = plugins(view).map { plugin in
+                    ["kind": "plugin", "id": plugin["id"] ?? "", "title": plugin["name"] ?? "", "icon": plugin["icon"] ?? ""]
+                }
+                let kind = args["kind"] as? String
+                let items = destinations + found + [
                     ["kind": "thread", "id": "preview-thread", "title": "Review navigation", "url": "/threads/preview-thread"],
                     ["kind": "action", "id": "new_conversation", "title": labels["new_conversation"] ?? "New Thread", "url": "/threads/new"],
                 ]
-                return ["items": items.filter { query.isEmpty || ($0["title"] ?? "").localizedCaseInsensitiveContains(query) }]
+                return ["items": items.filter {
+                    (kind == nil || $0["kind"] == kind)
+                        && (query.isEmpty ? $0["kind"] != "plugin" : ($0["title"] ?? "").localizedCaseInsensitiveContains(query))
+                }]
             case "cached_threads", "threads":
                 return ["available": true, "threads": [
                     ["id": "preview-thread", "title": "Review navigation", "section": "in_progress", "state": "running"],
@@ -259,6 +266,9 @@
                     "title": handle == "example" ? "Ship" : "Review",
                     "body": "Simulated organization prompt", "standard": true,
                 ]], "can_edit": false]
+            case "cached", "read":
+                guard args["operation"] as? String == "plugins" else { return [:] }
+                return ["plugins": plugins(view)]
             case "presence", "presence_disconnect", "flush_outbox": return [:]
             default: throw unavailable
             }
@@ -334,6 +344,17 @@
                 ] as [String: Any]
             }
             return ["available": !chatgpt.isEmpty, "routes": shaped]
+        }
+
+        /// Only the sample organization has plugins.
+        private static func plugins(_ view: AppSessionView) -> [[String: String]] {
+            guard view.accounts.contains(where: { $0.selected && $0.name == "example" }) else { return [] }
+            return [
+                ["id": "accounts", "name": "Accounts", "icon": "people"],
+                ["id": "feedback", "name": "Customer feedback from the support inbox", "icon": "chat"],
+                ["id": "roadmap", "name": "Roadmap", "icon": "calendar"],
+                ["id": "sales", "name": "Sales pipeline", "icon": "chart"],
+            ]
         }
 
         /// A thread with a prompt, tool calls, a plan, Markdown and suggested replies.

@@ -1,6 +1,7 @@
 //! The command palette (⌘K): what the person can jump to for what they typed,
-//! best match first. Every result carries the internal route the edge passes
-//! to `navigate`, so the palette only finds; navigation stays in one place.
+//! best match first. Every result except a plugin carries the internal route the
+//! edge passes to `navigate`, so the palette only finds; navigation stays in one
+//! place. Plugins have no route yet, so edges open them by ID.
 use serde_json::{Value, json};
 
 use crate::Tab;
@@ -10,12 +11,24 @@ use crate::Tab;
 const LIMIT: usize = 20;
 const RECENT_THREADS: usize = 5;
 
-/// Ranks destinations, New conversation, the inbox's `threads` (shaped like the
-/// `threads` operation) and `lounges` (shaped like the `lounges` operation, or null
-/// before it loaded) for `query`. `labels` maps destination IDs and
+/// What the palette searches besides its fixed items, each shaped like the operation
+/// of the same name, or null before it loaded.
+pub struct Sources<'a> {
+    pub threads: &'a Value,
+    pub lounges: &'a Value,
+    pub plugins: &'a Value,
+}
+
+/// Ranks destinations, New conversation and `sources` for `query`. `kind` keeps only
+/// one kind of result, so a list's own search isn't cut short by the others. `labels` maps destination IDs and
 /// `new_conversation` to the edge's localized titles, which are matched and
 /// returned; missing ones fall back to English.
-pub fn palette(query: &str, labels: &Value, threads: &Value, lounges: &Value) -> Value {
+pub fn palette(query: &str, kind: Option<&str>, labels: &Value, sources: &Sources) -> Value {
+    let Sources {
+        threads,
+        lounges,
+        plugins,
+    } = sources;
     let label = |id: &str, fallback: &str| {
         labels
             .get(id)
@@ -40,6 +53,12 @@ pub fn palette(query: &str, labels: &Value, threads: &Value, lounges: &Value) ->
     items.push(json!({"kind":"action","id":"new_conversation",
         "title":label("new_conversation", "New conversation"),"url":"/threads/new"}));
     let fixed = items.len();
+    // Before threads, so of two equal matches the plugin, which there are few of, isn't cut.
+    for plugin in plugins["plugins"].as_array().into_iter().flatten() {
+        items.push(
+            json!({"kind":"plugin","id":plugin["id"],"title":plugin["name"],"icon":plugin["icon"]}),
+        );
+    }
     for thread in threads["threads"].as_array().into_iter().flatten() {
         let Some(id) = thread["id"].as_str() else {
             continue;
@@ -63,6 +82,7 @@ pub fn palette(query: &str, labels: &Value, threads: &Value, lounges: &Value) ->
         }
     }
 
+    let wanted = |item: &Value| kind.is_none_or(|kind| item["kind"] == kind);
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         let recent = items
@@ -71,12 +91,18 @@ pub fn palette(query: &str, labels: &Value, threads: &Value, lounges: &Value) ->
             .filter(|i| i["kind"] == "thread")
             .take(RECENT_THREADS)
             .cloned();
-        let items: Vec<Value> = items[..fixed].iter().cloned().chain(recent).collect();
+        let items: Vec<Value> = items[..fixed]
+            .iter()
+            .cloned()
+            .chain(recent)
+            .filter(wanted)
+            .collect();
         return json!({"items":items});
     }
     let words: Vec<&str> = query.split_whitespace().collect();
     let mut ranked: Vec<(u8, usize, Value)> = items
         .into_iter()
+        .filter(wanted)
         .enumerate()
         .filter_map(|(order, item)| {
             let title = item["title"].as_str().unwrap_or_default().to_lowercase();
@@ -129,6 +155,27 @@ mod tests {
         json!({"available":true,
             "lounges":[{"id":RELEASE,"kind":"lounge","title":"#releases","unread":3}],
             "directs":[{"id":DM,"kind":"direct","title":"ana, marek","unread":0}]})
+    }
+
+    fn plugins() -> Value {
+        json!({"plugins":[
+            {"id":"p1","name":"Release calendar","icon":"calendar"},
+            {"id":"p2","name":"Sales","icon":"chart"},
+        ]})
+    }
+
+    fn palette(query: &str, labels: &Value, threads: &Value, lounges: &Value) -> Value {
+        let plugins = &Value::Null;
+        super::palette(
+            query,
+            None,
+            labels,
+            &Sources {
+                threads,
+                lounges,
+                plugins,
+            },
+        )
     }
 
     fn ids(result: &Value) -> Vec<&str> {
@@ -200,5 +247,40 @@ mod tests {
             ids(&palette("dms", &labels, &json!({}), &Value::Null)),
             ["dms"]
         );
+    }
+
+    #[test]
+    fn finds_plugins_without_a_route_and_leaves_them_out_of_an_empty_query() {
+        let (threads, lounges, plugins) = (threads(), lounges(), plugins());
+        let sources = Sources {
+            threads: &threads,
+            lounges: &lounges,
+            plugins: &plugins,
+        };
+        let result = super::palette("release", None, &json!({}), &sources);
+        assert_eq!(ids(&result), ["d", "p1", "b", RELEASE, "a", "c"]);
+        assert_eq!(
+            result["items"][1],
+            json!({"kind":"plugin","id":"p1","title":"Release calendar","icon":"calendar"})
+        );
+        let empty = super::palette("", None, &json!({}), &sources);
+        assert!(!ids(&empty).contains(&"p1"));
+    }
+
+    #[test]
+    fn one_kind_is_not_cut_short_by_better_matches_of_another() {
+        let plugins: Vec<Value> = (0..30)
+            .map(|i| json!({"id":format!("p{i}"),"name":format!("Release {i}"),"icon":"tag"}))
+            .collect();
+        let (threads, plugins) = (threads(), json!({"plugins":plugins}));
+        let sources = Sources {
+            threads: &threads,
+            lounges: &Value::Null,
+            plugins: &plugins,
+        };
+        let all = super::palette("release", None, &json!({}), &sources);
+        assert!(!ids(&all).contains(&"c"));
+        let only = super::palette("release", Some("thread"), &json!({}), &sources);
+        assert_eq!(ids(&only), ["d", "b", "a", "c"]);
     }
 }

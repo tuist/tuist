@@ -146,7 +146,7 @@ class MainActivity : Activity() {
         super.onResume()
         visible = true
         getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(homeNetwork)
-        if (screen == "home") loadHome()
+        if (screen == "home") { loadHome(); loadPlugins() }
         checkForUpdate()
         // Send what was written offline, such as threads started on a plane.
         if (active() != null) AppCore.submit("flush_outbox", JSONObject(), host) { }
@@ -166,6 +166,7 @@ class MainActivity : Activity() {
         homeLoading = false
         getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(homeNetwork)
         homePoll?.let(handler::removeCallbacks)
+        handler.removeCallbacks(pluginsPoll)
         if (screen == "home") render()
         poll?.let(handler::removeCallbacks)
         presence?.let(handler::removeCallbacks)
@@ -357,7 +358,7 @@ class MainActivity : Activity() {
         if (active() == null) return
         checkForUpdate()
         when (screen) {
-            "home" -> loadHome()
+            "home" -> { loadHome(); loadPlugins() }
             "previews" -> loadProjects()
             "threads" -> threadId?.let { fetchThread(it) } ?: loadThreads()
             "lounges", "dms" -> roomId?.let { fetchLounge(it) } ?: loadLounges()
@@ -417,7 +418,7 @@ class MainActivity : Activity() {
         if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
         if (busy) text(getString(R.string.loading))
         when (screen) {
-            "home" -> homeScreen()
+            "home" -> { homeScreen(); pluginRows() }
             "profile" -> profileScreen()
             "threads" -> threadsScreen()
             "lounges" -> loungesScreen(direct = false)
@@ -1573,6 +1574,79 @@ class MainActivity : Activity() {
                 handler.postDelayed(poll, 1000)
             }
         }
+    }
+
+    private var plugins: List<JSONObject> = emptyList()
+    /** The session [plugins] belong to, so another organization never shows them. */
+    private var pluginsGeneration = -1L
+    private val pluginsPoll = Runnable { loadPlugins() }
+
+    /** Keeps the organization's plugins current while Home shows; the core answers with the last list offline. */
+    private fun loadPlugins() {
+        handler.removeCallbacks(pluginsPoll)
+        if (isDestroyed || active() == null || screen != "home" || !visible) return
+        val generation = view.optLong("generation", -1)
+        val args = JSONObject().put("operation", "plugins").put("args", JSONObject()).put("if_generation", generation)
+        fun show(result: JSONObject): JSONObject? {
+            if (isDestroyed || generation != view.optLong("generation", -1)) return null
+            val data = result.optJSONObject("data") ?: return null
+            val next = data.optJSONArray("plugins").objects()
+            if (pluginsGeneration != generation || next.toString() != plugins.toString()) {
+                plugins = next; pluginsGeneration = generation
+                if (visible && screen == "home") render()
+            }
+            return data
+        }
+        val read = {
+            AppCore.submit("read", args, host) { result ->
+                runOnUiThread {
+                    val data = show(result)
+                    if (visible && screen == "home") {
+                        handler.removeCallbacks(pluginsPoll)
+                        handler.postDelayed(pluginsPoll, (data?.optLong("refresh_after_seconds", 15) ?: 15) * 1000)
+                    }
+                }
+            }
+        }
+        if (pluginsGeneration == generation) read()
+        else AppCore.submit("cached", args, host) { cached -> runOnUiThread { show(cached); read() } }
+    }
+
+    /** Nothing to open yet, so the rows are plain text and not controls. */
+    private fun pluginRows() {
+        if (plugins.isEmpty() || pluginsGeneration != view.optLong("generation", -1)) return
+        content.addView(briefingText(getString(R.string.plugins), 20f, heading = true),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
+        plugins.forEach { plugin ->
+            content.addView(briefingText(plugin.string("name"), 16f).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(48)
+                compoundDrawablePadding = dp(16)
+                val icon = getDrawable(pluginIcon(plugin.string("icon")))!!.mutate()
+                icon.setTint(noora("surface-label-secondary"))
+                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null)
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    /** The core only passes on icons from its own list. */
+    private fun pluginIcon(name: String) = when (name) {
+        "chart" -> R.drawable.plugin_chart
+        "calendar" -> R.drawable.plugin_calendar
+        "chat" -> R.drawable.plugin_chat
+        "check" -> R.drawable.plugin_check
+        "document" -> R.drawable.plugin_document
+        "folder" -> R.drawable.plugin_folder
+        "globe" -> R.drawable.plugin_globe
+        "heart" -> R.drawable.plugin_heart
+        "lightbulb" -> R.drawable.plugin_lightbulb
+        "money" -> R.drawable.plugin_money
+        "people" -> R.drawable.plugin_people
+        "star" -> R.drawable.plugin_star
+        "support" -> R.drawable.plugin_support
+        "tag" -> R.drawable.plugin_tag
+        "wrench" -> R.drawable.plugin_wrench
+        else -> R.drawable.plugin_puzzle
     }
 
     private fun homeScreen() {

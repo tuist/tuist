@@ -16,6 +16,7 @@ pub(crate) mod home;
 mod live;
 mod lounges;
 mod mcp_servers;
+mod plugins;
 mod preview;
 mod prompts;
 pub(crate) mod settings;
@@ -131,6 +132,7 @@ pub struct Workspace {
     home: Entity<home::HomePanel>,
     lounges: Entity<LoungesPanel>,
     dms: Entity<LoungesPanel>,
+    plugins: Entity<plugins::Plugins>,
     scope: Entity<Scope>,
     organization_scroll: ScrollHandle,
     switcher_open: bool,
@@ -154,6 +156,7 @@ pub struct Workspace {
     _scope: Subscription,
     _theme: Subscription,
     _conversations: [Subscription; 3],
+    _plugins: Subscription,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -194,6 +197,8 @@ impl Workspace {
                 LoungesPanel::new(tab, session.clone(), scope.clone(), navigation.clone(), cx)
             })
         });
+        let plugins =
+            cx.new(|cx| plugins::Plugins::new(session.clone(), handle.clone(), window, cx));
         let subscriptions = cx.new(|cx| SubscriptionsPanel::new(session.clone(), window, cx));
         let scroll = ScrollHandle::new();
         let settings_scroll = ScrollHandle::new();
@@ -236,6 +241,7 @@ impl Workspace {
             home,
             lounges,
             dms,
+            plugins: plugins.clone(),
             scope: scope.clone(),
             organization_scroll: ScrollHandle::new(),
             switcher_open: false,
@@ -258,7 +264,9 @@ impl Workspace {
             _scope: cx.observe(&scope, |this: &mut Self, scope, cx| {
                 let handle = scope.read(cx).handle();
                 this.home
-                    .update(cx, |panel, cx| panel.set_account(handle, cx));
+                    .update(cx, |panel, cx| panel.set_account(handle.clone(), cx));
+                this.plugins
+                    .update(cx, |plugins, cx| plugins.set_account(handle, cx));
                 if this.settings_pane == settings::Pane::Organizations
                     && this.settings_organization.is_none()
                 {
@@ -269,6 +277,7 @@ impl Workspace {
             }),
             _theme: cx.observe_global::<crate::theme::ThemeState>(|_, cx| cx.notify()),
             _conversations: conversation_observers,
+            _plugins: cx.observe(&plugins, |_, _, cx| cx.notify()),
         };
         workspace.sync_subscriptions(cx);
         workspace
@@ -518,7 +527,8 @@ impl Workspace {
                                     .child(row),
                             )
                             .child(children)
-                    })),
+                    }))
+                    .children(self.plugins.read(cx).sidebar(theme)),
             )
             .child(gpui::deferred(
                 div()

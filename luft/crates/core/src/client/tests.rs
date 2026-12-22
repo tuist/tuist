@@ -4548,7 +4548,7 @@ fn archiving_and_restoring_a_thread_moves_it_in_the_stored_inbox() {
 }
 
 #[test]
-fn palette_searches_the_stored_inbox_and_the_lounges_of_the_selected_account() {
+fn palette_searches_the_stored_inbox_plugins_and_lounges_of_the_selected_account() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
     let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
     h.responses
@@ -4572,6 +4572,18 @@ fn palette_searches_the_stored_inbox_and_the_lounges_of_the_selected_account() {
     ));
     call(&mut c, &mut h, "lounges", json!({}));
 
+    h.responses.push_back((
+        200,
+        json!({"plugins":[{"id":"crm","name":"Customers","icon":"people"}]}),
+    ));
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    call(
+        &mut c,
+        &mut h,
+        "read",
+        json!({"operation":"plugins","args":{},"if_generation":generation}),
+    );
+
     // Offline and without requests: the palette reads only what is stored.
     h.offline = true;
     let before = h.actions.len();
@@ -4590,20 +4602,31 @@ fn palette_searches_the_stored_inbox_and_the_lounges_of_the_selected_account() {
             format!("/lounges/{lounge}")
         ]
     );
+    let plugin = call(&mut c, &mut h, "palette", json!({"query":"cust"}));
+    assert_eq!(plugin["data"]["items"][0]["id"], "crm");
+    let threads = call(
+        &mut c,
+        &mut h,
+        "palette",
+        json!({"query":"cust","kind":"thread"}),
+    );
+    assert_eq!(threads["data"]["items"], json!([]));
     // Navigating to a result opens it like any link.
     call(&mut c, &mut h, "navigate", json!({"url":urls[1]}));
     let view = call(&mut c, &mut h, "snapshot", json!({}));
     assert_eq!(view["view"]["navigation"]["lounge_id"], lounge);
 
-    // Another account's lounges are not offered.
+    // Another account's lounges and plugins are not offered.
     call(
         &mut c,
         &mut h,
         "select_organization",
         json!({"id":id,"name":null}),
     );
-    let personal = call(&mut c, &mut h, "palette", json!({"query":"#rel"}));
-    assert_eq!(personal["data"]["items"], json!([]));
+    for query in ["#rel", "cust"] {
+        let personal = call(&mut c, &mut h, "palette", json!({"query":query}));
+        assert_eq!(personal["data"]["items"], json!([]));
+    }
 }
 #[test]
 fn a_refreshed_first_page_keeps_the_pages_loaded_after_it() {

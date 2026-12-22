@@ -52,6 +52,42 @@ struct AppAccount: Decodable, Equatable, Identifiable {
     var id: String { "\(profile_id)/\(name)" }
 }
 
+/// A name and an icon the organization's people asked Luft for.
+struct AppPlugin: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let symbol: String
+
+    init?(_ data: [String: Any]) {
+        guard let id = data["id"] as? String, let name = data["name"] as? String else { return nil }
+        self.id = id
+        self.name = name
+        symbol = Self.symbol(data["icon"] as? String)
+    }
+
+    /// The core only passes on icons from its own list.
+    static func symbol(_ icon: String?) -> String {
+        switch icon {
+        case "chart": "chart.bar"
+        case "calendar": "calendar"
+        case "chat": "bubble.left"
+        case "check": "checkmark.circle"
+        case "document": "doc.text"
+        case "folder": "folder"
+        case "globe": "globe"
+        case "heart": "heart"
+        case "lightbulb": "lightbulb"
+        case "money": "dollarsign.circle"
+        case "people": "person.2"
+        case "star": "star"
+        case "support": "lifepreserver"
+        case "tag": "tag"
+        case "wrench": "wrench"
+        default: "puzzlepiece.extension"
+        }
+    }
+}
+
 struct AppSessionView: Decodable, Equatable {
     var profiles: [AppProfile] = []
     var accounts: [AppAccount] = []
@@ -329,6 +365,8 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     private(set) var homeFailed = false
     private(set) var homeOnline = false
     var homeRefresh = 0
+    /// The selected organization's plugins, shown in the sidebar.
+    private(set) var plugins: [AppPlugin] = []
     @ObservationIgnored private var consumedHomeRefresh = 0
     @ObservationIgnored private let homeMonitor = NWPathMonitor()
     @ObservationIgnored private let host = NativeHost()
@@ -451,6 +489,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                     home = nil
                     homeGeneration = nil
                     homeFailed = false
+                    plugins = []
                 }
                 view = next
             }
@@ -508,6 +547,27 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 homeFailed = true
                 try? await Task.sleep(for: .seconds(60))
             }
+        }
+    }
+
+    /// Keeps the sidebar's plugins current while it shows. The core answers with the
+    /// last list while offline, so a failure keeps what is on screen.
+    func followPlugins() async {
+        let expected = view.generation
+        var operation = "cached"
+        while !Task.isCancelled {
+            let answer = try? await call(operation, [
+                "operation": "plugins", "args": [String: Any](), "if_generation": expected,
+            ])
+            guard !Task.isCancelled, expected == view.generation else { return }
+            if let rows = answer?["plugins"] as? [[String: Any]] {
+                let next = rows.compactMap(AppPlugin.init)
+                if next != plugins { plugins = next }
+            }
+            if operation == "read" {
+                try? await Task.sleep(for: .seconds(answer?["refresh_after_seconds"] as? Double ?? 15))
+            }
+            operation = "read"
         }
     }
 

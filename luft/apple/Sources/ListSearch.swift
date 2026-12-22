@@ -21,8 +21,8 @@ struct ListSearch: ViewModifier {
                 // Waits for typing to pause before asking the core.
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled,
-                      let items = try? await client.searchWorkspace(query) else { return }
-                matches = Set(items.filter { $0.kind == kind }.map(\.id))
+                      let items = try? await client.searchWorkspace(query, kind: kind) else { return }
+                matches = Set(items.map(\.id))
             }
             .overlay {
                 if let matches, matches.isEmpty, !query.isEmpty {

@@ -25,6 +25,16 @@ pub const EXTERNAL_LINK_ICON: &str = "icons/external-link.svg";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const ICON: &[u8] = include_bytes!("../resources/icon.png");
 
+/// One of the icons `tuist_app_core::plugins` names.
+macro_rules! plugin_icon {
+    ($name:literal) => {
+        (
+            concat!("icons/plugins/", $name, ".svg"),
+            include_bytes!(concat!("../resources/icons/plugins/", $name, ".svg")),
+        )
+    };
+}
+
 const EMBEDDED: &[(&str, &[u8])] = &[
     (
         ROUNDED_ICON,
@@ -92,6 +102,22 @@ const EMBEDDED: &[(&str, &[u8])] = &[
         "icons/arrow-down.svg",
         include_bytes!("../resources/icons/arrow-down.svg"),
     ),
+    plugin_icon!("puzzle"),
+    plugin_icon!("chart"),
+    plugin_icon!("calendar"),
+    plugin_icon!("chat"),
+    plugin_icon!("check"),
+    plugin_icon!("document"),
+    plugin_icon!("folder"),
+    plugin_icon!("globe"),
+    plugin_icon!("heart"),
+    plugin_icon!("lightbulb"),
+    plugin_icon!("money"),
+    plugin_icon!("people"),
+    plugin_icon!("star"),
+    plugin_icon!("support"),
+    plugin_icon!("tag"),
+    plugin_icon!("wrench"),
 ];
 
 /// Assets embedded in the binary, so it runs without a resources directory.
@@ -111,5 +137,18 @@ impl AssetSource for Assets {
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| (*name).into())
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_plugin_icon_is_embedded() {
+        for icon in tuist_app_core::plugins::ICONS {
+            let path = format!("icons/plugins/{icon}.svg");
+            assert!(Assets.load(&path).unwrap().is_some(), "{path}");
+        }
     }
 }

@@ -100,6 +100,16 @@ CREATE TABLE homes (
 );
 ",
     ),
+    (
+        // The last plugin list per account, shown at once and while offline.
+        "create_plugins",
+        "
+CREATE TABLE plugins (
+    account TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+",
+    ),
 ];
 
 const READ: &str = "Could not read local data";
@@ -619,13 +629,31 @@ impl Store {
         Ok(())
     }
 
+    /// The account's last plugin list, as `plugins::call` returned it.
+    pub fn plugins(&self, account: &str) -> Result<Option<Value>> {
+        Ok(self
+            .json_rows("SELECT data FROM plugins WHERE account = ?1", account)?
+            .pop())
+    }
+
+    pub fn save_plugins(&mut self, account: &str, plugins: &Value) -> Result<()> {
+        self.db
+            .execute(
+                "INSERT INTO plugins (account, data) VALUES (?1, ?2)
+                 ON CONFLICT (account) DO UPDATE SET data = excluded.data",
+                params![account, plugins.to_string()],
+            )
+            .map_err(|_| SAVE)?;
+        Ok(())
+    }
+
     /// Deletes every row, for sign-out.
     pub fn clear(self) -> Result<()> {
         self.db
             .execute_batch(
                 "DELETE FROM inboxes; DELETE FROM threads; DELETE FROM conversations;
                  DELETE FROM messages; DELETE FROM outbox; DELETE FROM thread_aliases;
-                 DELETE FROM homes;",
+                 DELETE FROM homes; DELETE FROM plugins;",
             )
             .map_err(|_| SAVE)
     }

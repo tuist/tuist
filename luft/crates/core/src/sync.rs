@@ -118,6 +118,9 @@ impl Default for Engine {
             .register(Arc::new(crate::home::Sync))
             .expect("home read registration");
         engine
+            .register(Arc::new(crate::plugins::Sync))
+            .expect("plugins read registration");
+        engine
     }
 }
 

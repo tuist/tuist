@@ -563,20 +563,26 @@ impl MobileClient {
                 result
             }
             // Local only, so edges can call it on every keystroke: the stored
-            // inbox and the lounges `lounges` last loaded for this generation.
+            // inbox and plugins, and the lounges `lounges` last loaded for this generation.
             "palette" => {
                 let index = self.active()?;
                 let account = self.account(index).to_string();
-                let threads = self.store(index, host)?.inbox(&account)?;
+                let store = self.store(index, host)?;
+                let threads = store.inbox(&account)?;
+                let plugins = store.plugins(&account)?.unwrap_or(Value::Null);
                 let lounges = match &self.palette_lounges {
                     Some((generation, lounges)) if *generation == self.vault.generation => lounges,
                     _ => &Value::Null,
                 };
                 Ok(crate::palette::palette(
                     args.get("query").and_then(Value::as_str).unwrap_or(""),
+                    args.get("kind").and_then(Value::as_str),
                     &args["labels"],
-                    &threads,
-                    lounges,
+                    &crate::palette::Sources {
+                        threads: &threads,
+                        lounges,
+                        plugins: &plugins,
+                    },
                 ))
             }
             "presence" => {

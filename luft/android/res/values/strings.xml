@@ -196,6 +196,7 @@
     <string name="home_stale">This briefing may be out of date. Luft will update it when it can.</string>
     <string name="home_failure">Home needs a connection. Refresh to try again.</string>
     <string name="home_sign_in">Sign in again to load Home.</string>
+    <string name="plugins">Plugins</string>
     <string name="home_needs_you">Needs you</string>
     <string name="home_worth_knowing">Worth knowing</string>
     <string name="home_mention">You were mentioned</string>
