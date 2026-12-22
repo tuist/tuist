@@ -34,14 +34,23 @@ export async function daemonTransport(
   const input = proc.stdin.getWriter();
   const stdout = proc.stdout.getReader();
   const stderr = proc.stderr.getReader();
+  // Any request about a command resumes a paused sandbox, so none may follow the end of the daemon: it ends when the
+  // sandbox's lifetime does, and closing it then would start, and bill, another lifetime.
+  let ended = false;
+  const exit = Promise.resolve(proc.wait()).then(result => {
+    ended = true;
+    return result;
+  });
+  exit.catch(() => {});
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= (async () => {
+    if (ended) return;
     try {
       // EOF lets pi-env close its handles and terminate the commands it owns.
       await input.close();
-      await proc.wait();
+      await exit;
     } catch {
-      await proc.kill();
+      if (!ended) await proc.kill();
     } finally {
       await Promise.allSettled([stdout.cancel(), stderr.cancel()]);
     }
@@ -70,7 +79,7 @@ export async function daemonTransport(
       }
       events.log(decoder.decode());
     };
-    void Promise.all([readOutput(), readErrors(), proc.wait()]).then(
+    void Promise.all([readOutput(), readErrors(), exit]).then(
       ([, , { exitCode }]) => events.end(`Tuist pi-env exited with code ${exitCode}`),
       error => events.end(`Tuist pi-env stream failed: ${error}`),
     );
@@ -78,6 +87,7 @@ export async function daemonTransport(
 
   return {
     write(data) {
+      if (ended) return;
       void input.write(data).catch(error => events.end(`Tuist pi-env stdin failed: ${error}`));
     },
     close,
