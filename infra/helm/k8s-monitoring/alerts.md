@@ -3524,10 +3524,16 @@ change the live rule and the file together.
 ```promql
 max by (cluster, env, fleet) (
   tuist_runners_queue_oldest_dispatchable_age_seconds{
-    env="production", fleet=~"tuist-tuist-runner-pool-linux-16vcpu-.*"
+    env="production", fleet=~"tuist-tuist-runner-pool-linux-16vcpu-.*",
+    fleet!~".*-candidate"
   }
 ) > 300
 ```
+
+The rule leaves out `-candidate` pools. A runner image rollout's line probe
+runs there for the tuist account, and the candidate keeps no warm runner and
+yields to customer jobs on its line, so its probe can wait past 5 minutes
+without any customer waiting (12 minutes on 2026-12-22).
 
 - Pending period 2 minutes, so a job has waited 7; severity warning; no
   `affected_service`. `noDataState` OK: a pool with no queue has no series.

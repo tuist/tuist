@@ -33,10 +33,11 @@ jq -n --arg rules "${temporary}/rules.json" --arg uid "$(jq -r '.[0].uid' "${sou
     {name: "placed within five minutes", interval: "1m",
      input_series: [series("tuist-tuist-runner-pool-linux-16vcpu-32gb"; "production"; "0+60x4 0x15")],
      alert_rule_test: [{eval_time: "15m", alertname: $uid, exp_alerts: []}]},
-    {name: "other shapes and environments", interval: "1m",
+    {name: "other shapes, environments, and candidate pools", interval: "1m",
      input_series: [
        series("tuist-tuist-runner-pool-linux-8vcpu-32gb"; "production"; "0+60x20"),
-       series("tuist-tuist-runner-pool-linux-16vcpu-64gb"; "staging"; "0+60x20")],
+       series("tuist-tuist-runner-pool-linux-16vcpu-64gb"; "staging"; "0+60x20"),
+       series("tuist-tuist-runner-pool-linux-16vcpu-64gb-candidate"; "production"; "0+60x20")],
      alert_rule_test: [{eval_time: "15m", alertname: $uid, exp_alerts: []}]}
   ]}' > "${temporary}/tests.json"
 promtool check rules "${temporary}/rules.json"

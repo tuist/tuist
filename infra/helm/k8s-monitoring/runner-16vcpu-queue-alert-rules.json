@@ -21,7 +21,7 @@
             "uid": "cg3i1jh2k1v5sb"
           },
           "editorMode": "code",
-          "expr": "max by (cluster, env, fleet) (tuist_runners_queue_oldest_dispatchable_age_seconds{env=\"production\", fleet=~\"tuist-tuist-runner-pool-linux-16vcpu-.*\"})",
+          "expr": "max by (cluster, env, fleet) (tuist_runners_queue_oldest_dispatchable_age_seconds{env=\"production\", fleet=~\"tuist-tuist-runner-pool-linux-16vcpu-.*\", fleet!~\".*-candidate\"})",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
