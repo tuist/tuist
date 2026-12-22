@@ -230,6 +230,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   the kubelet applied is cached per node and Pod for five minutes so an
   unchanged guarantee reads nothing. Placement holds
   it: `Capacity.cpu_room?/2`. See `infra/sandboxd/fleet-sharing.md` ("Disk and CPU").
+  A remote execution worker's request is instead the larger of its warm
+  slots' CPU and its placed VMs' guarantees plus its share of the VMs
+  waiting for room, growing the same way, so a burst takes cores back
+  from idle exclusive-CPU runners.
 - Placement packs Linux agent sandboxes (`Capacity.place/3`): after nodes in
   `prefer:`, the node with room that already runs the most sandbox memory
   wins, ties going to the most CPU the grant reports free. Sandboxes burst

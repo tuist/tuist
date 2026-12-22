@@ -90,8 +90,9 @@ resized by the server from MEMORY_FLOOR_GIB, so it stays on the floor.) */}}
 {{- end }}
 {{- /* On shared hosts the server resizes the VMs' container's CPU request
 in place, between this floor and the ceiling, to the warm slots the compute
-allocator packs onto the worker (two vCPUs each): the fleet-wide floor's CPU
-is held only where its slots are. With no floor slots the floor is 100m, the
+allocator packs onto the worker (two vCPUs each), or to its VMs' guarantees
+and its share of the VMs waiting for room when more: the fleet-wide floor's
+CPU is held only where its slots are. With no floor slots the floor is 100m, the
 VMs' cgroup weight while none run: a host without warm slots then holds the
 worker's 100m plus the daemon's, room a 16 vCPU runner on 15 dedicated cores
 needs beside the host's other Pods. */}}

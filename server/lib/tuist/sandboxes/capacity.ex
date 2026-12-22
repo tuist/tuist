@@ -187,6 +187,8 @@ defmodule Tuist.Sandboxes.Capacity do
   @shrink_reclaim_margin_bytes 256 * @mib
   # How long a node's last confirmed CPU request saves a Kubernetes read.
   @cpu_request_cache_ttl to_timeout(minute: 5)
+  # The CPU of one remote execution slot, the default VM's guarantee.
+  @execution_slot_cpu_milli 2000
 
   # A sandbox is charged its request and the VMM's overhead, or, bursting
   # above it, what its VM held (Pss) at the last report, as it is billed.
@@ -2948,11 +2950,16 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
-  # A remote execution worker's request is its warm slots' CPU
-  # (`warm_cpu_milli/2`), never below its floor: the fleet-wide floor's CPU
-  # is held only on the workers the compute allocator packed it onto, and a
-  # stale or revoked grant leaves only the chart's floor. Its VMs burst into
-  # idle cores like agent sandboxes do.
+  # A remote execution worker's request is the larger of its warm slots' CPU
+  # (`warm_cpu_milli/2`: the fleet-wide floor's CPU is held only on the
+  # workers the compute allocator packed it onto) and the guarantees of the
+  # VMs placed on it plus its share of those waiting for room, never below
+  # its floor. Placement only fits a VM in the cores the worker may run on
+  # (`execution_cpu_room_milli/1`), which exclusive-CPU runners take whole,
+  # so without asking for the waiting VMs' CPU a burst never took a core
+  # back from idle warm runners: the kubelet defers the part they hold and
+  # the runners controller retires them, as for agent sandboxes. A revoked
+  # grant stops growth (`cpu_target/3`). Its VMs still burst into idle cores.
   #
   # Elsewhere a recently paused sandbox keeps its guarantee, like its memory
   # (`recently_paused/1`), unless CI is reclaiming the node.
@@ -2961,11 +2968,36 @@ defmodule Tuist.Sandboxes.Capacity do
       SandboxNode
       |> Repo.get(node_name)
       |> warm_cpu_milli(node)
+      |> max(placed_cpu_milli(node_name) + waiting_execution_cpu_share())
       |> max(floor)
       |> min(cpu_ceiling_milli(node))
     else
       held = if ci_reclaim?(node_name), do: [], else: recently_paused(node_name)
       min(floor + guaranteed_cpu_milli(node_name, held), cpu_ceiling_milli(node))
+    end
+  end
+
+  # The guarantees of the remote execution VMs waiting for a worker, split
+  # evenly across the connected workers and rounded up to a 2 vCPU slot, so
+  # a burst asks every host for a share instead of each for all of it, and
+  # the request moves a slot at a time rather than with every VM.
+  defp waiting_execution_cpu_share do
+    workers = Enum.count(Nodes.connected_nodes(), &execution_daemon?/1)
+
+    waiting =
+      Repo.one(
+        from s in Sandbox,
+          where:
+            s.purpose == :remote_execution and is_nil(s.node_name) and s.state in ^@charged_states and
+              s.execution_lease_expires_at > ^DateTime.utc_now(),
+          select: coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0)
+      )
+
+    if workers > 0 and waiting > 0 do
+      share = div(waiting + workers - 1, workers)
+      div(share + @execution_slot_cpu_milli - 1, @execution_slot_cpu_milli) * @execution_slot_cpu_milli
+    else
+      0
     end
   end
 

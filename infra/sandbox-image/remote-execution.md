@@ -446,8 +446,16 @@ The [chart](../helm/remote-execution/values.yaml) publishes `EXECUTION_SLOTS`
 Placement requires the deployment's image ready on the node, memory/disk capacity, and the daemon's
 `execution_deadlines` capability; old daemons are rejected. Each slot is 2 vCPUs,
 4 GiB guest RAM, 64 MiB VM overhead and a 10 GiB workspace; the daemon reserves
-another 512 MiB. On shared hosts only the floor's CPU is requested; guests above
-it use idle cores. Placement reserves each VM's memory image plus 6 GiB of
+another 512 MiB. On shared hosts the server keeps the VMs' CPU request at the
+larger of the warm slots' CPU and the guarantees of the VMs placed on the
+worker plus its share of the VMs waiting for room (split evenly across the
+workers, a slot at a time), up to the ceiling (`Capacity.sync_cpu/1`). A
+growth takes CPU no Pod requests and CPU idle warm runners hold, whom the
+runners controller retires; running jobs keep theirs. Placement fits VMs in
+the cores the worker may run on, which exclusive-CPU runners take whole, so
+without that growth a burst never got those cores back (on 2026-12-22 the
+six workers held 36 of 72 vCPU while the hosts were 17-22% busy). Guests
+above their guarantee use idle cores. Placement reserves each VM's memory image plus 6 GiB of
 writes against the worker's disk budget and the filesystem's free space above
 the disk guard's line, not its sparse rootfs and workspace: VMs are single-use
 and never paused, and in the week to 2026-12-14 none held more than its memory

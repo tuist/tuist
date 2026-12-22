@@ -354,14 +354,16 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert {:ok, 3000} = Capacity.sync_cpu(node)
     end
 
-    test "a remote execution worker's request follows its warm slots' CPU within its own ceiling", %{cpu_node: node} do
+    test "a remote execution worker's request follows its warm slots and its VMs within its own ceiling", %{
+      cpu_node: node
+    } do
       worker = node |> Map.put(:execution_slots, 6) |> put_in([:elastic, :cpu_ceiling_milli], 12_000)
       # The agent daemons' server ceiling must not cap a worker.
       stub(Environment, :sandbox_cpu_ceiling_milli, fn -> 8000 end)
-      # Its VMs burst into idle cores: they never raise the request.
-      sandbox_fixture(node_name: node.name, state: :running, vcpus: 8, purpose: :remote_execution)
+      stub(Nodes, :connected_nodes, fn -> [worker, %{name: "other.remote-execution", execution_slots: 6}] end)
 
-      # A worker the allocator packed no warm slots onto holds only its floor.
+      # A worker the allocator packed no warm slots onto, running nothing,
+      # holds only its floor.
       assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000}))
       assert {:ok, 250} = Capacity.sync_cpu(worker)
 
@@ -377,6 +379,41 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert :ok =
                Capacity.update_allocation(grant(node, %{"reclaim" => true, "cpu_free_milli" => 0, "warm_cpu_milli" => 0}))
 
+      assert {:ok, 250} = Capacity.sync_cpu(worker)
+
+      # Without warm slots it holds its VMs' guarantees, and its share of the
+      # VMs waiting for room: three 2 vCPU VMs over two workers is 3 CPUs,
+      # rounded up to two slots. A VM on another node and one whose lease
+      # expired are not its to hold.
+      placed =
+        sandbox_fixture(
+          node_name: node.name,
+          state: :running,
+          vcpus: 8,
+          guaranteed_cpu_milli: 2000,
+          purpose: :remote_execution
+        )
+
+      sandbox_fixture(state: :running, purpose: :remote_execution)
+      leased_until = DateTime.add(DateTime.utc_now(), 60)
+
+      waiting =
+        for lease <- [leased_until, leased_until, leased_until, DateTime.add(DateTime.utc_now(), -60)] do
+          [node_name: nil, state: :creating, purpose: :remote_execution]
+          |> sandbox_fixture()
+          |> Ecto.Changeset.change(execution_lease_expires_at: DateTime.truncate(lease, :second))
+          |> Repo.update!()
+        end
+
+      # The grant has room for 3 CPUs more: idle warm runners hold the rest.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 1000, "cpu_reclaimable_milli" => 2000}))
+      assert {:ok, 3250} = Capacity.sync_cpu(worker)
+
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000}))
+      assert {:ok, 6000} = Capacity.sync_cpu(worker)
+
+      # Once the burst is placed and done, the cores go back to CI.
+      Enum.each([placed | waiting], &Repo.delete!/1)
       assert {:ok, 250} = Capacity.sync_cpu(worker)
     end
 
