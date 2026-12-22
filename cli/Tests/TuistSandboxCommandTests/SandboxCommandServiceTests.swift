@@ -1100,15 +1100,19 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).updateSandboxEgress(
             accountHandle: .any, serverURL: .any, sandboxID: .value(Self.id), egress: .value(nil)
         ).willReturn(try Self.decode(Self.sandbox(status: "active")))
+        let log: ServerSandboxEgressLog = try Self.decode("""
+        {"since":"2026-11-01T10:00:00Z","suggested_egress":{"cidrs":["104.16.27.34"],"domains":["github.com","registry.npmjs.org"],
+         "mode":"enforce"},"history_since":"2026-10-12T08:00:00Z","new_destinations":["registry.npmjs.org"],
+         "records":[{"kind":"dns","host":"registry.npmjs.org","verdict":"observed","count":31,
+         "first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:05:00Z","account_first_seen":"2026-11-01T10:00:00Z",
+         "new":true},{"kind":"connection","host":null,
+         "addr":"104.16.27.34","port":443,"protocol":"tcp","verdict":"allowed","count":2,
+         "first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:05:00Z","account_first_seen":"2026-10-20T09:00:00Z",
+         "new":false}]}
+        """)
         given(sandboxesService).getSandboxEgressLog(
             accountHandle: .any, serverURL: .any, sandboxID: .value(Self.id), since: .value(nil)
-        ).willReturn(try Self.decode("""
-        {"since":"2026-11-01T10:00:00Z","suggested_egress":{"cidrs":["104.16.27.34"],"domains":["github.com","registry.npmjs.org"],
-         "mode":"enforce"},"records":[{"kind":"dns","host":"registry.npmjs.org","verdict":"observed","count":31,
-         "first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:05:00Z"},{"kind":"connection","host":null,
-         "addr":"104.16.27.34","port":443,"protocol":"tcp","verdict":"allowed","count":2,
-         "first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:05:00Z"}]}
-        """))
+        ).willReturn(log)
 
         let set = try SandboxEgressSetCommand.parse([Self.id, "--allow", "github.com", "--observe"])
         try await subject().updateEgress(
@@ -1121,8 +1125,12 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         #expect(ui().contains("egress: github.com (and Tuist), observing: nothing is blocked."))
         #expect(ui().contains("Sandbox \(Self.id) reaches the internet."))
-        #expect(ui().contains("registry.npmjs.org\tlookup\twould block\t31"))
-        #expect(ui().contains("104.16.27.34:443\ttcp\tallowed\t2"))
+        #expect(ui().contains("1 new destination no sandbox in this account reached before: registry.npmjs.org"))
+        #expect(ui().contains("NEW\tregistry.npmjs.org\tlookup\twould block\t31"))
+        #expect(ui().contains("\n\t104.16.27.34:443\ttcp\tallowed\t2"))
+        let onlyNew = SandboxEgress.log(log, sandboxID: Self.id, onlyNew: true)
+        #expect(onlyNew.contains("NEW\tregistry.npmjs.org"))
+        #expect(!onlyNew.contains("104.16.27.34:443"))
         #expect(ui().contains(
             "tuist sandbox egress set \(Self.id) --allow 104.16.27.34 --allow github.com --allow registry.npmjs.org"
         ))

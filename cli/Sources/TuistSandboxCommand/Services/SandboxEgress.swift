@@ -38,12 +38,29 @@ enum SandboxEgress {
         return "\(policy.name)\(policy._default ? " (default)" : ""): \(rules)"
     }
 
-    static func log(_ log: ServerSandboxEgressLog, sandboxID: String) -> String {
-        guard !log.records.isEmpty else {
+    /// The log as tab-separated rows, `NEW` marking destinations no sandbox in the account reached before this one was
+    /// created, under a line naming them. `onlyNew` keeps only those rows.
+    static func log(_ log: ServerSandboxEgressLog, sandboxID: String, onlyNew: Bool = false) -> String {
+        let records = onlyNew ? log.records.filter { $0.new == true } : log.records
+        guard !records.isEmpty else {
+            if onlyNew {
+                return log.records.contains(where: { $0.new == nil })
+                    ? "Not enough history yet: new destinations show once the account's log goes back a week."
+                    : "No new destinations since \(Formatters.formatDate(log.since))."
+            }
             return "No traffic since \(Formatters.formatDate(log.since)). " +
                 "Lookups and connections show up about 15 seconds after they happen."
         }
-        var lines = log.records.map { record -> String in
+        var lines: [String] = []
+        if !log.new_destinations.isEmpty {
+            let count = log.new_destinations.count
+            lines += [
+                "\(count) new destination\(count == 1 ? "" : "s") no sandbox in this account reached before: " +
+                    log.new_destinations.joined(separator: ", "),
+                "",
+            ]
+        }
+        lines += records.map { record -> String in
             let destination: String
             switch record.kind {
             case .dns: destination = record.host ?? "-"
@@ -53,8 +70,15 @@ enum SandboxEgress {
             }
             let verdict = record.verdict == .observed ? "would block" : record.verdict.rawValue
             let kind = record.kind == .dns ? "lookup" : (record._protocol ?? "connection")
-            return [destination, kind, verdict, String(record.count), Formatters.formatDate(record.last_seen)]
-                .joined(separator: "\t")
+            return [
+                record.new == true ? "NEW" : "",
+                destination,
+                kind,
+                verdict,
+                String(record.count),
+                Formatters.formatDate(record.last_seen),
+            ]
+            .joined(separator: "\t")
         }
         if let suggested = log.suggested_egress {
             let flags = ((suggested.cidrs ?? []) + (suggested.domains ?? [])).map { "--allow \($0)" }

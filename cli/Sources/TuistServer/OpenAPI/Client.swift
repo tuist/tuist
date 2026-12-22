@@ -37141,7 +37141,7 @@ public struct Client: APIProtocol {
     }
     /// Read a sandbox's egress log.
     ///
-    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through, and `new_destinations`, the destinations no sandbox in the account had reached before this one was created.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.

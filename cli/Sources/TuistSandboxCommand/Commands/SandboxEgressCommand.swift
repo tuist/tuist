@@ -112,7 +112,8 @@ struct SandboxEgressLogCommand: AsyncParsableCommand, NooraReadyCommand {
         abstract: "Print what a sandbox with an egress policy looked up and connected to.",
         discussion: """
         Rows are summed by destination and verdict, the blocked first: `denied`, `would block` (observe mode let it \
-        through) and `allowed`. Logs are kept for 30 days.
+        through) and `allowed`. `NEW` marks destinations no sandbox in the account reached before this one was created, \
+        once the account's log goes back a week. Logs are kept for 30 days.
         """
     )
 
@@ -121,6 +122,9 @@ struct SandboxEgressLogCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @Option(name: .customLong("since-hours"), help: "How far back to read: 1 to 720 hours. Defaults to 24.")
     var sinceHours: Int?
+
+    @Flag(name: .customLong("new"), help: "Only print destinations no sandbox in the account reached before this one.")
+    var onlyNew: Bool = false
 
     var jsonThroughNoora: Bool { true }
 
@@ -134,7 +138,8 @@ struct SandboxEgressLogCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().egressLog(
             options: options.values,
             sandboxID: sandbox.sandboxID,
-            since: sinceHours.map { Date().addingTimeInterval(-Double($0) * 3600) }
+            since: sinceHours.map { Date().addingTimeInterval(-Double($0) * 3600) },
+            onlyNew: onlyNew
         )
     }
 }

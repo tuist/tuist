@@ -9584,6 +9584,12 @@ components:
     SandboxEgressRecord:
       additionalProperties: false
       properties:
+        account_first_seen:
+          description: When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
         addr:
           description: The IPv4 address a connection went to.
           nullable: true
@@ -9619,6 +9625,12 @@ components:
           type: string
           x-struct:
           x-validate:
+        new:
+          description: "Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation."
+          nullable: true
+          type: boolean
+          x-struct:
+          x-validate:
         port:
           nullable: true
           type: integer
@@ -9640,12 +9652,14 @@ components:
           x-struct:
           x-validate:
       required:
+        - account_first_seen
         - addr
         - count
         - first_seen
         - host
         - kind
         - last_seen
+        - new
         - port
         - protocol
         - verdict
@@ -19288,11 +19302,33 @@ components:
       additionalProperties: false
       description: What a sandbox with an egress policy looked up and connected to.
       properties:
+        history_since:
+          description: When the account's egress log starts (at most 30 days back); null without one.
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        new_destinations:
+          description: 'The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them.'
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
         records:
           description: 'By destination and verdict: refused first, then the busiest, at most 500.'
           items:
             additionalProperties: false
             properties:
+              account_first_seen:
+                description: When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
               addr:
                 description: The IPv4 address a connection went to.
                 nullable: true
@@ -19328,6 +19364,12 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              new:
+                description: "Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation."
+                nullable: true
+                type: boolean
+                x-struct:
+                x-validate:
               port:
                 nullable: true
                 type: integer
@@ -19349,12 +19391,14 @@ components:
                 x-struct:
                 x-validate:
             required:
+              - account_first_seen
               - addr
               - count
               - first_seen
               - host
               - kind
               - last_seen
+              - new
               - port
               - protocol
               - verdict
@@ -19405,6 +19449,8 @@ components:
           x-struct:
           x-validate:
       required:
+        - history_since
+        - new_destinations
         - records
         - since
         - suggested_egress
@@ -68797,7 +68843,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log:
     get:
       callbacks: {}
-      description: 'What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.'
+      description: 'What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through, and `new_destinations`, the destinations no sandbox in the account had reached before this one was created.'
       operationId: getSandboxEgressLog
       parameters:
         - description: ''
@@ -68836,11 +68882,33 @@ paths:
                 additionalProperties: false
                 description: What a sandbox with an egress policy looked up and connected to.
                 properties:
+                  history_since:
+                    description: When the account's egress log starts (at most 30 days back); null without one.
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  new_destinations:
+                    description: 'The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them.'
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
                   records:
                     description: 'By destination and verdict: refused first, then the busiest, at most 500.'
                     items:
                       additionalProperties: false
                       properties:
+                        account_first_seen:
+                          description: When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
                         addr:
                           description: The IPv4 address a connection went to.
                           nullable: true
@@ -68876,6 +68944,12 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        new:
+                          description: "Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation."
+                          nullable: true
+                          type: boolean
+                          x-struct:
+                          x-validate:
                         port:
                           nullable: true
                           type: integer
@@ -68897,12 +68971,14 @@ paths:
                           x-struct:
                           x-validate:
                       required:
+                        - account_first_seen
                         - addr
                         - count
                         - first_seen
                         - host
                         - kind
                         - last_seen
+                        - new
                         - port
                         - protocol
                         - verdict
@@ -68953,6 +69029,8 @@ paths:
                     x-struct:
                     x-validate:
                 required:
+                  - history_since
+                  - new_destinations
                   - records
                   - since
                   - suggested_egress

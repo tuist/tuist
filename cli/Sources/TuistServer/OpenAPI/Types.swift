@@ -1319,7 +1319,7 @@ public protocol APIProtocol: Sendable {
     func listTestRunSelectiveTestingChangedFiles(_ input: Operations.listTestRunSelectiveTestingChangedFiles.Input) async throws -> Operations.listTestRunSelectiveTestingChangedFiles.Output
     /// Read a sandbox's egress log.
     ///
-    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through, and `new_destinations`, the destinations no sandbox in the account had reached before this one was created.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
@@ -5550,7 +5550,7 @@ extension APIProtocol {
     }
     /// Read a sandbox's egress log.
     ///
-    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through, and `new_destinations`, the destinations no sandbox in the account had reached before this one was created.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
@@ -23101,6 +23101,10 @@ public enum Components {
         public typealias PreviewIndexPage = Swift.Int
         /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord`.
         public struct SandboxEgressRecord: Codable, Hashable, Sendable {
+            /// When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/account_first_seen`.
+            public var account_first_seen: Foundation.Date
             /// The IPv4 address a connection went to.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/addr`.
@@ -23128,6 +23132,10 @@ public enum Components {
             public var kind: Components.Schemas.SandboxEgressRecord.kindPayload
             /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/last_seen`.
             public var last_seen: Foundation.Date
+            /// Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/new`.
+            public var new: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/port`.
             public var port: Swift.Int?
             /// `tcp`, `udp` or `icmp`.
@@ -23149,49 +23157,61 @@ public enum Components {
             /// Creates a new `SandboxEgressRecord`.
             ///
             /// - Parameters:
+            ///   - account_first_seen: When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
             ///   - addr: The IPv4 address a connection went to.
             ///   - count: Lookups, or new connections, at most 20 a second per verdict.
             ///   - first_seen:
             ///   - host: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
             ///   - kind: `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
             ///   - last_seen:
+            ///   - new: Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation.
             ///   - port:
             ///   - _protocol: `tcp`, `udp` or `icmp`.
             ///   - verdict: `observed` is traffic the policy refuses that observe mode let through.
             public init(
+                account_first_seen: Foundation.Date,
                 addr: Swift.String? = nil,
                 count: Swift.Int,
                 first_seen: Foundation.Date,
                 host: Swift.String? = nil,
                 kind: Components.Schemas.SandboxEgressRecord.kindPayload,
                 last_seen: Foundation.Date,
+                new: Swift.Bool? = nil,
                 port: Swift.Int? = nil,
                 _protocol: Swift.String? = nil,
                 verdict: Components.Schemas.SandboxEgressRecord.verdictPayload
             ) {
+                self.account_first_seen = account_first_seen
                 self.addr = addr
                 self.count = count
                 self.first_seen = first_seen
                 self.host = host
                 self.kind = kind
                 self.last_seen = last_seen
+                self.new = new
                 self.port = port
                 self._protocol = _protocol
                 self.verdict = verdict
             }
             public enum CodingKeys: String, CodingKey {
+                case account_first_seen
                 case addr
                 case count
                 case first_seen
                 case host
                 case kind
                 case last_seen
+                case new
                 case port
                 case _protocol = "protocol"
                 case verdict
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.account_first_seen = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .account_first_seen
+                )
                 self.addr = try container.decodeIfPresent(
                     Swift.String.self,
                     forKey: .addr
@@ -23216,6 +23236,10 @@ public enum Components {
                     Foundation.Date.self,
                     forKey: .last_seen
                 )
+                self.new = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .new
+                )
                 self.port = try container.decodeIfPresent(
                     Swift.Int.self,
                     forKey: .port
@@ -23229,12 +23253,14 @@ public enum Components {
                     forKey: .verdict
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "account_first_seen",
                     "addr",
                     "count",
                     "first_seen",
                     "host",
                     "kind",
                     "last_seen",
+                    "new",
                     "port",
                     "protocol",
                     "verdict"
@@ -38651,8 +38677,20 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SandboxEgressLog`.
         public struct SandboxEgressLog: Codable, Hashable, Sendable {
+            /// When the account's egress log starts (at most 30 days back); null without one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/history_since`.
+            public var history_since: Foundation.Date?
+            /// The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/new_destinations`.
+            public var new_destinations: [Swift.String]
             /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload`.
             public struct recordsPayloadPayload: Codable, Hashable, Sendable {
+                /// When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/account_first_seen`.
+                public var account_first_seen: Foundation.Date
                 /// The IPv4 address a connection went to.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/addr`.
@@ -38680,6 +38718,10 @@ public enum Components {
                 public var kind: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.kindPayload
                 /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/last_seen`.
                 public var last_seen: Foundation.Date
+                /// Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/new`.
+                public var new: Swift.Bool?
                 /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/port`.
                 public var port: Swift.Int?
                 /// `tcp`, `udp` or `icmp`.
@@ -38701,49 +38743,61 @@ public enum Components {
                 /// Creates a new `recordsPayloadPayload`.
                 ///
                 /// - Parameters:
+                ///   - account_first_seen: When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
                 ///   - addr: The IPv4 address a connection went to.
                 ///   - count: Lookups, or new connections, at most 20 a second per verdict.
                 ///   - first_seen:
                 ///   - host: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
                 ///   - kind: `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
                 ///   - last_seen:
+                ///   - new: Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation.
                 ///   - port:
                 ///   - _protocol: `tcp`, `udp` or `icmp`.
                 ///   - verdict: `observed` is traffic the policy refuses that observe mode let through.
                 public init(
+                    account_first_seen: Foundation.Date,
                     addr: Swift.String? = nil,
                     count: Swift.Int,
                     first_seen: Foundation.Date,
                     host: Swift.String? = nil,
                     kind: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.kindPayload,
                     last_seen: Foundation.Date,
+                    new: Swift.Bool? = nil,
                     port: Swift.Int? = nil,
                     _protocol: Swift.String? = nil,
                     verdict: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.verdictPayload
                 ) {
+                    self.account_first_seen = account_first_seen
                     self.addr = addr
                     self.count = count
                     self.first_seen = first_seen
                     self.host = host
                     self.kind = kind
                     self.last_seen = last_seen
+                    self.new = new
                     self.port = port
                     self._protocol = _protocol
                     self.verdict = verdict
                 }
                 public enum CodingKeys: String, CodingKey {
+                    case account_first_seen
                     case addr
                     case count
                     case first_seen
                     case host
                     case kind
                     case last_seen
+                    case new
                     case port
                     case _protocol = "protocol"
                     case verdict
                 }
                 public init(from decoder: any Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.account_first_seen = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .account_first_seen
+                    )
                     self.addr = try container.decodeIfPresent(
                         Swift.String.self,
                         forKey: .addr
@@ -38768,6 +38822,10 @@ public enum Components {
                         Foundation.Date.self,
                         forKey: .last_seen
                     )
+                    self.new = try container.decodeIfPresent(
+                        Swift.Bool.self,
+                        forKey: .new
+                    )
                     self.port = try container.decodeIfPresent(
                         Swift.Int.self,
                         forKey: .port
@@ -38781,12 +38839,14 @@ public enum Components {
                         forKey: .verdict
                     )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "account_first_seen",
                         "addr",
                         "count",
                         "first_seen",
                         "host",
                         "kind",
                         "last_seen",
+                        "new",
                         "port",
                         "protocol",
                         "verdict"
@@ -38874,25 +38934,41 @@ public enum Components {
             /// Creates a new `SandboxEgressLog`.
             ///
             /// - Parameters:
+            ///   - history_since: When the account's egress log starts (at most 30 days back); null without one.
+            ///   - new_destinations: The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them.
             ///   - records: By destination and verdict: refused first, then the busiest, at most 500.
             ///   - since:
             ///   - suggested_egress: The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
             public init(
+                history_since: Foundation.Date? = nil,
+                new_destinations: [Swift.String],
                 records: Components.Schemas.SandboxEgressLog.recordsPayload,
                 since: Foundation.Date,
                 suggested_egress: Components.Schemas.SandboxEgressLog.suggested_egressPayload? = nil
             ) {
+                self.history_since = history_since
+                self.new_destinations = new_destinations
                 self.records = records
                 self.since = since
                 self.suggested_egress = suggested_egress
             }
             public enum CodingKeys: String, CodingKey {
+                case history_since
+                case new_destinations
                 case records
                 case since
                 case suggested_egress
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.history_since = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .history_since
+                )
+                self.new_destinations = try container.decode(
+                    [Swift.String].self,
+                    forKey: .new_destinations
+                )
                 self.records = try container.decode(
                     Components.Schemas.SandboxEgressLog.recordsPayload.self,
                     forKey: .records
@@ -38906,6 +38982,8 @@ public enum Components {
                     forKey: .suggested_egress
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "history_since",
+                    "new_destinations",
                     "records",
                     "since",
                     "suggested_egress"
@@ -169993,7 +170071,7 @@ public enum Operations {
     }
     /// Read a sandbox's egress log.
     ///
-    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through, and `new_destinations`, the destinations no sandbox in the account had reached before this one was created.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
@@ -170075,8 +170153,20 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// When the account's egress log starts (at most 30 days back); null without one.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/history_since`.
+                        public var history_since: Foundation.Date?
+                        /// The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/new_destinations`.
+                        public var new_destinations: [Swift.String]
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload`.
                         public struct recordsPayloadPayload: Codable, Hashable, Sendable {
+                            /// When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/account_first_seen`.
+                            public var account_first_seen: Foundation.Date
                             /// The IPv4 address a connection went to.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/addr`.
@@ -170104,6 +170194,10 @@ public enum Operations {
                             public var kind: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.kindPayload
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/last_seen`.
                             public var last_seen: Foundation.Date
+                            /// Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/new`.
+                            public var new: Swift.Bool?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/port`.
                             public var port: Swift.Int?
                             /// `tcp`, `udp` or `icmp`.
@@ -170125,49 +170219,61 @@ public enum Operations {
                             /// Creates a new `recordsPayloadPayload`.
                             ///
                             /// - Parameters:
+                            ///   - account_first_seen: When any sandbox of the account first reached this record's destination (`host`, else `addr`), as far back as the 30-day log goes.
                             ///   - addr: The IPv4 address a connection went to.
                             ///   - count: Lookups, or new connections, at most 20 a second per verdict.
                             ///   - first_seen:
                             ///   - host: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
                             ///   - kind: `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
                             ///   - last_seen:
+                            ///   - new: Whether no sandbox in the account had reached the destination before this sandbox was created. Null until the account's log goes back 7 days before the sandbox's creation.
                             ///   - port:
                             ///   - _protocol: `tcp`, `udp` or `icmp`.
                             ///   - verdict: `observed` is traffic the policy refuses that observe mode let through.
                             public init(
+                                account_first_seen: Foundation.Date,
                                 addr: Swift.String? = nil,
                                 count: Swift.Int,
                                 first_seen: Foundation.Date,
                                 host: Swift.String? = nil,
                                 kind: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.kindPayload,
                                 last_seen: Foundation.Date,
+                                new: Swift.Bool? = nil,
                                 port: Swift.Int? = nil,
                                 _protocol: Swift.String? = nil,
                                 verdict: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.verdictPayload
                             ) {
+                                self.account_first_seen = account_first_seen
                                 self.addr = addr
                                 self.count = count
                                 self.first_seen = first_seen
                                 self.host = host
                                 self.kind = kind
                                 self.last_seen = last_seen
+                                self.new = new
                                 self.port = port
                                 self._protocol = _protocol
                                 self.verdict = verdict
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case account_first_seen
                                 case addr
                                 case count
                                 case first_seen
                                 case host
                                 case kind
                                 case last_seen
+                                case new
                                 case port
                                 case _protocol = "protocol"
                                 case verdict
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.account_first_seen = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .account_first_seen
+                                )
                                 self.addr = try container.decodeIfPresent(
                                     Swift.String.self,
                                     forKey: .addr
@@ -170192,6 +170298,10 @@ public enum Operations {
                                     Foundation.Date.self,
                                     forKey: .last_seen
                                 )
+                                self.new = try container.decodeIfPresent(
+                                    Swift.Bool.self,
+                                    forKey: .new
+                                )
                                 self.port = try container.decodeIfPresent(
                                     Swift.Int.self,
                                     forKey: .port
@@ -170205,12 +170315,14 @@ public enum Operations {
                                     forKey: .verdict
                                 )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "account_first_seen",
                                     "addr",
                                     "count",
                                     "first_seen",
                                     "host",
                                     "kind",
                                     "last_seen",
+                                    "new",
                                     "port",
                                     "protocol",
                                     "verdict"
@@ -170298,25 +170410,41 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - history_since: When the account's egress log starts (at most 30 days back); null without one.
+                        ///   - new_destinations: The destinations in `records` whose `new` is true: names or addresses no sandbox in the account had reached before this sandbox was created. Report them to the user before allowing them.
                         ///   - records: By destination and verdict: refused first, then the busiest, at most 500.
                         ///   - since:
                         ///   - suggested_egress: The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
                         public init(
+                            history_since: Foundation.Date? = nil,
+                            new_destinations: [Swift.String],
                             records: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayload,
                             since: Foundation.Date,
                             suggested_egress: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload? = nil
                         ) {
+                            self.history_since = history_since
+                            self.new_destinations = new_destinations
                             self.records = records
                             self.since = since
                             self.suggested_egress = suggested_egress
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case history_since
+                            case new_destinations
                             case records
                             case since
                             case suggested_egress
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.history_since = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .history_since
+                            )
+                            self.new_destinations = try container.decode(
+                                [Swift.String].self,
+                                forKey: .new_destinations
+                            )
                             self.records = try container.decode(
                                 Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayload.self,
                                 forKey: .records
@@ -170330,6 +170458,8 @@ public enum Operations {
                                 forKey: .suggested_egress
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "history_since",
+                                "new_destinations",
                                 "records",
                                 "since",
                                 "suggested_egress"

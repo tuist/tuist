@@ -484,7 +484,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         }
     }
 
-    func egressLog(options: SandboxOptions.Values, sandboxID: String, since: Date?) async throws {
+    func egressLog(options: SandboxOptions.Values, sandboxID: String, since: Date?, onlyNew: Bool = false) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let log = try await sandboxesService.getSandboxEgressLog(
             accountHandle: accountHandle,
@@ -492,7 +492,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             sandboxID: sandboxID,
             since: since
         )
-        try output(log, options: options) { SandboxEgress.log($0, sandboxID: sandboxID) }
+        try output(log, options: options) { SandboxEgress.log($0, sandboxID: sandboxID, onlyNew: onlyNew) }
     }
 
     /// Streams the command's output as it runs, however long that is, and exits with its status, so scripts can rely
