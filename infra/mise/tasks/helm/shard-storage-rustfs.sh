@@ -103,7 +103,7 @@ jq -e '
       .private_endpoint == "http://rustfs-s3.rustfs-production.svc.cluster.local:9000" and
       .private_network_ready == true and .archive_bucket == "sandbox-archives" and
       .archive_capacity == "rustfs" and .actions_cache_bucket == "actions-cache" and
-      .actions_cache_bytes == 500000000000)) and
+      .actions_cache_bytes == 500000000000 and .previews_bucket == "previews")) and
   any(.[]; .kind == "ExternalSecret" and .metadata.namespace == "tuist" and
     (.spec.target.template.data["targets.json"] | fromjson |
       (.["gra-production-v1"] | .access == "private" and .private_network_ready == false and .site == "gra" and
@@ -117,10 +117,13 @@ jq -e '
   any(.[]; .kind == "ConfigMap" and .metadata.name == "rustfs-setup" and
     (.data["policy.json"] | fromjson | .Statement | map(.Resource) | flatten | sort) ==
       ["arn:aws:s3:::*", "arn:aws:s3:::actions-cache", "arn:aws:s3:::actions-cache/*",
+       "arn:aws:s3:::previews", "arn:aws:s3:::previews/*",
        "arn:aws:s3:::sandbox-archives", "arn:aws:s3:::sandbox-archives/*", "arn:aws:s3:::shards", "arn:aws:s3:::shards/*"] and
-    (.data["archive-lifecycle.json"] | fromjson | .Rules[0] | has("Expiration") | not)) and
+    (.data["archive-lifecycle.json"] | fromjson | .Rules[0] | has("Expiration") | not) and
+    (.data["previews-lifecycle.json"] | fromjson | .Rules[0].Expiration.Days == 7)) and
   any(.[]; .kind == "CronJob" and (.spec.jobTemplate.spec.template.spec.containers[0].args[0] |
-    contains("mc quota set admin/actions-cache --size 500GB")))
+    contains("mc quota set admin/actions-cache --size 500GB") and
+    contains("mc quota set admin/previews --size 100GB")))
 ' "$work/production.json" >/dev/null
 # The gateway logs every proxied request to stdout, and no log names the query
 # string (presigned signatures) or a credential header. The ingress stays
@@ -215,8 +218,8 @@ jq -e '
     allow: .metadata.annotations["nginx.ingress.kubernetes.io/whitelist-source-range"],
     paths: [.spec.rules[0].http.paths[].path], buffer: .metadata.annotations["nginx.ingress.kubernetes.io/proxy-request-buffering"]}] |
     sort_by(.host)) == [
-      {class: "kura-ber1-runners", host: "s3-larch-via-ber1.tuist.dev", target: "10.10.0.12", allow: "10.10.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"},
-      {class: "kura-larch-runners", host: "s3-larch.tuist.dev", target: "10.20.0.11", allow: "10.20.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"}] and
+      {class: "kura-ber1-runners", host: "s3-larch-via-ber1.tuist.dev", target: "10.10.0.12", allow: "10.10.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots", "/previews"], buffer: "off"},
+      {class: "kura-larch-runners", host: "s3-larch.tuist.dev", target: "10.20.0.11", allow: "10.20.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots", "/previews"], buffer: "off"}] and
   any(.[]; .kind == "ExternalSecret" and .metadata.namespace == "tuist" and .spec.target.name == "rustfs-larch-targets" and
     (.spec.target.template.data["targets.json"] | fromjson | keys == ["rustfs-larch-production-v1"] and
       (.["rustfs-larch-production-v1"] | .access == "private" and .site == "larch" and .private_network_ready == false and
@@ -224,7 +227,7 @@ jq -e '
         .runner_endpoints == {larch: "https://s3-larch.tuist.dev", ber1: "https://s3-larch-via-ber1.tuist.dev"} and
         .placement_sites == ["larch", "ber1"] and
         .actions_cache_bucket == "actions-cache" and .actions_cache_bytes == 500000000000 and
-        .snapshots_bucket == "snapshots"))) and
+        .snapshots_bucket == "snapshots" and .previews_bucket == "previews"))) and
   any(.[]; .kind == "CiliumNetworkPolicy" and .spec.ingress[0].fromEntities == ["host", "remote-node"]) and
   any(.[]; .kind == "NetworkPolicy" and .metadata.name == "rustfs-larch-store" and
     ([.spec.ingress[].from[] | .namespaceSelector.matchLabels["kubernetes.io/metadata.name"] // empty]) == ["tuist"])

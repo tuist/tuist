@@ -15,6 +15,9 @@
 {{- if and .Values.snapshots.bucket (le (int64 .Values.snapshots.maxGB) 0) }}
 {{- fail "snapshots.bucket needs a maxGB quota" }}
 {{- end }}
+{{- if and .Values.previews.bucket (le (int64 .Values.previews.maxGB) 0) }}
+{{- fail "previews.bucket needs a maxGB quota" }}
+{{- end }}
 {{- $reader := printf "%s-target-reader" .Release.Name }}
 {{- $inCluster := include "rustfs.inClusterEndpoint" . }}
 {{- /* Without a public ingress the store is private: the server and the runners
@@ -50,6 +53,9 @@
 {{- end }}
 {{- with .Values.snapshots.bucket }}
 {{- $_ := set $config "snapshots_bucket" . }}
+{{- end }}
+{{- with .Values.previews.bucket }}
+{{- $_ := set $config "previews_bucket" . }}
 {{- end }}
 {{- end }}
 {{- /* Every entrance at once: a plan placed at the store's site is read by shard

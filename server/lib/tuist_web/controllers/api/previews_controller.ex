@@ -6,6 +6,7 @@ defmodule TuistWeb.API.PreviewsController do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.AppBuilds
+  alias Tuist.AppBuilds.RackStorage
   alias Tuist.Projects.Project
   alias Tuist.Runners.RemoteBuilds
   alias Tuist.Storage
@@ -497,6 +498,10 @@ defmodule TuistWeb.API.PreviewsController do
   defp complete_app_build_upload(conn, app_build, account_handle, project_handle, selected_project) do
     {:ok, _app_build} = AppBuilds.mark_upload_completed(app_build)
     AppBuilds.update_preview_with_app_build(app_build.preview.id, app_build)
+
+    %{account_handle: account_handle, project_handle: project_handle, app_build: app_build}
+    |> AppBuilds.storage_key()
+    |> RackStorage.warm_upload(app_build, selected_project.account)
 
     # A remote build's Preview is the output of someone's edit loop, often an
     # agent's, so it notifies no one.

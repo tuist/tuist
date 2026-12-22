@@ -46,6 +46,11 @@ actionsCache:
 dockerMirror:
   bucket: docker-mirror
   maxGB: 500
+# Android Previews for the emulators on the Gravelines hosts, whose guests
+# reach the store only through s3.tuist.dev with signed URLs.
+previews:
+  bucket: previews
+  maxGB: 100
 members: 1
 drivesPerMember: 1
 parity: ""
@@ -74,7 +79,7 @@ resources:
 metricsEndpoint: http://k8s-monitoring-alloy-receiver.observability.svc.cluster.local:4318/v1/metrics
 gateway:
   replicas: 1
-  buckets: [shards]
+  buckets: [shards, previews]
 ingress:
   enabled: true
   # The EU-West Kura dataplane is host-network on the kura-dedibox nodes, not on

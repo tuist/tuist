@@ -48,6 +48,10 @@ snapshots:
   # The quota stays 500 GB, so the setup job writes nothing until the
   # one-time FORCE=1 switch (README, "Sharded snapshots quota").
   shardedQuota: true
+# iOS Previews for the cloud simulators on the rack Macs.
+previews:
+  bucket: previews
+  maxGB: 200
 runnerEntrances:
   - site: larch
     host: s3-larch.tuist.dev
@@ -91,7 +95,7 @@ resources:
 metricsEndpoint: http://k8s-monitoring-alloy-receiver.observability.svc.cluster.local:4318/v1/metrics
 gateway:
   replicas: 1
-  buckets: [shards, actions-cache, snapshots]
+  buckets: [shards, actions-cache, snapshots, previews]
 ingress:
   enabled: false
   # The rack gateways are host-network: on this node they arrive as host,

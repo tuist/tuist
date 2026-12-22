@@ -177,6 +177,16 @@ OTLP export under `job="rustfs-larch"`, for example
 `histogram_quantile(0.5, sum by (le) (rate(rustfs_s3_put_object_duration_ms_bucket{job="rustfs-larch"}[1h])))`
 and `rate(rustfs_http_server_response_body_bytes_total{job="rustfs-larch"}[5m])`.
 
+#### Previews
+
+`previews.bucket` holds copies of app Previews near the cloud simulators
+(`Tuist.AppBuilds.RackStorage`): iOS ones on the larch store, which Macs reach
+through their site's entrance, and Android ones on the Gravelines store, which
+guests reach through `s3.tuist.dev`. The hourly setup job creates it with a
+`maxGB` quota and a `previews.expirationDays` expiry; until it has run, and
+whenever the store misses, installs download from the account's storage. Add
+the bucket to `gateway.buckets`. It may be emptied at any time.
+
 #### Sharded snapshots quota
 
 The classic quota serializes every upload's commit on one bucket-wide ledger,

@@ -29,6 +29,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
+  alias Tuist.AppBuilds.RackStorage
   alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.FeatureFlags
@@ -48,7 +49,6 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Uploads
-  alias Tuist.Storage
 
   require Logger
 
@@ -690,7 +690,8 @@ defmodule Tuist.Sandboxes.Simulators do
   that `subject` may read, whose simulator build (an APK for an Android
   emulator) it takes, or `{:upload, id}`, a zipped .app or an APK the caller
   PUT to an `upload/1` URL. Either way the host downloads from a URL the
-  server signs for it.
+  server signs for it, a Preview's from the store in its rack once that holds
+  a copy (`Tuist.AppBuilds.RackStorage`).
   """
   def install(%Simulator{} = simulator, source, opts \\ []) do
     account = Repo.get!(Account, simulator.account_id)
@@ -699,7 +700,12 @@ defmodule Tuist.Sandboxes.Simulators do
          host = Repo.get!(Sandbox, simulator.sandbox_id),
          {:ok, url} <- source_url(account, host, source, opts[:subject], simulator.platform) do
       touch(host, simulator.id)
-      Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
+
+      Devices.install(host, url,
+        device: simulator.device_id,
+        session: simulator.id,
+        launch: opts[:launch] == true
+      )
     end
   end
 
@@ -1169,7 +1175,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # A Preview of another account, or one the subject may not read, is not
   # found, so its existence does not leak.
-  defp source_url(%Account{id: account_id}, _host, {:preview, id}, subject, platform) do
+  defp source_url(%Account{id: account_id}, host, {:preview, id}, subject, platform) do
     with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
          true <- preview.project.account_id == account_id,
          :ok <- Authorization.authorize(:preview_read, subject, preview.project),
@@ -1181,7 +1187,7 @@ defmodule Tuist.Sandboxes.Simulators do
           app_build: build
         })
 
-      {:ok, Storage.generate_download_url(key, preview.project.account, expires_in: 10 * 60)}
+      {:ok, RackStorage.download_url(key, preview.project.account, host.node_name, expires_in: 10 * 60)}
     else
       {:error, :preview_not_runnable} = error -> error
       _ -> {:error, :preview_not_found}

@@ -108,6 +108,14 @@ snapshots:
   # concurrent first uploads under it. Switching an existing bucket is a
   # one-time step (README).
   shardedQuota: false
+# Copies of app Previews for the cloud simulators (Tuist.AppBuilds.RackStorage),
+# capped by a hard RustFS quota of maxGB (decimal). A cache in front of the
+# account's storage, so a copy expires expirationDays after it was made. The
+# hosts' guests download from it, so list the bucket in gateway.buckets too.
+previews:
+  bucket: ""
+  maxGB: 0
+  expirationDays: 7
 # Bucket for the main chart's Docker Hub pull-through cache (registryCache),
 # capped by a hard RustFS quota of maxGB (decimal). It gets its own user, whose
 # credentials are copied to Secret <release>-docker-mirror in serverNamespace;

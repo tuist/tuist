@@ -271,6 +271,7 @@ defmodule Tuist do
       AppBuilds,
       AppBuilds.Preview,
       AppBuilds.AppBuild,
+      AppBuilds.RackStorage,
       Artifacts,
       Artifacts.Package,
       Projects,
