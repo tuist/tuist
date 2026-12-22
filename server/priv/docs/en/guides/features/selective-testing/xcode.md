@@ -16,7 +16,7 @@ In an Xcode project Tuist doesn't generate, `tuist xcodebuild test` records whic
 
 - <.localized_link href="/guides/features/test-code-coverage/xcode">Code coverage</.localized_link> uploaded on your CI runs. The runs that run every test record which files each test executed.
 - **[TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.6.0 or later** linked by your test targets. In Xcode, add the package and add `TestCoverageAttribution` to each test target's *Link Binary With Libraries* phase. Never link it to an app target. A target without it always runs.
-- **macOS or a simulator.** Tuist records what each test executed on macOS and on the iOS, tvOS, watchOS and visionOS simulators, not on devices. The tvOS, watchOS and visionOS simulators need the Tuist CLI 4.222.0-rc.1 or later.
+- **macOS or a simulator.** Tuist records what each test executed on macOS and on the iOS, tvOS, watchOS and visionOS simulators, not on devices. The tvOS, watchOS and visionOS simulators need the Tuist CLI 4.221.0-rc.4 or later.
 - **Full test runs, often enough.** A run of every test becomes a baseline, and a selective run compares against a recent one in its commit's history, on the same scheme and platform. With the Tuist CLI 4.221.0-rc.1 or later, your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide which CI runs those are: by default, every run on your default branch. With an earlier version, run them yourself with `--no-selective-testing`, as below.
 
 ## Setup {#setup}
