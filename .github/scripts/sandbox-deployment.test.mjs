@@ -337,21 +337,29 @@ function assertPublisher(name) {
 }
 
 test('publishers attest every image they push, and deploys verify the images they roll out', () => {
-  for (const [name, published] of [['sandbox-image.yml', 7], ['sandboxd-image.yml', 1]]) {
+  for (const [name, builders, published] of [
+    ['sandbox-image.yml', ['build', 'build-ci', 'build-android'], 7],
+    ['sandboxd-image.yml', ['build'], 1],
+  ]) {
     const publisher = workflow(name);
-    const pushes = publisher.jobs.build.steps.filter((s) => s.with?.push === true);
-    assert.equal(pushes.length, published, name);
     const attest = publisher.jobs.attest;
-    assert.deepEqual(attest.needs, 'build');
+    assert.deepEqual([attest.needs].flat(), builders, name);
     assert.deepEqual(attest.permissions, { 'id-token': 'write', attestations: 'write' });
-    assert.equal(publisher.jobs.build.permissions['id-token'], undefined, `${name} build must not sign`);
     const subjects = attest.steps.map((s) => s.with['subject-digest']);
-    for (const push of pushes) {
-      const output = Object.entries(publisher.jobs.build.outputs)
-        .find(([, value]) => value === `\${{ steps.${push.id}.outputs.digest }}`)?.[0];
-      assert.ok(output, `${name}: ${push.name ?? push.id} exposes its digest`);
-      assert.ok(subjects.includes(`\${{ needs.build.outputs.${output} }}`), `${name}: ${output} is attested`);
+    let pushCount = 0;
+    for (const job of builders) {
+      const builder = publisher.jobs[job];
+      assert.equal(builder.permissions['id-token'], undefined, `${name} ${job} must not sign`);
+      const pushes = builder.steps.filter((s) => s.with?.push === true);
+      pushCount += pushes.length;
+      for (const push of pushes) {
+        const output = Object.entries(builder.outputs)
+          .find(([, value]) => value === `\${{ steps.${push.id}.outputs.digest }}`)?.[0];
+        assert.ok(output, `${name}: ${push.name ?? push.id} exposes its digest`);
+        assert.ok(subjects.includes(`\${{ needs.${job}.outputs.${output} }}`), `${name}: ${job}.${output} is attested`);
+      }
     }
+    assert.equal(pushCount, published, name);
   }
   for (const [name, images] of [
     ['server-deployment.yml', ['tuist-sandbox-template:', 'sandboxd:']],

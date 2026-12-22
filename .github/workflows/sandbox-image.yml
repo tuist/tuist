@@ -224,8 +224,6 @@ jobs:
     outputs:
       image_tag: ${{ needs.version.outputs.image_tag }}
       template_digest: ${{ steps.publish.outputs.digest }}
-      ci_digest: ${{ steps.publish-ci.outputs.digest }}
-      android_digest: ${{ steps.publish-android.outputs.digest }}
       imagebuild_digest: ${{ steps.publish-imagebuild.outputs.digest }}
       gateway_digest: ${{ steps.publish-gateway.outputs.digest }}
       provider_digest: ${{ steps.publish-provider.outputs.digest }}
@@ -289,80 +287,6 @@ jobs:
           build-contexts: imagebuild-template=${{ runner.temp }}/template-default
           build-args: TEMPLATE_SOURCE=imagebuild-template
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}
-      # The CI-parity template: the Linux runner image pinned in
-      # ci-guest-image, through the shared guest contract, which
-      # sbx-imagebuild applies without running the image. The pin is part of
-      # the template's source, so bumping it publishes a new tag; a published
-      # tag never changes, since nodes keep a tag they already installed.
-      - name: Reuse published ci template
-        id: existing-ci
-        env:
-          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-ci")
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          echo "guest_image=$(tr -d '[:space:]' < infra/sandbox-image/ci-guest-image)" >> "$GITHUB_OUTPUT"
-      - name: Build ci template rootfs
-        if: steps.existing-ci.outputs.exists != 'true'
-        env:
-          GUEST_IMAGE: ${{ steps.existing-ci.outputs.guest_image }}
-        run: |
-          set -euo pipefail
-          rm -rf "$RUNNER_TEMP/template-default"
-          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
-            bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
-      - name: Publish ci template
-        id: publish-ci
-        if: steps.existing-ci.outputs.exists != 'true'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: infra/sandbox-image
-          file: infra/sandbox-image/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-ci
-          build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
-          build-args: TEMPLATE_SOURCE=imagebuild-template
-      # The android template: the Dockerfile's `android` guest stage (the
-      # default guest plus the Android SDK) booting the KVM kernel that
-      # sandbox-kvm-kernel.yml publishes, named in android-kernel, so its
-      # sandboxes run Android emulators (Tuist.Sandboxes.Simulators).
-      - name: Reuse published android template
-        id: existing-android
-        env:
-          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-android")
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          # android-kernel: the kernel's URL, then its SHA-256.
-          echo "kernel_url=$(sed -n 1p infra/sandbox-image/android-kernel | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
-          echo "kernel_sha256=$(sed -n 2p infra/sandbox-image/android-kernel | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
-      - name: Build android template rootfs
-        if: steps.existing-android.outputs.exists != 'true'
-        env:
-          KERNEL_URL: ${{ steps.existing-android.outputs.kernel_url }}
-        run: |
-          set -euo pipefail
-          rm -rf "$RUNNER_TEMP/template-default" "$RUNNER_TEMP/template-ci"
-          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
-            bash infra/sandbox-image/scripts/imagebuild.sh android android "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-android"
-      - name: Publish android template
-        id: publish-android
-        if: steps.existing-android.outputs.exists != 'true'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: infra/sandbox-image
-          file: infra/sandbox-image/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-android
-          build-contexts: imagebuild-template=${{ runner.temp }}/template-android
-          build-args: |
-            TEMPLATE_SOURCE=imagebuild-template
-            KERNEL_URL=${{ steps.existing-android.outputs.kernel_url }}
-            KERNEL_SHA256=${{ steps.existing-android.outputs.kernel_sha256 }}
       - name: Reuse published account image builder
         id: existing-imagebuild
         env:
@@ -443,15 +367,153 @@ jobs:
           # canceled the image push and the production deployment failed.
           cache-to: type=gha,mode=max,scope=claude-code-orchestrator,ignore-error=true
 
-  # Signs what the build job pushed. A job of its own, so the OIDC token that
+  # The ci and android templates build in jobs of their own, beside the build
+  # job's default template: in one job the three ran one after another, and a
+  # template change took 27-32 minutes to publish (2026-12-17..21) where each
+  # variant takes 8-10. Each job checks and pushes only its own image, under
+  # its own lock, so a published tag still never changes.
+  build-ci:
+    name: build ci template
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    needs: version
+    # The same lock as the build job's, for this variant's image alone.
+    concurrency:
+      group: sandbox-template-publish-ci-${{ needs.version.outputs.published == 'true' && format('reuse-{0}-{1}', github.run_id, github.run_attempt) || needs.version.outputs.image_tag }}
+      cancel-in-progress: false
+      queue: max
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    runs-on: tuist-linux
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The CI-parity template: the Linux runner image pinned in
+      # ci-guest-image, through the shared guest contract, which
+      # sbx-imagebuild applies without running the image. The pin is part of
+      # the template's source, so bumping it publishes a new tag; a published
+      # tag never changes, since nodes keep a tag they already installed.
+      - name: Reuse published ci template
+        id: existing-ci
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-ci")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "guest_image=$(tr -d '[:space:]' < infra/sandbox-image/ci-guest-image)" >> "$GITHUB_OUTPUT"
+      - name: Build ci template rootfs
+        if: steps.existing-ci.outputs.exists != 'true'
+        env:
+          GUEST_IMAGE: ${{ steps.existing-ci.outputs.guest_image }}
+        run: |
+          set -euo pipefail
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
+      - name: Publish ci template
+        id: publish
+        if: steps.existing-ci.outputs.exists != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-ci
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
+          build-args: TEMPLATE_SOURCE=imagebuild-template
+
+  # Publishes the android template beside the others; see build-ci.
+  build-android:
+    name: build android template
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    needs: version
+    # The same lock as the build job's, for this variant's image alone.
+    concurrency:
+      group: sandbox-template-publish-android-${{ needs.version.outputs.published == 'true' && format('reuse-{0}-{1}', github.run_id, github.run_attempt) || needs.version.outputs.image_tag }}
+      cancel-in-progress: false
+      queue: max
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    runs-on: tuist-linux
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The android template: the Dockerfile's `android` guest stage (the
+      # default guest plus the Android SDK) booting the KVM kernel that
+      # sandbox-kvm-kernel.yml publishes, named in android-kernel, so its
+      # sandboxes run Android emulators (Tuist.Sandboxes.Simulators).
+      - name: Reuse published android template
+        id: existing-android
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-android")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          # android-kernel: the kernel's URL, then its SHA-256.
+          echo "kernel_url=$(sed -n 1p infra/sandbox-image/android-kernel | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+          echo "kernel_sha256=$(sed -n 2p infra/sandbox-image/android-kernel | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+      - name: Build android template rootfs
+        if: steps.existing-android.outputs.exists != 'true'
+        env:
+          KERNEL_URL: ${{ steps.existing-android.outputs.kernel_url }}
+        run: |
+          set -euo pipefail
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh android android "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-android"
+      - name: Publish android template
+        id: publish
+        if: steps.existing-android.outputs.exists != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-android
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-android
+          build-args: |
+            TEMPLATE_SOURCE=imagebuild-template
+            KERNEL_URL=${{ steps.existing-android.outputs.kernel_url }}
+            KERNEL_SHA256=${{ steps.existing-android.outputs.kernel_sha256 }}
+
+  # Signs what the build jobs pushed. A job of its own, so the OIDC token that
   # signing needs is never available to the build's actions and scripts.
   # When it fails, re-run it: the images it did not sign stay unattested, and
   # deploys refuse them, until it succeeds.
   attest:
-    needs: build
+    needs: [build, build-ci, build-android]
     if: >-
-      needs.build.outputs.template_digest != '' || needs.build.outputs.ci_digest != '' ||
-      needs.build.outputs.android_digest != '' ||
+      needs.build.outputs.template_digest != '' || needs.build-ci.outputs.digest != '' ||
+      needs.build-android.outputs.digest != '' ||
       needs.build.outputs.imagebuild_digest != '' || needs.build.outputs.gateway_digest != '' ||
       needs.build.outputs.provider_digest != '' || needs.build.outputs.claude_code_digest != ''
     # A signing failure must not skip the deploy that waits on this
@@ -469,16 +531,16 @@ jobs:
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ needs.build.outputs.template_digest }}
-      - if: needs.build.outputs.ci_digest != ''
+      - if: needs.build-ci.outputs.digest != ''
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          subject-digest: ${{ needs.build.outputs.ci_digest }}
-      - if: needs.build.outputs.android_digest != ''
+          subject-digest: ${{ needs.build-ci.outputs.digest }}
+      - if: needs.build-android.outputs.digest != ''
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          subject-digest: ${{ needs.build.outputs.android_digest }}
+          subject-digest: ${{ needs.build-android.outputs.digest }}
       - if: needs.build.outputs.imagebuild_digest != ''
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
