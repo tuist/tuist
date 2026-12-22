@@ -13,15 +13,19 @@ export type Connecting = {
 	readonly piEnvDaemons: () => PiEnvDaemons;
 };
 
-/** A new connection to `sandbox`, started at its first request; `lost` runs once when it ends by itself. */
+/**
+ * A new connection to `sandbox`, started at its first request. `started` hears each start's outcome: why it failed, or
+ * null. `lost` runs once when the connection ends by itself.
+ */
 export function connectTo(
 	sandbox: TuistMachine,
 	{ Connection, piEnvDaemons }: Connecting,
 	lost: () => void,
+	started: (problem: string | null) => void = () => {},
 ): Connection {
 	const connection: Connection = new Connection({
-		transport: (token, events, signal) =>
-			machineTransport(
+		transport: async (token, events, signal) => {
+			const starting = machineTransport(
 				sandbox,
 				(system) => piEnvDaemons().for(system),
 				token,
@@ -35,7 +39,16 @@ export function connectTo(
 					},
 				},
 				signal,
-			),
+			);
+			try {
+				const transport = await starting;
+				started(null);
+				return transport;
+			} catch (error) {
+				if (!signal.aborted) started(error instanceof Error ? error.message : String(error));
+				throw error;
+			}
+		},
 	});
 	return connection;
 }

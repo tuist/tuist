@@ -44,6 +44,22 @@ export async function deleteTuistMachine(machine: TuistMachine): Promise<void> {
 }
 
 /**
+ * Whether the sandbox runs, asked without resuming it. One whose lifetime ended counts as paused: Tuist ends its
+ * commands first and pauses it moments later.
+ */
+export async function tuistMachineRuns(machine: TuistMachine): Promise<boolean> {
+  const response = await request(machine, 'GET', '');
+  if (response.status === 404) throw gone(machine);
+  if (!response.ok) throw new Error(`Could not look up Tuist sandbox ${machine.sandboxId} (HTTP ${response.status}).`);
+  const { state, expires_at: ends } = (await response.json()) as { state?: string; expires_at?: string | null };
+  return state === 'running' && !(ends && Date.parse(ends) <= Date.now());
+}
+
+function gone(machine: TuistMachine): Error {
+  return new Error(`Tuist sandbox ${machine.sandboxId} no longer exists. Delete this machine and add a new one.`);
+}
+
+/**
  * Starts pi-env in the sandbox, resuming the sandbox when it is paused.
  *
  * The daemon is a running command, so Tuist never sees the sandbox as idle: its lifetime (two hours) is what pauses
@@ -63,9 +79,7 @@ export async function machineTransport(
     sandboxId: machine.sandboxId,
     abortSignal: signal,
   }).catch((error: unknown) => {
-    if (error instanceof TuistSandboxAPIError && error.status === 404) {
-      throw new Error(`Tuist sandbox ${machine.sandboxId} no longer exists. Delete this machine and add a new one.`);
-    }
+    if (error instanceof TuistSandboxAPIError && error.status === 404) throw gone(machine);
     throw error;
   });
   const system = await sandboxSystem(session, signal);

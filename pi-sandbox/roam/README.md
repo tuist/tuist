@@ -8,7 +8,7 @@ Install `@tuist/pi-sandbox` from Pi Roam's Plugins page, then add a **Tuist sand
 
 - Only an owner of the Pi can add a sandbox, because it runs on the owner's Tuist account.
 - Pi Roam reads the same sign-in as the Tuist CLI, on the machine where it runs. `TUIST_TOKEN`, `TUIST_ACCOUNT_HANDLE` and `TUIST_URL` work as they do for the rest of this package. Commands in the sandbox never see the credential.
-- Tuist bills the sandbox while it runs. Use extends its two-hour lifetime; an idle connection doesn't. When the lifetime ends the sandbox pauses, running commands end, and the next use resumes it with its files.
+- Tuist bills the sandbox while it runs. Use extends its two-hour lifetime; an idle connection doesn't. When the lifetime ends the sandbox pauses, running commands end, and the next use resumes it with its files. A terminal left open doesn't count as use: it attaches again once something else has resumed the sandbox.
 - Deleting the machine deletes the sandbox.
 
 ## Develop

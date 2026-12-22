@@ -166,29 +166,46 @@ for (const platform of platforms) {
 			assert.doesNotMatch(await output(env, "env"), /TUIST_TOKEN/);
 		});
 
-		it("stays paused with a watcher open, and wakes for the next use with its files", async () => {
+		it("stays paused with a watcher and a terminal open, and wakes for the next use with its files", async () => {
 			const host = await reach(machine);
 			const watched = await host.env.watch([{ path: host.home }], () => {}, context);
 			assert.ok(watched.ok);
 			const env = await workerEnv(machine, host.home);
 			await output(env, "true");
+			const terminal = await host.terminals!.open({
+				cwd: host.home,
+				cols: 80,
+				rows: 24,
+				keep: { scope: "e2e", tag: "" },
+				onData: () => {},
+			});
+			// Attaches as Pi Roam does on its own after a lost connection: the machine reached anew at each try.
+			const attach = async () =>
+				(await reach(machine)).terminals!.attach({ scope: "e2e", id: terminal.kept!, from: 0, onData: () => {} });
+			let detached = false;
+			terminal.exited.catch(() => void (detached = true));
 
 			// Live, the shortest lifetime (five minutes) runs out, which Tuist checks every minute.
 			const ending = live
 				? await tuist("POST", sandbox, "/extend", { lifetime_seconds: 300 })
 				: await tuist("POST", sandbox, "/pause");
 			assert.ok(ending.status < 300);
+			await eventually(() => detached, "the lost terminal", 8 * 60_000);
+			await assert.rejects(attach(), /is paused/);
 			await eventually(async () => (await tuist("GET", sandbox)).state !== "running", "the pause", 8 * 60_000);
 			// pi-env's watcher retries a lost connection after 1, 2 and 4 seconds.
 			for (let second = 0; second < (live ? 30 : 8); second++) {
 				await new Promise((resolve) => setTimeout(resolve, 1000));
+				await assert.rejects(attach(), /is paused/);
 				assert.notEqual((await tuist("GET", sandbox)).state, "running", "nothing woke the sandbox");
 			}
 
 			const again = await reach(machine);
 			assert.equal(await output(again.env, "cat ~/note.txt"), "π from the server\n");
 			assert.equal((await tuist("GET", sandbox)).state, "running");
+			(await attach()).detach();
 			assert.equal(await output(await workerEnv(machine, host.home), "cat note.txt"), "π from the server\n");
+			await again.terminals!.close("e2e", terminal.kept!);
 			await watched.value.stop(context);
 		});
 

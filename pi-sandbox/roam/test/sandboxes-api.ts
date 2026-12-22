@@ -14,7 +14,14 @@ type Command = {
 	readonly waiting: Set<() => void>;
 	done: boolean;
 };
-type Sandbox = { readonly home: string; state: "running" | "paused"; readonly commands: Map<string, Command> };
+type Sandbox = {
+	readonly home: string;
+	state: "running" | "paused";
+	ends: number;
+	readonly commands: Map<string, Command>;
+};
+
+const LIFETIME_MS = 2 * 60 * 60_000;
 
 export type SandboxesApi = {
 	readonly url: string;
@@ -63,9 +70,10 @@ export async function sandboxesApi(token: string): Promise<SandboxesApi> {
 		process.kill(-command.child.pid!, "SIGTERM");
 		await closed;
 	};
-	const record = (id: string, { state }: Sandbox) => ({
+	const record = (id: string, { state, ends }: Sandbox) => ({
 		id,
 		state,
+		expires_at: new Date(ends).toISOString(),
 		platform: "linux",
 		template: "default",
 		vcpus: 2,
@@ -93,7 +101,12 @@ export async function sandboxesApi(token: string): Promise<SandboxesApi> {
 		requests.push([request.method, action, verb].filter(Boolean).join(" "));
 		const body = bytes.length === 0 ? {} : JSON.parse(bytes.toString("utf8"));
 		if (id === "") {
-			const made: Sandbox = { home: await mkdtemp(join(root, "home-")), state: "running", commands: new Map() };
+			const made: Sandbox = {
+				home: await mkdtemp(join(root, "home-")),
+				state: "running",
+				ends: Date.now() + LIFETIME_MS,
+				commands: new Map(),
+			};
 			const name = randomUUID();
 			sandboxes.set(name, made);
 			return json(201, record(name, made));
@@ -108,11 +121,15 @@ export async function sandboxesApi(token: string): Promise<SandboxesApi> {
 		}
 		if (action === "" || action === "extend") return json(200, record(id, sandbox));
 		if (action === "pause") {
+			sandbox.ends = Date.now();
 			for (const command of sandbox.commands.values()) await stop(command);
+			// The end of a lifetime cancels the commands first: the sandbox still says it runs for a while.
+			await new Promise((resolve) => setTimeout(resolve, 2500));
 			sandbox.state = "paused";
 			return json(200, record(id, sandbox));
 		}
 		// As at Tuist, running anything in a paused sandbox resumes it.
+		if (sandbox.state === "paused" || sandbox.ends <= Date.now()) sandbox.ends = Date.now() + LIFETIME_MS;
 		sandbox.state = "running";
 		if (action === "resume") return json(200, record(id, sandbox));
 		if (action === "uploads") {
