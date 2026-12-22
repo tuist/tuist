@@ -90,6 +90,11 @@ defmodule Tuist.Sandboxes do
   # archivePullTimeout and archivePullHold). A resume within that goes back to
   # it; on 2026-12-18 one 8 hours after the first started a pull on another Mac.
   @archived_image_pull_ttl to_timeout(hour: 9)
+  # How long a macOS sandbox whose restore failed on a Mac is not restored
+  # again. Each restore holds a Mac's CI slot for up to two minutes, and the
+  # CLI sends a start again within 5 s of a timeout: on 2026-12-21 one
+  # archive whose guest never answered restored on five Macs in 12 minutes.
+  @macos_restore_failure_ttl to_timeout(minute: 10)
   @archived_image_pull_failed "preparing archived image "
   # How often a restore whose node connection dropped asks the node about it.
   @restore_poll_ms 2_000
@@ -1348,6 +1353,7 @@ defmodule Tuist.Sandboxes do
           })
 
         record_failed_restore(placed, reason)
+        hold_failed_macos_restore(placed, reason)
         {:error, reason}
 
       # A refusal for room started nothing, so it records no `failed` event,
@@ -1392,6 +1398,23 @@ defmodule Tuist.Sandboxes do
 
   defp record_failed_restore(sandbox, reason),
     do: Events.record(sandbox, "failed", %{error_message: error_message(reason)})
+
+  # A Mac ran the restore and it failed (its own error, not a refusal for
+  # room), so the next restore waits out `@macos_restore_failure_ttl`
+  # instead of taking another Mac at once. A failed pull of the archived
+  # image is placed again at once (`create_on_macos_host/5`).
+  defp hold_failed_macos_restore(_sandbox, @archived_image_pull_failed <> _detail), do: :ok
+
+  defp hold_failed_macos_restore(%Sandbox{platform: :darwin} = sandbox, reason) when is_binary(reason) do
+    KeyValueStore.put(macos_restore_failure_key(sandbox), reason,
+      ttl: @macos_restore_failure_ttl,
+      persist_across_deployments: true
+    )
+  end
+
+  defp hold_failed_macos_restore(_sandbox, _reason), do: :ok
+
+  defp macos_restore_failure_key(%Sandbox{id: id}), do: ["macos_restore_failed", id]
 
   # A macOS create that failed never ran, so nothing on its host is worth
   # keeping, while its reservation (CPU, memory and a VM slot while
@@ -2537,7 +2560,8 @@ defmodule Tuist.Sandboxes do
   # account's CPU and memory like a create, and then placed on any node with
   # room and cold booted on the archived disks.
   defp restore(%Sandbox{state: :archived} = sandbox) do
-    with {:ok, source} <- Archives.restore_source(sandbox),
+    with :ok <- restore_not_held(sandbox),
+         {:ok, source} <- Archives.restore_source(sandbox),
          {:ok, creating} <-
            Concurrency.admit(sandbox.account_id, sandbox, fn ->
              update_sandbox(sandbox, %{state: :creating, node_name: nil, error_message: nil})
@@ -2545,6 +2569,15 @@ defmodule Tuist.Sandboxes do
       boot(creating, {:archive, source})
     end
   end
+
+  defp restore_not_held(%Sandbox{platform: :darwin} = sandbox) do
+    case KeyValueStore.get(macos_restore_failure_key(sandbox), persist_across_deployments: true) do
+      nil -> :ok
+      _reason -> {:error, {:host_busy, :archive_restore_failed}}
+    end
+  end
+
+  defp restore_not_held(_sandbox), do: :ok
 
   @doc """
   Pauses a running sandbox.

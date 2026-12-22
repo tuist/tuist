@@ -2328,6 +2328,35 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:ok, %Sandbox{state: :running, node_name: ^other}} = Sandboxes.resume(session)
     end
 
+    test "an archived session whose restore failed on a Mac is not restored on another one right away",
+         %{account: account} do
+      connect([mac("mac-c"), mac("mac-d")])
+
+      session =
+        evicted(account, mac("mac-a"),
+          state: :archived,
+          node_name: nil,
+          archive_key: "k",
+          archive_bytes: 1,
+          archive_sha256: "s",
+          archived_at: hours_ago(1)
+        )
+
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      # The guest never answered on the first Mac (2026-12-21). Only one Mac
+      # gets the restore: the next resume answers without placing it.
+      expect(Nodes, :call, fn _node, "create", _args, _opts ->
+        {:error,
+         "context deadline exceeded\ncontext deadline exceeded\nguest returned no completion proof\nsignal: killed"}
+      end)
+
+      assert {:error, "context deadline exceeded" <> _} = Sandboxes.resume(session)
+      assert {:error, {:host_busy, :archive_restore_failed} = reason} = Sandboxes.resume(session)
+      assert %Sandbox{state: :archived} = Repo.reload!(session)
+      assert %{status: :service_unavailable, code: "archive_restore_failed", retry_after: 600} = Query.error(reason)
+    end
+
     test "an archived session a Mac refuses restores on the next one, trying Macs without a warm VM first",
          %{account: account} do
       warm = mac("mac-w")
