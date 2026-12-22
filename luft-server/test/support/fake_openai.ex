@@ -9,6 +9,19 @@ defmodule LuftServer.FakeOpenAI do
   alias LuftServer.AISubscriptions.Subscription
   alias LuftServer.Repo
 
+  @doc """
+  The Req adapter for OpenAI requests in tests. It runs the `Req.Test` stubs
+  like `plug:` does, but sends bodies as opaque bytes. Req's plug adapter parses
+  JSON bodies with Plug's default limit (1MB since Plug 1.21) before the stub
+  runs, and buffered image requests are larger. The stubs read raw bodies.
+  """
+  def adapter(request) do
+    request
+    |> Req.Request.put_header("content-type", "application/octet-stream")
+    |> Map.update!(:options, &Map.put(&1, :plug, {Req.Test, LuftServer.OpenAI}))
+    |> Req.Plug.run()
+  end
+
   @doc "A ChatGPT access token shaped like OpenAI's, naming a ChatGPT account."
   def token do
     claims = %{
