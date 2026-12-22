@@ -1843,7 +1843,7 @@ public protocol APIProtocol: Sendable {
     func listSandboxEgressPolicies(_ input: Operations.listSandboxEgressPolicies.Input) async throws -> Operations.listSandboxEgressPolicies.Output
     /// Create an egress policy.
     ///
-    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    /// Adds a named egress policy. `default: true` makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none, replacing the previous default. Requires an account admin.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
@@ -6810,7 +6810,7 @@ extension APIProtocol {
     }
     /// Create an egress policy.
     ///
-    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    /// Adds a named egress policy. `default: true` makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none, replacing the previous default. Requires an account admin.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
@@ -17143,7 +17143,7 @@ public enum Components {
             public struct egress_policiesPayloadPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/created_at`.
                 public var created_at: Foundation.Date
-                /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/default`.
                 public var _default: Swift.Bool
@@ -17227,7 +17227,7 @@ public enum Components {
                 ///
                 /// - Parameters:
                 ///   - created_at:
-                ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                 ///   - egress: Its rules, which sandboxes created with it copy.
                 ///   - id:
                 ///   - name: Its name, unique in the account, such as `ci-github`.
@@ -20469,7 +20469,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy`.
         public struct CreateSandboxEgressPolicy: Codable, Hashable, Sendable {
-            /// Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+            /// Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/default`.
             public var _default: Swift.Bool?
@@ -20548,7 +20548,7 @@ public enum Components {
             /// Creates a new `CreateSandboxEgressPolicy`.
             ///
             /// - Parameters:
-            ///   - _default: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+            ///   - _default: Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default.
             ///   - egress: Its rules.
             ///   - name: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
             public init(
@@ -26826,6 +26826,10 @@ public enum Components {
             public var anthropic_service_account_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/anthropic_workspace_id`.
             public var anthropic_workspace_id: Swift.String?
+            /// The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/egress_policy_id`.
+            public var egress_policy_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/enabled`.
             public var enabled: Swift.Bool
             /// The provider's environment identifier.
@@ -26895,6 +26899,7 @@ public enum Components {
             ///   - anthropic_organization_id:
             ///   - anthropic_service_account_id:
             ///   - anthropic_workspace_id:
+            ///   - egress_policy_id: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
             ///   - enabled:
             ///   - environment_id: The provider's environment identifier.
             ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
@@ -26925,6 +26930,7 @@ public enum Components {
                 anthropic_organization_id: Swift.String? = nil,
                 anthropic_service_account_id: Swift.String? = nil,
                 anthropic_workspace_id: Swift.String? = nil,
+                egress_policy_id: Swift.String? = nil,
                 enabled: Swift.Bool,
                 environment_id: Swift.String? = nil,
                 federation_issuer_url: Swift.String,
@@ -26955,6 +26961,7 @@ public enum Components {
                 self.anthropic_organization_id = anthropic_organization_id
                 self.anthropic_service_account_id = anthropic_service_account_id
                 self.anthropic_workspace_id = anthropic_workspace_id
+                self.egress_policy_id = egress_policy_id
                 self.enabled = enabled
                 self.environment_id = environment_id
                 self.federation_issuer_url = federation_issuer_url
@@ -26986,6 +26993,7 @@ public enum Components {
                 case anthropic_organization_id
                 case anthropic_service_account_id
                 case anthropic_workspace_id
+                case egress_policy_id
                 case enabled
                 case environment_id
                 case federation_issuer_url
@@ -28792,7 +28800,7 @@ public enum Components {
         public struct SandboxEgressPolicy: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/created_at`.
             public var created_at: Foundation.Date
-            /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+            /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/default`.
             public var _default: Swift.Bool
@@ -28876,7 +28884,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - created_at:
-            ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+            ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
             ///   - egress: Its rules, which sandboxes created with it copy.
             ///   - id:
             ///   - name: Its name, unique in the account, such as `ci-github`.
@@ -29388,6 +29396,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/anthropic_workspace_id`.
             public var anthropic_workspace_id: Swift.String?
+            /// Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/egress_policy_id`.
+            public var egress_policy_id: Swift.String?
             /// The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/environment_id`.
@@ -29480,6 +29492,7 @@ public enum Components {
             ///   - anthropic_organization_id: Workload Identity Federation: the Anthropic organization UUID. Set it with the other three federation ids to start sessions without an API key.
             ///   - anthropic_service_account_id: Workload Identity Federation: the service account (svac_...) the tokens act as.
             ///   - anthropic_workspace_id: Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.
+            ///   - egress_policy_id: Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
             ///   - environment_id: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
             ///   - environment_key: The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.
             ///   - gemini_api_key: For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned.
@@ -29505,6 +29518,7 @@ public enum Components {
                 anthropic_organization_id: Swift.String? = nil,
                 anthropic_service_account_id: Swift.String? = nil,
                 anthropic_workspace_id: Swift.String? = nil,
+                egress_policy_id: Swift.String? = nil,
                 environment_id: Swift.String? = nil,
                 environment_key: Swift.String? = nil,
                 gemini_api_key: Swift.String? = nil,
@@ -29530,6 +29544,7 @@ public enum Components {
                 self.anthropic_organization_id = anthropic_organization_id
                 self.anthropic_service_account_id = anthropic_service_account_id
                 self.anthropic_workspace_id = anthropic_workspace_id
+                self.egress_policy_id = egress_policy_id
                 self.environment_id = environment_id
                 self.environment_key = environment_key
                 self.gemini_api_key = gemini_api_key
@@ -29556,6 +29571,7 @@ public enum Components {
                 case anthropic_organization_id
                 case anthropic_service_account_id
                 case anthropic_workspace_id
+                case egress_policy_id
                 case environment_id
                 case environment_key
                 case gemini_api_key
@@ -48754,6 +48770,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment/anthropic_workspace_id`.
             public var anthropic_workspace_id: Swift.String?
+            /// Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment/egress_policy_id`.
+            public var egress_policy_id: Swift.String?
             /// Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment/macos_setup_script`.
@@ -48777,6 +48797,7 @@ public enum Components {
             ///   - anthropic_organization_id: Workload Identity Federation: the Anthropic organization UUID. Set it with the other three federation ids to start sessions without an API key.
             ///   - anthropic_service_account_id: Workload Identity Federation: the service account (svac_...) the tokens act as.
             ///   - anthropic_workspace_id: Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.
+            ///   - egress_policy_id: Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
             ///   - macos_setup_script: Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB.
             ///   - setup_script: Claude Code environments: a Bash script that prepares a repository, such as installing dependencies or prebuilding. When a session finds no snapshot of its repository, a builder sandbox clones the default branch, runs the script there as the sandbox's user for up to an hour and saves the disks; later sessions boot from that snapshot. On macOS a build starts only on a host with no other VM and both VM slots free. Changing the script or the image builds each repository again. At most 64 KB.
             ///   - xcode_version: A macOS environment's Xcode, one of those the server's macOS sandboxes serve; null is the default Xcode. Sessions that already have a sandbox keep theirs.
@@ -48789,6 +48810,7 @@ public enum Components {
                 anthropic_organization_id: Swift.String? = nil,
                 anthropic_service_account_id: Swift.String? = nil,
                 anthropic_workspace_id: Swift.String? = nil,
+                egress_policy_id: Swift.String? = nil,
                 macos_setup_script: Swift.String? = nil,
                 setup_script: Swift.String? = nil,
                 xcode_version: Swift.String? = nil
@@ -48801,6 +48823,7 @@ public enum Components {
                 self.anthropic_organization_id = anthropic_organization_id
                 self.anthropic_service_account_id = anthropic_service_account_id
                 self.anthropic_workspace_id = anthropic_workspace_id
+                self.egress_policy_id = egress_policy_id
                 self.macos_setup_script = macos_setup_script
                 self.setup_script = setup_script
                 self.xcode_version = xcode_version
@@ -48814,6 +48837,7 @@ public enum Components {
                 case anthropic_organization_id
                 case anthropic_service_account_id
                 case anthropic_workspace_id
+                case egress_policy_id
                 case macos_setup_script
                 case setup_script
                 case xcode_version
@@ -149986,6 +150010,10 @@ public enum Operations {
                             public var anthropic_service_account_id: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/anthropic_workspace_id`.
                             public var anthropic_workspace_id: Swift.String?
+                            /// The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/egress_policy_id`.
+                            public var egress_policy_id: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/enabled`.
                             public var enabled: Swift.Bool
                             /// The provider's environment identifier.
@@ -150055,6 +150083,7 @@ public enum Operations {
                             ///   - anthropic_organization_id:
                             ///   - anthropic_service_account_id:
                             ///   - anthropic_workspace_id:
+                            ///   - egress_policy_id: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
                             ///   - enabled:
                             ///   - environment_id: The provider's environment identifier.
                             ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
@@ -150085,6 +150114,7 @@ public enum Operations {
                                 anthropic_organization_id: Swift.String? = nil,
                                 anthropic_service_account_id: Swift.String? = nil,
                                 anthropic_workspace_id: Swift.String? = nil,
+                                egress_policy_id: Swift.String? = nil,
                                 enabled: Swift.Bool,
                                 environment_id: Swift.String? = nil,
                                 federation_issuer_url: Swift.String,
@@ -150115,6 +150145,7 @@ public enum Operations {
                                 self.anthropic_organization_id = anthropic_organization_id
                                 self.anthropic_service_account_id = anthropic_service_account_id
                                 self.anthropic_workspace_id = anthropic_workspace_id
+                                self.egress_policy_id = egress_policy_id
                                 self.enabled = enabled
                                 self.environment_id = environment_id
                                 self.federation_issuer_url = federation_issuer_url
@@ -150146,6 +150177,7 @@ public enum Operations {
                                 case anthropic_organization_id
                                 case anthropic_service_account_id
                                 case anthropic_workspace_id
+                                case egress_policy_id
                                 case enabled
                                 case environment_id
                                 case federation_issuer_url
@@ -150470,6 +150502,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/anthropic_workspace_id`.
                     public var anthropic_workspace_id: Swift.String?
+                    /// Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/egress_policy_id`.
+                    public var egress_policy_id: Swift.String?
                     /// The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/environment_id`.
@@ -150562,6 +150598,7 @@ public enum Operations {
                     ///   - anthropic_organization_id: Workload Identity Federation: the Anthropic organization UUID. Set it with the other three federation ids to start sessions without an API key.
                     ///   - anthropic_service_account_id: Workload Identity Federation: the service account (svac_...) the tokens act as.
                     ///   - anthropic_workspace_id: Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.
+                    ///   - egress_policy_id: Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
                     ///   - environment_id: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
                     ///   - environment_key: The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.
                     ///   - gemini_api_key: For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned.
@@ -150587,6 +150624,7 @@ public enum Operations {
                         anthropic_organization_id: Swift.String? = nil,
                         anthropic_service_account_id: Swift.String? = nil,
                         anthropic_workspace_id: Swift.String? = nil,
+                        egress_policy_id: Swift.String? = nil,
                         environment_id: Swift.String? = nil,
                         environment_key: Swift.String? = nil,
                         gemini_api_key: Swift.String? = nil,
@@ -150612,6 +150650,7 @@ public enum Operations {
                         self.anthropic_organization_id = anthropic_organization_id
                         self.anthropic_service_account_id = anthropic_service_account_id
                         self.anthropic_workspace_id = anthropic_workspace_id
+                        self.egress_policy_id = egress_policy_id
                         self.environment_id = environment_id
                         self.environment_key = environment_key
                         self.gemini_api_key = gemini_api_key
@@ -150638,6 +150677,7 @@ public enum Operations {
                         case anthropic_organization_id
                         case anthropic_service_account_id
                         case anthropic_workspace_id
+                        case egress_policy_id
                         case environment_id
                         case environment_key
                         case gemini_api_key
@@ -150705,6 +150745,10 @@ public enum Operations {
                         public var anthropic_service_account_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/anthropic_workspace_id`.
                         public var anthropic_workspace_id: Swift.String?
+                        /// The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/enabled`.
                         public var enabled: Swift.Bool
                         /// The provider's environment identifier.
@@ -150774,6 +150818,7 @@ public enum Operations {
                         ///   - anthropic_organization_id:
                         ///   - anthropic_service_account_id:
                         ///   - anthropic_workspace_id:
+                        ///   - egress_policy_id: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
                         ///   - enabled:
                         ///   - environment_id: The provider's environment identifier.
                         ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
@@ -150804,6 +150849,7 @@ public enum Operations {
                             anthropic_organization_id: Swift.String? = nil,
                             anthropic_service_account_id: Swift.String? = nil,
                             anthropic_workspace_id: Swift.String? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             enabled: Swift.Bool,
                             environment_id: Swift.String? = nil,
                             federation_issuer_url: Swift.String,
@@ -150834,6 +150880,7 @@ public enum Operations {
                             self.anthropic_organization_id = anthropic_organization_id
                             self.anthropic_service_account_id = anthropic_service_account_id
                             self.anthropic_workspace_id = anthropic_workspace_id
+                            self.egress_policy_id = egress_policy_id
                             self.enabled = enabled
                             self.environment_id = environment_id
                             self.federation_issuer_url = federation_issuer_url
@@ -150865,6 +150912,7 @@ public enum Operations {
                             case anthropic_organization_id
                             case anthropic_service_account_id
                             case anthropic_workspace_id
+                            case egress_policy_id
                             case enabled
                             case environment_id
                             case federation_issuer_url
@@ -175115,6 +175163,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json/anthropic_workspace_id`.
                     public var anthropic_workspace_id: Swift.String?
+                    /// Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json/egress_policy_id`.
+                    public var egress_policy_id: Swift.String?
                     /// Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json/macos_setup_script`.
@@ -175138,6 +175190,7 @@ public enum Operations {
                     ///   - anthropic_organization_id: Workload Identity Federation: the Anthropic organization UUID. Set it with the other three federation ids to start sessions without an API key.
                     ///   - anthropic_service_account_id: Workload Identity Federation: the service account (svac_...) the tokens act as.
                     ///   - anthropic_workspace_id: Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.
+                    ///   - egress_policy_id: Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules.
                     ///   - macos_setup_script: Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB.
                     ///   - setup_script: Claude Code environments: a Bash script that prepares a repository, such as installing dependencies or prebuilding. When a session finds no snapshot of its repository, a builder sandbox clones the default branch, runs the script there as the sandbox's user for up to an hour and saves the disks; later sessions boot from that snapshot. On macOS a build starts only on a host with no other VM and both VM slots free. Changing the script or the image builds each repository again. At most 64 KB.
                     ///   - xcode_version: A macOS environment's Xcode, one of those the server's macOS sandboxes serve; null is the default Xcode. Sessions that already have a sandbox keep theirs.
@@ -175150,6 +175203,7 @@ public enum Operations {
                         anthropic_organization_id: Swift.String? = nil,
                         anthropic_service_account_id: Swift.String? = nil,
                         anthropic_workspace_id: Swift.String? = nil,
+                        egress_policy_id: Swift.String? = nil,
                         macos_setup_script: Swift.String? = nil,
                         setup_script: Swift.String? = nil,
                         xcode_version: Swift.String? = nil
@@ -175162,6 +175216,7 @@ public enum Operations {
                         self.anthropic_organization_id = anthropic_organization_id
                         self.anthropic_service_account_id = anthropic_service_account_id
                         self.anthropic_workspace_id = anthropic_workspace_id
+                        self.egress_policy_id = egress_policy_id
                         self.macos_setup_script = macos_setup_script
                         self.setup_script = setup_script
                         self.xcode_version = xcode_version
@@ -175175,6 +175230,7 @@ public enum Operations {
                         case anthropic_organization_id
                         case anthropic_service_account_id
                         case anthropic_workspace_id
+                        case egress_policy_id
                         case macos_setup_script
                         case setup_script
                         case xcode_version
@@ -175230,6 +175286,10 @@ public enum Operations {
                         public var anthropic_service_account_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/anthropic_workspace_id`.
                         public var anthropic_workspace_id: Swift.String?
+                        /// The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/enabled`.
                         public var enabled: Swift.Bool
                         /// The provider's environment identifier.
@@ -175299,6 +175359,7 @@ public enum Operations {
                         ///   - anthropic_organization_id:
                         ///   - anthropic_service_account_id:
                         ///   - anthropic_workspace_id:
+                        ///   - egress_policy_id: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
                         ///   - enabled:
                         ///   - environment_id: The provider's environment identifier.
                         ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
@@ -175329,6 +175390,7 @@ public enum Operations {
                             anthropic_organization_id: Swift.String? = nil,
                             anthropic_service_account_id: Swift.String? = nil,
                             anthropic_workspace_id: Swift.String? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             enabled: Swift.Bool,
                             environment_id: Swift.String? = nil,
                             federation_issuer_url: Swift.String,
@@ -175359,6 +175421,7 @@ public enum Operations {
                             self.anthropic_organization_id = anthropic_organization_id
                             self.anthropic_service_account_id = anthropic_service_account_id
                             self.anthropic_workspace_id = anthropic_workspace_id
+                            self.egress_policy_id = egress_policy_id
                             self.enabled = enabled
                             self.environment_id = environment_id
                             self.federation_issuer_url = federation_issuer_url
@@ -175390,6 +175453,7 @@ public enum Operations {
                             case anthropic_organization_id
                             case anthropic_service_account_id
                             case anthropic_workspace_id
+                            case egress_policy_id
                             case enabled
                             case environment_id
                             case federation_issuer_url
@@ -213244,7 +213308,7 @@ public enum Operations {
                         public struct egress_policiesPayloadPayload: Codable, Hashable, Sendable {
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/created_at`.
                             public var created_at: Foundation.Date
-                            /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                            /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/default`.
                             public var _default: Swift.Bool
@@ -213328,7 +213392,7 @@ public enum Operations {
                             ///
                             /// - Parameters:
                             ///   - created_at:
-                            ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                            ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                             ///   - egress: Its rules, which sandboxes created with it copy.
                             ///   - id:
                             ///   - name: Its name, unique in the account, such as `ci-github`.
@@ -213630,7 +213694,7 @@ public enum Operations {
     }
     /// Create an egress policy.
     ///
-    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    /// Adds a named egress policy. `default: true` makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none, replacing the previous default. Requires an account admin.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
@@ -213668,7 +213732,7 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+                    /// Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/default`.
                     public var _default: Swift.Bool?
@@ -213747,7 +213811,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - _default: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+                    ///   - _default: Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default.
                     ///   - egress: Its rules.
                     ///   - name: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
                     public init(
@@ -213813,7 +213877,7 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/created_at`.
                         public var created_at: Foundation.Date
-                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/default`.
                         public var _default: Swift.Bool
@@ -213897,7 +213961,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - created_at:
-                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///   - egress: Its rules, which sandboxes created with it copy.
                         ///   - id:
                         ///   - name: Its name, unique in the account, such as `ci-github`.
@@ -218931,7 +218995,7 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/created_at`.
                         public var created_at: Foundation.Date
-                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/default`.
                         public var _default: Swift.Bool
@@ -219015,7 +219079,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - created_at:
-                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///   - egress: Its rules, which sandboxes created with it copy.
                         ///   - id:
                         ///   - name: Its name, unique in the account, such as `ci-github`.
@@ -219535,7 +219599,7 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/created_at`.
                         public var created_at: Foundation.Date
-                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/default`.
                         public var _default: Swift.Bool
@@ -219619,7 +219683,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - created_at:
-                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///   - egress: Its rules, which sandboxes created with it copy.
                         ///   - id:
                         ///   - name: Its name, unique in the account, such as `ci-github`.
@@ -220062,7 +220126,7 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/created_at`.
                         public var created_at: Foundation.Date
-                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        /// Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/default`.
                         public var _default: Swift.Bool
@@ -220146,7 +220210,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - created_at:
-                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - _default: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                         ///   - egress: Its rules, which sandboxes created with it copy.
                         ///   - id:
                         ///   - name: Its name, unique in the account, such as `ci-github`.
