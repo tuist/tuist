@@ -75,10 +75,4 @@ server/mix.lock mdex EEF-CVE-2026-136130
 server/mix.lock mdex EEF-CVE-2026-136268
 slack/mix.lock idna EEF-CVE-2026-117678
 slack/mix.lock swoosh EEF-CVE-2026-54893
-tuist-ops/mix.lock hackney EEF-CVE-2026-115693
-tuist-ops/mix.lock hackney EEF-CVE-2026-47069
-tuist-ops/mix.lock hackney EEF-CVE-2026-47071
-tuist-ops/mix.lock hackney EEF-CVE-2026-47075
-tuist-ops/mix.lock hackney EEF-CVE-2026-47076
-tuist-ops/mix.lock idna EEF-CVE-2026-117678
 tuist_common/mix.lock ecto EEF-CVE-2026-118391
