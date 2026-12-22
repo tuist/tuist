@@ -12,10 +12,9 @@ public struct SimulatorCommand: AsyncParsableCommand {
             commandName: "simulator",
             abstract: "Boot iOS simulators and Android emulators on your account's Tuist sandboxes and drive them from any machine.",
             discussion: """
-            Each iOS simulator runs on one of the account's Macs, which up to 3 of its simulators share, and each Android \
-            emulator (`create --platform android`) on one of its Linux sandboxes, which up to 3 share; each sees only its \
-            own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`, or of an \
-            APK) or from a local .app or .apk with `install`, or pass --preview to `create`. A simulator unused for 15 \
+            Each iOS simulator runs on one of the account's Macs, which up to 4 of its simulators share, and each Android \
+            emulator (`create --platform android`) on a Linux sandbox of its own; each sees only its own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`, or of an \
+            APK) or from a local .app or .apk with `install`, or pass --preview to `create`. A simulator unused for 10 \
             minutes is deleted.
 
             Commands take the simulator's ID first; set TUIST_SIMULATOR_ID to leave it out, as in \
