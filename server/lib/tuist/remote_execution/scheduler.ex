@@ -582,6 +582,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
     }
 
     request = if op.inputs, do: Map.put(request, :inputs, op.inputs), else: request
+    request = with_rootfs_image(request, state, vm)
     guarantee = guarantee(state, op, vm)
     request = if guarantee, do: Map.put(request, :cpu_guarantee_milli, guarantee), else: request
 
@@ -652,15 +653,19 @@ defmodule Tuist.RemoteExecution.Scheduler do
         GenServer.reply(
           waiter.from,
           {:ok,
-           %{
-             sandbox_id: vm.sandbox.id,
-             endpoint: endpoint,
-             nonce: Base.encode64(nonce),
-             image: vm.sandbox.template_tag,
-             cas_endpoint: state.settings.cas_endpoint,
-             memory_gb: vm.memory_gb,
-             expires_in_ms: VMs.claim_timeout_ms() - @lease_margin_ms
-           }}
+           with_rootfs_image(
+             %{
+               sandbox_id: vm.sandbox.id,
+               endpoint: endpoint,
+               nonce: Base.encode64(nonce),
+               image: vm.sandbox.template_tag,
+               cas_endpoint: state.settings.cas_endpoint,
+               memory_gb: vm.memory_gb,
+               expires_in_ms: VMs.claim_timeout_ms() - @lease_margin_ms
+             },
+             state,
+             vm
+           )}
         )
 
         %{state | arrivals: :queue.in(now_ms(), state.arrivals)}
@@ -668,6 +673,14 @@ defmodule Tuist.RemoteExecution.Scheduler do
         |> start_task({:lease, vm.id, project_id}, fn -> VMs.lease(vm.sandbox, digest, project_id, token, scope) end)
     end
   end
+
+  # The executor also accepts actions pinned to the rootfs identity of its
+  # VM's template. Known only for the current tag; a VM of an older tag
+  # accepts its own tag alone.
+  defp with_rootfs_image(request, %{settings: %{image_tag: tag, rootfs_image: rootfs}}, %{sandbox: %{template_tag: tag}})
+       when is_binary(rootfs), do: Map.put(request, :rootfs_image, rootfs)
+
+  defp with_rootfs_image(request, _state, _vm), do: request
 
   defp direct_endpoint(node) do
     case Nodes.lookup(node) do

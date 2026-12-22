@@ -87,12 +87,21 @@ defmodule Tuist.RemoteExecution do
          # through the public alias the client uploads to.
          executor_cas_endpoint when is_binary(executor_cas_endpoint) <-
            if(platform == :darwin, do: client_cas_endpoint, else: cas_endpoint) do
+      rootfs_image = Capacity.execution_rootfs_source(image_tag)
+
+      setup_image =
+        if rootfs_image && FeatureFlags.remote_execution_rootfs_pin_enabled?(account),
+          do: rootfs_image,
+          else: image_tag
+
       {:ok,
        %Settings{
          vcpus: limits.vcpus,
          memory_gb: limits.memory_gb,
          max_concurrency: concurrency,
          image_tag: image_tag,
+         rootfs_image: rootfs_image,
+         setup_image: setup_image,
          cas_endpoint: executor_cas_endpoint,
          client_cas_endpoint: client_cas_endpoint,
          executor_endpoint: Environment.remote_execution_endpoint(),

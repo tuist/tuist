@@ -16,7 +16,7 @@ defmodule TuistWeb.RemoteExecutionController do
         RemoteExecution.place_near_compute(account_id)
 
         capabilities = %{
-          image: settings.image_tag,
+          image: settings.setup_image,
           endpoint: settings.executor_endpoint,
           cas_endpoint: settings.cas_endpoint,
           client_cas_endpoint: settings.client_cas_endpoint,

@@ -85,7 +85,7 @@ build --remote_default_exec_properties=tuist-memory-gb=8
 
 For one target, use `exec_properties = {"tuist-memory-gb": "8"}` in its Bazel rule instead. Only `2`, `4`, `8` and `16` are supported. `2` runs twice as many actions at once within the same limits, but large compiler and linker steps can run out of memory in it; set those targets back to `4` or more. Larger actions consume proportionately more of the account's allocated vCPU and memory limits, reducing how many can run simultaneously. A shape must fit both limits. The generated `--jobs` uses the default shape; override it if needed when requesting larger shapes.
 
-Executors currently use Tuist's Linux amd64 image. Arbitrary container images, other execution operating systems and architectures, persistent action workers and bring-your-own executors are not configurable through setup. Rerun setup to obtain the current image and endpoint.
+Executors currently use Tuist's Linux amd64 image. Arbitrary container images, other execution operating systems and architectures, persistent action workers and bring-your-own executors are not configurable through setup. Rerun setup to obtain the current image and endpoint. When the executor's build environment changes, remote actions fail with a message asking you to rerun `tuist bazel setup --remote-execution`; CI that runs setup on each job picks up the new image automatically.
 
 ### Running actions and usage {#running-actions-and-usage}
 

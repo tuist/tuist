@@ -31,6 +31,20 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off: `tuist bazel setup` pins remote actions to the executor's
+  rootfs identity rather than its template tag, so guest binary deploys no
+  longer break builds or their action cache. Turn it on only once every
+  remote execution worker runs a template whose executor accepts that pin.
+  """
+  def remote_execution_rootfs_pin_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :remote_execution_rootfs_pin,
+      account,
+      flag_enabled?(:remote_execution_rootfs_pin, account, flags)
+    )
+  end
+
+  @doc """
   Default-off account opt-in to automatic task sizing of remote actions
   (`Tuist.RemoteExecution.TaskSizes`): VMs burst to 8 vCPUs, and each
   action's measured use picks its memory and CPU guarantee. Measurements are

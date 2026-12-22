@@ -42,6 +42,7 @@ type lease struct {
 	Endpoint    string `json:"endpoint"`
 	Nonce       []byte `json:"nonce"`
 	Image       string `json:"image"`
+	RootfsImage string `json:"rootfs_image"`
 	CASEndpoint string `json:"cas_endpoint"`
 	// The VM's memory: the account's default size, DefaultMemoryGB when unset.
 	MemoryGB    int   `json:"memory_gb"`
@@ -72,6 +73,9 @@ func (g *Gateway) direct(ctx context.Context, account, project, auth string, r *
 		return operation{}, false
 	}
 	request := map[string]any{"endpoint": l.CASEndpoint, "account": account, "instance": project, "hash": r.ActionDigest.Hash, "size": r.ActionDigest.SizeBytes, "image": l.Image}
+	if l.RootfsImage != "" {
+		request["rootfs_image"] = l.RootfsImage
+	}
 	if inputs != "" {
 		request["inputs"] = inputs
 	}

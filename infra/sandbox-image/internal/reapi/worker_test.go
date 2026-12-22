@@ -468,9 +468,21 @@ func TestWorkerRequiresImageAndExplicitEnvironment(t *testing.T) {
 	if r.Status.Code != 0 || string(m.blobs[r.Result.StdoutDigest.Hash]) != "unset" {
 		t.Fatalf("environment: %v", r)
 	}
-	w.Image = "other"
+	// An action pinned to the template's rootfs identity runs on a VM of a
+	// newer tag built from the same rootfs.
+	w.Image, w.RootfsImage = "other", "sha-test"
+	if r, _ = w.Execute(context.Background(), d); r.Status.Code != 0 {
+		t.Fatalf("rootfs pin: %v", r)
+	}
+	// Any other pin fails and says how to fix it.
+	w.RootfsImage = "sha-rootfs"
 	r, _ = w.Execute(context.Background(), d)
-	if r.Status.Code != int32(codes.FailedPrecondition) {
+	if r.Status.Code != int32(codes.FailedPrecondition) || !strings.Contains(r.Status.Message, `pinned to execution image "sha-test"`) || !strings.Contains(r.Status.Message, `runs "sha-rootfs"`) || !strings.Contains(r.Status.Message, "tuist bazel setup --remote-execution") {
+		t.Fatalf("stale pin: %v", r)
+	}
+	// A control plane that sends no rootfs identity keeps the exact tag.
+	w.RootfsImage = ""
+	if r, _ = w.Execute(context.Background(), d); r.Status.Code != int32(codes.FailedPrecondition) {
 		t.Fatalf("image: %v", r)
 	}
 }

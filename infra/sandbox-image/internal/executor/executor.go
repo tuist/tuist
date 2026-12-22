@@ -25,7 +25,10 @@ type request struct {
 	Hash     string `json:"hash"`
 	Size     int64  `json:"size"`
 	Image    string `json:"image"`
-	Inputs   string `json:"inputs"`
+	// The rootfs identity of Image's template, which actions may name as
+	// their tuist-image instead (reapi.Worker.RootfsImage).
+	RootfsImage string `json:"rootfs_image"`
+	Inputs      string `json:"inputs"`
 	// The VM's memory; leases and older control planes omit it for the default.
 	MemoryGB int `json:"memory_gb"`
 	// The Xcode a macOS action asked for (reapi.XcodeProperty); macOS only.
@@ -77,7 +80,7 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token, "x-tuist-account-handle", r.Account))
-	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Image: r.Image, MemoryGB: r.MemoryGB}
+	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Image: r.Image, RootfsImage: r.RootfsImage, MemoryGB: r.MemoryGB}
 	finish, err := confine(&w, r)
 	if err != nil {
 		return "", err

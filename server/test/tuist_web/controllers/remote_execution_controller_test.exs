@@ -48,6 +48,27 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
              |> json_response(:ok)
   end
 
+  test "capabilities hand setup the rootfs identity only to accounts that pin to it", %{
+    conn: conn,
+    project: project,
+    prefix: prefix
+  } do
+    tag = "sha-" <> String.duplicate("a", 40)
+    stub(Introspection, :token_response, fn _, _ -> grant(project) end)
+    stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> true end)
+    stub(Capacity, :execution_rootfs_source, fn ^tag -> "sha-bbbbbbbbbbbb" end)
+
+    stub(FeatureFlags, :remote_execution_rootfs_pin_enabled?, fn _ -> false end)
+    assert %{"image" => ^tag} = conn |> get(prefix <> "/capabilities") |> json_response(:ok)
+
+    stub(FeatureFlags, :remote_execution_rootfs_pin_enabled?, fn _ -> true end)
+    assert %{"image" => "sha-bbbbbbbbbbbb"} = conn |> get(prefix <> "/capabilities") |> json_response(:ok)
+
+    # Workers that report no rootfs identity keep the tag even when pinned.
+    stub(Capacity, :execution_rootfs_source, fn _ -> nil end)
+    assert %{"image" => ^tag} = conn |> get(prefix <> "/capabilities") |> json_response(:ok)
+  end
+
   test "capabilities list the sized keys only to the gateway, which asks for them", %{
     conn: conn,
     project: project,

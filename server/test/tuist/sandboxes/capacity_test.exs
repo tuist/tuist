@@ -2085,6 +2085,26 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.execution_image_tag() == old
     end
 
+    test "the execution rootfs identity is the one an execution daemon reports for the tag" do
+      tag = "sha-" <> String.duplicate("a", 40)
+      other = "sha-" <> String.duplicate("b", 40)
+      bazel = &%{name: "bazel", tag: &1, ready: true, rootfs_source: &2}
+
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          # An agent daemon's template and another tag's identity do not count.
+          %{execution_slots: 0, templates: [bazel.(tag, "sha-111111111111")]},
+          %{execution_slots: 4, templates: [bazel.(other, "sha-222222222222"), bazel.(tag, nil)]},
+          %{execution_slots: 4, templates: [%{name: "default", tag: tag, rootfs_source: "sha-333333333333"}]},
+          %{execution_slots: 4, templates: [bazel.(tag, "sha-444444444444")]}
+        ]
+      end)
+
+      assert Capacity.execution_rootfs_source(tag) == "sha-444444444444"
+      assert Capacity.execution_rootfs_source("sha-" <> String.duplicate("c", 40)) == nil
+      assert Capacity.execution_rootfs_source(nil) == nil
+    end
+
     defp insert_row(node, pod_name, limit, grown_at) do
       %SandboxNode{}
       |> SandboxNode.changeset(%{

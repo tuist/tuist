@@ -34,6 +34,12 @@ defmodule Tuist.RemoteExecution.Settings do
     :memory_gb,
     :max_concurrency,
     :image_tag,
+    # The rootfs identity of `image_tag`'s template, which workers accept as
+    # an action's `tuist-image` too; nil when the workers do not report one.
+    :rootfs_image,
+    # What `tuist bazel setup` pins actions to: `rootfs_image` when the
+    # account pins to it, else `image_tag`.
+    :setup_image,
     :cas_endpoint,
     :client_cas_endpoint,
     :executor_endpoint,

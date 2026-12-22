@@ -1263,6 +1263,25 @@ defmodule Tuist.Sandboxes.Capacity do
     |> elem(0)
   end
 
+  @doc """
+  The rootfs identity (template metadata's `rootfs_source`) an execution
+  daemon reports for the `bazel` template at `tag`, or nil. It changes only
+  when the build environment does, so `tuist bazel setup` can pin actions to
+  it instead of the tag (`Tuist.RemoteExecution.available_settings/2`).
+  """
+  def execution_rootfs_source(tag) when is_binary(tag) do
+    Enum.find_value(Nodes.connected_nodes(), fn node ->
+      if execution_daemon?(node) do
+        Enum.find_value(Map.get(node, :templates, []), fn
+          %{name: "bazel", tag: ^tag, rootfs_source: "sha-" <> _ = source} -> source
+          _ -> nil
+        end)
+      end
+    end)
+  end
+
+  def execution_rootfs_source(_tag), do: nil
+
   defp execution_image_votes(node) do
     ready =
       for %{name: "bazel", ready: true, tag: tag} <- Map.get(node, :templates, []), is_binary(tag), uniq: true, do: tag

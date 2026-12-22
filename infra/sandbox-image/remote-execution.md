@@ -366,9 +366,18 @@ tree, is in `infra/sandboxd/AGENTS.md` ("Guest to host: blob cache").
 
 Supported execution properties are exactly `OSFamily=Linux`, `Arch=amd64`,
 `tuist-image=sha-<commit>` and the optional `tuist-memory-gb` (see "VM sizes").
-The image property participates in the action digest
-and must match the template tag of the VM that runs it; actions pinned to a
-previous image fail with `FAILED_PRECONDITION` after the account's image changes.
+The image property participates in the action digest. A worker accepts its
+template tag or, when the control plane sends it (`rootfs_image` in the
+executor request and the lease), the template's rootfs identity: the
+`rootfs_source` in its `metadata.json` (`.github/scripts/sandbox-rootfs-source.sh`),
+which leaves out guest binaries, tests, docs and the benchmarks. With the
+`remote_execution_rootfs_pin` account flag, the capabilities endpoint hands
+setup that identity instead of the tag, so a template deploy that changes only
+guest binaries neither fails the account's builds nor empties its action cache.
+Turn the flag on only after every worker runs an executor that accepts the
+rootfs pin. An action pinned to anything else fails with `FAILED_PRECONDITION`
+and a message naming both images and telling the user to rerun
+`tuist bazel setup --remote-execution`.
 Use a Linux execution platform and compatible hermetic toolchains.
 
 ## Capacity and failure semantics

@@ -32,6 +32,12 @@ type Worker struct {
 	CAS   *CAS
 	Root  string
 	Image string
+	// RootfsImage is the rootfs identity of the VM's template (its
+	// metadata.json's rootfs_source), which setup pins actions to: it moves
+	// only when the build environment does, not with every guest binary.
+	// Actions pinned to Image, from older setups, still run. Empty from a
+	// control plane that predates it.
+	RootfsImage string
 	// Darwin selects the macOS platform contract (OSFamily=Darwin,
 	// Arch=arm64, XcodeProperty) instead of Linux's; see validate.
 	Darwin bool
@@ -367,8 +373,14 @@ func (w *Worker) validate(a *re.Action, c *re.Command) error {
 		if len(properties) != required || properties["OSFamily"] != "Darwin" || properties["Arch"] != "arm64" || properties[XcodeProperty] != w.Xcode {
 			return status.Error(codes.FailedPrecondition, "unsupported execution platform")
 		}
-	} else if len(properties) != required || properties["OSFamily"] != "Linux" || properties["Arch"] != "amd64" || properties["tuist-image"] != w.Image || w.Image == "" {
+	} else if len(properties) != required || properties["OSFamily"] != "Linux" || properties["Arch"] != "amd64" || properties["tuist-image"] == "" || w.Image == "" {
 		return status.Error(codes.FailedPrecondition, "unsupported execution platform")
+	} else if image := properties["tuist-image"]; image != w.Image && (image != w.RootfsImage || w.RootfsImage == "") {
+		current := w.RootfsImage
+		if current == "" {
+			current = w.Image
+		}
+		return status.Errorf(codes.FailedPrecondition, "this build is pinned to execution image %q but the executor runs %q; rerun `tuist bazel setup --remote-execution` to update .bazelrc.tuist", image, current)
 	}
 	// Without the property the control plane picks the size, which can be
 	// below DefaultMemoryGB.
