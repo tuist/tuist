@@ -21,11 +21,25 @@
     }
   }
 
+  & > [data-part="header"] > [data-part="title"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > h1 {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+    }
+  }
+
   & [data-part="install-filters"] {
     display: flex;
     align-items: flex-end;
     gap: var(--noora-spacing-5);
-    padding: var(--noora-spacing-4) var(--noora-spacing-6);
+    /* The profile modal's spacing: a clear gap below the header's divider. */
+    padding: var(--noora-spacing-7) var(--noora-spacing-4) var(--noora-spacing-4);
 
     & > .noora-dropdown {
       flex: none;
@@ -41,7 +55,7 @@
   & [data-part="install-previews"] {
     display: flex;
     flex-direction: column;
-    padding: var(--noora-spacing-2) var(--noora-spacing-6);
+    padding: 0 var(--noora-spacing-4) var(--noora-spacing-4);
     max-height: 60vh;
     overflow-y: auto;
 
@@ -75,6 +89,25 @@
 
     & > [data-part="install-list"] > li:last-child > [data-part="install-item"] {
       border-block-end: none;
+    }
+
+    & [data-part="install-more"] {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+      padding: var(--noora-spacing-5) 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+      & > [data-part="spinner"] {
+        animation: simulator-spin 0.9s linear infinite;
+        border: 2px solid color-mix(in srgb, var(--noora-surface-label-secondary) 25%, transparent);
+        border-top-color: var(--noora-surface-label-secondary);
+        border-radius: 50%;
+        width: 14px;
+        height: 14px;
+      }
     }
 
     & [data-part="install-icon"] {
@@ -241,10 +274,16 @@
   }
 
   /* A preview launching floats over the stage, leaving the device usable. */
+  & [data-part="device-anchor"] {
+    position: relative;
+  }
+
+  /* Centered on the device and overlapping its top edge, as the toolbar
+     beside it would otherwise push it off center. */
   & [data-part="launching"] {
     display: flex;
     position: absolute;
-    top: var(--noora-spacing-6);
+    top: calc(-1 * var(--noora-spacing-5));
     left: 50%;
     align-items: center;
     gap: var(--noora-spacing-5);

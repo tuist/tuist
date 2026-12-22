@@ -46,6 +46,8 @@ defmodule TuistWeb.SimulatorLive do
     "screenshot" => []
   }
 
+  @previews_page 20
+
   @impl true
   def mount(
         %{"simulator_id" => id} = params,
@@ -83,6 +85,8 @@ defmodule TuistWeb.SimulatorLive do
         install_projects: [],
         install_project: nil,
         install_search: "",
+        install_limit: @previews_page,
+        install_more?: false,
         installing: nil,
         installing_name: nil,
         # A Preview to launch once the device is ready, which the preview
@@ -141,7 +145,8 @@ defmodule TuistWeb.SimulatorLive do
      |> assign(
        install_projects: Simulators.installable_projects(simulator),
        install_project: nil,
-       install_search: ""
+       install_search: "",
+       install_limit: @previews_page
      )
      |> load_previews()
      |> push_event("open-modal", %{id: "simulator-install-modal"})}
@@ -149,11 +154,15 @@ defmodule TuistWeb.SimulatorLive do
 
   def handle_event("select_install_project", %{"value" => [value]}, socket) do
     project_id = Enum.find_value(socket.assigns.install_projects, &(to_string(&1.id) == value && &1.id))
-    {:noreply, socket |> assign(install_project: project_id) |> load_previews()}
+    {:noreply, socket |> assign(install_project: project_id, install_limit: @previews_page) |> load_previews()}
   end
 
   def handle_event("search_install", %{"search" => search}, socket),
-    do: {:noreply, socket |> assign(install_search: search) |> load_previews()}
+    do: {:noreply, socket |> assign(install_search: search, install_limit: @previews_page) |> load_previews()}
+
+  # The list's bottom scrolled into view: the next page.
+  def handle_event("more_previews", _params, %{assigns: %{install_more?: true}} = socket),
+    do: {:noreply, socket |> assign(install_limit: socket.assigns.install_limit + @previews_page) |> load_previews()}
 
   def handle_event("dismiss_install", _params, socket),
     do: {:noreply, push_event(socket, "close-modal", %{id: "simulator-install-modal"})}
@@ -640,9 +649,15 @@ defmodule TuistWeb.SimulatorLive do
   defp error_message(_reason),
     do: dgettext("dashboard_sandboxes", "The live view could not start. Reload the page to retry.")
 
+  # One more than the page shows tells whether another page follows.
   defp load_previews(%{assigns: %{can_manage: true}} = socket) do
-    %{simulator: simulator, install_project: project_id, install_search: search} = socket.assigns
-    assign(socket, previews: Simulators.installable_previews(simulator, project_id: project_id, search: search))
+    %{simulator: simulator, install_project: project_id, install_search: search, install_limit: limit} =
+      socket.assigns
+
+    previews =
+      Simulators.installable_previews(simulator, project_id: project_id, search: search, limit: limit + 1)
+
+    assign(socket, previews: Enum.take(previews, limit), install_more?: length(previews) > limit)
   end
 
   defp load_previews(socket), do: socket

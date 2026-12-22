@@ -200,6 +200,29 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "Dashboard")
   end
 
+  test "the preview picker loads the next page when its list scrolls to the end", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+    for _ <- 1..21,
+        do: AppBuildsFixtures.preview_fixture(project: project, supported_platforms: [:ios_simulator])
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    view |> element("#simulator-install-button") |> render_click()
+
+    rows = fn html -> length(Regex.scan(~r/id="simulator-install-[0-9a-f-]{36}"/, html)) end
+    html = render(view)
+    assert rows.(html) == 20
+    assert html =~ "Loading more previews"
+
+    html = render_hook(view, "more_previews", %{})
+    assert rows.(html) == 21
+    refute html =~ "Loading more previews"
+  end
+
   test "launches the preview it was opened with once the simulator boots, over its stream", %{
     conn: conn,
     account: account,
@@ -507,6 +530,28 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     {:ok, page, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     assert has_element?(page, "[data-part='back-button'][href='/#{account.name}/simulators']")
+  end
+
+  test "the simulators page starts on the newest runtime and leaves it to the Mac", %{conn: conn, account: account} do
+    account_id = account.id
+
+    expect(Simulators, :create, fn %{id: ^account_id}, "iPhone 18 Pro", opts ->
+      # None, so a warm simulator on the Mac's newest runtime still fits.
+      assert opts[:runtime] == nil
+
+      {:ok,
+       Repo.insert!(%Simulator{
+         account_id: account_id,
+         device_type: "iPhone 18 Pro",
+         state: :creating,
+         last_active_at: DateTime.utc_now(:second)
+       })}
+    end)
+
+    {:ok, list, _} = live(conn, ~p"/#{account.name}/simulators")
+    refute render(list) =~ ~s(value="latest")
+    render_submit(list, "create", %{})
+    assert {"/" <> _, _flash} = assert_redirect(list, 1_000)
   end
 
   test "the simulators page creates an iOS simulator on the chosen runtime", %{conn: conn, account: account} do

@@ -95,7 +95,7 @@
                 tooltip={
                   dgettext(
                     "dashboard_sandboxes",
-                    "The iOS version to run. Latest is the newest the Macs have."
+                    "The iOS version to run. It starts on the newest the Macs have."
                   )
                 }
                 tooltip_id="create-simulator-runtime-tooltip"
@@ -107,7 +107,6 @@
                 value={@create_runtime}
                 on_value_change="select_runtime"
               >
-                <:item value="latest" label={dgettext("dashboard_sandboxes", "Latest")} />
                 <:item :for={runtime <- runtime_choices()} value={runtime} label={runtime} />
               </.select>
             </div>
