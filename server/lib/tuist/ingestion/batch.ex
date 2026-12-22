@@ -4,6 +4,7 @@ defmodule Tuist.Ingestion.Batch do
   before a report is published. Outside a batch, existing schema buffers are used.
   """
 
+  alias Tuist.Ingestion.Bufferable
   alias Tuist.IngestRepo
 
   @key {__MODULE__, :batch}
@@ -74,20 +75,13 @@ defmodule Tuist.Ingestion.Batch do
 
   defp buffer_opts(schema) do
     opts = schema.buffer_opts()
+    source = schema.__schema__(:source)
 
-    if schema.__schema__(:source) in @report_fact_sources do
-      fields = opts.fields ++ [:shard_report_id]
-      types = opts.types ++ ["Nullable(UUID)"]
+    if source in @report_fact_sources do
+      statement =
+        Bufferable.insert_statement(source, opts.fields ++ [:shard_report_id], opts.types ++ ["Nullable(UUID)"])
 
-      %{
-        opts
-        | fields: fields,
-          types: types,
-          encoding_types: Ch.RowBinary.encoding_types(types),
-          header: IO.iodata_to_binary(Ch.RowBinary.encode_names_and_types(Enum.map(fields, &to_string/1), types)),
-          insert_sql:
-            "INSERT INTO #{schema.__schema__(:source)} (#{Enum.join(fields, ", ")}) FORMAT RowBinaryWithNamesAndTypes"
-      }
+      Map.merge(opts, statement)
     else
       opts
     end
@@ -102,7 +96,7 @@ defmodule Tuist.Ingestion.Batch do
       %{tables: tables} = batch ->
         case tables[schema] do
           %{chunks: [_ | _] = chunks, opts: opts} = table ->
-            {:ok, _} = IngestRepo.query(opts.insert_sql, [opts.header | Enum.reverse(chunks)], opts.insert_opts)
+            {:ok, _} = Bufferable.insert(IngestRepo, opts, Enum.reverse(chunks))
             Process.put(@key, put_in(batch, [:tables, schema], %{table | chunks: [], bytes: 0}))
             :ok
 

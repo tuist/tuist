@@ -11,6 +11,8 @@ defmodule Tuist.Ingestion.Bufferable do
   `TuistCommon.Ingestion.Bufferable` directly.
   """
 
+  alias TuistCommon.Ingestion.Bufferable
+
   defmacro __using__(_opts) do
     quote do
       use TuistCommon.Ingestion.Bufferable,
@@ -19,5 +21,7 @@ defmodule Tuist.Ingestion.Bufferable do
     end
   end
 
-  defdelegate compile_time_prepare(schema), to: TuistCommon.Ingestion.Bufferable
+  defdelegate compile_time_prepare(schema), to: Bufferable
+  defdelegate insert_statement(source, fields, types), to: Bufferable
+  defdelegate insert(repo, statement, rows), to: Bufferable
 end

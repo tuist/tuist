@@ -27,7 +27,13 @@ defmodule TuistCommon.Ingestion.Bufferable.BufferImpl do
       end
 
       def child_spec(child_opts) do
-        %{header: header, insert_sql: insert_sql, insert_opts: insert_opts} = opts()
+        %{
+          header: header,
+          insert_sql: insert_sql,
+          converting_insert_sql: converting_insert_sql,
+          insert_opts: insert_opts
+        } = opts()
+
         {settings, child_opts} = Keyword.pop(child_opts, :settings)
 
         insert_opts =
@@ -40,6 +46,7 @@ defmodule TuistCommon.Ingestion.Bufferable.BufferImpl do
             repo: @repo,
             header: header,
             insert_sql: insert_sql,
+            converting_insert_sql: converting_insert_sql,
             insert_opts: insert_opts
           )
 

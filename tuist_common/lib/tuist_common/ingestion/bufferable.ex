@@ -80,29 +80,80 @@ defmodule TuistCommon.Ingestion.Bufferable do
         Ecto.Adapters.ClickHouse.Schema.remap_type(type, schema, field)
       end)
 
-    encoding_types = Ch.RowBinary.encoding_types(types)
+    source = schema.__schema__(:source)
 
-    header =
-      fields
-      |> Enum.map(&to_string/1)
-      |> Ch.RowBinary.encode_names_and_types(types)
-      |> IO.iodata_to_binary()
+    source
+    |> insert_statement(fields, types)
+    |> Map.put(:insert_opts,
+      command: :insert,
+      encode: false,
+      source: source,
+      cast_params: []
+    )
+  end
 
-    insert_sql =
-      "INSERT INTO #{schema.__schema__(:source)} (#{Enum.join(fields, ", ")}) FORMAT RowBinaryWithNamesAndTypes"
+  @doc false
+  def insert_statement(source, fields, types) do
+    into = "INSERT INTO #{source} (#{Enum.join(fields, ", ")})"
 
     %{
       fields: fields,
       types: types,
-      encoding_types: encoding_types,
-      header: header,
-      insert_sql: insert_sql,
-      insert_opts: [
-        command: :insert,
-        encode: false,
-        source: schema.__schema__(:source),
-        cast_params: []
-      ]
+      encoding_types: Ch.RowBinary.encoding_types(types),
+      header:
+        fields
+        |> Enum.map(&to_string/1)
+        |> Ch.RowBinary.encode_names_and_types(types)
+        |> IO.iodata_to_binary(),
+      insert_sql: "#{into} FORMAT RowBinaryWithNamesAndTypes",
+      converting_insert_sql:
+        "#{into} #{converting_select(fields, types)} FORMAT RowBinaryWithNamesAndTypes"
     }
   end
+
+  @doc """
+  Inserts RowBinary `rows` with a statement `insert_statement/3` prepared.
+
+  ClickHouse rejects the batch when a column's type in the header is not exactly
+  the table's, and a migration that changes a type, such as one that adds a value
+  to an `Enum8`, runs while the previous release still writes. Such a batch is
+  inserted again with `converting_insert_sql`, which has ClickHouse convert the
+  types this release was compiled with to the table's. It is not the default
+  because ClickHouse never inserts an `INSERT ... SELECT` asynchronously.
+  """
+  def insert(repo, %{header: header, insert_opts: insert_opts} = statement, rows) do
+    case repo.query(statement.insert_sql, [header | rows], insert_opts) do
+      {:error, %Ch.Error{code: 117, message: "Code: 117. DB::Exception: Type of " <> _}} ->
+        repo.query(statement.converting_insert_sql, [header | rows], insert_opts)
+
+      result ->
+        result
+    end
+  end
+
+  # Enums go through their names: ClickHouse converts one enum to another by
+  # number without checking it, so a value the table doesn't have would be stored
+  # and make the column unreadable. Converting from the name rejects it.
+  defp converting_select(fields, types) do
+    columns =
+      fields
+      |> Enum.zip(types)
+      |> Enum.map(fn {field, type} -> {field, encode_type(type)} end)
+
+    structure =
+      columns
+      |> Enum.map_join(", ", fn {field, type} -> "`#{field}` #{type}" end)
+      |> String.replace("\\", "\\\\")
+      |> String.replace("'", "\\'")
+
+    select =
+      Enum.map_join(columns, ", ", fn {field, type} ->
+        if type =~ "Enum", do: "toString(#{field})", else: to_string(field)
+      end)
+
+    "SELECT #{select} FROM input('#{structure}')"
+  end
+
+  defp encode_type(type) when is_binary(type), do: type
+  defp encode_type(type), do: type |> Ch.Types.encode() |> IO.iodata_to_binary()
 end
