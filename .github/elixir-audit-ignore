@@ -38,11 +38,6 @@ atlas/mix.lock boruta EEF-CVE-2026-65635
 atlas/mix.lock cloak EEF-CVE-2026-95105
 atlas/mix.lock cloak_ecto EEF-CVE-2026-94206
 atlas/mix.lock ecto EEF-CVE-2026-118391
-atlas/mix.lock hackney EEF-CVE-2026-115693
-atlas/mix.lock hackney EEF-CVE-2026-47069
-atlas/mix.lock hackney EEF-CVE-2026-47071
-atlas/mix.lock hackney EEF-CVE-2026-47075
-atlas/mix.lock hackney EEF-CVE-2026-47076
 atlas/mix.lock idna EEF-CVE-2026-117678
 atlas/mix.lock mdex EEF-CVE-2026-131906
 atlas/mix.lock mdex EEF-CVE-2026-134916
