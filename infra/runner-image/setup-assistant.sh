@@ -54,9 +54,13 @@ run_setup_assistant() {
     kill -0 "$setup_pid" 2>/dev/null || break
     sleep 1
   done
+  # A hang is the same flaky launch: return so the caller stops it and retries.
   if kill -0 "$setup_pid" 2>/dev/null; then
     echo 'Setup Assistant did not finish unattended within 120 seconds' >&2
-    exit 1
+    kill "$setup_pid" 2>/dev/null || true
+    wait "$setup_pid" 2>/dev/null || true
+    trap - EXIT
+    return 124
   fi
   local status=0
   wait "$setup_pid" || status=$?
