@@ -383,9 +383,12 @@ public struct TreeShakePrunedTargetsGraphMapper: GraphMapping {
     ) -> TestPlan? {
         let testTargets = testPlan.testTargets.filter { sourceTargets.contains($0.target) }
         if testTargets.isEmpty {
-            // Keep unresolved references for diagnostics, but never revive a plan emptied by pruning.
+            // Keep unresolved references for diagnostics, but never revive a plan emptied by pruning. A plan that
+            // lists no targets has nothing to diagnose, and keeping it would keep its scheme, and an emptied project
+            // hosting that scheme along with its package references, in the workspace.
             let wasPruned = testPlan.testTargets.contains { prunedTargets.contains($0.target) }
-            return testPlan.kind == .referenced && !wasPruned ? testPlan : nil
+            let hasUnresolvedTargets = !testPlan.testTargets.isEmpty && !wasPruned
+            return testPlan.kind == .referenced && hasUnresolvedTargets ? testPlan : nil
         } else {
             let codeCoverageTargets = testPlan.codeCoverageTargets.filter(sourceTargets.contains)
             let coverage = testPlan.coverage.map {

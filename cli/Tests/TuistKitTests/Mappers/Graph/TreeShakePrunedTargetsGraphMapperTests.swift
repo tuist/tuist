@@ -1250,6 +1250,62 @@ struct TreeShakePrunedTargetsGraphMapperEmptiedProjectSchemesTests {
         #expect(gotGraph.workspace.projects == [featureProjectPath])
         #expect(GraphTraverser(graph: gotGraph).schemes().contains(where: { $0.name == "AppTests" }) == false)
     }
+
+    @Test func map_removes_an_emptied_project_whose_scheme_only_keeps_a_hand_written_test_plan_without_targets() throws {
+        // Given: the game project's scheme builds its pruned app and references a hand-written plan that lists
+        // no test targets. The project declares a local package that no kept target uses.
+        let gameProjectPath = try AbsolutePath(validating: "/Game")
+        let featureProjectPath = try AbsolutePath(validating: "/Feature")
+
+        let game = Target.test(name: "Game", product: .app, metadata: .metadata(tags: ["tuist:prunable"]))
+        let featureTests = Target.test(name: "FeatureTests", product: .unitTests)
+
+        let gameProject = Project.test(
+            path: gameProjectPath,
+            targets: [game],
+            packages: [.local(path: try AbsolutePath(validating: "/Game/Packages/MissingManifest"))],
+            schemes: [
+                Scheme.test(
+                    name: "Game",
+                    buildAction: .test(targets: [.init(projectPath: gameProjectPath, name: game.name)]),
+                    testAction: .test(
+                        targets: [],
+                        testPlans: [
+                            TestPlan(
+                                path: try AbsolutePath(validating: "/Game/GameTests.xctestplan"),
+                                testTargets: [],
+                                isDefault: true
+                            ),
+                        ]
+                    ),
+                    runAction: nil
+                ),
+            ]
+        )
+        let featureProject = Project.test(path: featureProjectPath, targets: [featureTests])
+
+        let graph = Graph.test(
+            path: featureProjectPath,
+            workspace: Workspace.test(projects: [gameProjectPath, featureProjectPath]),
+            projects: [
+                gameProjectPath: gameProject,
+                featureProjectPath: featureProject,
+            ],
+            dependencies: [
+                .target(name: game.name, path: gameProjectPath): [
+                    .packageProduct(path: gameProjectPath, product: "MissingManifest", type: .runtime),
+                ],
+            ]
+        )
+
+        // When
+        let (gotGraph, _, _) = try subject.map(graph: graph, environment: MapperEnvironment())
+
+        // Then
+        #expect(gotGraph.projects[gameProjectPath] == nil)
+        #expect(gotGraph.workspace.projects == [featureProjectPath])
+        #expect(GraphTraverser(graph: gotGraph).schemes().contains(where: { $0.name == "Game" }) == false)
+    }
 }
 
 @Suite(.coverageAttribution)
