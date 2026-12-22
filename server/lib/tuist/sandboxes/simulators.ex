@@ -1627,11 +1627,13 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   # The host's last simulator takes the host with it, and a spare the account
-  # never claimed goes too. Checked and marked under
-  # the create lock, so a create taking a slot on it either comes first and
-  # keeps the host, or comes after and boots a new one.
+  # never claimed goes too. Checked and marked under the create lock, so a
+  # create taking a slot on it either comes first and keeps the host, or comes
+  # after and boots a new one. Only the call that marks it deletes it, since
+  # two that let go of it together both find it empty; a delete its node failed
+  # goes again from the node's next report (`Sandboxes`).
   defp delete_empty_host(%Sandbox{} = host) do
-    {:ok, empty?} =
+    {:ok, marked?} =
       Repo.transaction(fn ->
         # No create takes a slot on an unowned (warm) host, so it needs no lock.
         if host.account_id,
@@ -1644,13 +1646,17 @@ defmodule Tuist.Sandboxes.Simulators do
         # `host_with_slot/2` passes over a host whose delete was asked for.
         if empty? do
           Repo.delete_all(held)
-          Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])
-        end
 
-        empty?
+          {marked, _} =
+            Repo.update_all(from(s in Sandbox, where: s.id == ^host.id and is_nil(s.delete_requested_at)),
+              set: [delete_requested_at: now()]
+            )
+
+          marked == 1
+        end
       end)
 
-    if empty? do
+    if marked? do
       case Sandboxes.delete(host) do
         {:ok, _} ->
           :ok

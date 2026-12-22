@@ -240,6 +240,20 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert Simulators.creator(unknown) == %{name: nil, kind: :unknown}
   end
 
+  test "a simulator deleted again while its Mac's delete is in flight deletes the Mac once" do
+    {:ok, simulator} = Simulators.create(AccountsFixtures.account_fixture(), "iPhone 18 Pro")
+
+    # The user's delete meets the idle reaper's. A second delete of the Mac
+    # would take its row first, and this one would raise.
+    expect(Sandboxes, :delete, fn mac ->
+      {:ok, _} = Simulators.delete(simulator)
+      Repo.delete(mac)
+    end)
+
+    assert {:ok, _} = Simulators.delete(simulator)
+    refute Repo.get(Sandbox, simulator.sandbox_id)
+  end
+
   test "a Mac goes with its last simulator" do
     account = AccountsFixtures.account_fixture()
     {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
