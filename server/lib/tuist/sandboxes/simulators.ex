@@ -556,30 +556,27 @@ defmodule Tuist.Sandboxes.Simulators do
         preload: [project: project]
       )
 
-    query =
-      case Keyword.get(opts, :project_id) do
-        nil -> query
-        project_id -> where(query, [_p, project], project.id == ^project_id)
-      end
+    query
+    |> filter_project(Keyword.get(opts, :project_id))
+    |> filter_search(opts |> Keyword.get(:search, "") |> to_string() |> String.trim())
+    |> Repo.all()
+  end
 
-    query =
-      case opts |> Keyword.get(:search, "") |> to_string() |> String.trim() do
-        "" ->
-          query
+  defp filter_project(query, nil), do: query
+  defp filter_project(query, project_id), do: where(query, [_p, project], project.id == ^project_id)
 
-        search ->
-          pattern = "%" <> String.replace(search, ~r/[\\%_]/, "\\\\\\0") <> "%"
+  defp filter_search(query, ""), do: query
 
-          where(
-            query,
-            [p],
-            ilike(p.display_name, ^pattern) or ilike(p.bundle_identifier, ^pattern) or
-              ilike(p.git_branch, ^pattern) or ilike(p.version, ^pattern) or ilike(p.track, ^pattern) or
-              ilike(p.release_notes, ^pattern)
-          )
-      end
+  defp filter_search(query, search) do
+    pattern = "%" <> String.replace(search, ~r/[\\%_]/, "\\\\\\0") <> "%"
 
-    Repo.all(query)
+    where(
+      query,
+      [p],
+      ilike(p.display_name, ^pattern) or ilike(p.bundle_identifier, ^pattern) or
+        ilike(p.git_branch, ^pattern) or ilike(p.version, ^pattern) or ilike(p.track, ^pattern) or
+        ilike(p.release_notes, ^pattern)
+    )
   end
 
   @doc """
