@@ -28,7 +28,7 @@ public struct StaticXCFrameworkAppIntentsMetadataGraphMapper: GraphMapping {
             guard graphTarget.target.product.runnable else { continue }
 
             let metadataDependencies = try await appIntentsMetadataDependencies(
-                graph: graph,
+                graphTraverser: graphTraverser,
                 graphTarget: graphTarget
             )
             guard !metadataDependencies.isEmpty else { continue }
@@ -95,11 +95,11 @@ public struct StaticXCFrameworkAppIntentsMetadataGraphMapper: GraphMapping {
         )
     }
 
+    /// The traverser can come from the graph before any script was added: it only reads the graph's dependencies.
     private func appIntentsMetadataDependencies(
-        graph: Graph,
+        graphTraverser: GraphTraverser,
         graphTarget: GraphTarget
     ) async throws -> [AppIntentsMetadataDependency] {
-        let graphTraverser = GraphTraverser(graph: graph)
         let dependencies = try graphTraverser.staticXCFrameworkAppIntentsMetadata(
             path: graphTarget.path,
             name: graphTarget.target.name
