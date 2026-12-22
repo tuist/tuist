@@ -12,11 +12,18 @@ defmodule Noora.Checkbox do
   use Phoenix.Component
 
   import Noora.CheckboxControl
+  import Noora.Icon
+  import Noora.Tooltip
 
   alias Phoenix.HTML.FormField
 
   attr(:label, :string, required: true, doc: "The label of the checkbox.")
   attr(:description, :string, default: nil, doc: "An optional description.")
+
+  attr(:tooltip, :string,
+    default: nil,
+    doc: "Help text shown in a tooltip from an icon after the label, instead of a description. Requires `id`."
+  )
   attr(:indeterminate, :boolean, default: false, doc: "Whether the checkbox is indeterminate.")
   attr(:disabled, :boolean, default: false, doc: "Whether the checkbox is disabled.")
   attr(:id, :string, default: nil, doc: "The id of the checkbox.")
@@ -71,6 +78,14 @@ defmodule Noora.Checkbox do
           <span :if={@description} data-part="description">{@description}</span>
         </div>
       </label>
+      <%!-- Outside the label, so clicking the icon doesn't toggle the box. --%>
+      <div :if={@tooltip} data-part="tooltip">
+        <.tooltip id={"#{@id}-tooltip"} title={@tooltip} placement="top-start">
+          <:trigger :let={attrs}>
+            <span {attrs} tabindex="0" aria-label={@tooltip}><.alert_circle /></span>
+          </:trigger>
+        </.tooltip>
+      </div>
     </div>
     """
   end

@@ -83,6 +83,34 @@
     font: var(--noora-font-body-small);
   }
 
+  &:has(> [data-part="tooltip"]) {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+  }
+
+  & > [data-part="tooltip"] {
+    display: flex;
+    color: var(--noora-surface-label-secondary);
+
+    & [data-part="trigger"] {
+      display: flex;
+      cursor: help;
+      outline: none;
+
+      &:hover,
+      &:focus-visible {
+        color: var(--noora-surface-label-primary);
+      }
+    }
+
+    & svg {
+      flex-shrink: 0;
+      width: var(--noora-icon-size-medium);
+      height: var(--noora-icon-size-medium);
+    }
+  }
+
   & [data-part="hidden-input"]:not([value]) {
     display: none;
   }
