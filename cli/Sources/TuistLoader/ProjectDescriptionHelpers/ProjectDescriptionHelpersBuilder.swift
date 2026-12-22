@@ -266,6 +266,10 @@ public final class ProjectDescriptionHelpersBuilder: ProjectDescriptionHelpersBu
         var command: [String] = [
             "/usr/bin/xcrun", "swiftc",
             "-module-name", moduleName,
+            // Without it the driver runs one frontend job per file, one at a time, and every job parses
+            // all the files again, so compile time grows with the square of the file count: 458 helper
+            // files took 24.5s on an 8-core Mac, and 1.1s as a single whole-module job.
+            "-wmo",
             "-emit-module",
             "-emit-module-path", outputDirectory.appending(component: "\(moduleName).swiftmodule").pathString,
             "-parse-as-library",

@@ -172,4 +172,32 @@ struct ProjectDescriptionHelpersBuilderRecencyTests {
         let lastUsed = try #require(try await fileSystem.fileMetadata(at: moduleCacheDirectory)?.lastModificationDate)
         #expect(lastUsed > compiledAt)
     }
+
+    @Test(.inTemporaryDirectory) func build_compilesTheHelpersAsAWholeModule() async throws {
+        // Given
+        let cacheDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let path: AbsolutePath = "/path/to/helpers/1"
+        let searchPaths = try await ProjectDescriptionSearchPaths.paths(for: ResourceLocator().projectDescription())
+        commandRunner.defaultCaptureStubs = (nil, nil, 0)
+        projectDescriptionHelpersHasher.stubHash = { $0.basename }
+        helpersDirectoryLocator.locateStub = path
+
+        // When
+        _ = try await ProjectDescriptionHelpersBuilder(
+            projectDescriptionHelpersHasher: projectDescriptionHelpersHasher,
+            cacheDirectory: cacheDirectory,
+            helpersDirectoryLocator: helpersDirectoryLocator,
+            commandRunner: commandRunner
+        )
+        .build(
+            at: path,
+            projectDescriptionSearchPaths: searchPaths,
+            projectDescriptionHelperPlugins: []
+        )
+
+        // Then: without -wmo the driver runs one frontend job per file, one at a time, and each job
+        // parses every file again, so a 458-file helpers module took 24.5s instead of about 1s.
+        let command = try #require(commandRunner.calls.first)
+        #expect(command.split(separator: " ").contains("-wmo"))
+    }
 }
