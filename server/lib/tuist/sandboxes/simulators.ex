@@ -8,8 +8,8 @@ defmodule Tuist.Sandboxes.Simulators do
   `session` to the device tools. Up to four of one account's iOS simulators
   share a Mac (`max_per_host/1`, see `@max_per_host`). An Android
   emulator is an AVD named by that `id` on a Linux sandbox of the `android`
-  template, three to a host. A create past that boots another host for the
-  account. Hosts never hold two accounts' simulators: simulators are
+  template, one to a host (`max_per_host(:android)`). A create past that
+  boots another host for the account. Hosts never hold two accounts' simulators: simulators are
   processes of the VM, and the VM is the only boundary between accounts.
 
   The hosts are ordinary sandboxes of the account (`purpose: :agent`), so
