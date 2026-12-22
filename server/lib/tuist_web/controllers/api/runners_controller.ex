@@ -583,7 +583,7 @@ defmodule TuistWeb.API.RunnersController do
 
     Follow the job with `getRunnerJob` and `listRunnerJobLogs`, or subscribe a webhook endpoint to `runner_job.started` and `runner_job.completed`. A request with an `idempotency_key` already used in the account returns that job with 200 instead of creating another one.
 
-    Jobs are untrusted: they get no cache signing grant and no shared cache volumes. They do check out from a cached copy of `repository_url` kept on the runner hosts, unless `cached_checkout` is false, and the script finds the checkout's path in `TUIST_JOB_CHECKOUT`. Only jobs whose `ref` is `refs/heads/<default_branch>` update that copy.
+    Jobs are untrusted: they get no cache signing grant and no shared cache volumes. They do check out from a cached copy of `repository_url` kept on the runner hosts, unless `cached_checkout` or `checkout` is false, and the script finds the checkout's path in `TUIST_JOB_CHECKOUT`. Only jobs whose `ref` is `refs/heads/<default_branch>` update that copy.
     """,
     operation_id: "createRunnerJob",
     parameters: @account_parameters,
@@ -623,6 +623,11 @@ defmodule TuistWeb.API.RunnersController do
              type: :boolean,
              description:
                "Whether the job checks out from the repository's cached copy on the runner hosts. Defaults to true."
+           },
+           checkout: %Schema{
+             type: :boolean,
+             description:
+               "Whether the runner checks out commit_sha before the script runs. Defaults to true. With false, the script starts in an empty TUIST_JOB_CHECKOUT directory and no cached checkout is used, for scripts that check out the repository themselves."
            },
            name: %Schema{type: :string, description: "The job name. Defaults to job."},
            script: %Schema{
@@ -672,6 +677,7 @@ defmodule TuistWeb.API.RunnersController do
         :ref,
         :default_branch,
         :cached_checkout,
+        :checkout,
         :name,
         :script,
         :env,

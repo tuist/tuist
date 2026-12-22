@@ -101,7 +101,8 @@ defmodule Tuist.Runners.APIJobs do
           ref: attrs[:ref] || "",
           commit_sha: attrs[:commit_sha],
           default_branch: attrs[:default_branch],
-          cached_checkout: Map.get(attrs, :cached_checkout, true),
+          # A job that skips the checkout has nothing to mount a cached one at.
+          cached_checkout: attrs[:checkout] != false and Map.get(attrs, :cached_checkout, true),
           payload: JSON.encode!(payload)
         })
 
@@ -168,7 +169,10 @@ defmodule Tuist.Runners.APIJobs do
     timeout = attrs[:timeout_minutes] || @default_timeout_minutes
     script = attrs[:script]
 
-    case Enum.find(["script", "timeout_minutes", "env", "secrets", "clone_token"], &(not valid_field?(&1, attrs))) do
+    case Enum.find(
+           ["script", "timeout_minutes", "env", "secrets", "clone_token", "checkout"],
+           &(not valid_field?(&1, attrs))
+         ) do
       nil ->
         {:ok,
          put_github_clone(
@@ -177,7 +181,8 @@ defmodule Tuist.Runners.APIJobs do
              "env" => attrs[:env] || %{},
              "secrets" => attrs[:secrets] || %{},
              "clone_token" => attrs[:clone_token],
-             "timeout_seconds" => timeout * 60
+             "timeout_seconds" => timeout * 60,
+             "checkout" => attrs[:checkout] != false
            },
            attrs[:github_clone]
          )}
@@ -209,6 +214,7 @@ defmodule Tuist.Runners.APIJobs do
   defp valid_field?("env", attrs), do: valid_variables?(attrs[:env])
   defp valid_field?("secrets", attrs), do: valid_variables?(attrs[:secrets])
   defp valid_field?("clone_token", attrs), do: is_nil(attrs[:clone_token]) or is_binary(attrs[:clone_token])
+  defp valid_field?("checkout", attrs), do: is_nil(attrs[:checkout]) or is_boolean(attrs[:checkout])
 
   defp valid_variables?(nil), do: true
 

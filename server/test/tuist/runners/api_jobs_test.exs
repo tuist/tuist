@@ -111,6 +111,15 @@ defmodule Tuist.Runners.APIJobsTest do
 
       assert {:ok, opted_out, :created} = APIJobs.create_job(account, attrs(%{cached_checkout: false}))
       assert {opted_out.default_branch, opted_out.cached_checkout} == {nil, false}
+
+      assert {:ok, unchecked, :created} =
+               APIJobs.create_job(account, attrs(%{checkout: false, default_branch: "main"}))
+
+      assert unchecked.cached_checkout == false
+      assert {:ok, %{"checkout" => false}} = APIJobs.mint_acquisition(account.id, unchecked.workflow_job_id)
+      assert {:ok, %{"checkout" => true}} = APIJobs.mint_acquisition(account.id, named.workflow_job_id)
+
+      assert {:error, {:invalid, "checkout"}} = APIJobs.create_job(account, attrs(%{checkout: "no"}))
     end
 
     test "accepts the profile's runs-on label", %{account: account, profile: profile} do
