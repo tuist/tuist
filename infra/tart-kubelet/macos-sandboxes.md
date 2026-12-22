@@ -167,8 +167,8 @@ its presigned URL, which the server signs anew for every attempt.
 Account sandbox concurrency quotas also apply to native creation and resume,
 including resident resume. Macs have their own per-account budget in macOS
 vCPUs (`sandbox_macos_vcpus_limit`), separate from Linux sandboxes; each VM
-counts at least 8, half a host. Paid accounts with the
-`sandbox_concurrency_growth` flag grow it automatically, up to 96 (twelve Macs),
+counts at least 8, half a host. Paid accounts (Pro and Enterprise) grow it
+automatically, up to 96 (twelve Macs),
 which the fleet bounds. Pausing releases the account's active concurrency
 quota; a retained VM still holds its full host reservation against CI capacity.
 

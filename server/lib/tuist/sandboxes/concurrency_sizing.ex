@@ -1,7 +1,7 @@
 defmodule Tuist.Sandboxes.ConcurrencySizing do
   @moduledoc """
-  Growth-only sandbox limits for paid accounts that opt in
-  (`FeatureFlags.sandbox_concurrency_growth_enabled?/1`), one budget per
+  Growth-only sandbox limits for every account on a paid plan (Pro or
+  Enterprise; Air and free accounts keep their limits), one budget per
   platform as `Tuist.Sandboxes.Concurrency` admits them, and the iOS
   simulator limit (`:simulators`, which `Tuist.Sandboxes.Simulators`
   admits). It follows `Tuist.Runners.ConcurrencySizing`'s rules.
@@ -108,10 +108,7 @@ defmodule Tuist.Sandboxes.ConcurrencySizing do
     end
   end
 
-  defp eligible?(account) do
-    Billing.effective_plan(account) in [:pro, :enterprise] and
-      Tuist.FeatureFlags.sandbox_concurrency_growth_enabled?(account)
-  end
+  defp eligible?(account), do: Billing.effective_plan(account) in [:pro, :enterprise]
 
   defp active_account_ids(:refused, now) do
     Repo.all(

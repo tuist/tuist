@@ -18,7 +18,6 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
   alias Tuist.Sandboxes.Simulator
 
   setup do
-    stub(Tuist.FeatureFlags, :sandbox_concurrency_growth_enabled?, fn _ -> true end)
     account = paid_account(%{sandbox_vcpus_limit: 64, sandbox_memory_gb_limit: 128, sandbox_macos_vcpus_limit: 48})
     %{account: account}
   end
@@ -122,7 +121,7 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
     assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :linux, :daily)
   end
 
-  test "holds Air accounts, accounts without the flag, operator edits and the hourly budget", %{account: account} do
+  test "holds Air accounts, operator edits and the hourly budget", %{account: account} do
     air = account_fixture()
 
     for subject <- [account, air] do
@@ -131,10 +130,6 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
     end
 
     assert {:ok, :unchanged} = ConcurrencySizing.grow(air, :darwin, :refused)
-
-    stub(Tuist.FeatureFlags, :sandbox_concurrency_growth_enabled?, fn _ -> false end)
-    assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :darwin, :refused)
-    stub(Tuist.FeatureFlags, :sandbox_concurrency_growth_enabled?, fn _ -> true end)
 
     # An operator's edit, even one that changed nothing for this platform's
     # pressure, holds growth for a day.

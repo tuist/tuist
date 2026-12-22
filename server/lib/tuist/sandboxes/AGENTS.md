@@ -1155,7 +1155,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   Cloud iOS simulators' Macs (`simulator_host`) charge neither: their
   simulators count against `simulator_concurrency_limit` instead (see Cloud
   simulators). Android emulator hosts charge the Linux budget.
-  Paid accounts with the `sandbox_concurrency_growth` flag grow all three, never
+  Paid accounts (Pro and Enterprise, not Air) grow all three, never
   shrink them (`Tuist.Sandboxes.ConcurrencySizing`, `ConcurrencySizingWorker`):
   hourly from the second-highest of fourteen days' peaks
   (`Analytics.daily_peaks/3`) and every five minutes from refusals at the
@@ -1954,7 +1954,7 @@ socket, the poller and the caller share a replica:
   simulators at once (`creating` or `ready`), its own limit rather than the
   macOS vCPU one: 4 (one Mac) on the free plan and 8 on paid plans, raised
   by `Concurrency.raise_to_plan_defaults/2`, set in the ops account page,
-  and grown for paid accounts with the `sandbox_concurrency_growth` flag by
+  and grown for paid accounts by
   `ConcurrencySizing`'s `:simulators` platform (daily from
   `Analytics.daily_peaks/3`'s `simulators`, and by at most one Mac from
   the last 15 minutes' refusals, however many, since a client retrying in a
