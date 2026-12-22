@@ -597,6 +597,15 @@ spec:
     {{- with dig "minLearnedWarmPoolFloor" 0 $shapeAutoscaling }}
     minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- with dig "learnedSpareHoldMinutes" 0 $shapeAutoscaling }}
+    learnedSpareHoldMinutes: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareFromHourUTC" 0 $shapeAutoscaling }}
+    learnedSpareFromHourUTC: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareUntilHourUTC" 0 $shapeAutoscaling }}
+    learnedSpareUntilHourUTC: {{ . }}
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $shapeAutoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $shapeAutoscaling }}
   {{- end }}

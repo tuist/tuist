@@ -2382,6 +2382,13 @@ rackFleet:
         # days to 12-16, in fan-outs of up to 12 a minute, none of which
         # waited over 10 s, while the six idle runners held about 10 of the
         # rack's 76 slots at peak.
+        # It holds the six around the clock (learnedSpare 0 to 24 UTC), not
+        # only for an hour after the pool's last job: from 21 to 22 Dec it
+        # kept 3 to 4, idle runners sat below the learned six 53% of the day,
+        # and bursts of 3 to 5 jobs at 19:16 and 05:52 UTC booted cold (16 to
+        # 38 s), which lifted the 16 vCPU p90 from 7.7 s to 25.4 s. The six
+        # idle runners hold six whole hosts overnight but still yield to every
+        # pool's queued jobs.
         shapes:
           16vcpu-48gb:
             autoscaling:
@@ -2389,6 +2396,8 @@ rackFleet:
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 6
               minLearnedWarmPoolFloor: 6
+              learnedSpareFromHourUTC: 0
+              learnedSpareUntilHourUTC: 24
               maxReplicas: 41
       # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
