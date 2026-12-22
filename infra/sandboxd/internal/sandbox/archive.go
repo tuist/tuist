@@ -1042,7 +1042,11 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	if err != nil {
 		stopServing()
 		server.Close()
-		<-served
+		// A memory server that stopped first left the guest's faults
+		// unserved, which is why it did not answer.
+		if serveErr := <-served; serveErr != nil && !errors.Is(serveErr, uffd.ErrProcessGone) {
+			log.Warn("the archived memory's server stopped during the restore", "error", serveErr)
+		}
 		return protocol.CreateResult{}, err
 	}
 	if disks != nil {

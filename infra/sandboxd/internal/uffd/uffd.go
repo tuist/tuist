@@ -48,6 +48,14 @@ const (
 // fetchBackoff is a variable so tests do not wait it out.
 var fetchBackoff = time.Second
 
+// chunkReadTimeout bounds one attempt at reading a chunk, so a read the
+// store stalls on is retried instead of holding a fault until the restore's
+// readiness wait gives up: the HTTP client bounds only the response
+// headers, at 2 minutes, and not the body. A chunk is 1 MiB, which the
+// in-rack store serves in milliseconds. A variable so tests do not wait it
+// out.
+var chunkReadTimeout = 30 * time.Second
+
 // yieldMax bounds how long one background read waits for the guest's fault
 // reads (Options.YieldToFaults), so the prefetch and the fill still progress
 // while the guest faults without pause. A variable so tests can hold it.
@@ -511,7 +519,9 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 	var err error
 	readStart := time.Now()
 	for attempt := 1; ; attempt++ {
-		data, err = s.src.Chunk(ctx, i)
+		readCtx, cancel := context.WithTimeout(ctx, chunkReadTimeout)
+		data, err = s.src.Chunk(readCtx, i)
+		cancel()
 		if err == nil || ctx.Err() != nil || attempt == fetchAttempts {
 			break
 		}

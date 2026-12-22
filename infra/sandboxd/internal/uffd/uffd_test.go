@@ -522,6 +522,31 @@ func TestFileServesTheImageAndSkipsItsHoles(t *testing.T) {
 	}
 }
 
+// stallingSource never answers its first read of a chunk, as a store whose
+// range read stalls.
+type stallingSource struct {
+	*memSource
+	stalled sync.Map
+}
+
+func (s *stallingSource) Chunk(ctx context.Context, i int) ([]byte, error) {
+	if _, seen := s.stalled.LoadOrStore(i, true); !seen {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.memSource.Chunk(ctx, i)
+}
+
+func TestAFaultOnAStalledReadIsServedByARetry(t *testing.T) {
+	chunkReadTimeout, fetchBackoff = 100*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { chunkReadTimeout, fetchBackoff = 30*time.Second, time.Second })
+	src := &stallingSource{memSource: newSource()}
+	r := start(t, src, Options{FaultWorkers: 1})
+	if got := r.touch(t, "0"); got != digest(src.data[:pageSize]) {
+		t.Fatalf("guest read the wrong page")
+	}
+}
+
 func TestServeFailsWhenAChunkCannotBeFetched(t *testing.T) {
 	fetchBackoff = time.Millisecond
 	src := newSource()
