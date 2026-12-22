@@ -3,7 +3,7 @@
     :if={@user_agent.os.family != "iOS" and not @desktop_preview}
     id="download-tuist-app-alert"
     phx-hook="DeeplinkValidation"
-    data-deeplink-element-id="preview-run-button"
+    data-deeplink-selector="a[href^='tuist:open-preview']"
     size="large"
     status="information"
     dismissible
@@ -115,22 +115,61 @@
     >
       <:icon_left><.download /></:icon_left>
     </.button>
+    <%!-- While a simulator starts, the split button is replaced: LiveView leaves
+    its markup to the dropdown hook, so it cannot show the progress itself. --%>
     <.button
-      :if={@simulator_run}
-      id="preview-run-in-simulator"
-      label={
-        if @starting_simulator,
-          do: dgettext("dashboard_previews", "Starting simulator…"),
-          else: dgettext("dashboard_previews", "Run in simulator")
-      }
+      :if={@starting_simulator}
+      id="preview-run-starting"
+      label={dgettext("dashboard_previews", "Starting simulator…")}
       variant="secondary"
-      phx-click="run_in_simulator"
-      disabled={@starting_simulator}
+      size="large"
+      disabled
     >
-      <:icon_left><.icon name="device_mobile" /></:icon_left>
+      <:icon_left><.player_play /></:icon_left>
+    </.button>
+    <%!-- Run defaults to the browser and offers the Tuist app beside it. --%>
+    <.button_dropdown
+      :if={(not @starting_simulator and @simulator_run) && not is_nil(@run_button_href)}
+      id="preview-run-dropdown"
+      label={dgettext("dashboard_previews", "Run")}
+      size="large"
+      align="end"
+      phx-click="run_in_simulator"
+    >
+      <:icon_left><.player_play /></:icon_left>
+      <.menu_item
+        id="preview-run-in-browser"
+        value="browser"
+        label={dgettext("dashboard_previews", "In the browser")}
+        description={dgettext("dashboard_previews", "Streams a cloud simulator in this page")}
+        on_click="run_in_simulator"
+      >
+        <:icon><.icon name="world" /></:icon>
+      </.menu_item>
+      <.menu_item
+        id="preview-run-button"
+        value="app"
+        label={dgettext("dashboard_previews", "In the Tuist app")}
+        description={
+          dgettext("dashboard_previews", "Opens the preview in the Tuist app on your Mac")
+        }
+        href={@run_button_href}
+      >
+        <:icon><.icon name="device_laptop" /></:icon>
+      </.menu_item>
+    </.button_dropdown>
+    <.button
+      :if={(not @starting_simulator and @simulator_run) && is_nil(@run_button_href)}
+      id="preview-run-in-browser-button"
+      label={dgettext("dashboard_previews", "Run")}
+      variant="primary"
+      size="large"
+      phx-click="run_in_simulator"
+    >
+      <:icon_left><.player_play /></:icon_left>
     </.button>
     <.button
-      :if={not is_nil(@run_button_href)}
+      :if={not @starting_simulator and is_nil(@simulator_run) and not is_nil(@run_button_href)}
       id="preview-run-button"
       label={dgettext("dashboard_previews", "Run")}
       variant="primary"

@@ -229,7 +229,11 @@ defmodule TuistWeb.PreviewLiveTest do
       live(conn, ~p"/#{organization.account.name}/#{project.name}/previews/#{preview.id}")
 
     # Then
-    assert has_element?(lv, "#preview-run-button span", "Run")
+    html = render(lv)
+    assert has_element?(lv, "#preview-run-dropdown-button", "Run")
+
+    assert ["tuist:open-preview?" <> _] =
+             html |> Floki.parse_document!() |> Floki.find("#preview-run-button") |> Floki.attribute("href")
   end
 
   test "it requires authenticated user when the preview is :app_bundle", %{
@@ -465,8 +469,14 @@ defmodule TuistWeb.PreviewLiveTest do
         {:ok, insert_simulator(account_id, user_id, :ios, :creating)}
       end)
 
-      {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
-      view |> element("#preview-run-in-simulator") |> render_click()
+      {:ok, view, html} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
+      # The menu renders through a portal, out of `element/2`'s reach.
+      assert [_] = html |> Floki.parse_document!() |> Floki.find("#preview-run-in-browser")
+
+      assert ["tuist:open-preview?" <> _] =
+               html |> Floki.parse_document!() |> Floki.find("#preview-run-button") |> Floki.attribute("href")
+
+      view |> element("#preview-run-dropdown-button") |> render_click()
 
       {path, _flash} = assert_redirect(view)
       [simulator] = Repo.all(from(s in Simulator, where: s.created_by_user_id == ^user_id))
@@ -484,7 +494,7 @@ defmodule TuistWeb.PreviewLiveTest do
       reject(&Simulators.create/3)
 
       {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
-      view |> element("#preview-run-in-simulator") |> render_click()
+      view |> element("#preview-run-dropdown-button") |> render_click()
 
       assert_redirect(view, "/#{project.account.name}/simulators/#{own.id}?preview=#{preview.id}")
     end
@@ -493,11 +503,12 @@ defmodule TuistWeb.PreviewLiveTest do
       expect(Simulators, :create, fn _account, _device, _opts -> {:error, :allowance_exhausted} end)
 
       {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
-      view |> element("#preview-run-in-simulator") |> render_click()
+      view |> element("#preview-run-dropdown-button") |> render_click()
       render_async(view)
 
       assert has_element?(view, "#preview-run-in-simulator-error")
-      refute has_element?(view, "#preview-run-in-simulator[disabled]")
+      refute has_element?(view, "#preview-run-starting")
+      assert has_element?(view, "#preview-run-dropdown")
     end
 
     test "is not offered for a preview without a simulator build", %{
@@ -508,7 +519,7 @@ defmodule TuistWeb.PreviewLiveTest do
       {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
 
       assert has_element?(view, "#preview-run-button")
-      refute has_element?(view, "#preview-run-in-simulator")
+      refute has_element?(view, "#preview-run-dropdown")
     end
 
     test "is not offered without the account's cloud simulators flag", %{conn: conn, project: project, runnable: preview} do
@@ -516,7 +527,7 @@ defmodule TuistWeb.PreviewLiveTest do
 
       {:ok, view, _} = live(conn, ~p"/#{project.account.name}/#{project.name}/previews/#{preview.id}")
 
-      refute has_element?(view, "#preview-run-in-simulator")
+      refute has_element?(view, "#preview-run-dropdown")
     end
   end
 

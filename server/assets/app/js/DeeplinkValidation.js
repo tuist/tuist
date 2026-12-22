@@ -5,7 +5,10 @@ export default {
       blurred = true;
     };
 
-    this.handleOnClick = () => {
+    // Delegated, because the deeplink can sit in a dropdown menu that renders after mount.
+    this.handleOnClick = (event) => {
+      if (!event.target.closest(this.el.dataset.deeplinkSelector)) return;
+
       blurred = false;
       setTimeout(() => {
         if (!blurred) {
@@ -13,22 +16,13 @@ export default {
         }
       }, 100);
     };
-    const deeplinkElement = document.querySelector(`#${this.el.dataset.deeplinkElementId}`);
-    if (deeplinkElement) {
-      deeplinkElement.addEventListener("click", this.handleOnClick);
-    }
 
+    document.addEventListener("click", this.handleOnClick);
     window.addEventListener("blur", this.handleBlur);
   },
 
   destroyed() {
-    if (this.handleBlur) {
-      window.removeEventListener("blur", this.handleBlur);
-    }
-
-    const deeplinkElement = document.querySelector(`#${this.el.dataset.deeplinkElementId}`);
-    if (this.handleOnClick && deeplinkElement) {
-      document.querySelector(`#${this.el.dataset.deeplinkElementId}`).removeEventListener("click", this.handleOnClick);
-    }
+    document.removeEventListener("click", this.handleOnClick);
+    window.removeEventListener("blur", this.handleBlur);
   },
 };

@@ -80,7 +80,11 @@ defmodule TuistWeb.PreviewLive do
         {:tuist, "//app#{preview_path}?#{URI.encode_query(%{"server" => String.trim_trailing(url(~p"/"), "/")})}"}
       )
       |> assign(:can_delete_preview, can_delete_preview)
-      |> assign(:simulator_run, simulator_run(preview, current_user))
+      # Phones install the app instead, so they get no browser option.
+      |> assign(
+        :simulator_run,
+        if(user_agent.os.family not in ["iOS", "Android"], do: simulator_run(preview, current_user))
+      )
       |> assign(:starting_simulator, false)
       |> assign(:simulator_error, nil),
       layout: layout
