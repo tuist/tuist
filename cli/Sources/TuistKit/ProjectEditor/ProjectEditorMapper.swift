@@ -175,14 +175,29 @@ struct ProjectEditorMapper: ProjectEditorMapping {
             defaultSettings: .recommended
         )
 
+        // Xcode omits excluded files from the index. Starting with Xcode 26.4, a single-file target can
+        // compile a manifest as a script without diagnosing its top-level expressions as library code.
+        let xcodeVersion = try? await XcodeController.current.selectedVersion()
+        let supportsScriptMode = xcodeVersion.map { $0 >= .init(26, 4, 0) } ?? false
+
+        func manifestSettings(_ settings: Settings, path: AbsolutePath) -> Settings {
+            var base = settings.base
+            base["DEFINES_MODULE"] = "NO"
+            if supportsScriptMode {
+                base["SWIFT_DISABLE_PARSE_AS_LIBRARY"] = "YES"
+            } else {
+                base["EXCLUDED_SOURCE_FILE_NAMES"] = .array([path.basename])
+            }
+            return settings.with(base: base)
+        }
+
         let configTarget: Target? = {
             guard let configPath else { return nil }
             return editorHelperTarget(
                 name: "Config",
                 filesGroup: manifestsFilesGroup,
-                targetSettings: baseTargetSettings,
-                sourcePaths: [configPath],
-                excludeFromBuildPaths: [configPath]
+                targetSettings: manifestSettings(baseTargetSettings, path: configPath),
+                sourcePaths: [configPath]
             )
         }()
 
@@ -280,21 +295,18 @@ struct ProjectEditorMapper: ProjectEditorMapping {
                 }
             )
 
-            let dependencies: [TargetDependency] = helpersTarget == nil ? [] : [
-                .target(name: "ProjectDescriptionHelpers"),
-            ]
+            let settings = Settings(
+                base: packagesSettings,
+                configurations: Settings.default.configurations,
+                defaultSettings: .recommended
+            )
 
             return editorHelperTarget(
                 name: "Packages",
                 filesGroup: manifestsFilesGroup,
-                targetSettings: Settings(
-                    base: packagesSettings,
-                    configurations: Settings.default.configurations,
-                    defaultSettings: .recommended
-                ),
+                targetSettings: manifestSettings(settings, path: packageManifestPath),
                 sourcePaths: [packageManifestPath],
-                excludeFromBuildPaths: [packageManifestPath],
-                dependencies: dependencies
+                dependencies: supportsScriptMode ? helperAndPluginDependencies : helperTargetDependencies
             )
         }()
 
@@ -302,9 +314,8 @@ struct ProjectEditorMapper: ProjectEditorMapping {
             editorHelperTarget(
                 name: name,
                 filesGroup: manifestsFilesGroup,
-                targetSettings: targetWithLinkedPluginsSettings,
+                targetSettings: manifestSettings(targetWithLinkedPluginsSettings, path: projectManifestSourcePath),
                 sourcePaths: [projectManifestSourcePath],
-                excludeFromBuildPaths: [projectManifestSourcePath],
                 dependencies: helperAndPluginDependencies
             )
         }
