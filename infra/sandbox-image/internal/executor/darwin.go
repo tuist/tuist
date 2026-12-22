@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -69,6 +70,7 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 		_ = finish()
 		return nil, err
 	}
+	seedXcrun(developer, folders, uid)
 	profile := seatbeltProfile(home, folders)
 	w.Root = filepath.Join(home, "root")
 	w.Darwin = true
@@ -156,6 +158,88 @@ func userFolders(credential *syscall.Credential) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// seedXcrun gives the action's user xcrun's lookup cache (xcrun_db in its
+// temp folder), built once per VM and Xcode by root. Without it, xcrun in a
+// new user runs `xcodebuild -sdk macosx -version Path` before every tool,
+// which took 1.4 to 1.8 s per action and sometimes never returned for a UID
+// with no user record. The cache holds only toolchain paths. An action whose
+// seed failed still runs, on the slow path.
+func seedXcrun(developer, folders string, uid int) {
+	seed, err := xcrunSeed(developer)
+	if err != nil {
+		return
+	}
+	b, err := os.ReadFile(seed)
+	if err != nil {
+		return
+	}
+	target := filepath.Join(folders, "T", "xcrun_db")
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if _, err = f.Write(b); err == nil {
+		_ = f.Chown(uid, uid)
+	}
+}
+
+// xcrunSeed returns the VM's xcrun cache for developer ("" is the selected
+// Xcode), building it under a lock the first time: the executor is one
+// process per action.
+func xcrunSeed(developer string) (string, error) {
+	dir := filepath.Join(darwinState, "xcrun")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name := "default"
+	if developer != "" {
+		name = strings.TrimSuffix(strings.TrimPrefix(developer, "/Applications/"), ".app/Contents/Developer")
+	}
+	seed := filepath.Join(dir, name)
+	if _, err := os.Stat(seed); err == nil {
+		return seed, nil
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return "", err
+	}
+	if _, err = os.Stat(seed); err == nil {
+		return seed, nil
+	}
+	env := []string{"PATH=/usr/bin:/bin"}
+	if developer != "" {
+		env = append(env, "DEVELOPER_DIR="+developer)
+	}
+	for _, args := range [][]string{{"--find", "swiftc"}, {"--find", "clang"}, {"--find", "ld"}, {"--show-sdk-path"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, "/usr/bin/xcrun", args...)
+		cmd.Env = env
+		err = cmd.Run()
+		cancel()
+		if err != nil {
+			return "", fmt.Errorf("warming xcrun: %w", err)
+		}
+	}
+	out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	if err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "xcrun_db"))
+	if err != nil {
+		return "", err
+	}
+	tmp := seed + ".tmp"
+	if err = os.WriteFile(tmp, b, 0o600); err != nil {
+		return "", err
+	}
+	return seed, os.Rename(tmp, seed)
 }
 
 // seatbeltProfile denies everything the action does not need to compile:

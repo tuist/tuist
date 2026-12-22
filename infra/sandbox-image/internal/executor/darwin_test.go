@@ -70,6 +70,7 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 		"reaches no network":   "! /usr/bin/nc -z -G 2 1.1.1.1 443 2>/dev/null && ! curl -s -m 3 https://example.com >/dev/null 2>&1",
 		"reaches no loopback":  "! /usr/bin/nc -z -G 2 127.0.0.1 " + port + " 2>/dev/null",
 		"opens no keychain":    "! security list-keychains -d system >/dev/null 2>&1 || ! security find-generic-password -s probe >/dev/null 2>&1",
+		"has xcrun's cache":    `test -s "$(getconf DARWIN_USER_TEMP_DIR)xcrun_db"`,
 		"leaves no process":    "nohup /bin/sleep 600 > /dev/null 2>&1 & echo started",
 	}
 	var mu sync.Mutex
