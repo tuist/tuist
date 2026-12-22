@@ -999,12 +999,13 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	// below returns; under sb.mu.
 	released := false
 	loading := make(chan struct{})
+	stopped := make(chan struct{})
 	go func() {
 		defer memory.Close()
 		if base != nil {
 			defer base.Close()
 		}
-		served <- server.Serve(serveCtx, source, uffd.Options{
+		err := server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: memoryFaultWorkers, FillWorkers: memoryFillWorkers, Release: true,
 			Prefetch: prefetch, PrefetchWorkers: memoryFillWorkers,
 			OnLoaded: func(stats uffd.Stats) {
@@ -1026,15 +1027,21 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 				}
 			},
 		})
+		if err != nil && !errors.Is(err, uffd.ErrProcessGone) {
+			close(stopped)
+		}
+		served <- err
 	}()
 	sb.mu.Lock()
 	sb.memoryPending = true
 	sb.memoryLoading = loading
+	sb.memoryStopped = stopped
 	sb.memoryServer = server
 	sb.mu.Unlock()
 	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, false, nil, false)
 	sb.mu.Lock()
 	sb.memoryLoading = nil
+	sb.memoryStopped = nil
 	sb.memoryServer = nil
 	configureStarted := sb.configureStarted
 	sb.configureStarted = time.Time{}

@@ -40,6 +40,9 @@ type objectStore struct {
 	// slowRanges, when set, delays every ranged download that does not
 	// reach the object's end: the memory and disk chunks, not the tail.
 	slowRanges time.Duration
+	// failBefore, when set, fails every ranged download that starts before
+	// it: with an archive's TailOffset, its memory chunks.
+	failBefore int64
 	// getGate, when set, holds every download until it is closed.
 	getGate chan struct{}
 }
@@ -65,8 +68,13 @@ func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
 		case http.MethodGet:
 			store.mu.Lock()
 			store.gets = append(store.gets, r.Header.Get("Range"))
-			slow, getGate := store.slowRanges, store.getGate
+			slow, getGate, failBefore := store.slowRanges, store.getGate, store.failBefore
 			store.mu.Unlock()
+			var from int64
+			if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from); err == nil && from < failBefore {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			if getGate != nil {
 				select {
 				case <-getGate:
@@ -647,6 +655,35 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	if launched := slow.launcher.Instances(); len(launched) != 1 {
 		t.Fatalf("want only the warm restore, launched %d instances", len(launched))
+	}
+
+	// A guest whose memory cannot be fetched never answers, so its synced
+	// disks cold boot once the memory server stops, well inside the wait a
+	// slow load gets.
+	unfetchable := node("zen5")
+	unfetchable.m.cfg.BootTimeout = 10 * time.Second
+	unfetchable.launcher.HungRestores = true
+	store.mu.Lock()
+	store.failBefore = source.TailOffset
+	store.mu.Unlock()
+	restore.SandboxID = "nomem"
+	// A deadline gives the wait a bound, as the server's restore timeout
+	// does: without one a slow load waits on.
+	restoreCtx, cancelRestore := context.WithTimeout(ctx, 40*time.Second)
+	defer cancelRestore()
+	started := time.Now()
+	created, err = unfetchable.m.Create(restoreCtx, restore)
+	store.mu.Lock()
+	store.failBefore = 0
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatalf("restore whose memory cannot be fetched: %v", err)
+	}
+	if created.MemoryPending || len(unfetchable.launcher.Instances()) != 2 {
+		t.Fatalf("want the warm restore, then a cold boot; memory pending %v, launched %d instances", created.MemoryPending, len(unfetchable.launcher.Instances()))
+	}
+	if took := time.Since(started); took > unfetchable.m.cfg.BootTimeout {
+		t.Fatalf("the cold boot started after %s, want it once the memory server stopped", took)
 	}
 
 	// A node that cannot load the VM state cold boots the disks.

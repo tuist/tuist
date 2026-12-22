@@ -227,6 +227,10 @@ type Sandbox struct {
 	// memoryLoading is closed once a warm restore's memory is all on the
 	// node; set only while that restore waits for its guest agent.
 	memoryLoading chan struct{}
+	// memoryStopped is closed when that restore's memory server stopped
+	// before the memory was all on the node, set alongside memoryLoading:
+	// the guest's faults then go unserved, so it will not answer.
+	memoryStopped chan struct{}
 	// memoryServer serves that restore's memory from its archive, set
 	// alongside memoryLoading, so attach can log what configure waited on.
 	memoryServer *uffd.Server
@@ -658,11 +662,34 @@ func (m *Manager) spawn(ctx context.Context, sb *Sandbox, meta Metadata) (vm.Ins
 // restore's guest runs on memory it faults in from the archive, which can
 // take most of that, so its BootTimeout starts once the memory is all on the
 // node, or once the deadline leaves only room for a full BootTimeout and a
-// cold boot after it.
-func (m *Manager) waitReady(ctx context.Context, sb *Sandbox, agent vsock.Agent, observe func(vsock.PingAttempt)) error {
+// cold boot after it. A memory server that stopped ends the wait at once,
+// as a guest that will not answer.
+func (m *Manager) waitReady(ctx context.Context, sb *Sandbox, agent vsock.Agent, observe func(vsock.PingAttempt)) (err error) {
 	sb.mu.Lock()
-	loading := sb.memoryLoading
+	loading, stopped := sb.memoryLoading, sb.memoryStopped
 	sb.mu.Unlock()
+	if stopped != nil {
+		parent := ctx
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-stopped:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		defer func() {
+			select {
+			case <-stopped:
+				if err != nil && parent.Err() == nil {
+					err = fmt.Errorf("%w: the archived memory's server stopped", vsock.ErrAgentNotReady)
+				}
+			default:
+			}
+		}()
+	}
 	start := time.Now()
 	if loading != nil {
 		const unbounded = 24 * time.Hour
@@ -686,7 +713,7 @@ func (m *Manager) waitReady(ctx context.Context, sb *Sandbox, agent vsock.Agent,
 		}
 	}
 	offset := time.Since(start)
-	_, err := vsock.WaitReadyObserved(ctx, agent, m.cfg.BootTimeout, func(p vsock.PingAttempt) {
+	_, err = vsock.WaitReadyObserved(ctx, agent, m.cfg.BootTimeout, func(p vsock.PingAttempt) {
 		p.At += offset
 		observe(p)
 	})
