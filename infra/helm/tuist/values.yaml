@@ -3955,6 +3955,13 @@ runnersFleetLinux:
     # no new runners, sandboxes or template installs, and the server archives
     # its paused sandboxes. 0 lifts the taint.
     diskGuardFreePercent: 20
+    # Keep the job images an image pool on the host's fleet ran most in the
+    # last week (the server lists up to three) pulled and pinned while /data
+    # has at least this percentage free, so an account image's next job skips
+    # its pull; five points under it every pin is released for the kubelet to
+    # reclaim. Stay above the disk guard and sandbox placement (about 30%
+    # free). 0 pins nothing.
+    imagePrefetchMinFreePercent: 0
     volumeGB: 20
     maxVolumeGB: 100 # Largest volume this host accepts, as for Docker volumes and macOS; the server never allocates more.
     provisioning:
@@ -4143,8 +4150,9 @@ runnersFleetLinux:
   # Deployment-resolved digest per non-default OS tag, e.g.
   # `ubuntu-22-04: ghcr.io/tuist/tuist-linux-runner@sha256:...`.
   osRunnerImages: {}
-  # Deploy-resolved from the linux-runner-image release's `<version>-agent`
-  # tag: Tuist's runner agent, which an init container copies into the Pods
+  # Deploy-resolved from the linux-runner-image release's `<version>-sidecar`
+  # tag (`<version>-agent` on older releases): Tuist's runner agent, which an
+  # init container copies into the Pods
   # of an `osVersions` entry with `externalImage: true`, whose image Tuist
   # did not build. Needs runnersController.sidecarImage. Empty leaves those
   # entries out.

@@ -20,8 +20,11 @@ metadata:
 {{- end }}
 {{- /* Dockerfile builds of account images keep their account's BuildKit state here. */}}
 {{- $imageBuildNamespace := "" }}
+{{- /* The fleet pull credential runner Pods name in imagePullSecrets, for the job images the agent keeps pulled. */}}
+{{- $registryPull := "" }}
 {{- if and (.Values.accountImages).enabled ((.Values.accountImages).registry).enabled }}
 {{- $imageBuildNamespace = "tuist-image-sourcebuilds" }}
+{{- $registryPull = (((.Values.accountImages).registry).auth).existingPullSecret | default (printf "%s-pull" (include "tuist.componentName" (dict "root" . "component" "account-image-registry"))) }}
 {{- end }}
 {{- if $main }}
 ---
@@ -212,6 +215,10 @@ spec:
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
             - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}
+            - --image-prefetch-min-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.imagePrefetchMinFreePercent | default 0 }}
+            {{- if $registryPull }}
+            - --registry-auth-file=/etc/tuist/registry-pull/.dockerconfigjson
+            {{- end }}
             - --volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.volumeGB }}
             - --max-volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.maxVolumeGB }}
             {{- if $sandboxNamespace }}
@@ -279,6 +286,11 @@ spec:
             - name: kubelet-pods
               mountPath: /kubelet-pods
               readOnly: true
+            {{- if $registryPull }}
+            - name: registry-pull
+              mountPath: /etc/tuist/registry-pull
+              readOnly: true
+            {{- end }}
             {{- if eq (include "tuist.internalTLSMode" .) "use" }}
             {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
             {{- end }}
@@ -307,6 +319,14 @@ spec:
           hostPath:
             path: /var/lib/kubelet/pods
             type: Directory
+        {{- if $registryPull }}
+        # Optional: in another namespace than the registry's pull Secret, the
+        # agent pulls anonymously and Tuist-built images fail to pre-pull.
+        - name: registry-pull
+          secret:
+            secretName: {{ $registryPull }}
+            optional: true
+        {{- end }}
 {{- end }}
 {{- if $main }}
 ---

@@ -82,8 +82,9 @@ for (const environment of ['canary', 'production']) {
   }
 }
 
-// Production has no macOS probe while the alder one is paused; restore 3 with it.
-for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary-linux', 7, 'true'], ['canary', 'tuist-canary-linux', 4, 'false'], ['production', 'tuist-linux', 2, 'true']]) {
+// Production has no macOS probe while the alder one is paused; add 1 back with
+// it. Its third probe is the account image's; canary has no such profile.
+for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary-linux', 7, 'true'], ['canary', 'tuist-canary-linux', 4, 'false'], ['production', 'tuist-linux', 3, 'true']]) {
   test(`${environment} (Docker cache ${dockerCache}) plans native and container Linux probes in the watchdog count`, () => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-plan-'));
     try {
@@ -107,6 +108,11 @@ for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary
         assert.notEqual(job['continue-on-error'], true);
       }
       assert.ok(workflow.jobs['linux-container'].container.image.startsWith('ubuntu:22.04@sha256:'));
+      // The watchdog bounds and counts only jobs named `Linux ...`.
+      const images = JSON.parse(values.linux_image);
+      assert.equal(images.length, environment === 'production' ? 1 : 0);
+      assert.ok(workflow.jobs['linux-image'].name.startsWith('Linux '));
+      for (const target of images) assert.match(`Linux ${target.name} `, /^Linux account image /);
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }

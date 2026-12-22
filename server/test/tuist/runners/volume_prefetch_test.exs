@@ -2,10 +2,13 @@ defmodule Tuist.Runners.VolumePrefetchTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   import Mimic
+  import TuistTestSupport.Fixtures.AccountsFixtures
 
   alias Tuist.Kubernetes.Client, as: K8sClient
+  alias Tuist.Repo
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.VolumePrefetch
+  alias Tuist.Runners.WorkflowJob
 
   setup :verify_on_exit!
 
@@ -137,6 +140,63 @@ defmodule Tuist.Runners.VolumePrefetchTest do
       end)
 
       assert VolumePrefetch.for_node("linux-01", :linux) == []
+    end
+
+    test "starts a Linux fleet's list with the job images its image pools ran most this week" do
+      image_pool = "tuist-runner-pool-linux-4vcpu-16gb-images"
+
+      stub(K8sClient, :list_runner_pools, fn _namespace ->
+        {:ok,
+         [runner_pool("tuist-runner-pool-linux-4vcpu-16gb", "runners-linux"), runner_pool(image_pool, "runners-linux")]}
+      end)
+
+      stub_fleet([linux_node("linux-01"), fleet_node("mac-01")])
+      account = account_fixture()
+      now = DateTime.utc_now()
+      digest = fn c -> "ghcr.io/acme/#{c}@sha256:" <> String.duplicate(c, 64) end
+
+      for {image, fleet, status, conclusion, enqueued_at} <- [
+            # Two jobs, the busiest image.
+            {digest.("a"), image_pool, "completed", "success", DateTime.add(now, -3, :day)},
+            {digest.("a"), image_pool, "running", nil, DateTime.add(now, -3, :day)},
+            # One job each: the more recent wins the tie.
+            {digest.("b"), image_pool, "completed", "failure", DateTime.add(now, -1, :hour)},
+            {digest.("c"), image_pool, "claimed", nil, DateTime.add(now, -2, :day)},
+            # Out of the limit of three.
+            {digest.("d"), image_pool, "completed", "success", DateTime.add(now, -6, :day)},
+            # Not served demand, too old, or not an image pool's.
+            {digest.("e"), image_pool, "queued", nil, now},
+            {digest.("e"), image_pool, "completed", "cancelled", now},
+            {digest.("e"), image_pool, "completed", "skipped", now},
+            {digest.("e"), image_pool, "completed", "success", DateTime.add(now, -8, :day)},
+            {digest.("e"), "tuist-runner-pool-linux-4vcpu-16gb", "completed", "success", now},
+            # A tag the host could not reproduce.
+            {"ghcr.io/acme/tagged:latest", image_pool, "completed", "success", now},
+            {"ghcr.io/acme/tagged:latest", image_pool, "completed", "success", now}
+          ] do
+        Repo.insert!(%WorkflowJob{
+          workflow_job_id: System.unique_integer([:positive]),
+          account_id: account.id,
+          fleet_name: fleet,
+          repository: "acme/cli",
+          workflow_name: "CI",
+          job_name: "build",
+          status: status,
+          conclusion: conclusion,
+          enqueued_at: enqueued_at,
+          runner_image: image
+        })
+      end
+
+      head = %{kind: "custom", id: "use"}
+      stub(CacheVolumes, :prefetch_heads, fn _platform, _nodes, _now, _opts -> [head] end)
+
+      assert VolumePrefetch.for_node("linux-01", :linux) ==
+               Enum.map(["a", "b", "c"], &%{kind: "image", image: digest.(&1), reason: "recent"}) ++ [head]
+
+      # Image pools run Linux jobs only.
+      stub(K8sClient, :list_runner_pools, fn _namespace -> {:ok, [runner_pool("macos-26-6", @fleet)]} end)
+      assert VolumePrefetch.for_node("mac-01", :macos) == [head]
     end
 
     test "answers nothing for a Node outside a fleet of the platform" do

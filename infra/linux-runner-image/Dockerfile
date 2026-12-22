@@ -172,12 +172,11 @@ ENV ImageOS=ubuntu24
 FROM ubuntu:22.04@sha256:e0f80c829509ef4df9e76bd8944eb7b8ec25cbb379b112a7f9448b2c77a77c9b AS base-ubuntu-22.04
 ENV ImageOS=ubuntu22
 
-# Trusted sidecar image (`--target sidecar`). The poller, metrics and shell
-# containers hold the pool's dispatch token, so they run this Tuist-owned
-# image rather than the job's image, which a custom image may replace. It
-# carries only what those three containers execute. Keep this stage ahead
-# of `runner` so the default target stays the runner image.
-FROM base-ubuntu-24.04 AS sidecar
+# What the poller, metrics and shell containers execute. They hold the pool's
+# dispatch token, so they run this Tuist-owned image rather than the job's
+# image, which a custom image may replace. The released `sidecar` adds the
+# runner agent bundle below.
+FROM base-ubuntu-24.04 AS sidecar-base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl jq \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
@@ -190,14 +189,13 @@ COPY --from=runner-shell-agent-builder /out/runner-shell-agent /usr/local/bin/ru
 COPY --chmod=0755 dispatch-poll.sh metrics-sampler.sh /usr/local/bin/
 CMD ["/usr/local/bin/dispatch-poll.sh"]
 
-# Tuist's runner agent for job images Tuist did not build (`--target agent`,
-# released as `<version>-agent`). With a pool's `agentImage` set, the
-# runners-controller copies /opt/tuist-agent into a volume the job's image
-# mounts at TUIST_AGENT_ROOT, and stages the dind sidecar's externals from this
-# image rather than the job's, so dockerd never runs a file the job image
-# supplied. The image itself runs unchanged. It covers GitHub Actions, GitLab
-# and API jobs; Buildkite and Bitrise jobs still need the `runner` image. Keep
-# this stage ahead of `runner` so the default target stays the runner image.
+# Tuist's runner agent for job images Tuist did not build, at /opt/tuist-agent
+# in the sidecar image. With a pool's `agentImage` set, the runners-controller
+# copies /opt/tuist-agent into a volume the job's image mounts at
+# TUIST_AGENT_ROOT, and stages the dind sidecar's externals from this image
+# rather than the job's, so dockerd never runs a file the job image supplied.
+# The image itself runs unchanged. It covers GitHub Actions, GitLab and API
+# jobs; Buildkite and Bitrise jobs still need the `runner` image.
 FROM base-ubuntu-24.04 AS agent
 ARG RUNNER_VERSION
 ARG RUNNER_ARCH
@@ -229,7 +227,15 @@ COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/act
 COPY --chmod=0755 run-job.sh vitals.sh memory-report.sh /opt/tuist-agent/bin/
 # The sidecar's CA bundle, already filtered by the certificate policy, for
 # job images without one (stock ubuntu:24.04 has none); see run-job.sh.
-COPY --from=sidecar /etc/ssl/certs/ca-certificates.crt /opt/tuist-agent/share/ca-certificates.crt
+COPY --from=sidecar-base /etc/ssl/certs/ca-certificates.crt /opt/tuist-agent/share/ca-certificates.crt
+
+# Trusted sidecar image (`--target sidecar`), released as `<version>-sidecar`.
+# It also carries the agent bundle and serves as `agentImage`: every Linux
+# runner Pod already runs this image, so a node holds it before a job image
+# arrives, and an account image's Pod pulls only the job image. Keep this
+# stage ahead of `runner` so the default target stays the runner image.
+FROM sidecar-base AS sidecar
+COPY --from=agent /opt/tuist-agent /opt/tuist-agent
 
 FROM base-${OS_VERSION} AS runner
 

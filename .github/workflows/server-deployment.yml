@@ -2026,10 +2026,16 @@ jobs:
               echo "::warning::No ${linux_runner_image_version}-sidecar Linux runner image; runner sidecars run each pool's image this deploy."
             fi
             # The runner agent for pools whose job image Tuist did not
-            # build. Without it those pools are not rendered.
+            # build. Without it those pools are not rendered. Releases ship it
+            # inside the sidecar image, which every Linux runner Pod already
+            # runs, so its Pods pull only the job image; releases before that
+            # published it as `-agent`.
             if agent_digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-linux-runner "${linux_runner_image_version}-agent" 2>/dev/null)"; then
               add_set "runnersFleetLinux.agentImage" \
                 "ghcr.io/tuist/tuist-linux-runner@${agent_digest}"
+            elif [ -n "${sidecar_digest:-}" ]; then
+              add_set "runnersFleetLinux.agentImage" \
+                "ghcr.io/tuist/tuist-linux-runner@${sidecar_digest}"
             fi
           fi
 

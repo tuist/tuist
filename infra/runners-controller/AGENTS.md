@@ -1431,7 +1431,7 @@ holds no token and stays on the pool's image, since it copies that
 image's own runner externals.
 
 A pool whose image Tuist did not build sets `spec.agentImage` (the
-linux-runner-image `agent` target; Helm sets it on `osVersions`
+linux-runner-image `sidecar` image, which carries the agent bundle; Helm sets it on `osVersions`
 entries with `externalImage: true`). Build then requires a sidecar
 image, an `agent` init container copies `/opt/tuist-agent` into the
 `tuist-agent` emptyDir, the runner runs Tuist's binaries from
@@ -1446,7 +1446,16 @@ An image pool (`spec.imagePool`, Helm's per-shape `-images` pools behind
 queued job in the server's `images` signal (digest-pinned only), running
 that job's image, and retires idle Pods of an image no queued job needs after
 `imagePoolSurplusGrace`. `spec.image` is only a placeholder there, so its
-Pods are never stale on image (`controllers/image_pool.go`).
+Pods are never stale on image (`controllers/image_pool.go`). Every Pod pulls
+its job image cold unless the node holds it, so the cache-volumes agent keeps
+the images its fleet's image pools ran most in the last week (the server's
+`masters` listing, `kind: "image"`) pulled through CRI with the `kata-qemu`
+handler and pinned with containerd's `io.cri-containerd.pinned` label: the
+kubelet's 6h `imageMaximumGCAge` otherwise deletes an image no container has
+used on its next pass. The agent releases only pins it marked
+(`dev.tuist.runner-image-prefetch`), when the listing drops the image or /data
+falls five points under `imagePrefetchMinFreePercent`
+(`cmd/cache-volumes/image_prefetch.go`).
 
 The containers:
 

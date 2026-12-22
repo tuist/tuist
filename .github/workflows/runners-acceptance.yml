@@ -77,6 +77,7 @@ jobs:
       server: ${{ steps.plan.outputs.server }}
       macos: ${{ steps.plan.outputs.macos }}
       linux: ${{ steps.plan.outputs.linux }}
+      linux_image: ${{ steps.plan.outputs.linux_image }}
       volume_label: ${{ steps.plan.outputs.volume_label }}
       probe_jobs: ${{ steps.plan.outputs.probe_jobs }}
     steps:
@@ -99,6 +100,8 @@ jobs:
               server=https://canary.tuist.dev
               macos='[{"name":"BER1 rack","label":"tuist-canary-macos","cache_host":""}]'
               linux='[{"name":"default","label":"tuist-canary-linux"}]'
+              # Canary has no account-image runner profile.
+              linux_image='[]'
               volume_label=tuist-canary-macos
               ;;
             production)
@@ -110,20 +113,26 @@ jobs:
               # macos='[{"name":"BER1 rack","label":"tuist-ber1-smoke","cache_host":"tuist-ber1-runners.kura.tuist.dev"}]'
               macos='[]'
               linux='[{"name":"default","label":"tuist-linux"}]'
+              # The `tuist` account's `account-image` runner profile: each job
+              # gets its own Pod running the profile's account image, so this
+              # measures an account image's time to start.
+              linux_image='[{"name":"account image","label":"tuist-account-image"}]'
               volume_label=""
               ;;
             *) echo "::error::unknown environment ${ENVIRONMENT}"; exit 1 ;;
           esac
-          # Each Linux target runs native and real job-container probes.
-          # Canary adds one macOS volume probe, and three Docker cache phases
-          # unless the dispatch turned them off.
+          # Each Linux target runs native and real job-container probes, and
+          # each account-image target one probe. Canary adds one macOS volume
+          # probe, and three Docker cache phases unless the dispatch turned
+          # them off.
           docker_phases=0
           [ "${ENVIRONMENT}" != canary ] || [ "${DOCKER_CACHE:-true}" = false ] || docker_phases=3
-          probe_jobs=$(( $(jq length <<< "${macos}") + 2 * $(jq length <<< "${linux}") + (${#volume_label} > 0 ? 1 : 0) + docker_phases ))
+          probe_jobs=$(( $(jq length <<< "${macos}") + 2 * $(jq length <<< "${linux}") + $(jq length <<< "${linux_image}") + (${#volume_label} > 0 ? 1 : 0) + docker_phases ))
           {
             echo "server=${server}"
             echo "macos=${macos}"
             echo "linux=${linux}"
+            echo "linux_image=${linux_image}"
             echo "volume_label=${volume_label}"
             echo "probe_jobs=${probe_jobs}"
           } >> "$GITHUB_OUTPUT"
@@ -391,6 +400,68 @@ jobs:
         run: echo "TUIST_ACCEPTANCE_ENV=round-trip-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
       - name: Read environment file
         run: test "${TUIST_ACCEPTANCE_ENV:-}" = "round-trip-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+  # A job on an account image, the way a customer's custom image runs: the
+  # image pool starts a Pod for it alone. The dispatch watchdog bounds its
+  # pickup like any Linux probe; `linux-image-start` reports how long it took.
+  linux-image:
+    name: Linux ${{ matrix.target.name }} (${{ matrix.target.label }})
+    needs: plan
+    if: needs.plan.outputs.linux_image != '[]'
+    runs-on: ${{ matrix.target.label }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.linux_image) }}
+    permissions: {}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Only coreutils: an account image carries none of Tuist's tools.
+      - name: Runner
+        run: |
+          set -euo pipefail
+          echo "runner     : ${RUNNER_NAME}"
+          echo "image      : ${TUIST_RUNNER_IMAGE:-unknown}"
+          case "${TUIST_RUNNER_IMAGE:-}" in
+            *@sha256:*) ;;
+            *) echo "::error title=Linux account image::The job ran on '${TUIST_RUNNER_IMAGE:-unknown}', not a digest-pinned account image"; exit 1 ;;
+          esac
+
+  # Time to start of each account-image probe, from GitHub creating the job to
+  # a runner picking it up: an image pool creates the job's Pod only once the
+  # job is queued, so this is the pull and boot a customer waits for. The host
+  # agent keeps the images its fleet runs pulled
+  # (runnersFleetLinux.cacheVolumes.imagePrefetchMinFreePercent), so a start
+  # well over a warm Pod's means the image was pulled for the job.
+  linux-image-start:
+    name: Account image time to start
+    needs: [plan, linux-image]
+    if: always() && needs.plan.outputs.linux_image != '[]' && needs.linux-image.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # A cached image's Pod started in 42-44 s in production (2026-12); a
+      # pulled one took 143-174 s.
+      WARN_SECONDS: 90
+    steps:
+      - run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+            | jq -r '.jobs[] | select(.name | test("^Linux account image ")) | select(.started_at != null)
+                | [.name, ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601))] | @tsv' \
+            | while IFS=$'\t' read -r name seconds; do
+                echo "${name}: started ${seconds}s after it was queued"
+                printf '%s: started **%ss** after it was queued\n\n' "${name}" "${seconds}" >> "${GITHUB_STEP_SUMMARY}"
+                if [ "${seconds}" -gt "${WARN_SECONDS}" ]; then
+                  echo "::warning title=Account image time to start::${name} took ${seconds}s to start (warn above ${WARN_SECONDS}s); its node likely pulled the image for the job"
+                fi
+              done
 
   # Runs beside the native and container probes rather than after them: they
   # only read the Docker cache (the canary host agent logs every one of their

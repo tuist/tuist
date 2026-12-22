@@ -2858,10 +2858,12 @@ runner jobs like a release does, runs the setup and restarts containerd, then
 stamps and uncordons. The Machine's template (`cluster.x-k8s.io/cloned-from-name`)
 decides, since the fleets are OnDelete and the Machine spec is a copy. A failed
 conversion keeps the box cordoned with `KataBlockRootfsReady=False`
-(`ConversionFailed`). `tuist.dev/kata-host-config` does not cover it. Without the `io.containerd.cri.runtime-handler`
-Pod annotation the kubelet pulls into overlayfs and containerd unpacks the image
-into devmapper on the first container start, so each runner image is stored
-twice. The Hetzner worker template does not have it.
+(`ConversionFailed`). `tuist.dev/kata-host-config` does not cover it. Kata runner Pods carry the
+`io.containerd.cri.runtime-handler: kata-qemu` annotation (runners-controller
+`podtemplate`), so the kubelet pulls their images straight into devmapper; a
+Pod without it pulls into overlayfs, and containerd unpacks the image into
+devmapper again on its first container start. The Hetzner worker template does
+not have it.
 
 Nested virtualization (`controllers/linux/kata_kvm.go`) follows the same
 proof shape on every OVH Kata host, after the runtime and host-configuration proofs

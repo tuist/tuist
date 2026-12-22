@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	imagesapi "github.com/containerd/containerd/api/services/images/v1"
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -412,6 +413,8 @@ func main() {
 	tokenPath := flag.String("token-path", "/var/run/secrets/kubernetes.io/serviceaccount/token", "Storage agent token")
 	actionsCache := flag.Bool("actions-cache", false, "Serve the GitHub Actions cache to runner Pods on this host")
 	actionsStore := flag.String("actions-cache-store", "", "Endpoint of the store that holds GitHub Actions cache entries; the cache answers its health check only while the store does")
+	registryAuth := flag.String("registry-auth-file", "", "dockerconfigjson pull credential for the account image registry, used for listed job images on its host")
+	imagePrefetchFree := flag.Int("image-prefetch-min-free-percent", 0, "Keep the job images the server lists for this node pulled and pinned while the kubelet pod directory's filesystem has at least this percentage free, releasing them five points under it; 0 pins nothing")
 	diskGuard := flag.Int("disk-guard-free-percent", 0, "Taint this node "+diskGuardTaintKey+" while the kubelet pod directory's filesystem has less than this percentage free, until it has five points more; 0 lifts the taint")
 	flag.Parse()
 	if *url == "" || *node == "" || *maxSlots < 1 || *sizeGB < 1 || *minFreeGB < *sizeGB || *maxGB < *sizeGB || (*actionsCache && *actionsStore == "") {
@@ -513,7 +516,18 @@ func main() {
 	go checkouts.Start(context.Background())
 	// Separate from the job prefetcher, so a missed master never waits behind a
 	// listed one: at most one download of each kind at a time.
-	listed := &listing{url: strings.TrimSuffix(*url, "/authorize") + "/masters", node: *node, tokenPath: *tokenPath, client: client, local: backend.HoldsLineage, restore: backend.PrefetchSpare, checkout: prefetchCheckout(checkouts), observe: metrics.observe, installed: metrics.installed, logger: metrics.logger, interval: 10 * time.Minute, budget: 10 * time.Minute}
+	images := &imagePrefetch{
+		cri: runtimeapi.NewImageServiceClient(runtimeConn), containerd: imagesapi.NewImagesClient(runtimeConn),
+		freePercent: func() (float64, error) {
+			available, capacity, err := cachevolumes.FilesystemSpace(*kubelet)
+			if err != nil || capacity == 0 {
+				return 0, fmt.Errorf("kubelet filesystem space unavailable: %v", err)
+			}
+			return 100 * float64(available) / float64(capacity), nil
+		},
+		minFreePercent: float64(*imagePrefetchFree), authFile: *registryAuth, logger: metrics.logger, budget: 10 * time.Minute,
+	}
+	listed := &listing{url: strings.TrimSuffix(*url, "/authorize") + "/masters", node: *node, tokenPath: *tokenPath, client: client, local: backend.HoldsLineage, restore: backend.PrefetchSpare, checkout: prefetchCheckout(checkouts), images: images, observe: metrics.observe, installed: metrics.installed, logger: metrics.logger, interval: 10 * time.Minute, budget: 10 * time.Minute}
 	go listed.run(context.Background())
 	go func() {
 		for {

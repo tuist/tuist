@@ -164,7 +164,8 @@ defmodule TuistWeb.RunnerCacheVolumesController do
 
   def image(conn, _), do: send_resp(conn, :bad_request, "")
 
-  # The custom HEADs a Linux host should prefetch (`VolumePrefetch.for_node/2`).
+  # The custom HEADs and job images a Linux host should prefetch
+  # (`VolumePrefetch.for_node/2`).
   def masters(conn, %{"node_name" => node} = params) when is_binary(node) and node != "" do
     case authenticate(conn, params) do
       :ok ->
@@ -181,6 +182,7 @@ defmodule TuistWeb.RunnerCacheVolumesController do
               :volume_bytes,
               :head_size_bytes,
               :reason,
+              :image,
               :checkout_generation,
               :clone_url,
               :default_branch,

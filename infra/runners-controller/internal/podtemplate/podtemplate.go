@@ -161,6 +161,12 @@ const (
 	// line (KataKernelParams).
 	KataKernelParamsAnnotation = "io.katacontainers.config.hypervisor.kernel_params"
 
+	// CRIRuntimeHandlerAnnotation tells containerd which runtime handler's
+	// snapshotter a Pod's image pulls unpack into. KataRuntimeHandler is the
+	// handler behind every Kata RuntimeClass the chart renders.
+	CRIRuntimeHandlerAnnotation = "io.containerd.cri.runtime-handler"
+	KataRuntimeHandler          = "kata-qemu"
+
 	// jitMountPath is where the JIT-handoff emptyDir is mounted in
 	// both the poller (rw) and runner (ro) containers. Deliberately
 	// not under /var/run — the dind sidecar owns that mount in the
@@ -884,6 +890,11 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		// because the containerd kata runtime whitelists
 		// `io.katacontainers.*` pod annotations.
 		annotations[KataKernelParamsAnnotation] = KataKernelParams(pool)
+		// Every Kata RuntimeClass uses the kata-qemu handler. Naming it makes
+		// containerd pull the Pod's images into that handler's snapshotter
+		// (devmapper on block-rootfs hosts) instead of overlayfs, so the first
+		// container start does not unpack the image a second time.
+		annotations[CRIRuntimeHandlerAnnotation] = KataRuntimeHandler
 		if pool.Spec.NestedVirtualization {
 			annotations[kataKernelAnnotation] = KVMGuestKernelPath
 		}

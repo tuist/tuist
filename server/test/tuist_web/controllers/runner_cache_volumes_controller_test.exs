@@ -224,7 +224,8 @@ defmodule TuistWeb.RunnerCacheVolumesControllerTest do
           default_branch: "main",
           uid: 1000,
           volume_key: "key"
-        }
+        },
+        %{kind: "image", image: "ghcr.io/acme/a@sha256:abc", reason: "recent"}
       ]
     end)
 
@@ -262,7 +263,8 @@ defmodule TuistWeb.RunnerCacheVolumesControllerTest do
                  "default_branch" => "main",
                  "uid" => 1000,
                  "volume_key" => "key"
-               }
+               },
+               %{"kind" => "image", "image" => "ghcr.io/acme/a@sha256:abc", "reason" => "recent"}
              ]
            }
 

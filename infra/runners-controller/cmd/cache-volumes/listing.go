@@ -36,7 +36,9 @@ type listing struct {
 	local                func(cachevolumes.Identity) bool
 	restore              func(context.Context, cachevolumes.Slot) error
 	// checkout queues a spare restore of a listed checkout HEAD (prefetchCheckout).
-	checkout         func(cachevolumes.CheckoutTask) bool
+	checkout func(cachevolumes.CheckoutTask) bool
+	// images keeps the listed job images pulled and pinned; nil skips them.
+	images           *imagePrefetch
 	observe          cachevolumes.Observer
 	installed        func(reason string, bytes int64)
 	logger           *slog.Logger
@@ -59,6 +61,10 @@ type listedMaster struct {
 	VolumeBytes   int64  `json:"volume_bytes"`
 	HeadSizeBytes int64  `json:"head_size_bytes"`
 	Reason        string `json:"reason"`
+
+	// Image is a digest-pinned job image an image pool on this node's fleet
+	// ran recently (kind "image"), kept pulled by imagePrefetch.
+	Image string `json:"image"`
 
 	CheckoutGeneration int64  `json:"checkout_generation"`
 	CloneURL           string `json:"clone_url"`
@@ -119,6 +125,15 @@ func (l *listing) once(ctx context.Context) {
 			delete(l.refused, key)
 		}
 	}
+	// Job images first: one is a minute's pull, where a volume restore can take
+	// the whole budget.
+	var images []string
+	for _, master := range masters {
+		if master.Kind == "image" && strings.Contains(master.Image, "@sha256:") {
+			images = append(images, master.Image)
+		}
+	}
+	l.images.sync(ctx, images)
 	for _, master := range masters {
 		if master.Kind == cachevolumes.KindCheckout {
 			if l.checkout != nil {

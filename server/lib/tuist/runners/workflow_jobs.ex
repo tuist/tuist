@@ -962,6 +962,27 @@ defmodule Tuist.Runners.WorkflowJobs do
   end
 
   @doc """
+  Up to `limit` distinct digest-pinned job images that jobs of `fleet_names`
+  were served on since `since`, the most jobs first and then the most recent,
+  for the hosts of those fleets to keep pulled. Queued, skipped and cancelled
+  jobs are not evidence of served demand.
+  """
+  def recent_images(fleet_names, %DateTime{} = since, limit) when is_list(fleet_names) do
+    Repo.all(
+      from(j in WorkflowJob,
+        where: j.fleet_name in ^fleet_names and j.enqueued_at > ^since,
+        where: like(j.runner_image, "%@sha256:%"),
+        where: j.status in ["claimed", "running", "completed"],
+        where: is_nil(j.conclusion) or j.conclusion not in ["skipped", "cancelled"],
+        group_by: j.runner_image,
+        order_by: [desc: count(), desc: max(j.enqueued_at)],
+        limit: ^limit,
+        select: j.runner_image
+      )
+    )
+  end
+
+  @doc """
   Parks a `queued` job until `until`: dispatch, the autoscaler's queue counts
   and the queue gauges skip it until then. For a job whose runner credential
   cannot be minted until the customer acts (an uninstalled App, a missing

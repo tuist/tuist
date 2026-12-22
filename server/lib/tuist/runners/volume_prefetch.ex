@@ -27,6 +27,7 @@ defmodule Tuist.Runners.VolumePrefetch do
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.VolumeAffinities
+  alias Tuist.Runners.WorkflowJobs
 
   @host_service_account_prefix "tart-kubelet-"
 
@@ -45,24 +46,47 @@ defmodule Tuist.Runners.VolumePrefetch do
 
   def node_for_service_account(_namespace, _name), do: :error
 
+  @image_lookback_days 7
+  @image_limit 3
+
   @doc """
   The HEADs `node_name` should hold, most wanted first, each with the reason it
   is listed for. Empty for a Node that is not in a fleet of `platform`
   (`:macos` or `:linux`).
+
+  A Linux Node's list starts with the job images its fleet's image pools ran
+  most in the last #{@image_lookback_days} days, at most #{@image_limit}
+  (`kind: "image"`), which the host keeps pulled and pinned while it has room:
+  an image pool's Pod runs one job's image, and its pull is most of a cold
+  start.
   """
   def for_node(node_name, platform) when platform in [:macos, :linux] do
     with {:ok, node} <- K8sClient.get_node(node_name),
          labels when is_map(labels) <- get_in(node, ["metadata", "labels"]),
          fleet when is_binary(fleet) <- labels[VolumeAffinities.fleet_label(platform)],
-         true <- platform_fleet?(fleet, platform),
+         [_ | _] = pools <- fleet_pools(fleet, platform),
          {:ok, peers} <- peers(node, fleet, platform),
          true <- Map.has_key?(peers, node_name) do
-      CacheVolumes.prefetch_heads(Atom.to_string(platform), Map.keys(peers), DateTime.utc_now(),
-        node: node_name,
-        weights: weights(peers)
-      )
+      images(pools) ++
+        CacheVolumes.prefetch_heads(Atom.to_string(platform), Map.keys(peers), DateTime.utc_now(),
+          node: node_name,
+          weights: weights(peers)
+        )
     else
       _ -> []
+    end
+  end
+
+  defp images(pools) do
+    case Enum.filter(pools, &Catalog.image_pool?/1) do
+      [] ->
+        []
+
+      image_pools ->
+        since = DateTime.add(DateTime.utc_now(), -@image_lookback_days, :day)
+
+        for image <- WorkflowJobs.recent_images(image_pools, since, @image_limit),
+            do: %{kind: "image", image: image, reason: "recent"}
     end
   end
 
@@ -71,18 +95,19 @@ defmodule Tuist.Runners.VolumePrefetch do
   # CAPI node pool on Linux (`node.cluster.x-k8s.io/pool`, for example
   # `runners-linux`). It is a fleet of a platform when a RunnerPool of that
   # platform has it as its `fleetSelector`, the same match the scheduler makes.
-  defp platform_fleet?(fleet, platform) do
+  # Returns those RunnerPools' names.
+  defp fleet_pools(fleet, platform) do
     case K8sClient.list_runner_pools(Environment.runners_namespace()) do
       {:ok, pools} ->
-        Enum.any?(pools, fn pool ->
-          name = get_in(pool, ["metadata", "name"])
-
-          get_in(pool, ["spec", "fleetSelector"]) == fleet and is_binary(name) and
-            Catalog.fleet_platform(name) == platform
-        end)
+        for pool <- pools,
+            name = get_in(pool, ["metadata", "name"]),
+            is_binary(name),
+            get_in(pool, ["spec", "fleetSelector"]) == fleet,
+            Catalog.fleet_platform(name) == platform,
+            do: name
 
       {:error, _reason} ->
-        false
+        []
     end
   end
 

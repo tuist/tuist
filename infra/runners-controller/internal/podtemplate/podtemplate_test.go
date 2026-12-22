@@ -1131,6 +1131,9 @@ func TestBuild_GuestVCPUsCapsTheGuestNotTheBudget(t *testing.T) {
 	if got := pod.Annotations[KataKernelParamsAnnotation]; got != "psi=1 maxcpus=4" {
 		t.Errorf("kernel_params annotation = %q, want \"psi=1 maxcpus=4\"", got)
 	}
+	if got := pod.Annotations[CRIRuntimeHandlerAnnotation]; got != "kata-qemu" {
+		t.Errorf("runtime-handler annotation = %q, want kata-qemu so pulls unpack into its snapshotter", got)
+	}
 	if got := pod.Spec.Resources.Limits.Cpu().MilliValue(); got != 8000 {
 		t.Errorf("pod cpu limit = %dm, want the 8000m the host pins", got)
 	}

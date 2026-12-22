@@ -10,10 +10,13 @@ it to what those containers execute, and keep `runner` the last stage so
 it stays the default target. Ubuntu's `awk` (mawk) is deliberate: the
 metrics sampler is written and tested for it.
 
-The `agent` target, released as `<version>-agent`, carries the runner
-agent (`tuist-*` binaries, `run-job.sh`, the Actions runner) under
-`/opt/tuist-agent` for pools whose job image Tuist did not build
-(RunnerPool `spec.agentImage`). `run-job.sh` and `tuist-cache-volume`
+The `agent` stage builds the runner agent (`tuist-*` binaries,
+`run-job.sh`, the Actions runner) under `/opt/tuist-agent` for pools whose
+job image Tuist did not build (RunnerPool `spec.agentImage`). The released
+`sidecar` image carries it and serves as `agentImage`, so those Pods pull
+only the job image: every Linux runner node already holds the sidecar.
+Releases before that published it as `<version>-agent`, which the deploy
+still prefers when the release has one. `run-job.sh` and `tuist-cache-volume`
 read `TUIST_AGENT_ROOT` for its paths and fall back to this image's
 `/usr/local/bin` and `/home/runner` layout when it is unset. It covers
 GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.

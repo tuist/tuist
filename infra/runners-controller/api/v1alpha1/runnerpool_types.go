@@ -55,8 +55,9 @@ type RunnerPoolSpec struct {
 	// Image is the OCI ref of the runner Tart image, digest-pinned.
 	Image string `json:"image"`
 
-	// AgentImage is the OCI ref of Tuist's runner agent bundle (the Linux
-	// runner image's `agent` target), digest-pinned. Set it when Image is
+	// AgentImage is the OCI ref of Tuist's runner agent bundle
+	// (/opt/tuist-agent in the Linux runner image's `sidecar` target),
+	// digest-pinned. Set it when Image is
 	// a job image Tuist did not build: an init container copies the bundle
 	// into a volume the runner container mounts at /opt/tuist, the runner
 	// starts from there, and the dind sidecar's externals come from this

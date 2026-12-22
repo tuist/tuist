@@ -1317,6 +1317,7 @@ runnersFleetLinux:
   cacheVolumes:
     enabled: true
     hostPath: /var/lib/kubelet/tuist-runner-cache
+    imagePrefetchMinFreePercent: 40
     provisioning:
       enabled: true
       # 100 rather than the 200 default: the staging RISE-S /data (412 GB) also
