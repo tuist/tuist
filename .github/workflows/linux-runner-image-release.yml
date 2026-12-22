@@ -214,9 +214,9 @@ jobs:
     needs: [plan, release]
     if: always() && needs.release.result == 'success'
     runs-on: tuist-linux
+    # Reads public image digests and stages them; it publishes nothing.
     permissions:
-      contents: write
-      packages: write
+      contents: read
       id-token: write
     timeout-minutes: 75
     strategy:

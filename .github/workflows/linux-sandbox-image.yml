@@ -18,17 +18,24 @@ permissions:
 
 jobs:
   build:
+    # Only main publishes: the job gets a packages: write token on a persistent
+    # image-builder host that later builds share.
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
     runs-on: ["self-hosted", "macos", "bare-metal", "vm-image-builder"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # The registry needs a credential for reads too, so log in before the
       # base image is cloned.
       - name: Log in to GHCR (crane)
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
+          printf '%s' "$REGISTRY_TOKEN" | crane auth login --username tuist-bot --password-stdin ghcr.io
 
       - uses: ./.github/actions/reclaim-tart-disk
 
