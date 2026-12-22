@@ -125,10 +125,7 @@ defmodule TuistWeb.SandboxLive do
   end
 
   def handle_async(:action, {:ok, {:delete, {:ok, _}}}, socket) do
-    {:noreply,
-     socket
-     |> put_flash(:info, dgettext("dashboard_sandboxes", "Sandbox deleted."))
-     |> push_navigate(to: ~p"/#{socket.assigns.selected_account.name}/sandboxes/instances")}
+    {:noreply, push_navigate(socket, to: ~p"/#{socket.assigns.selected_account.name}/sandboxes/instances")}
   end
 
   def handle_async(:action, {:ok, {:pause, {:ok, :skipped}}}, socket) do

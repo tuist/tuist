@@ -18,6 +18,12 @@
   }
 }
 
+/* While a create runs, the button keeps its colour and shows a spinner, but
+   takes no more clicks. */
+#sandbox-create-submit[aria-busy="true"] {
+  pointer-events: none;
+}
+
 #sandbox-create-modal {
   & > [data-part="positioner"] > [data-part="content"] {
     width: min(480px, 90vw);

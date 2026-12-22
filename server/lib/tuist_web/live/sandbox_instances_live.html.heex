@@ -172,8 +172,10 @@
                     else: dgettext("dashboard_sandboxes", "Create sandbox")
                 }
                 variant="primary"
-                disabled={@creating}
-              />
+                aria-busy={to_string(@creating)}
+              >
+                <:icon_left :if={@creating}><.spinner /></:icon_left>
+              </.button>
             </:action>
           </.modal_footer>
         </:footer>

@@ -159,9 +159,13 @@ defmodule TuistWeb.SandboxInstancesLive do
 
   def handle_event("create_sandbox", _params, socket), do: {:noreply, socket}
 
+  # A full redirect rather than a live navigation: live navigation removes the
+  # modal's portaled content as soon as it starts, leaving an empty dialog on
+  # screen until the sandbox page joins. A redirect keeps the dialog, spinner
+  # included, until the browser paints the new page.
   @impl true
   def handle_async(:create, {:ok, {:ok, %{id: id}}}, socket) do
-    {:noreply, push_navigate(socket, to: ~p"/#{socket.assigns.selected_account.name}/sandboxes/#{id}")}
+    {:noreply, redirect(socket, to: ~p"/#{socket.assigns.selected_account.name}/sandboxes/#{id}")}
   end
 
   def handle_async(:create, {:ok, {:error, reason}}, socket),
