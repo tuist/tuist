@@ -65,8 +65,26 @@ jobs:
             echo 'envs=["staging","canary","production"]' >> "$GITHUB_OUTPUT"
           fi
 
+  guard:
+    name: Guard production source
+    needs: matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Require main and an image built from main
+        if: contains(fromJSON(needs.matrix.outputs.envs), 'production')
+        env:
+          REF: ${{ github.ref }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: bash .github/scripts/production-source-guard.sh "$REF" "$DEPLOY_SHA" "image_tag=$IMAGE_TAG"
+
   build-impersonator:
     name: Build + push kube-impersonator image
+    needs: guard
     if: github.repository == 'tuist/tuist' && inputs.image_tag == ''
     runs-on: tuist-linux
     timeout-minutes: 15
@@ -102,10 +120,10 @@ jobs:
 
   deploy:
     name: Pomerium (${{ matrix.environment }})
-    needs: [matrix, build-impersonator]
+    needs: [matrix, guard, build-impersonator]
     # `always()` lets a workflow_dispatch with a pre-built
     # `image_tag` skip the build job and still deploy.
-    if: always() && github.repository == 'tuist/tuist' && (needs.build-impersonator.result == 'success' || needs.build-impersonator.result == 'skipped')
+    if: always() && github.repository == 'tuist/tuist' && needs.guard.result == 'success' && (needs.build-impersonator.result == 'success' || needs.build-impersonator.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:

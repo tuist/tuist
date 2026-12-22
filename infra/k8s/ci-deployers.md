@@ -41,7 +41,10 @@ cluster-admin.
    from main can still check out any commit its `commit_sha` input names.
    Production deploys that take such an input therefore run
    `.github/scripts/production-source-guard.sh` before touching the
-   cluster (server, tuist-ops, Luft, Slack, Typesense, Noora and Omada).
+   cluster (server, tuist-ops, Luft, Slack, Typesense, Noora, Omada, Remote
+   Execution, Symptoms, and Pomerium for its `image_tag`).
+   `.github/scripts/production-source-guard-check.py` fails CI when one does
+   not; MDM is its only exemption (see "Residual risks").
 3. The identity is user `github-actions:<environment>:<workflow file>` in
    groups `github-actions` and `github-actions:workflow:<workflow file>`, with
    the run ID, commit, actor, triggering event, ref and calling workflow in

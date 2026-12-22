@@ -91,9 +91,28 @@ env:
   DEPLOY_SHA: ${{ inputs.commit_sha || github.sha }}
 
 jobs:
+  # Before resolve, which runs the deployed commit's scripts to choose the
+  # cluster. Only a branch run that asks for staging skips the check: the
+  # canary and production clusters accept no run from outside main.
+  guard:
+    name: Guard production source
+    if: github.repository == 'tuist/tuist'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Require main and a commit main contains
+        if: github.ref == 'refs/heads/main' || inputs.environment != 'staging'
+        env:
+          REF: ${{ github.ref }}
+        run: bash .github/scripts/production-source-guard.sh "$REF" "$DEPLOY_SHA"
+
   resolve:
     name: Find the rack's cluster
-    if: github.repository == 'tuist/tuist'
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

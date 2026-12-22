@@ -84,11 +84,20 @@ jobs:
     outputs:
       enabled: ${{ steps.enabled.outputs.enabled }}
     steps:
-      - name: Require main for production
-        if: inputs.environment == 'production' && github.ref != 'refs/heads/main'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: inputs.environment == 'production'
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Require main, a commit main contains, and images built from main
+        if: inputs.environment == 'production'
+        env:
+          REF: ${{ github.ref }}
+          TEMPLATE_IMAGE_TAG: ${{ inputs.template_image_tag }}
+          SANDBOXD_IMAGE_TAG: ${{ inputs.sandboxd_image_tag }}
         run: |
-          echo "::error::Production deploys must run from refs/heads/main. Current ref: ${{ github.ref }}"
-          exit 1
+          bash .github/scripts/production-source-guard.sh "$REF" "$DEPLOY_SHA" \
+            "template_image_tag=$TEMPLATE_IMAGE_TAG" "sandboxd_image_tag=$SANDBOXD_IMAGE_TAG"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}

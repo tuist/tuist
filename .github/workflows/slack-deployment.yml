@@ -38,8 +38,25 @@ env:
   DEPLOY_SHA: ${{ inputs.commit_sha || github.sha }}
 
 jobs:
+  guard:
+    name: Guard production source
+    if: github.repository == 'tuist/tuist'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Require main, a commit main contains, and an image built from main
+        env:
+          REF: ${{ github.ref }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: bash .github/scripts/production-source-guard.sh "$REF" "$DEPLOY_SHA" "image_tag=$IMAGE_TAG"
+
   build:
     name: Build and push Slack image
+    needs: guard
     if: github.repository == 'tuist/tuist' && inputs.image_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -70,8 +87,8 @@ jobs:
 
   deploy:
     name: Deploy production
-    needs: build
-    if: always() && github.repository == 'tuist/tuist' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    needs: [guard, build]
+    if: always() && github.repository == 'tuist/tuist' && needs.guard.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -76,14 +76,17 @@ Server CI's Format job runs `scripts/server-clickhouse.test.sh` against the real
 
 ## Deploy sources, credentials and action pins
 
-Production deploys (`server-deployment.yml` with `environment: production`, and
-every `tuist-ops-deployment.yml` run) start with
+Every deploy that can reach production and takes a commit or image input starts with
 `scripts/production-source-guard.sh`: the run must come from main,
 `commit_sha` must be a full SHA that main contains, and every pre-built
 `sha-<hex>` image override must name a commit on main. A run from main can name
 any commit or any image a branch build pushed, so checking `github.ref` alone is
 not enough. Pass new `sha-`-tagged override inputs to the guard too. Helm CI
 runs its test, `bash .github/scripts/production-source-guard.test.sh`.
+`scripts/production-source-guard-check.py` (`main-only-secrets.yml`) fails when a
+job can enter `server-k8s-production` without it. A deploy job with `always()`
+must require `needs.guard.result == 'success'`: a failed guard only marks the
+build as skipped, which those jobs accept.
 
 The guard does not close the path on its own. Image tags are mutable, and
 overrides in other forms (Kura runtime semvers, macOS runner, CAPI and xcresult
