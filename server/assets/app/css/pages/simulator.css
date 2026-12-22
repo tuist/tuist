@@ -748,11 +748,14 @@
     gap: var(--noora-spacing-5);
   }
 
+  /* Two rows: the app picker with the log's buttons at the end, then search
+     with the status beside it. The tools' box is left out of the layout so
+     its children wrap as part of these rows. */
   & [data-part="logs-toolbar"] {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--noora-spacing-5);
+    gap: var(--noora-spacing-4) var(--noora-spacing-5);
   }
 
   & [data-part="logs-picker"] {
@@ -793,17 +796,26 @@
   }
 
   & [data-part="logs-tools"] {
-    display: flex;
-    flex: 1;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--noora-spacing-4);
-    min-width: 0;
+    display: contents;
 
-    & > :first-child {
-      flex: 1;
-      min-width: 160px;
-      max-width: 360px;
+    & > .noora-text-input {
+      /* Wide enough that it never shares the picker's row. */
+      flex: 1 1 60%;
+      order: 3;
+      min-width: 200px;
+    }
+
+    & > [data-part="logs-timestamps"] {
+      order: 1;
+      margin-inline-start: auto;
+    }
+
+    & > [data-part="logs-controls"] {
+      order: 2;
+    }
+
+    & > [data-part="logs-status"] {
+      order: 4;
     }
 
     &[data-show-timestamps="true"] [data-part="timestamps-off"],
@@ -826,7 +838,8 @@
   }
 
   & [data-part="logs-status"] {
-    margin: 0 0 0 auto;
+    flex: 0 1 auto;
+    margin: 0;
     min-width: 0;
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-small);
