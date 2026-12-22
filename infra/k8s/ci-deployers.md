@@ -307,11 +307,10 @@ Apply it from commit 1's tree now; commit 4 shortens the list again.
 
 Only after staging rolled and authenticated a branch run.
 
-1. Fill the `atlas-production` endpoint and CA in
-   `.github/actions/kube-oidc/clusters.json` from Atlas's
-   `kube-public/cluster-info` (staging, canary and production are filled).
-   It is empty today, so `atlas-release.yml` fails at the kube-oidc step
-   with a clear error until this is done. Push it with commit 2.
+1. Compare the `atlas-production` endpoint and CA in
+   `.github/actions/kube-oidc/clusters.json` with Atlas's
+   `kube-public/cluster-info`, read with the admin kubeconfig. They were
+   filled from an anonymous read.
 2. Push. Flux rolls the canary, production and Atlas control planes. Watch
    each `ControlPlaneReady` condition; roll production last if you prefer by
    pushing its Cluster CR separately.

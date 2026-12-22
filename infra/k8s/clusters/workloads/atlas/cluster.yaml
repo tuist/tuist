@@ -109,6 +109,15 @@ spec:
       # "Encryption at rest" in infra/k8s/clusters/README.md.
       - name: etcdEncryptionAtRest
         value: secretbox-first
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. Apply
+      # infra/k8s/atlas/ci-deployers.yaml before atlas-release.yml uses it.
+      - name: githubActionsOIDCAudience
+        value: atlas-k8s-production
+      - name: githubActionsOIDCEnvironments
+        value: [production]
+      - name: githubActionsOIDCRequireMain
+        value: true
     workers:
       machineDeployments:
         - class: hcloud-worker
