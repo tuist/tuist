@@ -1701,15 +1701,14 @@ public class GraphTraverser: GraphTraversing {
         let projectName = projects[path]?.name ?? path.basename
         let targets = targets(at: path)
         if targets.isEmpty { return Set() }
-        var references: Set<GraphDependencyReference> = Set()
-
         Logger.current.debug("allProjectDependencies: \(projectName) with \(targets.count) targets")
-        // Linkable dependencies
-        for target in targets {
-            try references.formUnion(linkableDependencies(path: path, name: target.target.name))
-            references.formUnion(embeddableFrameworks(path: path, name: target.target.name))
-            references.formUnion(copyProductDependencies(path: path, name: target.target.name))
+        // Linkable dependencies. Each target's are independent of the others', and the traversals they share are cached.
+        let referencesByTarget = try Array(targets).map(context: .concurrent) { target in
+            try linkableDependencies(path: path, name: target.target.name)
+                .union(embeddableFrameworks(path: path, name: target.target.name))
+                .union(copyProductDependencies(path: path, name: target.target.name))
         }
+        let references = referencesByTarget.reduce(into: Set<GraphDependencyReference>()) { $0.formUnion($1) }
         Logger.current.debug("allProjectDependencies: \(projectName) finished with \(references.count) refs")
         return references
     }
