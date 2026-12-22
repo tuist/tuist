@@ -5917,7 +5917,7 @@ components:
                 x-struct:
                 x-validate:
               default:
-                description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                 type: boolean
                 x-struct:
                 x-validate:
@@ -8041,7 +8041,7 @@ components:
       additionalProperties: false
       properties:
         default:
-          description: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+          description: Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default.
           type: boolean
           x-struct:
           x-validate:
@@ -11947,6 +11947,13 @@ components:
           type: string
           x-struct:
           x-validate:
+        egress_policy_id:
+          description: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+          format: uuid
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         enabled:
           type: boolean
           x-struct:
@@ -12051,6 +12058,7 @@ components:
         - template
         - xcode_version
         - account_image_id
+        - egress_policy_id
         - vcpus
         - memory_mb
         - workspace_gb
@@ -13320,7 +13328,7 @@ components:
           x-struct:
           x-validate:
         default:
-          description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+          description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
           type: boolean
           x-struct:
           x-validate:
@@ -13694,6 +13702,12 @@ components:
           x-validate:
         anthropic_workspace_id:
           description: 'Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        egress_policy_id:
+          description: "Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules."
           nullable: true
           type: string
           x-struct:
@@ -26136,6 +26150,12 @@ components:
           x-validate:
         anthropic_workspace_id:
           description: 'Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        egress_policy_id:
+          description: "Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules."
           nullable: true
           type: string
           x-struct:
@@ -61962,6 +61982,13 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        egress_policy_id:
+                          description: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+                          format: uuid
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
                         enabled:
                           type: boolean
                           x-struct:
@@ -62066,6 +62093,7 @@ paths:
                         - template
                         - xcode_version
                         - account_image_id
+                        - egress_policy_id
                         - vcpus
                         - memory_mb
                         - workspace_gb
@@ -62197,6 +62225,12 @@ paths:
                   x-validate:
                 anthropic_workspace_id:
                   description: 'Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.'
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
+                egress_policy_id:
+                  description: "Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules."
                   nullable: true
                   type: string
                   x-struct:
@@ -62359,6 +62393,13 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  egress_policy_id:
+                    description: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   enabled:
                     type: boolean
                     x-struct:
@@ -62463,6 +62504,7 @@ paths:
                   - template
                   - xcode_version
                   - account_image_id
+                  - egress_policy_id
                   - vcpus
                   - memory_mb
                   - workspace_gb
@@ -70363,6 +70405,12 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                egress_policy_id:
+                  description: "Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules."
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
                 macos_setup_script:
                   description: "Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB."
                   nullable: true
@@ -70436,6 +70484,13 @@ paths:
                     x-struct:
                     x-validate:
                   anthropic_workspace_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any.
+                    format: uuid
                     nullable: true
                     type: string
                     x-struct:
@@ -70544,6 +70599,7 @@ paths:
                   - template
                   - xcode_version
                   - account_image_id
+                  - egress_policy_id
                   - vcpus
                   - memory_mb
                   - workspace_gb
@@ -83519,7 +83575,7 @@ paths:
                           x-struct:
                           x-validate:
                         default:
-                          description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                          description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                           type: boolean
                           x-struct:
                           x-validate:
@@ -83624,7 +83680,7 @@ paths:
         - Sandboxes
     post:
       callbacks: {}
-      description: 'Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.'
+      description: 'Adds a named egress policy. `default: true` makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none, replacing the previous default. Requires an account admin.'
       operationId: createSandboxEgressPolicy
       parameters:
         - description: The account handle.
@@ -83642,7 +83698,7 @@ paths:
               additionalProperties: false
               properties:
                 default:
-                  description: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+                  description: Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default.
                   type: boolean
                   x-struct:
                   x-validate:
@@ -83707,7 +83763,7 @@ paths:
                     x-struct:
                     x-validate:
                   default:
-                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                     type: boolean
                     x-struct:
                     x-validate:
@@ -85397,7 +85453,7 @@ paths:
                     x-struct:
                     x-validate:
                   default:
-                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                     type: boolean
                     x-struct:
                     x-validate:
@@ -85531,7 +85587,7 @@ paths:
                     x-struct:
                     x-validate:
                   default:
-                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                     type: boolean
                     x-struct:
                     x-validate:
@@ -85721,7 +85777,7 @@ paths:
                     x-struct:
                     x-validate:
                   default:
-                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    description: Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account.
                     type: boolean
                     x-struct:
                     x-validate:

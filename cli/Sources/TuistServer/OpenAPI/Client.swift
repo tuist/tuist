@@ -51362,7 +51362,7 @@ public struct Client: APIProtocol {
     }
     /// Create an egress policy.
     ///
-    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    /// Adds a named egress policy. `default: true` makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none, replacing the previous default. Requires an account admin.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
