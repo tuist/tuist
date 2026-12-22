@@ -159,8 +159,8 @@ defmodule Tuist.Runners.CacheVolumes do
   def checkout_key, do: @checkout_key
 
   @doc """
-  Allocates the checkout volume of the GitHub repository the pod is running a job
-  for. The host builds its master from what jobs export and verifies it, so a
+  Allocates the checkout volume of the repository the pod is running a job for:
+  a GitHub job's github.com repository, or an API job's `repository_url`. The host builds its master from what jobs export and verifies it, so a
   job's own branch never publishes; the host publishes the master instead. Besides
   the identity and the volume's HEAD, the result carries the clone URL, the
   default branch, the job's commit, whether the job ran on the default branch,
@@ -172,15 +172,15 @@ defmodule Tuist.Runners.CacheVolumes do
     with true <- arch in ["amd64", "arm64"],
          true <- is_integer(user_id) and user_id >= 0 and user_id <= 2_147_483_647,
          true <- is_binary(uid) and Regex.match?(~r/^[a-zA-Z0-9-]{1,128}$/, uid),
-         {:ok, %WorkflowJob{provider: "github"} = job, platform} <- executing_job(pod, node),
+         {:ok, %WorkflowJob{provider: provider} = job, platform} when provider in ["github", "api"] <-
+           executing_job(pod, node),
          # A macOS 27 guest's checkout is an ASIF master's clone, on a lineage of
          # its own: a Tahoe guest loses writes to an ASIF image on its share.
          {:ok, format} <- volume_format(params["format"], platform),
          profile = Profiles.get_for_dispatch_label(job.account_id, job.requested_dispatch_label),
          true <- cached_checkouts?(profile),
-         {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
-         true <- VCS.installation_api_url(installation) == "https://api.github.com",
-         {:ok, identity} <- Identity.resolve(job),
+         true <- github_dot_com?(job),
+         {:ok, identity} <- Identity.resolve_checkout(job),
          # A checkout builds from the default branch; an identity GitHub could
          # not complete has none.
          true <- is_binary(Map.get(identity, :default_branch)),
@@ -201,7 +201,7 @@ defmodule Tuist.Runners.CacheVolumes do
        Map.merge(allocation, %{
          generation: usage.generation,
          repository: job.repository,
-         clone_url: "https://github.com/" <> job.repository,
+         clone_url: Map.get(identity, :clone_url, "https://github.com/" <> job.repository),
          default_branch: identity.default_branch,
          commit: job.head_sha,
          # A pull request from a branch or fork named like the default branch is not one.
@@ -216,6 +216,17 @@ defmodule Tuist.Runners.CacheVolumes do
   end
 
   def allocate_checkout(_), do: {:error, :unavailable}
+
+  # A GitHub job's checkout clones from github.com; an API job names its own
+  # repository URL (`Identity.resolve_checkout/1`).
+  defp github_dot_com?(%WorkflowJob{provider: "github", account_id: account_id}) do
+    case VCS.get_github_app_installation_for_account(account_id) do
+      {:ok, installation} -> VCS.installation_api_url(installation) == "https://api.github.com"
+      _ -> false
+    end
+  end
+
+  defp github_dot_com?(%WorkflowJob{}), do: true
 
   @doc """
   The cache-signing grant (`Tuist.Runners.CacheGrant`) for the GitHub job a
@@ -724,6 +735,7 @@ defmodule Tuist.Runners.CacheVolumes do
           deleted_at: nil,
           repository: job.repository,
           default_branch: Map.get(identity, :default_branch, volume.default_branch),
+          clone_url: Map.get(identity, :clone_url, volume.clone_url),
           requested_volume_bytes: saved_request(volume, usage, requested)
         )
       )
@@ -768,6 +780,7 @@ defmodule Tuist.Runners.CacheVolumes do
         scope_id: identity.scope_id,
         repository: job.repository,
         default_branch: Map.get(identity, :default_branch),
+        clone_url: Map.get(identity, :clone_url),
         inserted_at: timestamp,
         updated_at: timestamp
       })
@@ -1813,13 +1826,12 @@ defmodule Tuist.Runners.CacheVolumes do
     |> Enum.take(limit)
   end
 
-  defp prefetch_head(%Volume{key: @checkout_key, provider: "github", default_branch: branch} = volume)
-       when is_binary(branch) do
-    for head <- head_identity(volume) do
+  defp prefetch_head(%Volume{key: @checkout_key, default_branch: branch} = volume) when is_binary(branch) do
+    for url <- List.wrap(checkout_clone_url(volume)), head <- head_identity(volume) do
       Map.merge(head, %{
         kind: @checkout_key,
         checkout_generation: volume.generation,
-        clone_url: "https://github.com/" <> volume.repository,
+        clone_url: url,
         default_branch: branch,
         uid: volume.uid,
         volume_key: checkout_volume_key(volume.id),
@@ -1830,6 +1842,11 @@ defmodule Tuist.Runners.CacheVolumes do
 
   defp prefetch_head(%Volume{key: @checkout_key}), do: []
   defp prefetch_head(volume), do: head_identity(volume)
+
+  # A GitHub checkout clones from github.com, an API job's from the URL it named.
+  defp checkout_clone_url(%Volume{provider: "github", repository: repository}), do: "https://github.com/" <> repository
+  defp checkout_clone_url(%Volume{provider: "api", clone_url: url}), do: url
+  defp checkout_clone_url(_volume), do: nil
 
   # Stable across clears, so a host can drop the copies of a cleared generation.
   defp checkout_volume_key(volume_id), do: :sha256 |> :crypto.hash(volume_id) |> Base.encode16(case: :lower)

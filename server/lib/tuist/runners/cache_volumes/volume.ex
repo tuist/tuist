@@ -11,6 +11,8 @@ defmodule Tuist.Runners.CacheVolumes.Volume do
     field(:scope_id, :string)
     field(:repository, :string)
     field(:default_branch, :string)
+    # An `api` checkout volume's clone URL; GitHub volumes clone from `repository`.
+    field(:clone_url, :string)
     field(:key, :string)
     field(:platform, :string, default: "linux")
     # `asif` for a macOS volume the host hot-plugs as a USB disk, `host` for a

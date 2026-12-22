@@ -361,6 +361,17 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account's API runner jobs mount a cached checkout of their
+  repository (`Tuist.Runners.CacheVolumes.Identity.resolve_checkout/1`).
+  Production requires the `:runner_api_checkouts` flag for the account during
+  the rollout; other environments default to enabled. The job's
+  `cached_checkout` field and runner profile still apply.
+  """
+  def runner_api_checkouts_enabled?(account) do
+    Environment.env() != :prod or FunWithFlags.enabled?(:runner_api_checkouts, for: account)
+  end
+
+  @doc """
   Whether a new Linux sandbox of the account's Claude Code sessions starts with
   a copy of its repository's CI cache volume
   (`Tuist.Runners.CacheVolumes.sandbox_cache/2`). Production requires the

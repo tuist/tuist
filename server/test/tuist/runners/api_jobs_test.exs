@@ -103,6 +103,16 @@ defmodule Tuist.Runners.APIJobsTest do
       assert id == job.workflow_job_id
     end
 
+    test "records the default branch the caller names and whether the job uses a cached checkout", %{
+      account: account
+    } do
+      assert {:ok, named, :created} = APIJobs.create_job(account, attrs(%{default_branch: "release/2026"}))
+      assert {named.default_branch, named.cached_checkout} == {"release/2026", true}
+
+      assert {:ok, opted_out, :created} = APIJobs.create_job(account, attrs(%{cached_checkout: false}))
+      assert {opted_out.default_branch, opted_out.cached_checkout} == {nil, false}
+    end
+
     test "accepts the profile's runs-on label", %{account: account, profile: profile} do
       label = Profile.dispatch_label(profile)
       assert {:ok, job, :created} = APIJobs.create_job(account, attrs(%{profile: String.upcase(label)}))
@@ -156,6 +166,11 @@ defmodule Tuist.Runners.APIJobsTest do
 
       assert {:error, %Ecto.Changeset{} = changeset} = APIJobs.create_job(account, attrs(%{commit_sha: "abc1234"}))
       assert changeset.errors[:commit_sha]
+
+      for branch <- ["../main", "-main", "main/", "ma in"] do
+        assert {:error, %Ecto.Changeset{} = changeset} = APIJobs.create_job(account, attrs(%{default_branch: branch}))
+        assert changeset.errors[:default_branch]
+      end
 
       assert Repo.aggregate(WorkflowJob, :count) == 0
     end

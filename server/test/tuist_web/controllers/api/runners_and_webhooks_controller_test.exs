@@ -6,6 +6,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.GitHub.Client
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobMetrics
   alias Tuist.Runners.Jobs
@@ -213,7 +214,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       assert agent_conn |> get(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/logs") |> json_response(:ok)
 
       {:ok, plain_job, :created} =
-        Tuist.Runners.APIJobs.create_job(account, %{
+        APIJobs.create_job(account, %{
           profile: "remote-macos",
           repository: "acme/a",
           repository_url: "https://github.com/acme/a.git",
@@ -530,11 +531,17 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       created =
         conn
-        |> post(~p"/api/accounts/#{account.name}/runners/jobs", job_body())
+        |> post(
+          ~p"/api/accounts/#{account.name}/runners/jobs",
+          job_body(%{default_branch: "main", cached_checkout: false})
+        )
         |> json_response(:created)
 
       assert %{"status" => "queued", "repository" => "acme/app", "head_branch" => "main", "job_name" => "test"} = created
       refute inspect(created) =~ "secret-value"
+
+      assert %{default_branch: "main", cached_checkout: false} =
+               APIJobs.get_job(created["workflow_job_id"])
 
       assert %{"workflow_job_id" => id} =
                conn

@@ -583,7 +583,7 @@ defmodule TuistWeb.API.RunnersController do
 
     Follow the job with `getRunnerJob` and `listRunnerJobLogs`, or subscribe a webhook endpoint to `runner_job.started` and `runner_job.completed`. A request with an `idempotency_key` already used in the account returns that job with 200 instead of creating another one.
 
-    Jobs are untrusted: they get no cache signing grant and no shared cache volumes.
+    Jobs are untrusted: they get no cache signing grant and no shared cache volumes. They do check out from a cached copy of `repository_url` kept on the runner hosts, unless `cached_checkout` is false, and the script finds the checkout's path in `TUIST_JOB_CHECKOUT`. Only jobs whose `ref` is `refs/heads/<default_branch>` update that copy.
     """,
     operation_id: "createRunnerJob",
     parameters: @account_parameters,
@@ -612,6 +612,17 @@ defmodule TuistWeb.API.RunnersController do
              type: :string,
              description:
                "The ref the commit belongs to, such as refs/heads/main. Shown in the dashboard and fetched when the server does not serve the commit by SHA."
+           },
+           default_branch: %Schema{
+             type: :string,
+             maxLength: 255,
+             description:
+               "The repository's default branch, such as main. A job whose ref is refs/heads/<default_branch> updates the repository's cached checkout; without it, the job only reads one."
+           },
+           cached_checkout: %Schema{
+             type: :boolean,
+             description:
+               "Whether the job checks out from the repository's cached copy on the runner hosts. Defaults to true."
            },
            name: %Schema{type: :string, description: "The job name. Defaults to job."},
            script: %Schema{
@@ -659,6 +670,8 @@ defmodule TuistWeb.API.RunnersController do
         :clone_token,
         :commit_sha,
         :ref,
+        :default_branch,
+        :cached_checkout,
         :name,
         :script,
         :env,

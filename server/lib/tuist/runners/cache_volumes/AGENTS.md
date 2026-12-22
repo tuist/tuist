@@ -271,6 +271,16 @@ these schemas persist volume identities and per-job uses.
   the volume identity carries the session's platform, architecture and UID, so a
   repository has separate macOS and Linux checkout volumes, published and
   restored through the same `image/3` clauses.
+- API jobs (`provider: "api"`, not remote builds) get a checkout too, through
+  `Identity.resolve_checkout/1`, never `resolve/1`, so their identity reaches no
+  custom, Docker or BuildKit volume. It is scoped to the job's normalized
+  `repository_url` (provider `api`, instance its host, scope its SHA-256) and the
+  volume stores that URL as `clone_url`, which allocation and `prefetch_heads`
+  hand hosts. The caller's word decides trust: `trusted` only when `ref` is
+  `refs/heads/<default_branch>` as the job names it; a job without one reads the
+  volume's recorded default branch and never starts or moves the master. The job's
+  `cached_checkout` (default true), its profile's `cached_checkouts` and
+  `FeatureFlags.runner_api_checkouts_enabled?/1` must all allow it.
 
 - `docker` is a reserved key: `allocate/1` refuses it, and only
   `allocate_docker/1` (host agent, `/runners/cache-volumes/docker`) allocates it,

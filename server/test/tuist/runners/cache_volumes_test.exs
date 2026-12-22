@@ -5,9 +5,11 @@ defmodule Tuist.Runners.CacheVolumesTest do
   import Mimic
 
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Repo
   alias Tuist.Runners
+  alias Tuist.Runners.APIJobs.Job, as: APIJob
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes
@@ -3066,6 +3068,166 @@ defmodule Tuist.Runners.CacheVolumesTest do
       "operation" => "publish",
       "image_digest" => String.duplicate(digit, 40),
       "content_digest" => String.duplicate(digit, 64)
+    }
+  end
+
+  describe "allocate_checkout/1 for an API job" do
+    setup %{account: account} do
+      %{account: account, params: api_checkout_job(account, %{})}
+    end
+
+    test "a default-branch job gets a checkout of its repository URL, which other spellings of the URL share", %{
+      account: account,
+      params: params
+    } do
+      assert {:ok, checkout} = CacheVolumes.allocate_checkout(params)
+
+      assert checkout.clone_url == "https://git.example.com/acme/app"
+      assert checkout.default_branch == "main"
+      assert checkout.default_branch_job
+      assert checkout.may_start_master
+      refute checkout.can_publish
+
+      volume = volume(account)
+      assert {volume.provider, volume.provider_instance, volume.key} == {"api", "git.example.com", "checkout"}
+      assert volume.clone_url == "https://git.example.com/acme/app"
+      assert volume.default_branch == "main"
+
+      other =
+        api_checkout_job(account, %{repository_url: "https://GIT.example.com:443/acme/app.git/", pod: "other"})
+
+      assert {:ok, %{scope: scope}} = CacheVolumes.allocate_checkout(other)
+      assert scope == checkout.scope
+
+      elsewhere = api_checkout_job(account, %{repository_url: "https://git.example.com/acme/other", pod: "elsewhere"})
+      assert {:ok, %{scope: elsewhere_scope}} = CacheVolumes.allocate_checkout(elsewhere)
+      assert elsewhere_scope != checkout.scope
+    end
+
+    test "a job on another branch, or one without a default branch, reads the master but never starts or moves it",
+         %{account: account, params: params} do
+      branch = api_checkout_job(account, %{ref: "refs/heads/feature", pod: "branch"})
+      tag = api_checkout_job(account, %{ref: "refs/tags/main", pod: "tag"})
+      unnamed = api_checkout_job(account, %{default_branch: nil, pod: "unnamed"})
+
+      # Nothing recorded the default branch yet, so a job that names none has no master to read.
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(unnamed)
+
+      for job <- [branch, tag] do
+        assert {:ok, checkout} = CacheVolumes.allocate_checkout(job)
+        refute checkout.default_branch_job
+        refute checkout.may_start_master
+      end
+
+      {:ok, _} = CacheVolumes.allocate_checkout(params)
+      assert {:ok, read} = CacheVolumes.allocate_checkout(unnamed)
+      assert read.default_branch == "main"
+      refute read.default_branch_job
+      refute read.may_start_master
+    end
+
+    test "is refused when the job opts out, the account lacks the flag, or the URL is not a plain HTTPS URL", %{
+      account: account
+    } do
+      opted_out = api_checkout_job(account, %{cached_checkout: false, pod: "opted-out"})
+      query = api_checkout_job(account, %{repository_url: "https://git.example.com/acme/app?x=1", pod: "query"})
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(opted_out)
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(query)
+
+      stub(FeatureFlags, :runner_api_checkouts_enabled?, fn _ -> false end)
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(api_checkout_job(account, %{pod: "unflagged"}))
+    end
+
+    test "never reaches custom volumes, and its master is listed with the URL a host restores it from", %{
+      account: account,
+      params: params
+    } do
+      assert {:error, :unavailable} = CacheVolumes.allocate(Map.put(params, "key", "gradle"))
+      assert {:error, :unavailable} = CacheVolumes.cache_grant(params)
+
+      {:ok, checkout} = CacheVolumes.allocate_checkout(params)
+      assert {:ok, %{generation: 1}} = CacheVolumes.image("api-node", checkout.id, checkout_publish("b"))
+
+      account_id = account.id
+
+      assert [
+               %{
+                 kind: "checkout",
+                 account_id: ^account_id,
+                 generation: 1,
+                 clone_url: "https://git.example.com/acme/app",
+                 default_branch: "main",
+                 uid: 1000
+               }
+             ] = CacheVolumes.prefetch_heads("linux", ["api-node"], DateTime.utc_now())
+
+      assert {:ok, %{base_generation: 1}} = CacheVolumes.allocate_checkout(api_checkout_job(account, %{pod: "next"}))
+    end
+  end
+
+  # An API job running on a Linux pod `api-<pod>` of node `api-node`, and the
+  # agent's checkout request for it.
+  defp api_checkout_job(account, overrides) do
+    overrides =
+      Map.merge(
+        %{
+          repository_url: "https://git.example.com/acme/app",
+          ref: "refs/heads/main",
+          default_branch: "main",
+          cached_checkout: true,
+          pod: "pod"
+        },
+        overrides
+      )
+
+    id = System.unique_integer([:positive])
+
+    Repo.insert!(%APIJob{
+      workflow_job_id: id,
+      account_id: account.id,
+      name: "check",
+      repository: "acme/app",
+      repository_url: overrides.repository_url,
+      ref: overrides.ref,
+      commit_sha: String.duplicate("a", 40),
+      default_branch: overrides.default_branch,
+      cached_checkout: overrides.cached_checkout,
+      payload: "{}"
+    })
+
+    Repo.insert!(%WorkflowJob{
+      workflow_job_id: id,
+      workflow_run_id: id,
+      account_id: account.id,
+      provider: "api",
+      status: "running",
+      fleet_name: "linux",
+      repository: "acme/app",
+      head_sha: String.duplicate("a", 40),
+      run_attempt: 1,
+      enqueued_at: DateTime.utc_now()
+    })
+
+    Repo.insert!(%RunnerSession{
+      account_id: account.id,
+      workflow_job_id: id,
+      executed_workflow_job_id: id,
+      fleet_name: "linux",
+      pod_name: "api-" <> overrides.pod,
+      node_name: "api-node",
+      platform: :linux,
+      vcpus: 2,
+      memory_gb: 8,
+      billing_multiplier: 10_000,
+      started_at: DateTime.utc_now()
+    })
+
+    %{
+      "pod_name" => "api-" <> overrides.pod,
+      "pod_uid" => "api-uid-" <> overrides.pod,
+      "node_name" => "api-node",
+      "architecture" => "amd64",
+      "uid" => 1000
     }
   end
 

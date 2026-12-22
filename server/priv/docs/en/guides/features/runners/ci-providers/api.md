@@ -29,6 +29,7 @@ Git forges, merge queues, and agent orchestrators that have no runner protocol o
        "clone_token": "<short-lived token>",
        "commit_sha": "4f1c2d0e9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d",
        "ref": "refs/heads/main",
+       "default_branch": "main",
        "name": "test",
        "script": "mise install\nmise run test",
        "secrets": { "SIGNING_KEY": "..." },
@@ -54,7 +55,7 @@ A forge without a runner protocol connects through a small bridge, which can be 
 
 The machine fetches `commit_sha` from `repository_url` over HTTPS. When the server does not serve a commit by its SHA, it fetches `ref` instead, which must contain the commit. The `clone_token`, if you give one, is sent as `Authorization: Bearer <token>` to the repository's host only. It never reaches your script or the job log.
 
-Your script runs with Bash in a login shell, with `set -eo pipefail`, from the root of the checkout. The job fails when the script exits with a non-zero status or runs past `timeout_minutes`, which defaults to 60 and can be up to 360. Besides your `env` and `secrets`, the script sees `CI=true`, `TUIST_JOB_ID`, `TUIST_JOB_NAME`, `TUIST_JOB_REPOSITORY_URL`, `TUIST_JOB_REF`, and `TUIST_JOB_COMMIT_SHA`. Values of `secrets` are masked in the job log.
+Your script runs with Bash in a login shell, with `set -eo pipefail`, from the root of the checkout. The job fails when the script exits with a non-zero status or runs past `timeout_minutes`, which defaults to 60 and can be up to 360. Besides your `env` and `secrets`, the script sees `CI=true`, `TUIST_JOB_ID`, `TUIST_JOB_NAME`, `TUIST_JOB_REPOSITORY_URL`, `TUIST_JOB_REF`, `TUIST_JOB_COMMIT_SHA`, and `TUIST_JOB_CHECKOUT`, the path of the checkout. Values of `secrets` are masked in the job log.
 
 ## Retries and idempotency {#idempotency}
 
@@ -73,4 +74,6 @@ A job no machine has started is cancelled immediately. A running job stops withi
 
 ## Caching and trust {#trust}
 
-Anyone who can push to the repository can change what a job runs, so API jobs are treated as untrusted: they don't get your account's shared <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link> or its cache signing grant. The secrets, script, and clone token of a job are stored encrypted and deleted once the job finishes.
+Anyone who can push to the repository can change what a job runs, so API jobs are treated as untrusted: they don't get your account's shared <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link> or its cache signing grant.
+
+On Linux runners, a job checks out from a copy of `repository_url` that the runner machines keep, so it fetches only what changed since that copy instead of the whole commit. Jobs of one repository share the copy, and only a job whose `ref` is `refs/heads/<default_branch>` updates it, so pass the repository's `default_branch` with every job. A job without `default_branch` still checks out from an existing copy but never creates or updates one. The machine always fetches and checks out `commit_sha` itself, so a job never runs code it did not ask for. Set `cached_checkout` to `false` to clone from scratch. If your script makes another checkout of the repository, it can borrow objects from this one, for example with `git clone --reference "$TUIST_JOB_CHECKOUT"`. The secrets, script, and clone token of a job are stored encrypted and deleted once the job finishes.

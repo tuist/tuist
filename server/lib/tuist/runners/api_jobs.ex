@@ -12,9 +12,11 @@ defmodule Tuist.Runners.APIJobs do
   The caller is the account itself, authenticated with an account token,
   but the script can come from anyone who can push to the repository. Jobs
   are therefore untrusted: they get no cache signing grant or shared cache
-  volumes. Remote builds (`Tuist.Runners.RemoteBuilds`), which the server
-  writes the script for, read their repository's CI cache volumes but never
-  save them.
+  volumes, only a cached checkout of their `repository_url`
+  (`CacheVolumes.allocate_checkout/1`), which a job on the `default_branch`
+  the caller names moves. Remote builds (`Tuist.Runners.RemoteBuilds`), which
+  the server writes the script for, read their repository's CI cache volumes
+  but never save them.
   """
 
   import Ecto.Query
@@ -98,6 +100,8 @@ defmodule Tuist.Runners.APIJobs do
           repository_url: attrs[:repository_url],
           ref: attrs[:ref] || "",
           commit_sha: attrs[:commit_sha],
+          default_branch: attrs[:default_branch],
+          cached_checkout: Map.get(attrs, :cached_checkout, true),
           payload: JSON.encode!(payload)
         })
 

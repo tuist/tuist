@@ -8,6 +8,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Repo
+  alias Tuist.Runners.APIJobs.Job, as: APIJob
   alias Tuist.Runners.Bitrise
   alias Tuist.Runners.Bitrise.Client, as: BitriseClient
   alias Tuist.Runners.Buildkite
@@ -98,6 +99,92 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   end
 
   def resolve(_), do: {:error, :unavailable}
+
+  @doc """
+  The identity of the cached checkout a job may mount: its `resolve/1`
+  identity, or for an API job (not a remote build) a checkout-only identity
+  that `resolve/1` never returns, so it never reaches custom, Docker or
+  BuildKit volumes. It is scoped to the job's `repository_url` within the
+  account (provider `api`, instance the URL's host, scope a hash of the
+  normalized URL) and carries the URL as `clone_url`.
+
+  The caller's word decides trust, since only the forge knows a job's branch:
+  a job is `trusted` (it moves the master, and may start it) when its `ref` is
+  `refs/heads/<default_branch>`. A wrong claim reaches only that account's
+  cache of that repository, and the host still fetches the job's commit by
+  SHA. A job without `default_branch` takes the one the volume recorded, so
+  it mounts a master but never starts or moves one.
+  """
+  def resolve_checkout(%{provider: "api", account_id: account_id} = job) do
+    with nil <- RemoteBuilds.get(account_id, job.workflow_job_id),
+         true <- FeatureFlags.runner_api_checkouts_enabled?(%Account{id: account_id}),
+         %{cached_checkout: true} = api_job <- api_job(account_id, job.workflow_job_id),
+         {:ok, clone_url, instance} <- api_clone_url(api_job.repository_url) do
+      scope = :sha256 |> :crypto.hash(clone_url) |> Base.encode16(case: :lower)
+      default_branch = api_job.default_branch
+      trusted = is_binary(default_branch) and api_job.ref == "refs/heads/" <> default_branch
+
+      {:ok,
+       %{
+         provider: "api",
+         provider_instance: instance,
+         scope_id: scope,
+         repository_id: nil,
+         trusted: trusted,
+         same_repository: true,
+         default_branch: default_branch || recorded_api_default_branch(account_id, instance, scope),
+         writer_branch: nil,
+         clone_url: clone_url
+       }}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def resolve_checkout(job), do: resolve(job)
+
+  defp api_job(account_id, workflow_job_id) do
+    Repo.one(
+      from(j in APIJob,
+        where: j.account_id == ^account_id and j.workflow_job_id == ^workflow_job_id,
+        select: map(j, [:repository_url, :ref, :default_branch, :cached_checkout])
+      )
+    )
+  end
+
+  # The URL the host clones from and keys the lineage by: HTTPS without
+  # credentials, query or fragment, the host lowercased, a default port and a
+  # trailing slash or `.git` dropped, so spellings of one repository share it.
+  @doc false
+  def api_clone_url(url) when is_binary(url) do
+    with %URI{scheme: "https", host: host, port: port, path: path, userinfo: nil, query: nil, fragment: nil}
+         when is_binary(host) and host != "" and is_binary(path) <- URI.parse(url),
+         path = path |> String.trim_trailing("/") |> String.replace_suffix(".git", ""),
+         true <- Regex.match?(~r/\A(\/[A-Za-z0-9._~-]+){1,16}\z/, path) and byte_size(path) <= 1024,
+         false <- path |> String.split("/") |> Enum.any?(&(&1 in [".", ".."])),
+         host = String.downcase(host),
+         true <- Regex.match?(~r/\A[a-z0-9.-]{1,253}\z/, host) do
+      instance = if port in [nil, 443], do: host, else: "#{host}:#{port}"
+      {:ok, "https://" <> instance <> path, instance}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def api_clone_url(_url), do: {:error, :unavailable}
+
+  defp recorded_api_default_branch(account_id, instance, scope) do
+    Repo.one(
+      from(v in Volume,
+        where:
+          v.account_id == ^account_id and v.provider == "api" and v.provider_instance == ^instance and
+            v.scope_id == ^scope and not is_nil(v.default_branch),
+        order_by: [desc_nulls_last: v.last_used_at],
+        limit: 1,
+        select: v.default_branch
+      )
+    )
+  end
 
   @doc """
   Resolves and stores a GitLab job's cache volume identity right after the job
