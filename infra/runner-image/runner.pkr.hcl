@@ -764,6 +764,28 @@ build {
     ]
   }
 
+  # libTuistNetwork.dylib records a cloud simulator's HTTP(S) requests. The
+  # server's create script inserts it into each new device's launchd
+  # environment (DYLD_INSERT_LIBRARIES), so only that device's apps load it;
+  # a device on an image without it has no capture and the server answers
+  # `network_unavailable`. Built from infra/simstream/network by
+  # build-runner-image-binaries.
+  provisioner "file" {
+    source      = "${path.root}/build/libTuistNetwork.dylib"
+    destination = "/tmp/libTuistNetwork.dylib"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "echo 'admin' | sudo -S install -m 0644 /tmp/libTuistNetwork.dylib /opt/simstream/libTuistNetwork.dylib",
+      "rm /tmp/libTuistNetwork.dylib",
+      # dyld ends an app whose inserted library is unsigned or for another platform.
+      "codesign --verify /opt/simstream/libTuistNetwork.dylib",
+      "vtool -show-build /opt/simstream/libTuistNetwork.dylib | grep 'platform IOSSIMULATOR' >/dev/null"
+    ]
+  }
+
   # JDK 21, the current LTS and GitHub-hosted images' default Java, for
   # Gradle, Android and other JVM tooling. Installed where macOS looks for
   # JDKs, so /usr/bin/java and /usr/libexec/java_home find it, with

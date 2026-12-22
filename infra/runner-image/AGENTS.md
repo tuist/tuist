@@ -275,6 +275,13 @@ added to catch that failed on `admin`'s unwritable cache instead.
   sends input through dtuhidd, as AXe does, so the two coexist. A change
   under `infra/simstream` releases the image: it is in the release
   workflow's paths and the plan's sources.
+- `/opt/simstream/libTuistNetwork.dylib` — a cloud simulator's network
+  recorder, built from `infra/simstream/network` by
+  `build-runner-image-binaries` for the arm64 iOS simulator (iOS 14 and
+  later, so every runtime of every profile loads it). Nothing on the host
+  loads it: the server's create script sets `DYLD_INSERT_LIBRARIES` in one
+  device's launchd environment only, so runners and other simulators never
+  see it.
 - `/opt/tuist/buildkite-agent` — Buildkite agent binary, for jobs
   dispatched from a customer's Buildkite cluster. Both agents live in
   the one image because which one runs is decided per job at dispatch,

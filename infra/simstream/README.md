@@ -168,6 +168,19 @@ so whoever started it starts a new one for the next boot.
 `tools/lat.mjs` measures tap to first changed frame against a page that flips black and
 white on `touchstart`.
 
+## Network recorder
+
+`network/` builds `libTuistNetwork.dylib` (`network/build.sh <output>`), which the runner image installs at
+`/opt/simstream/libTuistNetwork.dylib`. It is not part of simstream: the server's create script sets
+`DYLD_INSERT_LIBRARIES` and `TUIST_NETWORK_DIR` in one new device's launchd environment (`simctl spawn <udid>
+launchctl setenv`), so every app launched on that device, and only there, loads it. It loads only into apps under
+`/data/Containers/Bundle/Application`, registers an `NSURLProtocol` on the shared and every new session
+configuration, and replays each request through its own session, appending a start line and an end line per request
+to `$TUIST_NETWORK_DIR/requests.jsonl`. A `full` file there adds headers and bodies (under `bodies/`, 1 MB each);
+a `paused` file stops recording. Background sessions, streamed uploads and delegates that handle auth challenges,
+such as certificate pinning, pass through unrecorded so the app behaves as without it. The server reads and exports
+the log (`server/lib/tuist/sandboxes/devices.ex`, `@network_py`).
+
 ## Private APIs
 
 simstream reaches CoreSimulator and SimulatorKit through the Objective-C runtime (never

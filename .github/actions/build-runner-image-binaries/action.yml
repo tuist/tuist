@@ -71,6 +71,14 @@ runs:
         install -m 0755 "$(swift build -c release --arch arm64 --show-bin-path)/simstream" ../runner-image/build/simstream
         codesign --force --sign - --identifier dev.tuist.simstream --timestamp=none ../runner-image/build/simstream
 
+    # The network recorder the server injects into a cloud simulator's apps
+    # (`/opt/simstream/libTuistNetwork.dylib`, enabled by the create script in
+    # server/lib/tuist/sandboxes/devices.ex). It targets the iOS simulator, so
+    # the builder's iphonesimulator SDK compiles it.
+    - name: Build simulator network recorder
+      shell: bash
+      run: infra/simstream/network/build.sh infra/runner-image/build/libTuistNetwork.dylib
+
     - name: Build cache volume client
       shell: bash
       working-directory: infra/linux-runner-image
