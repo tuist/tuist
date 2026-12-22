@@ -3661,6 +3661,78 @@ after it, which this rule ignores. When it fires:
 3. Errored rows on the refusing nodes whose jails the node still reports:
    they hold disk until deleted.
 
+### Cloud simulator create success rate below 90%
+
+More than 10% of the last hour's customer cloud simulator creates on one
+platform failed, out of at least 5. Rule
+`sandboxes-simulator-creates-failing`, folder `Alerts`, group `Sandboxes`,
+recorded in
+[`simulator-create-alert-rules.json`](simulator-create-alert-rules.json) and
+created like the refusal rule above. Merging the file does not provision
+Grafana: change the live rule and the file together.
+
+```promql
+  sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env="production", boot_source!="refill", outcome="failed"}[1h]))
+/ sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env="production", boot_source!="refill", outcome=~"ready|failed"}[1h]))
+> 0.1
+```
+
+and the denominator at least 5 (math condition `$A > 0.1 && $B >= 5`).
+
+- Pending period 10 minutes; severity warning; no `affected_service` until
+  cloud simulators are GA. `noDataState` OK.
+- The server records every create's outcome
+  (`Tuist.Sandboxes.Simulators.record_create/4`): `ready`, `failed`, or
+  `refused` for `fleet_busy`, `no_node` and the account's allowance and
+  limits. Refusals and warm pool refills are left out here; the
+  `fleet_busy` rule below covers room. The failure ratio is used, not the
+  success ratio, so a platform whose every create fails still has a series.
+- PromEx creates a counter series on its first increment, so `increase`
+  misses each pod's first event per label set after a restart. ClickHouse
+  `simulator_creates` has every outcome.
+- `test-simulator-create-alerts.sh` checks both expressions with promtool.
+
+Before this rule a failed create left no trace: its `simulators` row was
+deleted 5 minutes later and no event was written. When it fires:
+
+1. `SELECT error_code, error_message, boot_source, count() FROM simulator_creates
+   WHERE outcome = 'failed' AND inserted_at > now() - INTERVAL 1 HOUR GROUP BY ALL`.
+2. Whether a runner image or Xcode release just shipped: simstream and the
+   resident helper rely on private SimulatorKit APIs.
+3. The hosts' `sandbox_events` `failed` rows and the Cloud simulators
+   dashboard's failures by code.
+
+### Cloud simulator creates refused fleet_busy
+
+A customer cloud simulator create found no host in the last 15 minutes.
+Rule `sandboxes-simulator-creates-fleet-busy`, folder `Alerts`, group
+`Sandboxes`, in the same file and created the same way.
+
+```promql
+sum by (cluster, env, platform) (
+  increase(tuist_sandboxes_simulators_creates_total{env="production", boot_source!="refill", outcome="refused", code=~"fleet_busy|no_node"}[15m])
+) > 0
+```
+
+- No pending period; severity warning. `noDataState` OK.
+- iOS: every simulator Mac under `TUIST_SIMULATORS_MAC_CAP` (Helm
+  `sandboxes.simulatorsMacCap`, 8) is taken, warm Macs included, or the rack
+  had no Mac slot. Each account needs a Mac of its own, so the cap is how
+  many accounts can run iOS simulators at once, and it stays at 8 until the
+  GA density soak reports (decision B, 2026-12-22). Android: no Linux node
+  had room for the 8 GiB host.
+- Warm pool refills check the cap before they boot and are left out.
+
+When it fires:
+
+1. The Cloud simulators dashboard's Simulator packing panel: accounts
+   holding Macs with one simulator each take the cap fastest.
+2. `SELECT account_id, count() FROM simulator_creates WHERE error_code IN
+   ('fleet_busy', 'no_node') AND inserted_at > now() - INTERVAL 1 DAY GROUP BY
+   account_id`.
+3. Whether warm Macs (`sandboxes.simulatorsIosWarm`) hold slots customers
+   need.
+
 ### Linux sandboxes stranded on a node without its daemon
 
 Linux agent sandboxes have sat for 30 minutes on a node whose sandboxd is

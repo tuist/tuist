@@ -42,6 +42,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.SimulatorActivity
+  alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Uploads
   alias Tuist.Storage
@@ -103,6 +104,10 @@ defmodule Tuist.Sandboxes.Simulators do
   # The Mac ports simulators' resident helpers take actions on, one each.
   @helper_ports 3400..3499
   @view_watched_seconds 300
+  # The codes of a create the fleet, the account's limits or its allowance
+  # had no room for, which `record_create/4` counts as refused, not failed.
+  @refusal_codes ~w(fleet_busy no_node allowance_exhausted account_limit member_limit rate_limited)
+  @nil_uuid "00000000-0000-0000-0000-000000000000"
 
   # The devices the dashboard offers to create, newest first. iOS: the
   # current iPhones and iPads the image's newest runtime supports (iOS 27.3
@@ -167,10 +172,11 @@ defmodule Tuist.Sandboxes.Simulators do
   def create(%Account{} = account, device_type, opts \\ []) do
     platform = Keyword.get(opts, :platform, :ios)
     device_type = device_type || default_device(platform)
+    opts = Keyword.put(opts, :started_at, System.monotonic_time(:millisecond))
 
     with :ok <- runtime_supported(platform, opts[:runtime]),
          :ok <- platform_enabled(account, platform),
-         :ok <- allowance(account) do
+         :ok <- allowance(account, %Simulator{account_id: account.id, platform: platform, device_type: device_type}, opts) do
       # An iOS simulator packs onto the account's running Mac first, which
       # clones a device there in seconds and holds no new slot; a warm Mac
       # comes next. An emulator always has a host of its own.
@@ -186,6 +192,8 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   defp create_cold(account, platform, device_type, opts) do
+    opts = Keyword.put_new_lazy(opts, :started_at, fn -> System.monotonic_time(:millisecond) end)
+
     simulator =
       Repo.insert!(
         struct!(
@@ -210,7 +218,13 @@ defmodule Tuist.Sandboxes.Simulators do
         error
 
       {:exit, reason} ->
-        if crashed = Repo.get(Simulator, simulator.id), do: remove(crashed)
+        if crashed = Repo.get(Simulator, simulator.id) do
+          if crashed.state == :creating,
+            do: record_create(crashed, new_host_source(account), {:error, :create_crashed}, opts)
+
+          remove(crashed)
+        end
+
         exit(reason)
 
       nil ->
@@ -243,6 +257,7 @@ defmodule Tuist.Sandboxes.Simulators do
       case adopt(account, warm, host, creator) do
         {:ok, simulator} ->
           Events.record(%{host | account_id: account.id}, "simulator_started")
+          record_create(simulator, "warm", {:ok, simulator}, opts)
           {:ok, simulator}
 
         {:error, _reason} ->
@@ -333,52 +348,72 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   defp boot(account, simulator, opts) do
-    with {:ok, simulator} <- reserve(account, simulator, opts),
-         host = Repo.get!(Sandbox, simulator.sandbox_id),
-         helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
-         {:ok, device} <-
-           Devices.create(host, simulator.device_type, simulator.id, helper: helper, runtime: opts[:runtime]) do
-      hold_host(host)
+    case reserve(account, simulator, opts) do
+      {:ok, simulator, boot_source} ->
+        boot_on_host(simulator, boot_source, opts)
 
-      with {:ok, ready} <-
-             simulator
-             |> Ecto.Changeset.change(
-               device_id: device.id,
-               runtime: device.runtime,
-               state: :ready,
-               last_active_at: now(),
-               # A Mac whose image predates the helper runs actions as scripts.
-               helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
-             )
-             |> Repo.update() do
-        # Billed from here; a warm one's host has no account, so records
-        # nothing until it is claimed.
-        Events.record(host, "simulator_started")
-        {:ok, ready}
-      end
-    else
       {:error, reason} = error ->
-        fail(simulator, reason)
+        fail(simulator, reason, new_host_source(account), opts)
         error
     end
   end
 
+  defp boot_on_host(simulator, boot_source, opts) do
+    host = Repo.get!(Sandbox, simulator.sandbox_id)
+    helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)}
+
+    with {:ok, device} <-
+           Devices.create(host, simulator.device_type, simulator.id, helper: helper, runtime: opts[:runtime]),
+         hold_host(host),
+         {:ok, ready} <-
+           simulator
+           |> Ecto.Changeset.change(
+             device_id: device.id,
+             runtime: device.runtime,
+             state: :ready,
+             last_active_at: now(),
+             # A Mac whose image predates the helper runs actions as scripts.
+             helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
+           )
+           |> Repo.update() do
+      # Billed from here; a warm one's host has no account, so records
+      # nothing until it is claimed.
+      Events.record(host, "simulator_started")
+      record_create(ready, boot_source, {:ok, ready}, opts)
+      {:ok, ready}
+    else
+      {:error, reason} = error ->
+        fail(simulator, reason, boot_source, opts)
+        error
+    end
+  end
+
+  # A create that found no slot on a running host boots a new one; the warm
+  # pool's always do (`refill_warm/0`).
+  defp new_host_source(nil), do: "refill"
+  defp new_host_source(_account), do: "cold"
+
   # Gives a failed create's slot back, deleting its host when that leaves it
-  # empty, and keeps the row with the reason.
-  defp fail(%Simulator{id: id}, reason) do
+  # empty, and keeps the row with the reason. A create `reap/0` already
+  # deleted, and recorded as lost, is not recorded again when its task fails
+  # later.
+  defp fail(%Simulator{id: id} = simulator, reason, boot_source, opts) do
     %{code: code, message: message} = Query.error(reason)
     host_id = Repo.one(from(s in Simulator, where: s.id == ^id, select: s.sandbox_id))
 
-    Repo.update_all(from(s in Simulator, where: s.id == ^id),
-      set: [
-        state: :failed,
-        sandbox_id: nil,
-        helper_port: nil,
-        error_code: code,
-        error_message: message,
-        updated_at: now()
-      ]
-    )
+    {failed, _} =
+      Repo.update_all(from(s in Simulator, where: s.id == ^id),
+        set: [
+          state: :failed,
+          sandbox_id: nil,
+          helper_port: nil,
+          error_code: code,
+          error_message: message,
+          updated_at: now()
+        ]
+      )
+
+    if failed == 1, do: record_create(%{simulator | sandbox_id: host_id}, boot_source, {:error, reason}, opts)
 
     case host_id && Repo.get(Sandbox, host_id) do
       %Sandbox{} = host -> delete_empty_host(host)
@@ -937,10 +972,63 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # A new Mac checks the allowance as it is created, but a simulator that
   # packs onto the account's running Mac creates none, so every create checks.
-  defp allowance(account) do
-    if Pricing.simulators_billing_started?() and Allowance.exhausted?(account),
-      do: {:error, :allowance_exhausted},
-      else: :ok
+  defp allowance(account, simulator, opts) do
+    if Pricing.simulators_billing_started?() and Allowance.exhausted?(account) do
+      record_create(simulator, "", {:error, :allowance_exhausted}, opts)
+      {:error, :allowance_exhausted}
+    else
+      :ok
+    end
+  end
+
+  # Records a create's outcome, `{:ok, ready}` or `{:error, reason}`, in
+  # ClickHouse `simulator_creates`, which outlives the row `reap/0` deletes
+  # after a failure, and as `[:tuist, :sandboxes, :simulators, :create]`
+  # telemetry for `Tuist.Sandboxes.PromExPlugin`. A refusal is a create the
+  # fleet, the account's limits or its allowance had no room for; any other
+  # error is a failure. `boot_source` is how it got its slot: `warm` (claimed
+  # from the warm pool), `packed` (onto the account's running host), `cold`
+  # (a new host), `refill` (a warm pool boot) or empty (refused before
+  # placing). `duration_ms` runs from the create call, so a create that
+  # answered `creating` is timed to when it got ready or failed.
+  defp record_create(%Simulator{} = simulator, boot_source, result, opts) do
+    {outcome, code, message, simulator, host_simulators} = create_outcome(simulator, result)
+    duration_ms = max(System.monotonic_time(:millisecond) - Keyword.fetch!(opts, :started_at), 0)
+
+    SimulatorCreate.Buffer.insert(%{
+      id: UUIDv7.generate(),
+      account_id: simulator.account_id || 0,
+      simulator_id: simulator.id || @nil_uuid,
+      sandbox_id: simulator.sandbox_id || @nil_uuid,
+      platform: to_string(simulator.platform),
+      boot_source: boot_source,
+      outcome: outcome,
+      error_code: code,
+      error_message: message,
+      device_type: simulator.device_type || "",
+      runtime: simulator.runtime || opts[:runtime] || "",
+      duration_ms: duration_ms,
+      host_simulators: min(host_simulators, 255),
+      inserted_at: NaiveDateTime.utc_now()
+    })
+
+    :telemetry.execute([:tuist, :sandboxes, :simulators, :create], %{duration: duration_ms}, %{
+      platform: simulator.platform,
+      boot_source: boot_source,
+      outcome: outcome,
+      code: code
+    })
+  end
+
+  # A ready create also answers how many ready simulators its host holds.
+  defp create_outcome(_simulator, {:ok, ready}) do
+    held = Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^ready.sandbox_id and s.state == :ready), :count)
+    {"ready", "", "", ready, held}
+  end
+
+  defp create_outcome(simulator, {:error, reason}) do
+    %{code: code, message: message} = Query.error(reason)
+    {if(code in @refusal_codes, do: "refused", else: "failed"), code, message, simulator, 0}
   end
 
   defp platform_enabled(account, platform) do
@@ -1042,7 +1130,45 @@ defmodule Tuist.Sandboxes.Simulators do
 
     from(s in Simulator, where: ^reaped)
     |> Repo.all()
-    |> Enum.each(&remove/1)
+    |> Enum.each(fn simulator ->
+      # A create whose task went, such as with a server restart, never
+      # recorded its outcome. Its boot source is unknown by now, and its
+      # duration is the time it was left.
+      if simulator.state == :creating do
+        started_at =
+          System.monotonic_time(:millisecond) - DateTime.diff(now(), simulator.inserted_at, :millisecond)
+
+        record_create(simulator, "", {:error, :create_lost}, started_at: started_at)
+      end
+
+      remove(simulator)
+    end)
+  end
+
+  @doc """
+  How densely simulators fill their hosts now, per platform and pool
+  (`:account` or `:warm`): the hosts that hold simulators and the ready
+  simulators on them. A Mac earns more as CI than one simulator does, so
+  iOS pays only with about 2.5 simulators per Mac (Marek's decision C,
+  2026-12-22); `Tuist.Sandboxes.PromExPlugin` publishes these for it.
+  """
+  def packing do
+    from(s in Simulator,
+      join: h in Sandbox,
+      on: h.id == s.sandbox_id,
+      where: h.state in ^@host_states and is_nil(h.delete_requested_at),
+      group_by: [s.platform, is_nil(s.account_id)],
+      select: %{
+        platform: s.platform,
+        warm: is_nil(s.account_id),
+        hosts: count(h.id, :distinct),
+        simulators: filter(count(s.id), s.state == :ready)
+      }
+    )
+    |> Repo.all()
+    |> Enum.map(fn %{warm: warm} = row ->
+      row |> Map.delete(:warm) |> Map.put(:pool, if(warm, do: :warm, else: :account))
+    end)
   end
 
   # Ready simulators idle too long. The warm pool's emulators wait unused
@@ -1061,13 +1187,19 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   # A warm simulator (no account) gets a host of its own that no account
-  # owns; a claim moves both to the account.
+  # owns; a claim moves both to the account. Both clauses answer the
+  # simulator with its slot and how it got it (`record_create/4`).
   defp reserve(nil, %Simulator{platform: platform} = simulator, _opts) do
     with :ok <- mac_room(platform),
-         {:ok, host} <- Sandboxes.create_unowned_sandbox(host_attrs(platform)) do
-      simulator
-      |> Ecto.Changeset.change(sandbox_id: host.id, helper_port: if(platform == :ios, do: Enum.at(@helper_ports, 0)))
-      |> Repo.update()
+         {:ok, host} <- Sandboxes.create_unowned_sandbox(host_attrs(platform)),
+         {:ok, simulator} <-
+           simulator
+           |> Ecto.Changeset.change(
+             sandbox_id: host.id,
+             helper_port: if(platform == :ios, do: Enum.at(@helper_ports, 0))
+           )
+           |> Repo.update() do
+      {:ok, simulator, new_host_source(nil)}
     end
   end
 
@@ -1076,15 +1208,16 @@ defmodule Tuist.Sandboxes.Simulators do
   defp reserve(account, %Simulator{platform: platform} = simulator, opts) do
     case take_slot(simulator, nil) do
       {:ok, simulator} ->
-        {:ok, simulator}
+        {:ok, simulator, "packed"}
 
       {:error, :no_slot} ->
         wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
 
         with :ok <- mac_room(platform),
              {:ok, host} <-
-               Sandboxes.create_sandbox(account, host_attrs(platform), capacity_wait_ms: wait, simulator_host: true) do
-          take_slot(simulator, host)
+               Sandboxes.create_sandbox(account, host_attrs(platform), capacity_wait_ms: wait, simulator_host: true),
+             {:ok, simulator} <- take_slot(simulator, host) do
+          {:ok, simulator, new_host_source(account)}
         end
     end
   end

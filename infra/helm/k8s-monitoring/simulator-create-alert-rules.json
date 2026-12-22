@@ -1,0 +1,175 @@
+[
+  {
+    "uid": "sandboxes-simulator-creates-failing",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "Cloud simulator create success rate below 90%",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=\"failed\"}[1h])) / sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=~\"ready|failed\"}[1h]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=~\"ready|failed\"}[1h]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "B"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0.1 && $B >= 5",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "10m",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "{{ $values.A.Value | humanizePercentage }} of {{ $labels.platform }} cloud simulator creates failed in the last hour",
+      "description": "More than 10% of the last hour's customer cloud simulator creates (at least 5, warm pool refills and refusals left out) ended failed: the device did not boot, the host errored, or the create was lost. Each failure is a row in ClickHouse simulator_creates with its error_code and error_message, which outlives the simulators row reap deletes 5 minutes later.\n\nCheck: SELECT error_code, error_message, boot_source, count() FROM simulator_creates WHERE outcome = 'failed' AND inserted_at > now() - INTERVAL 1 HOUR GROUP BY ALL; whether a runner image or Xcode release just shipped; the host's sandbox_events failed rows.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulator-create-success-rate-below-90"
+    }
+  },
+  {
+    "uid": "sandboxes-simulator-creates-fleet-busy",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "Cloud simulator creates refused fleet_busy",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=\"refused\", code=~\"fleet_busy|no_node\"}[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "{{ $values.A.Value | printf \"%.0f\" }} {{ $labels.platform }} cloud simulator creates were refused fleet_busy in 15 minutes",
+      "description": "Customer cloud simulator creates found no host: for iOS every simulator Mac under TUIST_SIMULATORS_MAC_CAP is taken (each account needs its own Mac, so the cap is how many accounts can run iOS simulators at once), or the rack had no Mac slot; for Android no Linux node had room. The fleet stays at 8 simulator Macs until the GA density soak reports (decision B, 2026-12-22).\n\nCheck: the Simulator packing panel on the Cloud simulators dashboard (accounts holding Macs with one simulator each), SELECT account_id, count() FROM simulator_creates WHERE error_code IN ('fleet_busy', 'no_node') AND inserted_at > now() - INTERVAL 1 DAY GROUP BY account_id; whether warm Macs hold the cap.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulator-creates-refused-fleet_busy"
+    }
+  }
+]

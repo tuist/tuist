@@ -1946,6 +1946,43 @@ socket, the poller and the caller share a replica:
   Mac past it answers `fleet_busy`, and the pool stops refilling. The count
   is not taken under a lock, so creates racing for the last Mac can
   overshoot it by one each.
+  Every create past input validation and the flag check records one outcome
+  (`record_create/4`), since a failed row is reaped 5 minutes later and
+  host `sandbox_events` time only the VM: a row in ClickHouse
+  `simulator_creates` (730 days) and `[:tuist, :sandboxes, :simulators,
+  :create]` telemetry, which PromEx exports as
+  `tuist_sandboxes_simulators_creates_total{platform, boot_source, outcome,
+  code}` and the ready-only histogram
+  `tuist_sandboxes_simulators_create_duration_milliseconds`. `outcome` is
+  `ready`, `failed` or `refused` (`fleet_busy`, `no_node`,
+  `allowance_exhausted`, `account_limit`, `member_limit`, `rate_limited`;
+  `@refusal_codes`). `boot_source` is `warm` (a claim), `packed` (a slot on
+  the account's running host), `cold` (a new host, waits for room
+  included), `refill` (a warm pool boot, account 0) or empty (refused before
+  placing, and creates `reap/0` finds stuck, recorded as `internal_error`
+  `:create_lost`). `duration_ms` runs from the create call to ready or
+  failure, also for one answered `creating`; `host_simulators` is how many
+  ready simulators its host held then. Web pods poll `packing/0` into
+  `tuist_sandboxes_simulators_hosts` and `_ready{platform, pool}` for
+  decision C (an iOS Mac breaks even at about 2.5 simulators). The Grafana
+  dashboard `tuist-cloud-simulators` (`infra/grafana-dashboards`) and the
+  rules in `infra/helm/k8s-monitoring/simulator-create-alert-rules.json`
+  read them. Create success rate leaves out refills and the account's own
+  refusals (allowance and limits): ready over the rest. The exact 7-day
+  reading:
+
+  ```sql
+  SELECT platform, boot_source, count() AS creates,
+         countIf(outcome = 'ready') / countIf(error_code NOT IN
+           ('allowance_exhausted', 'account_limit', 'member_limit', 'rate_limited')) AS success_rate,
+         quantileExactIf(0.5)(duration_ms, outcome = 'ready') AS p50_ms,
+         quantileExactIf(0.95)(duration_ms, outcome = 'ready') AS p95_ms
+  FROM simulator_creates
+  WHERE inserted_at > now() - INTERVAL 7 DAY AND boot_source != 'refill'
+  GROUP BY ROLLUP(platform, boot_source)
+  ```
+
+  A create's telemetry fires in its task's process, not the caller's.
   A `creating` simulator cannot be deleted: its task would boot a host for a
   gone row.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an

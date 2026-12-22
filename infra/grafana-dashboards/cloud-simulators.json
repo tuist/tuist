@@ -1,0 +1,611 @@
+{
+  "apiVersion": "dashboard.grafana.app/v1",
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "tuist-cloud-simulators"
+  },
+  "spec": {
+    "title": "Cloud simulators",
+    "uid": "tuist-cloud-simulators",
+    "description": "Cloud simulator create outcomes, time to ready and host packing (Tuist.Sandboxes.Simulators). Server PromEx metrics in Pulse; ClickHouse simulator_creates keeps every outcome for 730 days with its error message.",
+    "schemaVersion": 39,
+    "refresh": "1m",
+    "tags": [
+      "tuist",
+      "sandboxes",
+      "simulators"
+    ],
+    "time": {
+      "from": "now-7d",
+      "to": "now"
+    },
+    "templating": {
+      "list": [
+        {
+          "current": {
+            "selected": false,
+            "text": "Tuist Pulse Metrics",
+            "value": "cg3i1jh2k1v5sb"
+          },
+          "hide": 0,
+          "includeAll": false,
+          "label": "Data Source",
+          "multi": false,
+          "name": "datasource",
+          "options": [],
+          "query": "prometheus",
+          "refresh": 1,
+          "regex": "/^Tuist Pulse Metrics/",
+          "skipUrlSync": false,
+          "type": "datasource"
+        },
+        {
+          "current": {
+            "selected": true,
+            "text": "production",
+            "value": "production"
+          },
+          "hide": 0,
+          "includeAll": false,
+          "label": "Environment",
+          "multi": false,
+          "name": "env",
+          "options": [
+            {
+              "selected": true,
+              "text": "production",
+              "value": "production"
+            },
+            {
+              "selected": false,
+              "text": "canary",
+              "value": "canary"
+            },
+            {
+              "selected": false,
+              "text": "staging",
+              "value": "staging"
+            }
+          ],
+          "query": "production,canary,staging",
+          "queryValue": "",
+          "skipUrlSync": false,
+          "type": "custom"
+        }
+      ]
+    },
+    "panels": [
+      {
+        "datasource": "$datasource",
+        "description": "Ready creates over all customer creates in the dashboard's time range, by platform. Warm pool refills are left out, and so are refusals that are the account's own (allowance_exhausted, account_limit, member_limit, rate_limited); fleet_busy and no_node refusals count against it. Set the range to 7 days for the GA reading. Exact numbers: ClickHouse simulator_creates (see sandboxes AGENTS.md).",
+        "gridPos": {
+          "h": 5,
+          "w": 6,
+          "x": 0,
+          "y": 0
+        },
+        "id": 1,
+        "title": "Create success rate",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", outcome=\"ready\"}[$__range])) / sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", code!~\"allowance_exhausted|account_limit|member_limit|rate_limited\"}[$__range]))",
+            "refId": "A",
+            "instant": true,
+            "range": false,
+            "legendFormat": "{{platform}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "decimals": 1,
+            "min": 0,
+            "max": 1,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "red",
+                  "value": null
+                },
+                {
+                  "color": "yellow",
+                  "value": 0.9
+                },
+                {
+                  "color": "green",
+                  "value": 0.97
+                }
+              ]
+            }
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "auto",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "",
+            "values": false
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Median time from a create call to its simulator being ready, by platform, over the dashboard's time range. Counts warm claims, creates packed onto the account's running Mac and cold boots of a new host together; the panel below splits them.",
+        "gridPos": {
+          "h": 5,
+          "w": 5,
+          "x": 6,
+          "y": 0
+        },
+        "id": 2,
+        "title": "Time to ready p50",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "histogram_quantile(0.5, sum by (le, platform) (increase(tuist_sandboxes_simulators_create_duration_milliseconds_bucket{env=\"$env\", boot_source!=\"refill\"}[$__range])))",
+            "refId": "A",
+            "instant": true,
+            "range": false,
+            "legendFormat": "{{platform}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "ms",
+            "decimals": 1
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "auto",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "",
+            "values": false
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "95th percentile time from a create call to its simulator being ready, by platform, over the dashboard's time range. Bucket-interpolated: ClickHouse simulator_creates has the exact value.",
+        "gridPos": {
+          "h": 5,
+          "w": 5,
+          "x": 11,
+          "y": 0
+        },
+        "id": 3,
+        "title": "Time to ready p95",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "histogram_quantile(0.95, sum by (le, platform) (increase(tuist_sandboxes_simulators_create_duration_milliseconds_bucket{env=\"$env\", boot_source!=\"refill\"}[$__range])))",
+            "refId": "A",
+            "instant": true,
+            "range": false,
+            "legendFormat": "{{platform}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "ms",
+            "decimals": 1
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "auto",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "",
+            "values": false
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Customer creates refused because no host had room (fleet_busy, or no_node on Linux), by platform, in the dashboard's time range. iOS: every simulator Mac under TUIST_SIMULATORS_MAC_CAP (8) is taken. Alerts as \"Cloud simulator creates refused fleet_busy\".",
+        "gridPos": {
+          "h": 5,
+          "w": 4,
+          "x": 16,
+          "y": 0
+        },
+        "id": 4,
+        "title": "fleet_busy refusals",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "sum by (platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", outcome=\"refused\", code=~\"fleet_busy|no_node\"}[$__range]))",
+            "refId": "A",
+            "instant": true,
+            "range": false,
+            "legendFormat": "{{platform}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 0,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "green",
+                  "value": null
+                },
+                {
+                  "color": "red",
+                  "value": 1
+                }
+              ]
+            }
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "auto",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "",
+            "values": false
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Ready simulators per host that holds an account's simulators, right now. A Mac earns about $3 an hour as CI and a simulator $1.20 at $0.02 a minute, so an iOS Mac breaks even at about 2.5 simulators (decision C, 2026-12-22). Android hosts hold one emulator each.",
+        "gridPos": {
+          "h": 5,
+          "w": 4,
+          "x": 20,
+          "y": 0
+        },
+        "id": 5,
+        "title": "Simulators per account host",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "max by (platform) (tuist_sandboxes_simulators_ready{env=\"$env\", pool=\"account\"}) / max by (platform) (tuist_sandboxes_simulators_hosts{env=\"$env\", pool=\"account\"})",
+            "refId": "A",
+            "instant": true,
+            "range": false,
+            "legendFormat": "{{platform}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "red",
+                  "value": null
+                },
+                {
+                  "color": "yellow",
+                  "value": 2
+                },
+                {
+                  "color": "green",
+                  "value": 2.5
+                }
+              ]
+            }
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "auto",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "",
+            "values": false
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Customer creates per interval by platform and outcome: ready, failed (the device did not boot, the host errored, or the create was lost) or refused (no room, or the account's allowance or limits).",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 5
+        },
+        "id": 6,
+        "title": "Creates by outcome",
+        "type": "timeseries",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "sum by (platform, outcome) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\"}[$__interval]))",
+            "refId": "A",
+            "range": true,
+            "legendFormat": "{{platform}} {{outcome}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "custom": {
+              "drawStyle": "bars",
+              "stacking": {
+                "mode": "normal"
+              },
+              "fillOpacity": 80
+            }
+          },
+          "overrides": []
+        },
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "calcs": [
+              "sum"
+            ]
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Customer creates that did not get a simulator, by platform and error code. A failure's error_message is in ClickHouse simulator_creates; its simulators row is deleted 5 minutes after it failed.",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 5
+        },
+        "id": 7,
+        "title": "Failures and refusals by code",
+        "type": "timeseries",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "sum by (platform, code) (increase(tuist_sandboxes_simulators_creates_total{env=\"$env\", boot_source!=\"refill\", outcome!=\"ready\"}[$__interval]))",
+            "refId": "A",
+            "range": true,
+            "legendFormat": "{{platform}} {{code}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "custom": {
+              "drawStyle": "bars",
+              "stacking": {
+                "mode": "normal"
+              },
+              "fillOpacity": 80
+            }
+          },
+          "overrides": []
+        },
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "calcs": [
+              "sum"
+            ]
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Time from a create call to ready per platform and boot source: warm (claimed from the warm pool), packed (onto the account's running Mac) and cold (a new host booted, including any wait for room).",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 13
+        },
+        "id": 8,
+        "title": "Time to ready by boot source (p50, p95 over 1 hour)",
+        "type": "timeseries",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "histogram_quantile(0.5, sum by (le, platform, boot_source) (increase(tuist_sandboxes_simulators_create_duration_milliseconds_bucket{env=\"$env\", boot_source!=\"refill\"}[1h])))",
+            "refId": "A",
+            "range": true,
+            "legendFormat": "p50 {{platform}} {{boot_source}}"
+          },
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "histogram_quantile(0.95, sum by (le, platform, boot_source) (increase(tuist_sandboxes_simulators_create_duration_milliseconds_bucket{env=\"$env\", boot_source!=\"refill\"}[1h])))",
+            "refId": "B",
+            "range": true,
+            "legendFormat": "p95 {{platform}} {{boot_source}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "ms",
+            "custom": {
+              "spanNulls": true
+            }
+          },
+          "overrides": []
+        },
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "calcs": [
+              "mean",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        }
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Ready simulators per account host (left axis; the dashed line is the iOS break-even of 2.5 per Mac), and the hosts and ready simulators behind it (right axis), polled every minute. Warm pool hosts hold one simulator each until claimed.",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 13
+        },
+        "id": 9,
+        "title": "Simulator packing",
+        "type": "timeseries",
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "max by (platform) (tuist_sandboxes_simulators_ready{env=\"$env\", pool=\"account\"}) / max by (platform) (tuist_sandboxes_simulators_hosts{env=\"$env\", pool=\"account\"})",
+            "refId": "A",
+            "range": true,
+            "legendFormat": "{{platform}} simulators per host"
+          },
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "max by (platform, pool) (tuist_sandboxes_simulators_hosts{env=\"$env\"})",
+            "refId": "B",
+            "range": true,
+            "legendFormat": "{{platform}} {{pool}} hosts"
+          },
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "max by (platform, pool) (tuist_sandboxes_simulators_ready{env=\"$env\"})",
+            "refId": "C",
+            "range": true,
+            "legendFormat": "{{platform}} {{pool}} simulators"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "custom": {
+              "thresholdsStyle": {
+                "mode": "dashed"
+              }
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "transparent",
+                  "value": null
+                },
+                {
+                  "color": "orange",
+                  "value": 2.5
+                }
+              ]
+            }
+          },
+          "overrides": [
+            {
+              "matcher": {
+                "id": "byRegexp",
+                "options": ".* (hosts|simulators)$"
+              },
+              "properties": [
+                {
+                  "id": "custom.axisPlacement",
+                  "value": "right"
+                },
+                {
+                  "id": "custom.thresholdsStyle",
+                  "value": {
+                    "mode": "off"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "calcs": [
+              "mean",
+              "lastNotNull"
+            ]
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        }
+      }
+    ]
+  }
+}

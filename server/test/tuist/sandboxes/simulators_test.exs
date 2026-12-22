@@ -8,15 +8,18 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
+  alias Tuist.Runners.Allowance
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DeviceActions
   alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -93,8 +96,8 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     account = AccountsFixtures.account_fixture()
     {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
 
-    stub(Tuist.Sandboxes.Pricing, :simulators_billing_started?, fn -> true end)
-    stub(Tuist.Runners.Allowance, :exhausted?, fn ^account -> true end)
+    stub(Pricing, :simulators_billing_started?, fn -> true end)
+    stub(Allowance, :exhausted?, fn ^account -> true end)
 
     assert Simulators.create(account, "iPhone 18 Pro") == {:error, :allowance_exhausted}
     assert Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^first.sandbox_id), :count) == 1
@@ -757,6 +760,16 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert {:ok, %{id: fifth}} = Simulators.create(account, "iPhone 18 Pro")
     assert fifth == next.id
     refute_received :mac_booted
+
+    SimulatorCreate.Buffer.flush()
+
+    assert ClickHouseRepo.all(
+             from(c in SimulatorCreate,
+               where: c.account_id == ^account.id,
+               order_by: c.inserted_at,
+               select: c.boot_source
+             )
+           ) == ["warm", "packed", "packed", "packed", "warm"]
   end
 
   test "a create that names a runtime gets that runtime, claiming only a warm simulator on it" do
@@ -840,6 +853,121 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert %{code: "fleet_busy"} = Query.error(:no_capacity)
     assert :ok = Simulators.refill_warm()
     refute Repo.one(from(s in Simulator, where: is_nil(s.account_id)))
+  end
+
+  test "records every create's outcome with its boot source, time to ready, host packing or error code" do
+    account = AccountsFixtures.account_fixture()
+    other = AccountsFixtures.account_fixture()
+    stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
+    ref = TuistTestSupport.TelemetryCapture.attach_event_handlers([[:tuist, :sandboxes, :simulators, :create]])
+
+    # A new Mac takes a while to boot, which the time to ready includes.
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+      Process.sleep(50)
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+    end)
+
+    {:ok, _cold} = Simulators.create(account, "iPhone 18 Pro")
+    {:ok, _packed} = Simulators.create(account, "iPhone 18")
+    assert %{platform: :ios, pool: :account, hosts: 1, simulators: 2} in Simulators.packing()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 5, stdout: "", stderr: ""}} end)
+    assert {:error, {:device_not_found, _}} = Simulators.create(account, "iPhone 1")
+
+    # The Mac cap leaves no Mac for another account.
+    assert {:error, :no_capacity} = Simulators.create(other, "iPhone 18 Pro")
+
+    stub(Pricing, :simulators_billing_started?, fn -> true end)
+    stub(Allowance, :exhausted?, fn _account -> true end)
+    assert {:error, :allowance_exhausted} = Simulators.create(other, "iPhone 18 Pro")
+
+    # A create whose task went with a server restart is counted when reaped.
+    Repo.insert!(%Simulator{
+      account_id: other.id,
+      platform: :android,
+      device_type: "pixel_7",
+      last_active_at: DateTime.add(DateTime.utc_now(:second), -600, :second),
+      inserted_at: DateTime.add(DateTime.utc_now(:second), -600, :second)
+    })
+
+    Simulators.reap()
+
+    SimulatorCreate.Buffer.flush()
+
+    rows =
+      ClickHouseRepo.all(
+        from(c in SimulatorCreate,
+          where: c.account_id in [^account.id, ^other.id],
+          order_by: c.inserted_at,
+          select: %{
+            account_id: c.account_id,
+            platform: c.platform,
+            outcome: c.outcome,
+            boot_source: c.boot_source,
+            error_code: c.error_code,
+            host_simulators: c.host_simulators,
+            duration_ms: c.duration_ms
+          }
+        )
+      )
+
+    assert Enum.map(rows, &Map.delete(&1, :duration_ms)) == [
+             %{
+               account_id: account.id,
+               platform: "ios",
+               outcome: "ready",
+               boot_source: "cold",
+               error_code: "",
+               host_simulators: 1
+             },
+             %{
+               account_id: account.id,
+               platform: "ios",
+               outcome: "ready",
+               boot_source: "packed",
+               error_code: "",
+               host_simulators: 2
+             },
+             %{
+               account_id: account.id,
+               platform: "ios",
+               outcome: "failed",
+               boot_source: "packed",
+               error_code: "device_not_found",
+               host_simulators: 0
+             },
+             %{
+               account_id: other.id,
+               platform: "ios",
+               outcome: "refused",
+               boot_source: "cold",
+               error_code: "fleet_busy",
+               host_simulators: 0
+             },
+             %{
+               account_id: other.id,
+               platform: "ios",
+               outcome: "refused",
+               boot_source: "",
+               error_code: "allowance_exhausted",
+               host_simulators: 0
+             },
+             %{
+               account_id: other.id,
+               platform: "android",
+               outcome: "failed",
+               boot_source: "",
+               error_code: "internal_error",
+               host_simulators: 0
+             }
+           ]
+
+    [cold, _packed, _failed, _busy, _allowance, lost] = rows
+    assert cold.duration_ms >= 50
+    assert lost.duration_ms >= 600_000
+
+    assert_received {[:tuist, :sandboxes, :simulators, :create], ^ref, %{duration: _},
+                     %{platform: :ios, boot_source: "", outcome: "refused", code: "allowance_exhausted"}}
   end
 
   defp await_warm(attempts \\ 100) do
