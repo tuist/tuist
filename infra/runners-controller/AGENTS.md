@@ -1455,10 +1455,11 @@ the images its fleet's image pools ran most in the last week (the server's
 `masters` listing, `kind: "image"`) pulled through CRI with the `kata-qemu`
 handler and pinned with containerd's `io.cri-containerd.pinned` label: the
 kubelet's 6h `imageMaximumGCAge` otherwise deletes an image no container has
-used on its next pass. The agent releases only pins it marked
-(`dev.tuist.runner-image-prefetch`), when the listing drops the image or /data
-falls five points under `imagePrefetchMinFreePercent`
-(`cmd/cache-volumes/image_prefetch.go`).
+used on its next pass, even one a Pod has just pulled and is still unpacking
+(`error unpacking image: content digest … not found`). The agent releases only
+pins it marked (`dev.tuist.runner-image-prefetch`), when the listing drops the
+image, /data falls five points under `imagePrefetchMinFreePercent`, or that
+value is 0 (`cmd/cache-volumes/image_prefetch.go`).
 
 The containers:
 

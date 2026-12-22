@@ -125,7 +125,7 @@ func TestImagePrefetchPullsIntoKataAndPinsWhatIsListed(t *testing.T) {
 		t.Fatalf("pulled %v, want only the absent %s", f.pulled, listedA)
 	}
 	if f.handler[listedA] != "kata-qemu" {
-		t.Errorf("pull runtime handler = %q, want kata-qemu so it unpacks into the Pod's snapshotter", f.handler[listedA])
+		t.Errorf("pull runtime handler = %q, want kata-qemu as the Pod's own pull names", f.handler[listedA])
 	}
 	for _, ref := range []string{listedA, listedB} {
 		if !f.pinned(ref) || f.labels[ref][prefetchImageLabel] != "true" {
@@ -184,11 +184,18 @@ func TestImagePrefetchStopsPullingThenReleasesAsTheDiskFills(t *testing.T) {
 	}
 }
 
-func TestImagePrefetchOffPinsNothing(t *testing.T) {
+func TestImagePrefetchOffReleasesItsPins(t *testing.T) {
 	p, f := newPrefetch(t, 90)
+	f.labels[listedB] = map[string]string{pinnedImageLabel: pinnedImageValue, prefetchImageLabel: "true"}
 	p.minFreePercent = 0
-	p.sync(context.Background(), []string{listedA})
-	if len(f.pulled) != 0 || !f.pinned(dropped) {
-		t.Fatalf("with the threshold at 0 the agent pulled %v and touched existing pins", f.pulled)
+	p.sync(context.Background(), []string{listedA, listedB})
+	if len(f.pulled) != 0 {
+		t.Fatalf("pulled %v with the threshold at 0", f.pulled)
+	}
+	if f.pinned(listedB) || f.pinned(dropped) {
+		t.Error("kept a pin with the threshold at 0, want turning it off to release every agent pin")
+	}
+	if !f.pinned(foreign) {
+		t.Error("released a pin the agent did not place")
 	}
 }

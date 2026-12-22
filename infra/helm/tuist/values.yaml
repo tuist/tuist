@@ -3960,7 +3960,7 @@ runnersFleetLinux:
     # has at least this percentage free, so an account image's next job skips
     # its pull; five points under it every pin is released for the kubelet to
     # reclaim. Stay above the disk guard and sandbox placement (about 30%
-    # free). 0 pins nothing.
+    # free). 0 pulls nothing and releases every pin.
     imagePrefetchMinFreePercent: 0
     volumeGB: 20
     maxVolumeGB: 100 # Largest volume this host accepts, as for Docker volumes and macOS; the server never allocates more.

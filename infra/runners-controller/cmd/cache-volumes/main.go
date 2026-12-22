@@ -414,7 +414,7 @@ func main() {
 	actionsCache := flag.Bool("actions-cache", false, "Serve the GitHub Actions cache to runner Pods on this host")
 	actionsStore := flag.String("actions-cache-store", "", "Endpoint of the store that holds GitHub Actions cache entries; the cache answers its health check only while the store does")
 	registryAuth := flag.String("registry-auth-file", "", "dockerconfigjson pull credential for the account image registry, used for listed job images on its host")
-	imagePrefetchFree := flag.Int("image-prefetch-min-free-percent", 0, "Keep the job images the server lists for this node pulled and pinned while the kubelet pod directory's filesystem has at least this percentage free, releasing them five points under it; 0 pins nothing")
+	imagePrefetchFree := flag.Int("image-prefetch-min-free-percent", 0, "Keep the job images the server lists for this node pulled and pinned while the kubelet pod directory's filesystem has at least this percentage free, releasing them five points under it; 0 pulls nothing and releases them all")
 	diskGuard := flag.Int("disk-guard-free-percent", 0, "Taint this node "+diskGuardTaintKey+" while the kubelet pod directory's filesystem has less than this percentage free, until it has five points more; 0 lifts the taint")
 	flag.Parse()
 	if *url == "" || *node == "" || *maxSlots < 1 || *sizeGB < 1 || *minFreeGB < *sizeGB || *maxGB < *sizeGB || (*actionsCache && *actionsStore == "") {

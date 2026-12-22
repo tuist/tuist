@@ -23,7 +23,10 @@ import (
 //
 // Pulling alone does not keep an image: the kubelet's imageMaximumGCAge (6h on
 // Kata hosts) deletes an image no container has used as soon as the kubelet has
-// run longer than that, on its next 5-minute pass. containerd's CRI reports an
+// run longer than that, on its next 5-minute pass, however recently it was
+// pulled. A pass between a Pod's pull and its container's creation does the
+// same, which fails the unpack with "content digest not found" and pulls the
+// image again. containerd's CRI reports an
 // image carrying io.cri-containerd.pinned=pinned as pinned, and the kubelet
 // never collects a pinned image, so the agent pins what it pulls, marks it as
 // its own, and unpins it when the list drops it or the disk runs short. Only
@@ -35,7 +38,8 @@ type imagePrefetch struct {
 	// images to (the disk guard's).
 	freePercent func() (float64, error)
 	// minFreePercent is the free share below which nothing is pulled; five
-	// points under it every pin is released for the kubelet to reclaim.
+	// points under it every pin is released for the kubelet to reclaim. 0
+	// turns the prefetch off and releases every pin.
 	minFreePercent float64
 	// authFile is the fleet's dockerconfigjson pull credential for the
 	// account image registry, the one image pool Pods name in
@@ -67,7 +71,7 @@ func (p *imagePrefetch) ctx(ctx context.Context) context.Context {
 // sync pulls and pins refs, most wanted first, and releases the agent's pins
 // on images refs leaves out.
 func (p *imagePrefetch) sync(ctx context.Context, refs []string) {
-	if p == nil || p.minFreePercent <= 0 {
+	if p == nil {
 		return
 	}
 	ctx = p.ctx(ctx)
@@ -75,6 +79,9 @@ func (p *imagePrefetch) sync(ctx context.Context, refs []string) {
 	if err != nil {
 		p.logger.Warn("image prefetch: list pinned images", "error", err.Error())
 		return
+	}
+	if p.minFreePercent <= 0 {
+		refs = nil
 	}
 	free, err := p.freePercent()
 	if err != nil {
@@ -139,9 +146,10 @@ func (p *imagePrefetch) present(ctx context.Context, ref string) (bool, error) {
 	return status.Image != nil, nil
 }
 
-// pull pulls ref the way a Kata runner Pod's kubelet does: naming the kata-qemu
-// handler makes containerd unpack it into that handler's snapshotter, devmapper
-// on block-rootfs hosts, so the Pod does not unpack it again.
+// pull pulls ref the way a Kata runner Pod's kubelet does, naming the kata-qemu
+// handler. containerd 2.2 picks a pull's snapshotter from its image plugin's
+// runtime_platforms, which our hosts do not set, so the image still lands in
+// overlayfs and the first Pod to run it on the host unpacks it into devmapper.
 func (p *imagePrefetch) pull(ctx context.Context, ref string) error {
 	auth, err := p.auth(ref)
 	if err != nil {
