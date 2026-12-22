@@ -777,7 +777,7 @@ func main() {
 			close(serverDone)
 		}()
 		lastLimit := capacity.MemoryBytes
-		go watchMemoryLimit(ctx, capacity.MemoryBytes, func(limit uint64) {
+		go watchCapacity(ctx, capacity, serverClient.ReportNow, func(limit uint64) {
 			metrics.MemoryBudgetBytes.Set(float64(limit))
 			logger.Info("memory limit changed", "memory_bytes", limit)
 			serverClient.ReportNow()
@@ -984,15 +984,18 @@ func durationEnv(logger *slog.Logger, key string, fallback time.Duration) time.D
 	return parsed
 }
 
-// memoryLimitPollInterval is how often the daemon rereads its cgroup's
-// memory limit. The server resizes the Pod in place and waits for the new
-// limit to be reported before it places a guest into it.
-const memoryLimitPollInterval = 250 * time.Millisecond
+// capacityPollInterval is how often the daemon rereads its cgroup's
+// memory limit and the cores it may run on. The server resizes the Pod in
+// place and waits for the new limit to be reported before it places a guest
+// into it, and fits remote execution VMs in the reported cores, which grow
+// as the runners controller retires exclusive-CPU runners for a CPU growth.
+const capacityPollInterval = 250 * time.Millisecond
 
-// watchMemoryLimit calls changed whenever the cgroup's memory limit moves
-// away from the last value seen.
-func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64)) {
-	ticker := time.NewTicker(memoryLimitPollInterval)
+// watchCapacity calls memoryChanged whenever the cgroup's memory limit
+// moves away from the last value seen, and cpusChanged whenever only the
+// count of cores does.
+func watchCapacity(ctx context.Context, initial protocol.Capacity, cpusChanged func(), memoryChanged func(uint64)) {
+	ticker := time.NewTicker(capacityPollInterval)
 	defer ticker.Stop()
 	last := initial
 	for {
@@ -1000,10 +1003,14 @@ func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64))
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if limit := hostinfo.Capacity().MemoryBytes; limit != last {
-				last = limit
-				changed(limit)
+			current := hostinfo.Capacity()
+			switch {
+			case current.MemoryBytes != last.MemoryBytes:
+				memoryChanged(current.MemoryBytes)
+			case current.CPUs != last.CPUs:
+				cpusChanged()
 			}
+			last = current
 		}
 	}
 }

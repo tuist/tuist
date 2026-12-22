@@ -914,9 +914,10 @@ refuses, without running, a claimed request that names another scope
 (account and instance compare case-insensitively). Unclaimed, the
 result is `{"unclaimed": true}` and nothing ran.
 
-The daemon rereads its cgroup's memory limit every 250 ms and sends a
-`report` as soon as it changes, so a resize of its Pod reaches the server's
-budget without waiting out the 30 s interval. `reclaim` writes the excess over
+The daemon rereads its cgroup's memory limit and the cores it may run on
+(`capacity.cpus`) every 250 ms and sends a `report` as soon as either
+changes, so a resize of its Pod, or an exclusive-CPU runner leaving the
+node, reaches the server's budget without waiting out the 30 s interval. `reclaim` writes the excess over
 `target_bytes` to the cgroup's `memory.reclaim` and answers the limit and
 what the cgroup still charges; the server sends it before shrinking the Pod,
 because the kubelet will not lower a limit below current usage and paused
