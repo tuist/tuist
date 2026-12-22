@@ -214,19 +214,28 @@ check_tools() {
     expected=$(yq -p toml -r '.tools."github:tuist/struo"' "$ROOT/mise.toml")
     actual=$(struo --version)
     test "$actual" = "struo $expected" || fail "Require Struo $expected; got $actual"
+    check_packager
+}
+
+check_packager() {
     test "$(cargo-packager --version)" = 'cargo-packager 0.11.7' || fail 'Require cargo-packager 0.11.7'
 }
 
-build() (
-    local stage=$1 release=$2 target fmt root value binary payload name
-    check_tools
-    case $(uname -s) in Linux) target=linux-x86_64; fmt=appimage;; MINGW*|MSYS*) target=windows-x86_64; fmt=nsis;; *) fail 'Package natively on Linux/Windows x86_64 only';; esac
+native_target() {
     case $(uname -m) in x86_64|amd64|AMD64) ;; *) fail 'Package natively on x86_64 only';; esac
+    case $(uname -s) in Linux) echo linux-x86_64;; MINGW*|MSYS*) echo windows-x86_64;; *) fail 'Package natively on Linux/Windows x86_64 only';; esac
+}
+
+# Builds, tests and stages the app without packaging it, so this step, which
+# runs every dependency's build script, needs no signing certificate.
+compile() (
+    local stage=$1 release=$2 target fmt=appimage root value binary name
+    check_tools
+    target=$(native_target) || exit 1
+    test "$target" != windows-x86_64 || fmt=nsis
     mkdir -p "$(dirname "$stage")"
     mkdir "$stage"
     if test "$fmt" = nsis; then stage=$(cd "$stage" && pwd -W); else stage=$(cd "$stage" && pwd); fi
-    value=$(version "$ROOT")
-    config "$stage" "$target" "$value" "$release"
     root=$stage/source
     mkdir "$root"
     cp "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$root/"
@@ -277,6 +286,22 @@ build() (
     cp "$ROOT/gpui/resources/icon.png" "$stage/icon.png"
     icon "$stage/icon.png" "$stage/icon.ico"
     printf 'nsis\n' > "$stage/tuist-installation"
+)
+
+# Packages what `compile` staged. A Windows release signs here, with the
+# certificate named by its thumbprint; nothing from the source tree is built.
+package() (
+    local stage=$1 release=$2 target fmt=appimage value payload name
+    check_packager
+    target=$(native_target) || exit 1
+    test "$target" != windows-x86_64 || fmt=nsis
+    if test "$release" = true; then
+        required DESKTOP_UPDATE_PUBLIC_KEY
+        required DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY
+    fi
+    if test "$fmt" = nsis; then stage=$(cd "$stage" && pwd -W); else stage=$(cd "$stage" && pwd); fi
+    value=$(version "$ROOT") || exit 1
+    config "$stage" "$target" "$value" "$release"
     test "$fmt" != appimage || apprun
     (
         while IFS= read -r name; do unset "$name"; done < <(compgen -A variable CARGO_PACKAGER_SIGN_)
@@ -340,7 +365,7 @@ feed() (
 
 main() {
     local command=${1:-} output='' assets='' notes='' release=false
-    test $# -gt 0 || fail 'Usage: release.sh build --output PATH [--release] | feed --assets PATH --output PATH [--notes TEXT]'
+    test $# -gt 0 || fail 'Usage: release.sh build|compile|package --output PATH [--release] | feed --assets PATH --output PATH [--notes TEXT]'
     shift
     while test $# -gt 0; do
         case $1 in
@@ -351,13 +376,15 @@ main() {
     done
     test -n "$output" || fail 'Require --output'
     case $command in
-        build) build "$output" "$release";;
+        build) compile "$output" "$release"; package "$output" "$release";;
+        compile) compile "$output" "$release";;
+        package) package "$output" "$release";;
         feed)
             test -n "$assets" || fail 'Require --assets'
             required DESKTOP_UPDATE_PUBLIC_KEY
             required DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY
             feed "$assets" "$output" "$DESKTOP_UPDATE_PUBLIC_KEY" "$DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY" "$notes";;
-        *) fail 'Expected build or feed';;
+        *) fail 'Expected build, compile, package or feed';;
     esac
 }
 

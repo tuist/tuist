@@ -141,7 +141,7 @@ URL in `DESKTOP_WINDOWS_TIMESTAMP_URL`, such as `http://timestamp.sectigo.com`.
 SignTool rejects `https://` timestamp URLs; the timestamp token is itself
 signed, and the installer check below requires it. The protected workflow imports a PFX
 from `DESKTOP_WINDOWS_PFX_BASE64` / `DESKTOP_WINDOWS_PFX_PASSWORD`, checks its
-identity/private key and removes it afterwards. Packager signs the app,
+identity/private key and removes it before the installer runs. Packager signs the app,
 uninstaller and installer. The script checks the final installer's Windows trust
 status, exact certificate and timestamp before minisign signing. Apple Developer
 ID is not accepted as Windows signing configuration. Hardware/cloud-only signing
@@ -225,12 +225,17 @@ dispatched from `main` with `source_sha` (the current `main` SHA, already at
 the new version) and `notes`. Its jobs:
 
 1. `keys` checks the SHA and reads the two **public** keys from 1Password.
-2. `native` builds, tests, packages and smoke-tests on Ubuntu 22.04 and
-   Windows 2022, pinning those keys. Only the Windows leg holds a credential,
-   its Authenticode certificate.
-3. `publish` reads the private keys, runs `release.sh feed`, then `publish.sh`.
+2. `native` builds and tests on Ubuntu 22.04 and Windows 2022, pinning those
+   keys, and holds no credential. Linux also packages and smoke-tests; Windows
+   stops at the unsigned `Luft.exe` (`release.sh compile`).
+3. `sign-windows` holds the Authenticode certificate on a fresh machine. It
+   packages and signs that `Luft.exe` (`release.sh package`), removes the
+   certificate and smoke-tests the installer. While the certificate is imported
+   any process of the runner's user can sign with it, so never compile the app
+   or run its tests in this job.
+4. `publish` reads the private keys, runs `release.sh feed`, then `publish.sh`.
 
-`keys`, the Windows leg and `publish` run in the main-only `desktop-release`
+`keys`, `sign-windows` and `publish` run in the main-only `desktop-release`
 environment. Its `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` belongs to a read-only
 service account for the `tuist-apple-signing` vault; it also holds
 `DESKTOP_WINDOWS_PFX_BASE64` and `DESKTOP_WINDOWS_PFX_PASSWORD` (secrets) and

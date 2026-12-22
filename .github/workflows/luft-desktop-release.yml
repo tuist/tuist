@@ -75,8 +75,8 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-2022]
     runs-on: ${{ matrix.os }}
-    # Only Windows holds a credential here: the Authenticode certificate.
-    environment: ${{ matrix.os == 'windows-2022' && 'desktop-release' || '' }}
+    # No credential: this job runs every dependency's build script and test.
+    # Windows stops before packaging, which signs; sign-windows does that.
     timeout-minutes: 120
     defaults:
       run:
@@ -125,8 +125,71 @@ jobs:
         run: cargo install --locked cargo-packager --version '=0.11.7'
       - name: Script tests
         run: for test in distribution/test_*.sh; do bash "$test"; done
-      - name: Provision approved Authenticode certificate
+      - name: Isolated optimized build and tests pinning the update keys
+        env:
+          DESKTOP_UPDATE_PUBLIC_KEY: ${{ needs.keys.outputs.public_key }}
+          DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY: ${{ needs.keys.outputs.mldsa65_public_key }}
+          COMMAND: ${{ runner.os == 'Windows' && 'compile' || 'build' }}
+        run: |
+          python3 prepare-native.py
+          mise exec -- bash distribution/release.sh "$COMMAND" --release --output "$RUNNER_TEMP/desktop-package"
+      - name: Install and uninstall smoke
+        if: runner.os == 'Linux'
+        run: bash distribution/smoke.sh "$RUNNER_TEMP/desktop-package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: desktop-release-Linux
+          path: ${{ runner.temp }}/desktop-package/assets/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os == 'Windows'
+        with:
+          name: desktop-unsigned-Windows
+          path: |
+            ${{ runner.temp }}/desktop-package/bin/Luft.exe
+            ${{ runner.temp }}/desktop-package/icon.png
+            ${{ runner.temp }}/desktop-package/icon.ico
+            ${{ runner.temp }}/desktop-package/tuist-installation
+          if-no-files-found: error
+          retention-days: 1
+  # The only job with the Authenticode certificate, on a fresh machine. It
+  # packages the finished Luft.exe and builds nothing from the source tree.
+  # Any process of the runner's user can sign while the certificate is
+  # imported, so tools install before the import and it is removed before the
+  # installer runs.
+  sign-windows:
+    name: Package and sign Windows
+    needs: [keys, native]
+    runs-on: windows-2022
+    environment: desktop-release
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: luft
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.keys.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            luft
+            .github/actions/mise
+      - name: Windows packaging tools
+        run: choco install nsis -y --no-progress
+      - uses: ./.github/actions/mise
+        with:
+          working_directory: luft
+          install_args: rust jq yq
+          cache: "false"
+      - name: Install pinned packager
+        run: cargo install --locked cargo-packager --version '=0.11.7'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-unsigned-Windows
+          path: ${{ runner.temp }}/desktop-package
+      - name: Provision approved Authenticode certificate
         shell: pwsh
         env:
           PFX: ${{ secrets.DESKTOP_WINDOWS_PFX_BASE64 }}
@@ -141,24 +204,18 @@ jobs:
             $cert = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
             if ($cert.Thumbprint -ne $env:APPROVED_THUMBPRINT -or !$cert.HasPrivateKey) { throw 'Unapproved Windows signing certificate' }
           } finally { Remove-Item $path -Force -ErrorAction SilentlyContinue }
-      - name: Isolated optimized build, tests and package pinning the update keys
+      - name: Package and sign
         env:
           DESKTOP_UPDATE_PUBLIC_KEY: ${{ needs.keys.outputs.public_key }}
           DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY: ${{ needs.keys.outputs.mldsa65_public_key }}
           DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT }}
           DESKTOP_WINDOWS_TIMESTAMP_URL: ${{ vars.DESKTOP_WINDOWS_TIMESTAMP_URL }}
-        run: |
-          python3 prepare-native.py
-          mise exec -- bash distribution/release.sh build --release --output "$RUNNER_TEMP/desktop-package"
-      - name: Install and uninstall smoke
-        run: bash distribution/smoke.sh "$RUNNER_TEMP/desktop-package"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: desktop-release-${{ runner.os }}
-          path: ${{ runner.temp }}/desktop-package/assets/*
-          if-no-files-found: error
+          # luft/mise.toml lists tools this job skipped, some compiled from
+          # source; never install them while the certificate is imported.
+          MISE_EXEC_AUTO_INSTALL: "0"
+        run: mise exec -- bash distribution/release.sh package --release --output "$RUNNER_TEMP/desktop-package"
       - name: Remove imported signing certificate
-        if: always() && runner.os == 'Windows'
+        if: always()
         shell: pwsh
         env:
           APPROVED_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT }}
@@ -166,9 +223,16 @@ jobs:
           if ($env:APPROVED_THUMBPRINT -match '^[A-Fa-f0-9]{40}$') {
             Remove-Item "Cert:\CurrentUser\My\$env:APPROVED_THUMBPRINT" -Force -ErrorAction SilentlyContinue
           }
+      - name: Install and uninstall smoke
+        run: bash distribution/smoke.sh "$RUNNER_TEMP/desktop-package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-release-Windows
+          path: ${{ runner.temp }}/desktop-package/assets/*
+          if-no-files-found: error
   publish:
     name: Sign and publish
-    needs: [keys, native]
+    needs: [keys, native, sign-windows]
     runs-on: ubuntu-24.04
     environment: desktop-release
     permissions:

@@ -115,13 +115,38 @@ printf 'PASS isolated desktop packaging workspace\n' > "$TEST_PACKAGING_MARKER"
 # Stop before compilation/packaging; the real build must propagate this failure.
 exit 73
 STRUO
-# Do not invoke build in an if-condition: Bash would disable its errexit handling.
+# Do not invoke compile in an if-condition: Bash would disable its errexit handling.
 set +e
-(set -e; PATH="$temp/bin:$PATH" TEST_STRUO_VERSION="$pin" TEST_PACKAGING_MARKER="$temp/staged" build "$temp/package" false)
+(set -e; PATH="$temp/bin:$PATH" TEST_STRUO_VERSION="$pin" TEST_PACKAGING_MARKER="$temp/staged" compile "$temp/package" false)
 status=$?
 set -e
 test "$status" = 73 || fail 'Packaging failed before reaching the isolated graph test'
 cat "$temp/staged"
+
+# The release packages Windows on another machine than the one that compiled it,
+# so packaging must work from a moved staging directory and build nothing.
+mkdir -p "$temp/moved/bin"
+cat > "$temp/bin/struo" <<'STRUO'
+#!/usr/bin/env bash
+echo 'Packaging ran the build tool' >&2
+exit 1
+STRUO
+cat > "$temp/bin/cargo-packager" <<'PACKAGER'
+#!/usr/bin/env bash
+set -euo pipefail
+if test "$1" = --version; then echo 'cargo-packager 0.11.7'; exit; fi
+out=$(jq -r .outDir "$2")
+extension=AppImage
+test "$(jq -r '.formats[0]' "$2")" != nsis || extension=exe
+mkdir "$out"
+printf package > "$out/Luft.$extension"
+PACKAGER
+(
+    apprun() { :; }
+    PATH="$temp/bin:$PATH" package "$temp/moved" false >/dev/null
+)
+test "$(cat "$temp/moved/assets/Luft."*)" = package
+echo 'PASS packaging a moved staging directory without building'
 
 mkdir "$temp/assets"
 for target in linux-x86_64 windows-x86_64; do

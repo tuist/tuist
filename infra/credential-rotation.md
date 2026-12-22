@@ -372,7 +372,7 @@ or a pushed branch, the jobs that sign run without an environment.
 | --- | --- | --- |
 | `apple-signing` | `tuist-apple-signing` | `cli-build-publish.yml` `release-cli` (CLI and backports), `app-release.yml` `release-ios`, `app.yml` `app-device-build` (main only), `luft.yml` `apple` (signed legs on main only) |
 | `app-release` | `tuist-apple-signing`, `tuist-sparkle` | `app-release.yml` `release-app` (macOS app, appcast) |
-| `desktop-release` | `tuist-apple-signing` (Luft desktop update keys) | `luft-desktop-release.yml` `keys`, `native` (Windows leg), `publish` |
+| `desktop-release` | `tuist-apple-signing` (Luft desktop update keys) | `luft-desktop-release.yml` `keys`, `sign-windows`, `publish` |
 | `google-play` | `tuist-google-play` | `app-release.yml` `release-android` |
 | `gradle-plugin-portal` | `tuist-gradle-plugin-portal` | `gradle-release.yml` `release` |
 | `hex-publish` | none (Hex Workload Identity) | `publish` in `condukt-release.yml`, `noora-release.yml`, `tuist-ex-release.yml` |
