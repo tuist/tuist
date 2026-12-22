@@ -33,9 +33,6 @@
   }
 }
 
-#sandboxes,
-#sandbox,
-#sandbox-instances,
 #create-simulator-modal > [data-part="positioner"] > [data-part="content"] {
   width: min(560px, 90vw);
 }
@@ -53,6 +50,9 @@
   }
 }
 
+#sandboxes,
+#sandbox,
+#sandbox-instances,
 #simulators,
 #prebuilds {
   display: flex;
