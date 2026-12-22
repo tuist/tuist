@@ -30,6 +30,19 @@ control plane from `tuist-xcode-version`, and the executor points
 `DEVELOPER_DIR` at `/Applications/Xcode_<version>.app` unless the action sets
 it.
 
+Bazel's Apple rules send no paths, only the Xcode and SDK they resolved:
+`XCODE_VERSION_OVERRIDE` (such as `27.2` or `27.2.0.27B52`),
+`APPLE_SDK_PLATFORM` and `APPLE_SDK_VERSION_OVERRIDE`. Bazel turns them into
+`DEVELOPER_DIR` and `SDKROOT` only for actions it runs locally, and
+apple_support's `wrapped_clang` refuses to run without them, so the executor
+does the same (`appleEnv`): `XCODE_VERSION_OVERRIDE` selects the installed
+`Xcode_<major>.<minor>[.<patch>].app` (`FAILED_PRECONDITION` when there is
+none), and `SDKROOT` is that Xcode's `<platform><version>.sdk`, or its
+unversioned `<platform>.sdk` when the version differs. `tuist-xcode-version`
+wins over `XCODE_VERSION_OVERRIDE`, and so does a `DEVELOPER_DIR` or `SDKROOT`
+the action sets. The VM is chosen from `tuist-xcode-version` alone, so a build
+whose Xcode is not the VM's default sets both.
+
 ## Routing
 
 The gateway reads the action's platform (from the prefetched action, or the
@@ -81,7 +94,14 @@ then, for every action:
 3. Creates `/private/var/tuist-rbe/actions/<uid>` (mode 0700, owned by the
    UID) for the input root and `TMPDIR`, and the UID's
    `/private/var/folders/<x>/<y>` directory (`DARWIN_USER_TEMP_DIR`'s parent),
-   which compilers use for module caches.
+   which compilers use for module caches. It copies `xcrun`'s lookup cache
+   (`xcrun_db`) into that temp folder: a user without one makes `xcrun` run
+   `xcodebuild -sdk macosx -version Path` before every tool, 1.4 to 1.8 s
+   per action, and for a UID with no user record it sometimes never
+   returned. Root builds the cache once per VM and Xcode under
+   `/private/var/tuist-rbe/xcrun`, and only for an installed
+   `/Applications/Xcode_*.app`: building it runs the Xcode's tools as root, so
+   a `DEVELOPER_DIR` the action chose is never used for it.
 4. Runs the command as the UID under `sandbox-exec` with a deny-by-default
    profile: it may execute from `/usr/bin`, `/bin`, `/usr/libexec`, the Xcode
    apps and its own directory; read the system, Xcode and its own
