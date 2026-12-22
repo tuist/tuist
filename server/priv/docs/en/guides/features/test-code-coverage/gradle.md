@@ -12,7 +12,7 @@ Code coverage tells you which lines of your code your tests executed. The Tuist 
 > [!IMPORTANT]
 > **Requirements**
 >
-> - The `dev.tuist` Gradle plugin applied, as described in <.localized_link href="/guides/get-started/gradle-project">Get started with a Gradle project</.localized_link>
+> - The `dev.tuist` Gradle plugin 0.33.0 or later applied, as described in <.localized_link href="/guides/get-started/gradle-project">Get started with a Gradle project</.localized_link>
 > - Your project in a Git repository: a run outside one uploads its test results but no coverage
 
 ## Setup {#setup}

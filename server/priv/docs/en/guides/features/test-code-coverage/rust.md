@@ -13,6 +13,7 @@ Code coverage tells you which lines of your code your tests executed. Tuist meas
 > **Requirements**
 >
 > - Follow the <.localized_link href="/guides/get-started/rust-project">Rust project setup</.localized_link>
+> - Tuist 4.221.0-rc.1 or later
 > - The LLVM tools of your Rust toolchain (`llvm-tools`). Tuist installs them on a toolchain rustup manages.
 > - Your project in a Git repository
 

@@ -13,6 +13,7 @@ Code coverage tells you which lines of your code your tests executed. The Hex pa
 > **Requirements**
 >
 > - Complete the <.localized_link href="/guides/get-started/elixir-project">shared Elixir setup</.localized_link>, which routes `mix test` through the package
+> - tuist_ex 1.8.0 or later
 
 ## Setup {#setup}
 

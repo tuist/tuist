@@ -13,6 +13,7 @@ Code coverage tells you which lines of your code your tests executed. Struo meas
 > **Requirements**
 >
 > - Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, with a Tuist project in `[infrastructures]`
+> - Struo 4.1.0 or later
 > - A test target kind that supports per-test coverage (see [supported targets](#supported-targets))
 > - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root, which can be a subdirectory of the repository
 
