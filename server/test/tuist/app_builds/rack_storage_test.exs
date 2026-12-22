@@ -65,7 +65,13 @@ defmodule Tuist.AppBuilds.RackStorageTest do
     assert host(mac) == "s3-via-ber1.example.com"
     assert URI.parse(mac).path == "/previews/#{@key}"
 
-    assert host(RackStorage.download_url(@key, account, "linux-gra", expires_in: 600)) == "s3.example.com"
+    refute_enqueued(worker: WarmRackWorker)
+  end
+
+  test "an Android emulator's host downloads from the account's storage", %{account: account} do
+    stub(Storage, :object_exists?, fn _key, _target -> true end)
+
+    refute host(RackStorage.download_url(@key, account, "linux-gra", expires_in: 600)) =~ "example.com"
     refute_enqueued(worker: WarmRackWorker)
   end
 
@@ -97,11 +103,11 @@ defmodule Tuist.AppBuilds.RackStorageTest do
 
     stub(Storage, :available?, fn _target -> true end)
     assert host(RackStorage.download_url(@key, own, "mac-ber1", expires_in: 600)) =~ "own-s3.test"
-    RackStorage.warm_upload(@key, %AppBuild{type: :apk, supported_platforms: [:android]}, own)
+    RackStorage.warm_upload(@key, %AppBuild{type: :app_bundle, supported_platforms: [:ios_simulator]}, own)
     refute_enqueued(worker: WarmRackWorker)
   end
 
-  test "an upload is copied to the stores of the hosts that run it", %{account: account} do
+  test "only a simulator app is copied on upload, to the stores rack Macs reach", %{account: account} do
     ios = %AppBuild{type: :app_bundle, supported_platforms: [:ios_simulator]}
     RackStorage.warm_upload("ios.zip", ios, account)
     RackStorage.warm_upload("android.apk", %AppBuild{type: :apk, supported_platforms: [:android]}, account)
@@ -109,7 +115,7 @@ defmodule Tuist.AppBuilds.RackStorageTest do
     RackStorage.warm_upload("device.ipa", %AppBuild{type: :ipa, supported_platforms: [:ios]}, account)
 
     queued = [worker: WarmRackWorker] |> all_enqueued() |> Enum.map(&{&1.args["store"], &1.args["key"]}) |> Enum.sort()
-    assert queued == [{"gra", "android.apk"}, {"larch", "ios.zip"}]
+    assert queued == [{"larch", "ios.zip"}]
 
     stub(FeatureFlags, :cloud_simulators_enabled?, fn _account -> false end)
     RackStorage.warm_upload("later.zip", ios, account)

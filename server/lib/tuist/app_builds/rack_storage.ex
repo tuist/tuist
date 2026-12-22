@@ -1,9 +1,11 @@
 defmodule Tuist.AppBuilds.RackStorage do
   @moduledoc """
-  Copies of Previews next to the hosts that run cloud simulators, in the
-  bucket a shard store publishes as `previews_bucket`: a rack Mac reaches it
-  through its site's entrance, a Linux host at the store's site through the
-  store's public endpoint, since sandbox guests are kept off the private one.
+  Copies of iOS Previews next to the rack Macs that run cloud simulators, in
+  the bucket a shard store publishes as `previews_bucket`, which a Mac reaches
+  through its site's entrance. Android emulators download from the account's
+  storage: their guests could not download from the Gravelines store's public
+  endpoint (installs timed out in production, 2026-12-22), and are kept off
+  its private one.
 
   It is a cache in front of the account's storage, which keeps every build.
   Uploading a build a simulator runs copies it in (`warm_upload/3`), and so
@@ -47,13 +49,12 @@ defmodule Tuist.AppBuilds.RackStorage do
   @doc """
   Queues copies of a build that was just uploaded to `key`, when the account
   has cloud simulators and one runs it: a simulator .app to the stores rack
-  Macs reach, an APK to those of the Linux hosts.
+  Macs reach.
   """
   def warm_upload(key, %AppBuild{} = app_build, %Account{} = account) do
-    kind = kind(app_build)
-
-    if kind && FeatureFlags.cloud_simulators_enabled?(account) && not Account.custom_s3_storage_configured?(account) do
-      for {id, config} <- stores(), serves?(config, kind), do: enqueue(id, key, account)
+    if ios_simulator?(app_build) && FeatureFlags.cloud_simulators_enabled?(account) &&
+         not Account.custom_s3_storage_configured?(account) do
+      for {id, config} <- stores(), is_map(config["runner_endpoints"]), do: enqueue(id, key, account)
     end
 
     :ok
@@ -89,40 +90,22 @@ defmodule Tuist.AppBuilds.RackStorage do
     %{store: store_id, key: key, account_id: account.id} |> WarmRackWorker.new() |> Oban.insert()
   end
 
-  defp kind(%AppBuild{type: :apk}), do: :android
-
-  defp kind(%AppBuild{type: :app_bundle, supported_platforms: platforms}), do: if(:ios_simulator in platforms, do: :ios)
-
-  defp kind(_app_build), do: nil
-
-  defp serves?(config, :ios), do: is_map(config["runner_endpoints"])
-  defp serves?(config, :android), do: config["access"] == "public"
+  defp ios_simulator?(%AppBuild{type: :app_bundle, supported_platforms: platforms}), do: :ios_simulator in platforms
+  defp ios_simulator?(_app_build), do: false
 
   defp guest_store(node_name) do
     case stores() != [] && Sites.actions_cache_location(node_name) do
-      {_platform, _site} = location -> Enum.find_value(stores(), &guest_target(&1, location))
+      {:macos, site} -> Enum.find_value(stores(), &mac_target(&1, site))
       _ -> nil
     end
   end
 
-  defp guest_target({id, config}, {:macos, site}) do
+  defp mac_target({id, config}, site) do
     case ShardStorage.runner_entrance_target(id, config, site) do
       {:ok, target} -> {id, target}
       _ -> nil
     end
   end
-
-  # The server's own calls stay in-cluster; the guest follows public URLs.
-  defp guest_target({id, %{"access" => "public", "site" => site} = config}, {:linux, site}) do
-    with {:ok, target} <- ShardStorage.in_cluster_target(id, config),
-         {:ok, public} <- ShardStorage.s3_target(id, config) do
-      {id, %{target | presign_config: public.config}}
-    else
-      _ -> nil
-    end
-  end
-
-  defp guest_target(_store, _location), do: nil
 
   # A retired store's alias publishes the same bucket without taking new
   # objects: it is private and has no entrances of its own.
