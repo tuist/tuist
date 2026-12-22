@@ -1822,7 +1822,7 @@ public protocol APIProtocol: Sendable {
     func getProjectMixCompiledModule(_ input: Operations.getProjectMixCompiledModule.Input) async throws -> Operations.getProjectMixCompiledModule.Output
     /// Get the code coverage of a branch.
     ///
-    /// The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`) and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.
+    /// The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`), or that no run reported to for two hours, and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/get(getBranchCoverage)`.
@@ -6670,7 +6670,7 @@ extension APIProtocol {
     }
     /// Get the code coverage of a branch.
     ///
-    /// The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`) and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.
+    /// The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`), or that no run reported to for two hours, and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/get(getBranchCoverage)`.
@@ -15579,7 +15579,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageCommitRow/schemes`.
             public var schemes: [Swift.String]
-            /// `complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.
+            /// `complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageCommitRow/status`.
             public var status: Swift.String
@@ -15593,7 +15593,7 @@ public enum Components {
             ///   - executable_lines:
             ///   - git_commit_sha:
             ///   - schemes: The schemes that measured the commit.
-            ///   - status: `complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.
+            ///   - status: `complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.
             public init(
                 change: Swift.Double? = nil,
                 committed_at: Foundation.Date? = nil,
@@ -19989,7 +19989,7 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/CoverageCommits/commitsPayload/schemes`.
                 public var schemes: [Swift.String]
-                /// `complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.
+                /// `complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CoverageCommits/commitsPayload/status`.
                 public var status: Swift.String
@@ -20003,7 +20003,7 @@ public enum Components {
                 ///   - executable_lines:
                 ///   - git_commit_sha:
                 ///   - schemes: The schemes that measured the commit.
-                ///   - status: `complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.
+                ///   - status: `complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.
                 public init(
                     change: Swift.Double? = nil,
                     committed_at: Foundation.Date? = nil,
@@ -39576,7 +39576,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/BranchCoverage/complete`.
             public var complete: Swift.Bool
-            /// `signal` when the client signalled completion, or empty.
+            /// `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
             ///
             /// - Remark: Generated from `#/components/schemas/BranchCoverage/completeness`.
             public var completeness: Swift.String
@@ -39754,7 +39754,7 @@ public enum Components {
             /// - Parameters:
             ///   - branch: The branch the commit was read from.
             ///   - complete: Whether the commit's coverage pipeline is known to have finished (`completeness` says how).
-            ///   - completeness: `signal` when the client signalled completion, or empty.
+            ///   - completeness: `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
             ///   - coverage: Line coverage over the measured product files, in percent.
             ///   - covered_lines:
             ///   - executable_lines:
@@ -42147,7 +42147,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommitCoverage/complete`.
             public var complete: Swift.Bool
-            /// `signal` when the client signalled completion, or empty.
+            /// `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
             ///
             /// - Remark: Generated from `#/components/schemas/CommitCoverage/completeness`.
             public var completeness: Swift.String
@@ -42324,7 +42324,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - complete: Whether the commit's coverage pipeline is known to have finished (`completeness` says how).
-            ///   - completeness: `signal` when the client signalled completion, or empty.
+            ///   - completeness: `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
             ///   - coverage: Line coverage over the measured product files, in percent.
             ///   - covered_lines:
             ///   - executable_lines:
@@ -162712,7 +162712,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/complete/POST/responses/200/content/json/complete`.
                         public var complete: Swift.Bool
-                        /// `signal` when the client signalled completion, or empty.
+                        /// `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/complete/POST/responses/200/content/json/completeness`.
                         public var completeness: Swift.String
@@ -162889,7 +162889,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - complete: Whether the commit's coverage pipeline is known to have finished (`completeness` says how).
-                        ///   - completeness: `signal` when the client signalled completion, or empty.
+                        ///   - completeness: `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
                         ///   - coverage: Line coverage over the measured product files, in percent.
                         ///   - covered_lines:
                         ///   - executable_lines:
@@ -204316,7 +204316,7 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/GET/responses/200/content/json/commitsPayload/schemes`.
                             public var schemes: [Swift.String]
-                            /// `complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.
+                            /// `complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/GET/responses/200/content/json/commitsPayload/status`.
                             public var status: Swift.String
@@ -204330,7 +204330,7 @@ public enum Operations {
                             ///   - executable_lines:
                             ///   - git_commit_sha:
                             ///   - schemes: The schemes that measured the commit.
-                            ///   - status: `complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.
+                            ///   - status: `complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.
                             public init(
                                 change: Swift.Double? = nil,
                                 committed_at: Foundation.Date? = nil,
@@ -208585,7 +208585,7 @@ public enum Operations {
     }
     /// Get the code coverage of a branch.
     ///
-    /// The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`) and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.
+    /// The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`), or that no run reported to for two hours, and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/get(getBranchCoverage)`.
@@ -208675,7 +208675,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/GET/responses/200/content/json/complete`.
                         public var complete: Swift.Bool
-                        /// `signal` when the client signalled completion, or empty.
+                        /// `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/GET/responses/200/content/json/completeness`.
                         public var completeness: Swift.String
@@ -208853,7 +208853,7 @@ public enum Operations {
                         /// - Parameters:
                         ///   - branch: The branch the commit was read from.
                         ///   - complete: Whether the commit's coverage pipeline is known to have finished (`completeness` says how).
-                        ///   - completeness: `signal` when the client signalled completion, or empty.
+                        ///   - completeness: `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
                         ///   - coverage: Line coverage over the measured product files, in percent.
                         ///   - covered_lines:
                         ///   - executable_lines:
@@ -237758,7 +237758,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/GET/responses/200/content/json/complete`.
                         public var complete: Swift.Bool
-                        /// `signal` when the client signalled completion, or empty.
+                        /// `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/GET/responses/200/content/json/completeness`.
                         public var completeness: Swift.String
@@ -237935,7 +237935,7 @@ public enum Operations {
                         ///
                         /// - Parameters:
                         ///   - complete: Whether the commit's coverage pipeline is known to have finished (`completeness` says how).
-                        ///   - completeness: `signal` when the client signalled completion, or empty.
+                        ///   - completeness: `signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.
                         ///   - coverage: Line coverage over the measured product files, in percent.
                         ///   - covered_lines:
                         ///   - executable_lines:

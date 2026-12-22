@@ -8,7 +8,8 @@ defmodule Tuist.Tests.CoverageCommit do
 
   `complete` says the commit's coverage pipeline is known to have finished,
   and `completeness` how that was established: `signal` when the client said
-  so (`Tuist.Tests.Coverage.Commits.signal_complete/2`), the only way so far.
+  so (`Tuist.Tests.Coverage.Commits.signal_complete/2`), `inferred` when no
+  run reported for two hours (`Tuist.Tests.Coverage.Commits.complete_quiet/1`).
   `unmeasured_files_count`
   is how many source files of the commit's listing no run measured.
   `gap_reasons` is why some of the reported figure is unknown, a bitmask of

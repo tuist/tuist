@@ -15,7 +15,8 @@ defmodule Tuist.Tests.Coverage.Commits do
   Whether the commit's coverage pipeline has finished cannot be read off the
   data (it depends on the pipeline and on what the changed files trigger), so
   the client says so with `signal_complete/2`, which pull request gates wait
-  for. Totals are republished (`recompute/2`) a few seconds after each run
+  for. A commit whose pipeline never says so is completed once no run reported
+  for two hours (`complete_quiet/1`). Totals are republished (`recompute/2`) a few seconds after each run
   reports and on the signal, rewriting the commit's row one version up. A
   complete commit's per-file figures are then stored as deltas
   (`Tuist.Tests.Coverage.Deltas`).
@@ -43,6 +44,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
+  alias Tuist.Tests.CoverageReceipt
   alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.Test
   alias Tuist.VCS
@@ -152,7 +154,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   @doc """
   A commit's status on a branch: `:not_measured` when no run gave it a figure
   (`measured: false` in a branch's commit list), `:in_progress` until its
-  pipeline signals completion, then `:incomplete` when its figure is a lower
+  pipeline signals completion or stays quiet (`complete_quiet/1`), then `:incomplete` when its figure is a lower
   bound (`incomplete?/1`) and `:complete` otherwise. Only complete commits join
   the trend and have a change.
   """
@@ -310,7 +312,7 @@ defmodule Tuist.Tests.Coverage.Commits do
     runs = runs(project.id, sha)
     computed = Reported.compute(project, sha, runs: runs)
     {row, runs} = fold(project, sha, previous, {runs, without_files(computed)}, opts)
-    {row && Map.put(row, :carry, computed && computed.carry), runs}
+    {row && Map.merge(row, %{carry: computed && computed.carry, lacks_schemes: lacks_schemes?(row)}), runs}
   end
 
   defp fold(project, sha, previous, {runs, reported}, opts) do
@@ -561,6 +563,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   # for the version computes the file instead.
   defp publish(row, expected) do
     {carry, row} = Map.pop(row, :carry)
+    {lacks_schemes?, row} = Map.pop(row, :lacks_schemes, false)
     now = DateTime.truncate(DateTime.utc_now(), :second)
     row = Map.merge(row, %{inserted_at: now, updated_at: now})
 
@@ -572,6 +575,7 @@ defmodule Tuist.Tests.Coverage.Commits do
             _ -> %{row | complete: true, completeness: "signal"}
           end
 
+        row = mark_missing_schemes(row, lacks_schemes?)
         if publish_row(row, expected) == 1, do: row, else: Repo.rollback(:changed)
       end)
 
@@ -586,6 +590,10 @@ defmodule Tuist.Tests.Coverage.Commits do
         :changed
     end
   end
+
+  # A signal says the commit has every scheme it was going to have.
+  defp mark_missing_schemes(%{completeness: "inferred"} = row, true), do: Map.merge(row, missing_schemes(row))
+  defp mark_missing_schemes(row, _lacks_schemes?), do: row
 
   defp publish_row(row, nil) do
     {count, _} = Repo.insert_all(CoverageCommit, [row], on_conflict: :nothing)
@@ -675,6 +683,122 @@ defmodule Tuist.Tests.Coverage.Commits do
         nil
     end
   end
+
+  @quiet_seconds 2 * 60 * 60
+  @quiet_batch 200
+  @quiet_comment_seconds 24 * 60 * 60
+
+  @doc """
+  Completes the commits still in progress that no run reported to for two
+  hours, oldest first and at most `limit:` of them, with `completeness`
+  `inferred`, and returns how many: a pipeline that never signals (the step is
+  missing, an earlier job failed, the workflow was cancelled) would otherwise
+  leave them in progress forever.
+
+  The published figure already covers every run that reported, so it is kept as
+  is rather than folded again, which past the per-file rows' retention would
+  lose it. It only becomes a lower bound (`missing_schemes`) when the commit
+  lacks a scheme the project's recent signalled commits all had. The write goes
+  through only while the row is the version read here and still in progress. It
+  keeps that version, which the figure's carry plan is stored under, so a fold
+  running meanwhile puts the commit back in progress: a run just reported. A
+  run that reports later joins the figure and the commit stays complete, and a
+  signal that arrives later replaces `inferred`.
+
+  The pull request comment is only updated for a commit that ran in the last
+  day, so completing older ones comments on no pull request long finished.
+  """
+  def complete_quiet(opts \\ []) do
+    opts
+    |> Keyword.get(:limit, @quiet_batch)
+    |> quiet_commits()
+    |> Enum.count(&complete_quiet_commit/1)
+  end
+
+  defp quiet_commits(limit) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@quiet_seconds, :second)
+
+    # Every fold moves `updated_at`; a receipt opened since is a report whose
+    # fold hasn't published yet.
+    Repo.all(
+      from(c in CoverageCommit,
+        as: :commit,
+        where: not c.complete and c.updated_at < ^cutoff,
+        where:
+          not exists(
+            from(r in CoverageReceipt,
+              where:
+                r.project_id == parent_as(:commit).project_id and r.git_commit_sha == parent_as(:commit).git_commit_sha and
+                  is_nil(r.replicated_at) and r.inserted_at >= ^cutoff
+            )
+          ),
+        order_by: [asc: c.updated_at],
+        limit: ^limit
+      )
+    )
+  end
+
+  defp complete_quiet_commit(%CoverageCommit{project_id: project_id, git_commit_sha: sha} = commit) do
+    changes = %{complete: true, completeness: "inferred", updated_at: DateTime.truncate(DateTime.utc_now(), :second)}
+    lacks_schemes? = lacks_schemes?(%{commit | completeness: "inferred"})
+    changes = if lacks_schemes?, do: Map.merge(changes, missing_schemes(commit)), else: changes
+
+    {count, _} =
+      Repo.update_all(
+        from(c in CoverageCommit,
+          where:
+            c.project_id == ^project_id and c.git_commit_sha == ^sha and c.version == ^commit.version and not c.complete
+        ),
+        set: Map.to_list(changes)
+      )
+
+    if count == 1, do: publish_completion(project_id, sha)
+    count == 1
+  end
+
+  defp publish_completion(project_id, sha) do
+    summary = summary(project_id, sha)
+    if Deltas.complete?(summary), do: Deltas.enqueue(project_id, sha)
+
+    if DateTime.diff(DateTime.utc_now(), summary.ran_at) < @quiet_comment_seconds,
+      do: project_id |> Tuist.Projects.get_project_by_id() |> VCS.enqueue_coverage_pull_request_comment(summary)
+  end
+
+  @compared_commits 20
+  @min_compared_commits 5
+  @compared_days 30
+
+  # Whether a commit nothing signalled complete lacks a scheme that each of the
+  # last commits its project did signal had: a job that never reported, most
+  # likely. A scheme skipped whole did run, so it isn't missing.
+  defp lacks_schemes?(%{completeness: "inferred", project_id: project_id, ran_at: ran_at} = row) do
+    since = DateTime.add(ran_at, -@compared_days, :day)
+
+    recent =
+      Repo.all(
+        from(c in CoverageCommit,
+          where: c.project_id == ^project_id and c.ran_at < ^ran_at and c.ran_at >= ^since and c.completeness == "signal",
+          order_by: [desc: c.ran_at],
+          limit: @compared_commits,
+          select: c.schemes
+        )
+      )
+
+    with true <- length(recent) >= @min_compared_commits,
+         [_ | _] = missing <- Enum.reduce(recent, &(&2 -- (&2 -- &1))) -- row.schemes do
+      missing -- Enum.map(clean_runs(project_id, row.git_commit_sha), & &1.scheme) != []
+    else
+      _ -> false
+    end
+  end
+
+  defp lacks_schemes?(_row), do: false
+
+  defp missing_schemes(row),
+    do: %{
+      reported_kind: "partial",
+      gap_reasons: GapReasons.encode([:missing_schemes | GapReasons.decode(row.gap_reasons)])
+    }
 
   @doc "The published totals of a commit, with the measured set, or nil."
   def summary(_project_id, sha) when sha in [nil, ""], do: nil

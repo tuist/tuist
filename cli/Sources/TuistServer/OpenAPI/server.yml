@@ -5051,7 +5051,7 @@ components:
           x-struct:
           x-validate:
         status:
-          description: '`complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.'
+          description: '`complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.'
           type: string
           x-struct:
           x-validate:
@@ -7990,7 +7990,7 @@ components:
                 x-struct:
                 x-validate:
               status:
-                description: '`complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.'
+                description: '`complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.'
                 type: string
                 x-struct:
                 x-validate:
@@ -20195,7 +20195,7 @@ components:
           x-struct:
           x-validate:
         completeness:
-          description: '`signal` when the client signalled completion, or empty.'
+          description: '`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.'
           type: string
           x-struct:
           x-validate:
@@ -21881,7 +21881,7 @@ components:
           x-struct:
           x-validate:
         completeness:
-          description: '`signal` when the client signalled completion, or empty.'
+          description: '`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.'
           type: string
           x-struct:
           x-validate:
@@ -65732,7 +65732,7 @@ paths:
                     x-struct:
                     x-validate:
                   completeness:
-                    description: '`signal` when the client signalled completion, or empty.'
+                    description: '`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.'
                     type: string
                     x-struct:
                     x-validate:
@@ -80301,7 +80301,7 @@ paths:
                           x-struct:
                           x-validate:
                         status:
-                          description: '`complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added.'
+                          description: '`complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added.'
                           type: string
                           x-struct:
                           x-validate:
@@ -81519,7 +81519,7 @@ paths:
   /api/projects/{account_handle}/{project_handle}/tests/coverage:
     get:
       callbacks: {}
-      description: "The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`) and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out."
+      description: "The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`), or that no run reported to for two hours, and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out."
       operationId: getBranchCoverage
       parameters:
         - description: The handle of the account.
@@ -81564,7 +81564,7 @@ paths:
                     x-struct:
                     x-validate:
                   completeness:
-                    description: '`signal` when the client signalled completion, or empty.'
+                    description: '`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.'
                     type: string
                     x-struct:
                     x-validate:
@@ -91270,7 +91270,7 @@ paths:
                     x-struct:
                     x-validate:
                   completeness:
-                    description: '`signal` when the client signalled completion, or empty.'
+                    description: '`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty.'
                     type: string
                     x-struct:
                     x-validate:

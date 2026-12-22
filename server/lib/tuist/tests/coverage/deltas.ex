@@ -4,8 +4,8 @@ defmodule Tuist.Tests.Coverage.Deltas do
   (`Tuist.Tests.CoverageFileDelta`) rather than merged from its runs' rows on
   every read, and its per-target totals (`Tuist.Tests.CoverageCommitTarget`).
 
-  A commit takes part when it is complete (its pipeline signalled it
-  finished) with a comparable figure (`Commits.comparable/1`) and a ref owns
+  A commit takes part when it is complete (its pipeline finished,
+  signalled or inferred) with a comparable figure (`Commits.comparable/1`) and a ref owns
   it. Its rows are keyed by its place on the first-parent tree, copied from
   `coverage_commits`, and read along its **chain**: its ref up to its
   position, then each ref it forks from up to the fork, the nearer ref

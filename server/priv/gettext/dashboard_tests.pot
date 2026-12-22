@@ -27,8 +27,8 @@ msgstr ""
 msgid "All tests passed!"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:739
-#: lib/tuist_web/live/coverage/components.ex:944
+#: lib/tuist_web/live/coverage/components.ex:760
+#: lib/tuist_web/live/coverage/components.ex:965
 #: lib/tuist_web/live/coverage_detail_live.html.heex:100
 #: lib/tuist_web/live/coverage_file_live.html.heex:66
 #: lib/tuist_web/live/once_tests_live.html.heex:56
@@ -62,7 +62,7 @@ msgstr ""
 msgid "Any"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:909
+#: lib/tuist_web/live/coverage/components.ex:930
 #: lib/tuist_web/live/flaky_tests_live.html.heex:60
 #: lib/tuist_web/live/once_tests_live.html.heex:36
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:36
@@ -254,7 +254,7 @@ msgstr ""
 msgid "Crash Report"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:900
+#: lib/tuist_web/live/coverage/components.ex:921
 #: lib/tuist_web/live/flaky_tests_live.html.heex:51
 #: lib/tuist_web/live/once_tests_live.html.heex:27
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:27
@@ -460,7 +460,7 @@ msgid "Failures"
 msgstr ""
 
 #: lib/tuist_web/helpers/attachment_helpers.ex:29
-#: lib/tuist_web/live/coverage/components.ex:844
+#: lib/tuist_web/live/coverage/components.ex:865
 #: lib/tuist_web/live/coverage_detail_live.ex:522
 #: lib/tuist_web/live/test_selection/run_tab.ex:648
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:200
@@ -589,7 +589,7 @@ msgstr ""
 msgid "Issue recorded: %{message}"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:897
+#: lib/tuist_web/live/coverage/components.ex:918
 #: lib/tuist_web/live/flaky_tests_live.html.heex:48
 #: lib/tuist_web/live/once_tests_live.html.heex:24
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:24
@@ -616,7 +616,7 @@ msgstr ""
 msgid "Last 24 hours"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:894
+#: lib/tuist_web/live/coverage/components.ex:915
 #: lib/tuist_web/live/flaky_tests_live.html.heex:43
 #: lib/tuist_web/live/once_tests_live.html.heex:19
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:19
@@ -630,7 +630,7 @@ msgstr ""
 msgid "Last 30 days"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:893
+#: lib/tuist_web/live/coverage/components.ex:914
 #: lib/tuist_web/live/flaky_tests_live.html.heex:38
 #: lib/tuist_web/live/once_tests_live.html.heex:14
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:14
@@ -1432,7 +1432,7 @@ msgstr ""
 msgid "Try changing your search term"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:865
+#: lib/tuist_web/live/coverage/components.ex:886
 #: lib/tuist_web/live/coverage_detail_live.html.heex:392
 #: lib/tuist_web/live/coverage_detail_live.html.heex:695
 #: lib/tuist_web/live/coverage_file_live.html.heex:196
@@ -1698,7 +1698,7 @@ msgstr ""
 msgid "How evenly test duration is distributed across shards. 100% means perfectly balanced."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:609
+#: lib/tuist_web/live/coverage/components.ex:630
 #: lib/tuist_web/live/coverage_detail_live.ex:390
 #: lib/tuist_web/live/once_test_run_live.html.heex:103
 #: lib/tuist_web/live/shards_live.ex:43
@@ -2194,9 +2194,9 @@ msgid "The runner for this target didn't emit test.xml, so per-case detail isn't
 msgstr ""
 
 #: lib/tuist_web/live/coverage/components.ex:351
-#: lib/tuist_web/live/coverage/components.ex:747
-#: lib/tuist_web/live/coverage/components.ex:953
-#: lib/tuist_web/live/coverage/components.ex:1126
+#: lib/tuist_web/live/coverage/components.ex:768
+#: lib/tuist_web/live/coverage/components.ex:974
+#: lib/tuist_web/live/coverage/components.ex:1147
 #: lib/tuist_web/live/coverage_commits_live.html.heex:3
 #: lib/tuist_web/live/coverage_detail_live.ex:55
 #: lib/tuist_web/live/coverage_detail_live.ex:135
@@ -2218,9 +2218,9 @@ msgstr ""
 msgid "Coverage"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:758
-#: lib/tuist_web/live/coverage/components.ex:972
-#: lib/tuist_web/live/coverage/components.ex:1127
+#: lib/tuist_web/live/coverage/components.ex:779
+#: lib/tuist_web/live/coverage/components.ex:993
+#: lib/tuist_web/live/coverage/components.ex:1148
 #: lib/tuist_web/live/coverage_detail_live.html.heex:124
 #: lib/tuist_web/live/coverage_file_live.ex:202
 #: lib/tuist_web/live/coverage_file_live.html.heex:155
@@ -2228,14 +2228,14 @@ msgstr ""
 msgid "Covered lines"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:989
-#: lib/tuist_web/live/coverage/components.ex:1128
+#: lib/tuist_web/live/coverage/components.ex:1010
+#: lib/tuist_web/live/coverage/components.ex:1149
 #: lib/tuist_web/live/coverage_detail_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Executable lines"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:761
+#: lib/tuist_web/live/coverage/components.ex:782
 #, elixir-autogen, elixir-format
 msgid "Executable lines the tests ran at least once."
 msgstr ""
@@ -2262,13 +2262,13 @@ msgstr ""
 msgid "Function"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:770
+#: lib/tuist_web/live/coverage/components.ex:791
 #: lib/tuist_web/live/coverage_file_live.html.heex:92
 #, elixir-autogen, elixir-format
 msgid "Functions"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:772
+#: lib/tuist_web/live/coverage/components.ex:793
 #, elixir-autogen, elixir-format
 msgid "Functions the compiler instrumented in the file."
 msgstr ""
@@ -2284,7 +2284,7 @@ msgstr ""
 msgid "Line coverage"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:749
+#: lib/tuist_web/live/coverage/components.ex:770
 #, elixir-autogen, elixir-format
 msgid "Share of the file's executable lines the tests ran at least once."
 msgstr ""
@@ -2434,7 +2434,7 @@ msgstr ""
 msgid "Committed"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:611
+#: lib/tuist_web/live/coverage/components.ex:632
 #: lib/tuist_web/live/coverage_detail_live.ex:388
 #, elixir-autogen, elixir-format
 msgid "Complete"
@@ -2455,7 +2455,7 @@ msgstr ""
 msgid "Every test of the run's scheme ran, so it measured the scheme in full."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:855
+#: lib/tuist_web/live/coverage/components.ex:876
 #: lib/tuist_web/live/coverage_detail_live.ex:522
 #, elixir-autogen, elixir-format
 msgid "File coverage"
@@ -2466,13 +2466,13 @@ msgstr ""
 msgid "File: %{name}"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:975
+#: lib/tuist_web/live/coverage/components.ex:996
 #: lib/tuist_web/live/coverage_detail_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "Lines that commit's tests ran at least once."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:991
+#: lib/tuist_web/live/coverage/components.ex:1012
 #: lib/tuist_web/live/coverage_detail_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Lines the compiler instrumented for coverage at that commit."
@@ -2503,7 +2503,7 @@ msgstr ""
 msgid "No coverage changed on %{branch} in this period"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:864
+#: lib/tuist_web/live/coverage/components.ex:885
 #, elixir-autogen, elixir-format
 msgid "No file matches this search"
 msgstr ""
@@ -2538,7 +2538,7 @@ msgstr ""
 msgid "No run of commit %{sha} gathered coverage."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:619
+#: lib/tuist_web/live/coverage/components.ex:640
 #, elixir-autogen, elixir-format
 msgid "No run of this commit gathered coverage, so it has no figure of its own."
 msgstr ""
@@ -2558,7 +2558,7 @@ msgstr ""
 msgid "No target was measured at this commit"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:608
+#: lib/tuist_web/live/coverage/components.ex:629
 #: lib/tuist_web/live/coverage_detail_live.ex:391
 #: lib/tuist_web/live/coverage_detail_live.html.heex:366
 #, elixir-autogen, elixir-format
@@ -2572,7 +2572,7 @@ msgstr ""
 msgid "Recent Commits"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:955
+#: lib/tuist_web/live/coverage/components.ex:976
 #, elixir-autogen, elixir-format
 msgid "Share of executable lines covered at the latest measured commit of %{branch}, %{sha}, pooled over the schemes that measured it."
 msgstr ""
@@ -2602,37 +2602,27 @@ msgstr ""
 msgid "These commits are listed in the order they were measured, not the order the repository's history puts them in."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:622
-#, elixir-autogen, elixir-format
-msgid "This commit's coverage pipeline has not signalled completion yet, so more runs may still land and its gates wait."
-msgstr ""
-
-#: lib/tuist_web/live/coverage/components.ex:631
-#, elixir-autogen, elixir-format
-msgid "This commit's coverage pipeline signalled it finished, so its figure is final and its gates are decided."
-msgstr ""
-
-#: lib/tuist_web/live/coverage/components.ex:965
-#: lib/tuist_web/live/coverage/components.ex:982
-#: lib/tuist_web/live/coverage/components.ex:1000
+#: lib/tuist_web/live/coverage/components.ex:986
+#: lib/tuist_web/live/coverage/components.ex:1003
+#: lib/tuist_web/live/coverage/components.ex:1021
 #, elixir-autogen, elixir-format
 msgid "over the period"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:610
+#: lib/tuist_web/live/coverage/components.ex:631
 #: lib/tuist_web/live/coverage_detail_live.ex:389
 #, elixir-autogen, elixir-format
 msgid "Incomplete"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:408
+#: lib/tuist_web/live/coverage/components.ex:414
 #, elixir-autogen, elixir-format
 msgid "Some tests were skipped, and the coverage of %{count} of them couldn't be determined, so the actual coverage may be higher."
 msgid_plural "Some tests were skipped, and the coverage of %{count} of them couldn't be determined, so the actual coverage may be higher."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/coverage/components.ex:419
+#: lib/tuist_web/live/coverage/components.ex:425
 #, elixir-autogen, elixir-format
 msgid "Some tests were skipped, and their coverage couldn't be fully determined, so the actual coverage may be higher."
 msgstr ""
@@ -2672,7 +2662,7 @@ msgstr ""
 msgid "Applications"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:806
+#: lib/tuist_web/live/coverage/components.ex:827
 #, elixir-autogen, elixir-format
 msgid "%{count} of them belongs to no function, such as code a macro generates."
 msgid_plural "%{count} of them belong to no function, such as code a macro generates."
@@ -2684,12 +2674,12 @@ msgstr[1] ""
 msgid "Every run that executed this target's tests took it from the binary cache as a binary built without coverage counters, so what they covered in it is unknown."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:396
+#: lib/tuist_web/live/coverage/components.ex:402
 #, elixir-autogen, elixir-format
 msgid "Some of the code the tests ran came from the binary cache as binaries built without coverage counters, so what they covered in it is unknown and the actual coverage may be higher. The Targets tab lists them as not measured."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:1023
+#: lib/tuist_web/live/coverage/components.ex:1044
 #, elixir-autogen, elixir-format
 msgid "No complete commit on %{branch} in this period"
 msgstr ""
@@ -3311,7 +3301,7 @@ msgstr ""
 msgid "No run in the evidence window recorded coverage evidence of its own for it, so Tuist can't tell what it depends on. That happens for a new test, a test that ran at the same time as others, or one whose runs don't record per-test coverage."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:390
+#: lib/tuist_web/live/coverage/components.ex:396
 #, elixir-autogen, elixir-format
 msgid "Some of the runs' data couldn't be read in time, so their coverage may be missing and the actual coverage may be higher."
 msgstr ""
@@ -3654,42 +3644,42 @@ msgstr[1] ""
 msgid "Carried forward"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:428
+#: lib/tuist_web/live/coverage/components.ex:435
 #, elixir-autogen, elixir-format
 msgid "Code reused from the binary cache"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:586
+#: lib/tuist_web/live/coverage/components.ex:607
 #, elixir-autogen, elixir-format
 msgid "Coverage is at least %{coverage}%"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:453
+#: lib/tuist_web/live/coverage/components.ex:467
 #, elixir-autogen, elixir-format
 msgid "Every run of a scheme ran only the tests passed to it, for example with -only-testing, so the coverage of the other tests is unknown."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:526
+#: lib/tuist_web/live/coverage/components.ex:540
 #, elixir-autogen, elixir-format
 msgid "Every run of a scheme skipped some tests without saying which, so their coverage is unknown."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:440
+#: lib/tuist_web/live/coverage/components.ex:447
 #, elixir-autogen, elixir-format
 msgid "Every run skipped tests"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:435
+#: lib/tuist_web/live/coverage/components.ex:442
 #, elixir-autogen, elixir-format
 msgid "Files no run compiled"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:570
+#: lib/tuist_web/live/coverage/components.ex:591
 #, elixir-autogen, elixir-format
 msgid "Fix those tests and run them again."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:467
+#: lib/tuist_web/live/coverage/components.ex:481
 #, elixir-autogen, elixir-format
 msgid "For some skipped tests, the last full run recorded which files they ran but not which lines, so their coverage can't be reused."
 msgstr ""
@@ -3699,17 +3689,17 @@ msgstr ""
 msgid "Gaps"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:539
+#: lib/tuist_web/live/coverage/components.ex:560
 #, elixir-autogen, elixir-format
 msgid "Link TestCoverageAttribution to the test targets, then run all tests on the default branch."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:436
+#: lib/tuist_web/live/coverage/components.ex:443
 #, elixir-autogen, elixir-format
 msgid "No earlier full run to compare with"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:495
+#: lib/tuist_web/live/coverage/components.ex:509
 #, elixir-autogen, elixir-format
 msgid "No run at this commit compiled some files. Tuist reuses an earlier run's coverage for such a file only when the file is unchanged and every test that covered it was carried forward, which wasn't the case for these."
 msgstr ""
@@ -3719,78 +3709,78 @@ msgstr ""
 msgid "Not determined"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:573
+#: lib/tuist_web/live/coverage/components.ex:594
 #, elixir-autogen, elixir-format
 msgid "Nothing: Tuist computes the figure again once the data arrives."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:429
+#: lib/tuist_web/live/coverage/components.ex:436
 #, elixir-autogen, elixir-format
 msgid "Only some tests were asked for"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:432
+#: lib/tuist_web/live/coverage/components.ex:439
 #, elixir-autogen, elixir-format
 msgid "Recorded coverage expired"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:431
+#: lib/tuist_web/live/coverage/components.ex:438
 #, elixir-autogen, elixir-format
 msgid "Recorded coverage without line numbers"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:568
+#: lib/tuist_web/live/coverage/components.ex:589
 #, elixir-autogen, elixir-format
 msgid "Run all tests on the default branch from a clean checkout."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:547
+#: lib/tuist_web/live/coverage/components.ex:568
 #, elixir-autogen, elixir-format
 msgid "Run all tests on the default branch more often."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:558
+#: lib/tuist_web/live/coverage/components.ex:579
 #, elixir-autogen, elixir-format
 msgid "Run all tests on the default branch, so the next commits have a full run to compare with."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:545
+#: lib/tuist_web/live/coverage/components.ex:566
 #, elixir-autogen, elixir-format
 msgid "Run all tests with an up-to-date Tuist CLI."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:438
+#: lib/tuist_web/live/coverage/components.ex:445
 #, elixir-autogen, elixir-format
 msgid "Run data arrived late"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:575
+#: lib/tuist_web/live/coverage/components.ex:596
 #, elixir-autogen, elixir-format
 msgid "Run the tests again: those runs count now."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:532
+#: lib/tuist_web/live/coverage/components.ex:553
 #, elixir-autogen, elixir-format
 msgid "Run the tests once without the binary cache."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:535
-#: lib/tuist_web/live/coverage/components.ex:578
+#: lib/tuist_web/live/coverage/components.ex:556
+#: lib/tuist_web/live/coverage/components.ex:599
 #, elixir-autogen, elixir-format
 msgid "Run the whole scheme at least once on this commit."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:565
+#: lib/tuist_web/live/coverage/components.ex:586
 #, elixir-autogen, elixir-format
 msgid "Running all tests on the default branch more often keeps more files carried forward."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:551
+#: lib/tuist_web/live/coverage/components.ex:572
 #, elixir-autogen, elixir-format
 msgid "Running all tests on the default branch more often, for example after each merge, keeps the recordings current."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:439
+#: lib/tuist_web/live/coverage/components.ex:446
 #, elixir-autogen, elixir-format
 msgid "Runs with uncommitted changes"
 msgstr ""
@@ -3802,37 +3792,37 @@ msgstr ""
 msgid "See why"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:437
+#: lib/tuist_web/live/coverage/components.ex:444
 #, elixir-autogen, elixir-format
 msgid "Skipped tests that failed last time"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:433
+#: lib/tuist_web/live/coverage/components.ex:440
 #, elixir-autogen, elixir-format
 msgid "Skipped tests whose recorded coverage is out of date"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:430
+#: lib/tuist_web/live/coverage/components.ex:437
 #, elixir-autogen, elixir-format
 msgid "Skipped tests with no recorded coverage"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:445
+#: lib/tuist_web/live/coverage/components.ex:459
 #, elixir-autogen, elixir-format
 msgid "Some code came from the binary cache as binaries without coverage data, so Tuist can't tell which of their lines the tests ran. The %{tab} tab lists them as Not measured."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:519
+#: lib/tuist_web/live/coverage/components.ex:533
 #, elixir-autogen, elixir-format
 msgid "Some coverage came only from runs with uncommitted changes, which didn't count when this figure was computed."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:600
+#: lib/tuist_web/live/coverage/components.ex:621
 #, elixir-autogen, elixir-format
 msgid "Some of the coverage couldn't be determined, so the real figure may be higher."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:515
+#: lib/tuist_web/live/coverage/components.ex:529
 #, elixir-autogen, elixir-format
 msgid "Some of the runs' data couldn't be read yet when this figure was computed."
 msgstr ""
@@ -3842,12 +3832,12 @@ msgstr ""
 msgid "Some skipped tests are in no count above, so the bar doesn't add up to the whole suite."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:434
+#: lib/tuist_web/live/coverage/components.ex:441
 #, elixir-autogen, elixir-format
 msgid "Some skipped tests couldn't be identified"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:509
+#: lib/tuist_web/live/coverage/components.ex:523
 #, elixir-autogen, elixir-format
 msgid "Some skipped tests failed in the run their coverage would come from, so it isn't reused."
 msgstr ""
@@ -3857,7 +3847,7 @@ msgstr ""
 msgid "Tests:"
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:590
+#: lib/tuist_web/live/coverage/components.ex:611
 #, elixir-autogen, elixir-format
 msgid "The coverage of %{number} skipped test couldn't be determined, so the real figure may be higher."
 msgid_plural "The coverage of %{number} skipped tests couldn't be determined, so the real figure may be higher."
@@ -3878,27 +3868,27 @@ msgid_plural "The coverage of %{number} skipped tests was carried forward from:"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/coverage/components.ex:481
+#: lib/tuist_web/live/coverage/components.ex:495
 #, elixir-autogen, elixir-format
 msgid "Tuist carries a skipped test's coverage forward from what an earlier run recorded for it. For these tests, a file they ran has changed since that run, so the recording no longer applies."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:460
+#: lib/tuist_web/live/coverage/components.ex:474
 #, elixir-autogen, elixir-format
 msgid "Tuist carries a skipped test's coverage forward from what an earlier run recorded for it. No run recorded coverage for these tests, which happens when tests run in parallel in one process or the test target doesn't link TestCoverageAttribution."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:488
+#: lib/tuist_web/live/coverage/components.ex:502
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't tell which tests selective testing skipped: a tracked file changed, a skipped target's test files changed, or a skipped target never ran in the last full run. Their coverage is unknown, and the Tests bar on the Overview doesn't count them."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:502
+#: lib/tuist_web/live/coverage/components.ex:516
 #, elixir-autogen, elixir-format
 msgid "Tuist found no earlier full run, or no list of the files at one of the commits, so it can't tell which coverage still applies."
 msgstr ""
 
-#: lib/tuist_web/live/coverage/components.ex:474
+#: lib/tuist_web/live/coverage/components.ex:488
 #, elixir-autogen, elixir-format
 msgid "Tuist keeps per-test coverage for a limited time, and the run that recorded it for some skipped tests has expired."
 msgstr ""
@@ -4132,5 +4122,35 @@ msgstr ""
 
 #: lib/tuist_web/live/coverage_live.html.heex:26
 #, elixir-autogen, elixir-format
-msgid "A commit is complete once its pipeline runs `tuist coverage complete` and no run left its figure incomplete. Commits still in progress and incomplete ones aren't charted here."
+msgid "A commit is complete once its pipeline runs `tuist coverage complete`, or two hours after its last upload, and no run left its figure incomplete. Commits still in progress and incomplete ones aren't charted here."
+msgstr ""
+
+#: lib/tuist_web/live/coverage/components.ex:434
+#, elixir-autogen, elixir-format
+msgid "A scheme didn't report"
+msgstr ""
+
+#: lib/tuist_web/live/coverage/components.ex:452
+#, elixir-autogen, elixir-format
+msgid "Recent commits all had coverage from a scheme this one doesn't have. This commit's pipeline never signalled it finished, so Tuist completed it two hours after its last upload and can't tell whether the scheme's job failed or wasn't meant to run."
+msgstr ""
+
+#: lib/tuist_web/live/coverage/components.ex:548
+#, elixir-autogen, elixir-format
+msgid "Run the missing test job again, or signal completion from your pipeline if the scheme isn't meant to run on this commit."
+msgstr ""
+
+#: lib/tuist_web/live/coverage/components.ex:390
+#, elixir-autogen, elixir-format
+msgid "This commit has no coverage from a scheme that recent commits had, and its pipeline never signalled it finished, so a test job may not have reported and the actual coverage may be higher."
+msgstr ""
+
+#: lib/tuist_web/live/coverage/components.ex:643
+#, elixir-autogen, elixir-format
+msgid "This commit's coverage pipeline has not signalled completion yet, so more runs may still land and its gates wait. Without a signal, it completes two hours after its last upload."
+msgstr ""
+
+#: lib/tuist_web/live/coverage/components.ex:652
+#, elixir-autogen, elixir-format
+msgid "This commit's coverage pipeline signalled it finished, or no run reported for two hours, so its figure is final and its gates are decided."
 msgstr ""

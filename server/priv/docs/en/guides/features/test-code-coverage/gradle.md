@@ -97,9 +97,28 @@ A commit's coverage often comes from several jobs, such as one per shard. Tuist 
 ./gradlew tuistCoverageComplete
 ```
 
+On GitHub Actions, for example:
+
+```yaml
+coverage:
+  needs: [unit-tests, ui-tests]
+  if: ${{ !cancelled() }}
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    # Install and authenticate as in your test jobs.
+    - run: ./gradlew tuistCoverageComplete
+```
+
+By default, a job is skipped when one it depends on failed or was skipped. `!cancelled()` runs it anyway: failed tests still reported their coverage. Prefer it to `always()`, which also completes the commit of a cancelled workflow before all of its tests ran. On other CI providers, set the job to run whatever the result of the test jobs.
+
 When a single job runs all of a commit's tests, run the task as a step after the tests instead, including when tests fail: a run with failing tests still reported its coverage.
 
 The task reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `-Ptuist.coverage.commit=<sha>` to name another one. It prints the commit's coverage as the dashboard shows it, and says when that figure is partial, so the actual coverage may be higher. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
+
+Complete the commit your tests ran on. On GitHub's `pull_request` event, that's the merge commit `actions/checkout` checks out, not the pull request's head, so don't pass `github.event.pull_request.head.sha` to `-Ptuist.coverage.commit` unless your test jobs check it out too.
+
+If nothing completes a commit, Tuist completes it two hours after its last upload. Coverage that arrives later still counts. When a scheme your recent commits all had is missing by then, the commit is **Incomplete**.
 
 ## How it works {#how-it-works}
 
@@ -157,7 +176,7 @@ Some tests are left out on purpose and don't make a commit incomplete:
 
 | Status | Meaning |
 | --- | --- |
-| In progress | Runs have reported coverage, but `tuistCoverageComplete` hasn't run for the commit yet. |
+| In progress | Runs have reported coverage, but `tuistCoverageComplete` hasn't run for the commit yet, and its last upload was less than two hours ago. |
 | Complete | Every test of the commit's runs ran, was carried forward, or was left out on purpose. |
 | Incomplete | Some coverage couldn't be determined, so the figure is a lower bound. |
 | Not measured | No run reported coverage for the commit. |

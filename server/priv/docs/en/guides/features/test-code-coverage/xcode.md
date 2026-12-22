@@ -50,7 +50,26 @@ A commit's coverage often comes from several jobs: one per scheme, per shard, or
 tuist coverage complete
 ```
 
+On GitHub Actions, for example:
+
+```yaml
+coverage:
+  needs: [unit-tests, ui-tests]
+  if: ${{ !cancelled() }}
+  runs-on: macos-latest
+  steps:
+    - uses: actions/checkout@v4
+    # Install and authenticate as in your test jobs.
+    - run: tuist coverage complete
+```
+
+By default, a job is skipped when one it depends on failed or was skipped. `!cancelled()` runs it anyway: failed tests still reported their coverage. Prefer it to `always()`, which also completes the commit of a cancelled workflow before all of its tests ran. On other CI providers, set the job to run whatever the result of the test jobs.
+
 The command reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend. The <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project#commit-status">generated project guide</.localized_link> describes each status.
+
+Complete the commit your tests ran on. On GitHub's `pull_request` event, that's the merge commit `actions/checkout` checks out, not the pull request's head, so don't pass `github.event.pull_request.head.sha` to `--commit` unless your test jobs check it out too.
+
+If nothing completes a commit, Tuist completes it two hours after its last upload. Coverage that arrives later still counts. When a scheme your recent commits all had is missing by then, the commit is **Incomplete**.
 
 ### Coverage paths {#coverage-paths}
 

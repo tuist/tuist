@@ -222,7 +222,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
         status: %Schema{
           type: :string,
           description:
-            "`complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added."
+            "`complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added."
         },
         coverage: %Schema{
           type: :number,
@@ -406,7 +406,8 @@ defmodule Tuist.Tests.Coverage.Schemas do
       },
       completeness: %Schema{
         type: :string,
-        description: "`signal` when the client signalled completion, or empty."
+        description:
+          "`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty."
       },
       reported: reported(),
       test_run_ids: %Schema{type: :array, items: %Schema{type: :string, format: :uuid}},

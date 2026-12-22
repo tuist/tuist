@@ -386,6 +386,12 @@ defmodule TuistWeb.Coverage.Components do
           "Some coverage only came from runs on a checkout with uncommitted changes, which don't count, so the actual coverage may be higher."
         )
 
+      :missing_schemes in reasons ->
+        dgettext(
+          "dashboard_tests",
+          "This commit has no coverage from a scheme that recent commits had, and its pipeline never signalled it finished, so a test job may not have reported and the actual coverage may be higher."
+        )
+
       :run_data_unavailable in reasons ->
         dgettext(
           "dashboard_tests",
@@ -425,6 +431,7 @@ defmodule TuistWeb.Coverage.Components do
   What a group of gap reasons (`Tuist.Tests.Coverage.Commits.gap_groups/1`)
   is called on a commit's Gaps tab, what it means, and what fixes it.
   """
+  def gap_group_title(:missing_schemes), do: dgettext("dashboard_tests", "A scheme didn't report")
   def gap_group_title(:uninstrumented), do: dgettext("dashboard_tests", "Code reused from the binary cache")
   def gap_group_title(:caller_selected), do: dgettext("dashboard_tests", "Only some tests were asked for")
   def gap_group_title(:no_evidence), do: dgettext("dashboard_tests", "Skipped tests with no recorded coverage")
@@ -440,6 +447,13 @@ defmodule TuistWeb.Coverage.Components do
   def gap_group_title(:partial_schemes), do: dgettext("dashboard_tests", "Every run skipped tests")
 
   @doc false
+  def gap_group_description(:missing_schemes, _project),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Recent commits all had coverage from a scheme this one doesn't have. This commit's pipeline never signalled it finished, so Tuist completed it two hours after its last upload and can't tell whether the scheme's job failed or wasn't meant to run."
+      )
+
   def gap_group_description(:uninstrumented, project),
     do:
       dgettext(
@@ -529,6 +543,13 @@ defmodule TuistWeb.Coverage.Components do
       )
 
   @doc false
+  def gap_group_fix(:missing_schemes),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Run the missing test job again, or signal completion from your pipeline if the scheme isn't meant to run on this commit."
+      )
+
   def gap_group_fix(:uninstrumented), do: dgettext("dashboard_tests", "Run the tests once without the binary cache.")
 
   def gap_group_fix(:caller_selected),
@@ -621,7 +642,7 @@ defmodule TuistWeb.Coverage.Components do
       :in_progress ->
         dgettext(
           "dashboard_tests",
-          "This commit's coverage pipeline has not signalled completion yet, so more runs may still land and its gates wait."
+          "This commit's coverage pipeline has not signalled completion yet, so more runs may still land and its gates wait. Without a signal, it completes two hours after its last upload."
         )
 
       :incomplete ->
@@ -630,7 +651,7 @@ defmodule TuistWeb.Coverage.Components do
       :complete ->
         dgettext(
           "dashboard_tests",
-          "This commit's coverage pipeline signalled it finished, so its figure is final and its gates are decided."
+          "This commit's coverage pipeline signalled it finished, or no run reported for two hours, so its figure is final and its gates are decided."
         )
     end
   end

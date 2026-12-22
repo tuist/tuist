@@ -1061,7 +1061,7 @@ defmodule Tuist.VCS do
 
     #### Coverage ☂️
 
-    ⏳ Coverage for #{commit_link(sha, remote)} is still being collected. It's reported here once every test run of the commit has reported and the pipeline signals completion (`tuist coverage complete`).#{coverage_details_link(args)}
+    ⏳ Coverage for #{commit_link(sha, remote)} is still being collected. It's reported here once every test run of the commit has reported and the pipeline signals completion (`tuist coverage complete`), or two hours after the last upload.#{coverage_details_link(args)}
     """
   end
 
@@ -1163,6 +1163,9 @@ defmodule Tuist.VCS do
     cond do
       :dirty_run_excluded in reasons ->
         "some schemes only ran on a checkout with uncommitted changes, whose coverage doesn't count"
+
+      :missing_schemes in reasons ->
+        "a scheme that recent commits had didn't report any"
 
       :run_data_unavailable in reasons ->
         "some of the runs' data couldn't be read in time"

@@ -59,6 +59,9 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `run_data_unavailable`: some of a run's data never reached every
     database replica in time (`Tuist.Tests.Coverage.RunInputs`), so the
     commit was folded without it.
+  - `missing_schemes`: nothing signalled the commit complete, and it lacks a
+    scheme that the project's recent signalled commits all had
+    (`Tuist.Tests.Coverage.Commits.complete_quiet/1`).
   """
   import Bitwise
 
@@ -82,12 +85,14 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     :caller_selected_tests,
     :uninstrumented_code,
     :test_list_changed,
-    :run_data_unavailable
+    :run_data_unavailable,
+    :missing_schemes
   ]
 
   # What a reader can act on, in the order a commit's page lists them: each
   # group shares one explanation and one fix.
   @groups [
+    missing_schemes: [:missing_schemes],
     uninstrumented: [:uninstrumented_code],
     caller_selected: [:caller_selected_tests],
     no_evidence: [:collection_off, :not_linked, :no_evidence, :overlapped],

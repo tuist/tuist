@@ -26,7 +26,7 @@ defmodule Tuist.MCP.Components.Tools.CoverageTools do
       "branch" => %{
         "type" => "string",
         "description" =>
-          "The branch to read, as its latest complete commit (the newest one whose coverage pipeline signalled it finished, with a whole figure). The project's default branch when neither git_commit_sha nor branch is given."
+          "The branch to read, as its latest complete commit (the newest one whose coverage pipeline signalled it finished, or that no run reported to for two hours, with a whole figure). The project's default branch when neither git_commit_sha nor branch is given."
       }
     }
   end

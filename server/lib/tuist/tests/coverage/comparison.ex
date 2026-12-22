@@ -12,7 +12,7 @@ defmodule Tuist.Tests.Coverage.Comparison do
   `git merge-base` with the base branch) or, when none did, the merge base
   the commit graph gives with the base branch's head
   (`Tuist.GitHistory.merge_base/4`). When the base has no complete figure
-  (its pipeline hasn't signalled completion, its figure is a lower bound, or
+  (its pipeline hasn't finished, its figure is a lower bound, or
   no run measured it), the comparison falls back to the nearest commit on
   the base's first-parent chain that has one
   (`Commits.nearest_first_parent_in/3`): along the base branch, never into a

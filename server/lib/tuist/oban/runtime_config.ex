@@ -63,6 +63,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Sandboxes.Workers.ReleaseRemovedNodesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.RecoverStalledSnapshotBuildsWorker},
     {"10 5 * * *", Tuist.Tests.Coverage.Workers.RetentionWorker},
+    {"*/10 * * * *", Tuist.Tests.Coverage.Workers.CompleteQuietCommitsWorker},
     {"*/5 * * * *", CacheVolumeCleanupWorker, args: %{"action" => "evict"}},
     {"@daily", CacheVolumeCleanupWorker},
     {"@hourly", Tuist.Runners.Workers.ActionsCacheSweepWorker},

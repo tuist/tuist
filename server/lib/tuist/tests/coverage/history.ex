@@ -81,7 +81,7 @@ defmodule Tuist.Tests.Coverage.History do
 
   @doc """
   The branch's coverage over the period, drawn from its complete commits
-  only (the ones whose pipeline signalled it finished, with a complete
+  only (the ones whose pipeline finished, signalled or inferred, with a complete
   figure: `Tuist.Tests.Coverage.Commits.complete_figures/1`), oldest first and at
   most #{@max_trend_points} points: one per commit when they fit, otherwise
   the latest complete commit of each day, week or month, the finest of them
@@ -421,9 +421,9 @@ defmodule Tuist.Tests.Coverage.History do
 
   `search` keeps the commits whose SHA starts with it and `status` those of
   one status (`Tuist.Tests.Coverage.Commits.status/1`): `complete` (its
-  pipeline signalled it finished and its figure is whole), `incomplete`
-  (signalled, its figure a lower bound), `in-progress` (measured, not yet
-  signalled) or `not-measured` (on the branch, no run measured it), or
+  pipeline finished, signalled or inferred, and its figure is whole),
+  `incomplete` (finished, its figure a lower bound), `in-progress` (measured,
+  not finished yet) or `not-measured` (on the branch, no run measured it), or
   `measured` for every status but `not-measured`. Each is stored, so they
   narrow the query the page is read with.
   """
