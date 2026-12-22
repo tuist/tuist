@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tuist.sandboxes",
+	"version": "0.0.0",
+	"title": "Tuist sandboxes",
+	"description": "Linux and macOS sandboxes from Tuist as machines. The Macs come with Xcode and iOS simulators.",
+	"icon": "computer"
+}

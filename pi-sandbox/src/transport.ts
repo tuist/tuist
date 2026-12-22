@@ -5,10 +5,32 @@ export function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+export interface SandboxSystem {
+  platform: 'linux' | 'darwin';
+  arch: 'x64' | 'arm64';
+}
+
+/** The sandbox's system, once it is known to run pi-env and the relay below. */
+export async function sandboxSystem(
+  session: Pick<Awaited<ReturnType<typeof createTuistNetworkSandboxSession>>, 'run'>,
+  abortSignal?: AbortSignal,
+): Promise<SandboxSystem> {
+  const probe = await session.run({ command: 'uname -sm; command -v python3', abortSignal });
+  const [system, machine] = probe.stdout.trim().split(/\s+/);
+  const platform = system === 'Darwin' ? 'darwin' : system === 'Linux' ? 'linux' : undefined;
+  const arch = machine === 'arm64' || machine === 'aarch64' ? 'arm64' : machine === 'x86_64' ? 'x64' : undefined;
+  if (probe.exitCode !== 0 || !platform || !arch) {
+    throw new Error('Pi needs a Linux or macOS sandbox on x64 or arm64 with python3 installed.');
+  }
+  return { platform, arch };
+}
+
 // The command API accepts binary stdin, but logs are UTF-8. Encode each stdout chunk before it reaches the logs.
 // Leave stderr alone so a failure to start still includes the daemon's diagnostics.
+// A sandbox command has no SHELL, and without one pi-env opens terminals in sh rather than the user's shell.
 const encodeStdout = `
-import base64, os, subprocess, sys
+import base64, os, pwd, subprocess, sys
+os.environ.setdefault('SHELL', pwd.getpwuid(os.getuid()).pw_shell)
 p = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE)
 while True:
     data = os.read(p.stdout.fileno(), 16384)

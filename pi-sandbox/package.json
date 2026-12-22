@@ -1,20 +1,30 @@
 {
   "name": "@tuist/pi-sandbox",
   "version": "0.0.0",
-  "description": "Run Pi and Pi Durable coding tools in Tuist sandboxes on Linux and macOS",
+  "description": "Run Pi, Pi Durable and Pi Roam coding tools in Tuist sandboxes on Linux and macOS",
   "type": "module",
   "license": "MIT",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package",
+    "pi-roam",
+    "pi-roam-plugin"
+  ],
   "engines": {
     "node": ">=22.19.0"
   },
   "exports": {
     ".": "./dist/index.js",
-    "./extension": "./dist/extension.js"
+    "./extension": "./dist/extension.js",
+    "./roam/contract": "./roam/contract.ts"
   },
   "pi": {
     "extensions": [
       "./dist/extension.js"
+    ]
+  },
+  "chord": {
+    "plugins": [
+      "roam"
     ]
   },
   "dependencies": {
@@ -27,10 +37,14 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.9.0",
+    "@earendil-works/pi-roam": "^1.11.0",
     "@earendil-works/pi-tui": "^1.9.0"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-roam": {
       "optional": true
     },
     "@earendil-works/pi-tui": {
@@ -38,24 +52,35 @@
     }
   },
   "devDependencies": {
+    "@biomejs/biome": "2.3.5",
+    "@earendil-works/elanor-react": "0.3.0",
     "@earendil-works/pi-ai": "^1.9.0",
     "@earendil-works/pi-coding-agent": "^1.9.0",
+    "@earendil-works/pi-roam": "1.11.0",
     "@earendil-works/pi-tui": "^1.9.0",
     "@types/node": "22",
+    "@types/react": "19.2.14",
     "@types/ws": "^8.18.2",
+    "esbuild": "0.28.2",
     "typebox": "1.3.27",
     "typescript": "5",
     "vitest": "^5.1.2"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && aube run build:roam",
+    "build:roam": "esbuild src/machine.ts --bundle --platform=node --format=esm --target=node22 --external:bufferutil --external:utf-8-validate --outfile=dist/machine.js",
+    "typecheck": "tsc --noEmit && aube run build && tsc -p roam",
     "prepack": "aube run build",
-    "test": "vitest run --exclude '**/live.test.ts'",
+    "test": "vitest run --exclude '**/live.test.ts' --exclude 'roam/**'",
+    "test:roam": "node roam/test/run.ts",
     "test:live": "aube run build && vitest run test/live.test.ts --testTimeout 300000"
   },
   "files": [
     "dist",
+    "roam/*.ts",
+    "roam/*.tsx",
+    "roam/plugin.json",
+    "roam/README.md",
     "README.md",
     "LICENSE"
   ],
@@ -70,6 +95,7 @@
   },
   "aube": {
     "allowBuilds": {
+      "esbuild": false,
       "protobufjs": false
     }
   }

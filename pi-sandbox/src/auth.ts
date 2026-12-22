@@ -121,9 +121,10 @@ export interface TuistLoginPrompt {
  */
 export async function tuistLogin(
   show: (message: string, prompt?: TuistLoginPrompt) => void,
-  options: { serverURL?: string; signal?: AbortSignal } = {},
+  options: { serverURL?: string; signal?: AbortSignal; openBrowser?: boolean } = {},
 ) {
   const serverURL = options.serverURL ?? tuistServerURL();
+  const open = options.openBrowser === false ? () => {} : openBrowser;
   const started = await fetch(`${serverURL}/api/auth/device_codes`, { method: 'POST', headers: { accept: 'application/json' } });
   let code: string;
   let interval = 1;
@@ -133,7 +134,7 @@ export async function tuistLogin(
     code = randomBytes(24).toString('base64url');
     const url = `${serverURL}/auth/device_codes/${code}?type=cli`;
     show(`Open ${url} to sign in to Tuist.`);
-    openBrowser(url);
+    open(url);
   } else if (started.ok) {
     const body = await started.json() as {
       device_code: string; user_code: string; verification_uri: string; verification_uri_complete?: string;
@@ -150,7 +151,7 @@ export async function tuistLogin(
       ? `Sign in at ${url} if the page shows the same code.`
       : `Enter it at ${url} to approve this device.`;
     show(`Your Tuist sign-in code:\n\n    ${body.user_code}\n\n${next}`, { userCode: body.user_code, url, instruction: next });
-    openBrowser(url);
+    open(url);
   } else {
     throw new Error(`Could not start signing in to Tuist (HTTP ${started.status}).`);
   }

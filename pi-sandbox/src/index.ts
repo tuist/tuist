@@ -9,7 +9,7 @@ import {
   type TuistNetworkSandboxSessionResumeOptions,
 } from '@tuist/ai-sdk-sandbox';
 import { tuistServerURL, tuistToken } from './auth.js';
-import { daemonTransport, quote } from './transport.js';
+import { daemonTransport, quote, sandboxSystem } from './transport.js';
 
 type Session = Awaited<ReturnType<typeof createTuistNetworkSandboxSession>>;
 export type TuistPiSandboxCreateOptions = Omit<TuistNetworkSandboxSessionCreateOptions, 'sandboxId' | 'template'> & {
@@ -54,18 +54,12 @@ async function connect(session: Session, cwd: string | undefined, options: {
   accountHandle?: string;
 }): Promise<TuistPiSandbox> {
   const { abortSignal } = options;
-  const probe = await session.run({ command: 'uname -sm; command -v python3', abortSignal });
-  const [system, machine] = probe.stdout.trim().split(/\s+/);
-  const platform = system === 'Darwin' ? 'darwin' : system === 'Linux' ? 'linux' : undefined;
-  const arch = machine === 'arm64' || machine === 'aarch64' ? 'arm64' : machine === 'x86_64' ? 'x64' : undefined;
-  if (probe.exitCode !== 0 || !platform || !arch) {
-    throw new Error('Pi needs a Linux or macOS sandbox on x64 or arm64 with python3 installed.');
-  }
+  const system = await sandboxSystem(session, abortSignal);
 
   // Install each connection's own copy, so opening the same sandbox twice does not overwrite a running daemon.
   const daemon = posix.join(session.defaultWorkingDirectory, `.pi-env-${randomUUID()}`);
   try {
-    const binary = await readFile(packagedDaemon({ platform, arch }), { signal: abortSignal });
+    const binary = await readFile(packagedDaemon(system), { signal: abortSignal });
     await session.writeFile({ path: daemon, content: new Blob([binary]).stream(), abortSignal });
     const installed = await session.run({ command: `chmod 700 ${quote(daemon)}`, abortSignal });
     if (installed.exitCode !== 0) throw new Error(`Cannot install pi-env: ${installed.stderr}`);

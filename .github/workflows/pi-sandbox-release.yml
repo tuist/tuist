@@ -86,6 +86,9 @@ jobs:
           # The version is stamped here and never committed: the tag names the
           # tested event SHA.
           npm version "$RELEASE_VERSION" --no-git-tag-version
+          # Pi Roam refuses a plugin whose version differs from its package's.
+          sed -i "s/\"version\": \"0.0.0\"/\"version\": \"$RELEASE_VERSION\"/" roam/plugin.json
+          grep -q "\"version\": \"$RELEASE_VERSION\"" roam/plugin.json
           aube install --frozen-lockfile
           # A rerun after a publish that went through must not fail on the
           # version npm already holds.

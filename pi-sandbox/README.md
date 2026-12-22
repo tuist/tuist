@@ -35,6 +35,10 @@ In a terminal with the Kitty graphics protocol, such as Ghostty, kitty, or WezTe
 
 The view runs [serve-sim](https://www.npmjs.com/package/serve-sim) in the sandbox through `npx`. When opening by itself is on, Pi downloads it in the background as soon as it connects to a macOS sandbox, so the first view doesn't wait the 3 seconds that takes. Pi reaches serve-sim through a loopback port on your machine that the Tuist API forwards to the sandbox. A random token guards the stream and input. Pi converts each frame to PNG for the terminal, which takes about 100 ms of CPU per frame at the view's size, so the view shows about 20 to 30 frames per second while the screen moves. Keyboard input works headless on Xcode 26; on Xcode 27, serve-sim needs Device Hub in front, which a headless sandbox does not have.
 
+## Pi Roam
+
+The package is also a Pi Roam plugin that adds Tuist sandboxes as machines. See [roam/README.md](roam/README.md).
+
 ## Pi Durable
 
 Install Pi Durable in your app, then install the locally built adapter tarball (`npm pack` from this directory). Use the adapter's `env` with `Harness.open`:
@@ -62,7 +66,7 @@ CI runs `aube run test` without credentials. Run `aube run test:live` with the T
 
 ## Releases
 
-The release workflow uses git-cliff to version `feat(pi-sandbox)` and `fix(pi-sandbox)` commits. It runs CI before publishing, stamps the npm tarball version, and tags the tested commit. Keep `package.json` at `0.0.0` in the checkout.
+The release workflow uses git-cliff to version `feat(pi-sandbox)` and `fix(pi-sandbox)` commits. It runs CI before publishing, stamps the version of the npm tarball and `roam/plugin.json`, and tags the tested commit. Keep both at `0.0.0` in the checkout.
 
 To create the npm package before its first release, publish an empty `0.0.0` placeholder. This needs an npm login with permission to publish under `@tuist`, but no repository checkout:
 

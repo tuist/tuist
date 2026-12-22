@@ -58,6 +58,9 @@ jobs:
       - run: aube install --frozen-lockfile
       - run: aube run typecheck
       - run: aube run test
+      # The Pi Roam plugin, packed and installed as Roam does it, against a
+      # stand-in for Tuist's API.
+      - run: aube run test:roam
       # Packs the published tarball and imports it from a clean project, so a
       # missing file or a broken export map fails here rather than on npm.
       - name: Pack and import
