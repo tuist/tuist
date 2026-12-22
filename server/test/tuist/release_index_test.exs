@@ -220,12 +220,20 @@ defmodule Tuist.ReleaseIndexTest do
     reject(&Req.get/2)
     now = System.system_time(:second)
 
-    for {at, versions} <- [{now - 60, ["1.0.0"]}, {now, ["1.0.0", "2.0.0"]}, {now - 30, []}] do
-      assert :ok =
-               SyncWorker.perform(%Oban.Job{
-                 args: %{"provider" => "swiftpm", "name" => "Apple/Example", "versions" => versions, "at" => at}
-               })
+    # Jobs enqueued before the observation moved to `meta` carry it in `args`.
+    for {field, at, versions} <- [
+          {:args, now - 60, ["1.0.0"]},
+          {:meta, now, ["1.0.0", "2.0.0"]},
+          {:args, now - 30, []}
+        ] do
+      job = %Oban.Job{args: %{"provider" => "swiftpm", "name" => "Apple/Example"}}
+      observation = %{"versions" => versions, "pins" => Enum.map(versions, &[&1, "sha-#{&1}"]), "at" => at}
+
+      assert :ok = SyncWorker.perform(Map.update!(job, field, &Map.merge(&1, observation)))
     end
+
+    pin = ReleaseIndex.swift_pin("example", "2.0.0", "sha-2.0.0")
+    assert {:ok, %{"2.0.0" => ^now}} = ReleaseIndex.lookup("swiftpm", pin, DateTime.from_unix!(now))
 
     source = :crypto.hash(:sha256, "swift.source.v1\nremoteSourceControl:https://github.com/Apple/Example.git")
     swift = %Dependency{namespace: "swift", name: "example", version: "1.0.0", source_id: source}

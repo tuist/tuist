@@ -10,8 +10,14 @@ defmodule Tuist.ReleaseIndex.SyncWorker do
   alias Tuist.ReleaseIndex.HTTP
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"provider" => "swiftpm", "name" => name, "versions" => versions, "at" => at} = args}) do
-    ReleaseIndex.observe_swift(name, versions, at, Map.get(args, "pins", []))
+  def perform(%Oban.Job{args: %{"provider" => "swiftpm", "name" => name} = args, meta: meta}) do
+    # The observation travels in the job's `meta`, which has no index, rather
+    # than its `args`, whose GIN index keeps an entry for every value it has
+    # ever held. Jobs enqueued before that carry it in `args`.
+    observation = if is_map_key(meta, "versions"), do: meta, else: args
+    %{"versions" => versions, "at" => at} = observation
+
+    ReleaseIndex.observe_swift(name, versions, at, Map.get(observation, "pins", []))
   end
 
   def perform(%Oban.Job{args: %{"provider" => provider}}) do
