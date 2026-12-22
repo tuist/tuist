@@ -237,6 +237,15 @@ COPY --from=sidecar-base /etc/ssl/certs/ca-certificates.crt /opt/tuist-agent/sha
 FROM sidecar-base AS sidecar
 COPY --from=agent /opt/tuist-agent /opt/tuist-agent
 
+# The dockerd sidecar of every Linux runner Pod (`--target dind`), released as
+# `<version>-dind`: docker:dind with the packages its command needs
+# (mkfs.ext4 for /var/lib/docker, GNU cp for BuildKit cache merges), which it
+# would otherwise download on every boot. It runs privileged, so the chart pins
+# a reviewed digest (`runnersController.dindImage`) rather than following
+# releases: after changing this stage, bump that digest.
+FROM public.ecr.aws/docker/library/docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac AS dind
+RUN apk add --no-cache e2fsprogs coreutils
+
 FROM base-${OS_VERSION} AS runner
 
 # Set runtime defaults so customer workflows see UTF-8 locales out

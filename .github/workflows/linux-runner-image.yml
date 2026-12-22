@@ -360,6 +360,17 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha,scope=linux-runner-image-sidecar
           cache-to: type=gha,mode=max,scope=linux-runner-image-sidecar
+      # The dockerd sidecar image. The controller's command skips its package
+      # install only when both of these hold (podtemplate.go).
+      - name: Check the dind image has its packages
+        run: |
+          set -euo pipefail
+          docker buildx build --load --target dind -t dind-check \
+            --build-context certificate-trust=infra/certificate-trust infra/linux-runner-image
+          docker run --rm --network none --entrypoint sh dind-check -ec '
+            command -v mkfs.ext4
+            cp --version | grep coreutils
+          '
       # The sidecars execute these scripts, so their tests run on this
       # image's tools rather than the runner image's. A dispatch pulls the
       # tag it pushed.

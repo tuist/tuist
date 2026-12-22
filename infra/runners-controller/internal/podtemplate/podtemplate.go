@@ -218,6 +218,8 @@ const (
 	// once the whole copy is in place. The poller waits for it before its
 	// first claim, so a job never starts against a partial copy.
 	externalsStagedMarker = ".tuist-externals-staged"
+	// agentStagedMarker is the same for the agent bundle's volume.
+	agentStagedMarker = ".tuist-agent-staged"
 	// externalsStageTimeoutTicks bounds that wait in 0.1 s ticks (120 s).
 	// Past it the poller exits non-zero and the Pod fails, as it did
 	// when the copy was a blocking init container.
@@ -494,6 +496,12 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			// and start the runner from it, leaving the image itself unchanged.
 			// The copy runs as root to write the root-owned emptyDir and hands
 			// the runner the directories it writes (its root and state).
+			//
+			// A native sidecar with a marker, like dind-externals below, so the
+			// VM starts dockerd while it runs. With dind the runner mounts that
+			// sidecar's copy of the externals, most of the bundle, instead of
+			// getting a second one: only a self-update writes there, and
+			// run-job.sh starts the runner with --disableupdate.
 			runnerCommand = []string{
 				"sh",
 				"-c",
@@ -502,13 +510,26 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			runnerEnv = append(runnerEnv, corev1.EnvVar{Name: "TUIST_AGENT_ROOT", Value: agentRoot})
 			volumes = append(volumes, corev1.Volume{Name: "tuist-agent", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 			runnerMounts = append(runnerMounts, corev1.VolumeMount{Name: "tuist-agent", MountPath: agentRoot})
+			agentCopy := "cp -a " + agentImageRoot + "/. " + agentStagePath + "/; "
+			if dindImage != "" {
+				runnerMounts = append(runnerMounts, corev1.VolumeMount{Name: "dind-externals", MountPath: runnerExternals, ReadOnly: true})
+				agentCopy = "mkdir -p " + agentStagePath + "/actions-runner/externals; " +
+					"for f in " + agentImageRoot + "/* " + agentImageRoot + "/actions-runner/* " + agentImageRoot + "/actions-runner/.[!.]*; do " +
+					"[ -e \"$f\" ] || continue; " +
+					"case \"$f\" in " + agentImageRoot + "/actions-runner|" + externalsSource + ") continue;; esac; " +
+					"d=\"${f%/*}\"; cp -a \"$f\" \"" + agentStagePath + "${d#" + agentImageRoot + "}/\"; done; "
+			}
 			initContainers = append(initContainers, corev1.Container{
 				Name:    "agent",
 				Image:   pool.Spec.AgentImage,
 				Command: []string{"sh", "-c"},
-				Args: []string{"set -e; cp -a " + agentImageRoot + "/. " + agentStagePath + "/; " +
-					"chown -R 1000:1000 " + agentStagePath + "/actions-runner " + agentStagePath + "/state"},
+				Args: []string{"set -e; if [ ! -e " + agentStagePath + "/" + agentStagedMarker + " ]; then " +
+					agentCopy +
+					"chown -R 1000:1000 " + agentStagePath + "/actions-runner " + agentStagePath + "/state; " +
+					"touch " + agentStagePath + "/" + agentStagedMarker + "; fi; " +
+					"trap 'exit 0' TERM; sleep infinity & wait"},
 				VolumeMounts:    []corev1.VolumeMount{{Name: "tuist-agent", MountPath: agentStagePath}},
+				RestartPolicy:   ptr(corev1.ContainerRestartPolicyAlways),
 				SecurityContext: &corev1.SecurityContext{RunAsUser: ptr(int64(0))},
 			})
 		}
@@ -636,9 +657,13 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				// our copy, never customer code.
 				SecurityContext: &corev1.SecurityContext{RunAsUser: ptr(int64(0))},
 			})
-			dindPackages := "e2fsprogs"
+			// The linux-runner-image `dind` target ships these packages. The
+			// install covers an image without them (upstream docker:dind) and
+			// costs every boot a package download.
+			dindPackages, dindHasPackages := "e2fsprogs", "command -v mkfs.ext4 >/dev/null"
 			if pool.Spec.DockerCache {
 				dindPackages += " coreutils"
+				dindHasPackages += " && cp --version 2>/dev/null | grep -q coreutils"
 			}
 			initContainers = append(initContainers, corev1.Container{
 				Name:  "dind",
@@ -653,8 +678,8 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				//      controller. Left in the cgroup root, runc
 				//      turns /docker threaded on the first container
 				//      and refuses any with a memory or CPU limit.
-				//   2. install e2fsprogs (Alpine docker:*-dind
-				//      ships without mkfs.ext4)
+				//   2. install e2fsprogs if the image lacks it
+				//      (Alpine docker:*-dind ships without mkfs.ext4)
 				//   3. truncate a sparse 100 GiB disk.img on the
 				//      virtio-fs-backed dind-storage volume —
 				//      sparse, only consumes node-disk bytes as
@@ -682,7 +707,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 						"mkdir -p /sys/fs/cgroup/init && " +
 						"(xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && " +
 						"sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && " +
-						"apk add --no-cache " + dindPackages + " >/dev/null && " +
+						"{ { " + dindHasPackages + "; } || apk add --no-cache " + dindPackages + " >/dev/null; } && " +
 						"mkdir -p /mnt/dind-disk && " +
 						"truncate -s 100G /mnt/dind-disk/disk.img && " +
 						"mkfs.ext4 -q -F /mnt/dind-disk/disk.img && " +
@@ -777,8 +802,8 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 
 		// poller runs after the dind sidecar (when present) so it
 		// waits on the dind startupProbe exactly as the single runner
-		// container did before the split. With dind it also waits for
-		// the externals copy before its first claim.
+		// container did before the split. It also waits for the externals
+		// and agent copies before its first claim.
 		pollerCommand := []string{"/usr/local/bin/dispatch-poll.sh"}
 		pollerMounts := []corev1.VolumeMount{
 			{Name: "tuist-runner-token", MountPath: "/var/run/secrets/tuist-runner", ReadOnly: true},
@@ -792,12 +817,20 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			pollerScript += "if [ ! -c /dev/kvm ]; then " +
 				"echo \"$(date -u +%FT%TZ) poller: /dev/kvm is missing; is kvm-nri-plugin running? exiting\"; exit 1; fi; "
 		}
+		var staged []string
 		if dindImage != "" {
-			pollerScript += "i=0; until [ -e " + externalsStagePath + "/" + externalsStagedMarker + " ]; do " +
-				"i=$((i + 1)); if [ \"$i\" -ge " + strconv.Itoa(externalsStageTimeoutTicks) + " ]; then " +
-				"echo \"$(date -u +%FT%TZ) poller: runner externals were not staged; exiting\"; exit 1; fi; " +
-				"sleep 0.1; done; "
+			staged = append(staged, "[ -e "+externalsStagePath+"/"+externalsStagedMarker+" ]")
 			pollerMounts = append(pollerMounts, corev1.VolumeMount{Name: "dind-externals", MountPath: externalsStagePath, ReadOnly: true})
+		}
+		if injectAgent {
+			staged = append(staged, "[ -e "+agentStagePath+"/"+agentStagedMarker+" ]")
+			pollerMounts = append(pollerMounts, corev1.VolumeMount{Name: "tuist-agent", MountPath: agentStagePath, ReadOnly: true})
+		}
+		if len(staged) > 0 {
+			pollerScript += "i=0; until " + strings.Join(staged, " && ") + "; do " +
+				"i=$((i + 1)); if [ \"$i\" -ge " + strconv.Itoa(externalsStageTimeoutTicks) + " ]; then " +
+				"echo \"$(date -u +%FT%TZ) poller: runner files were not staged; exiting\"; exit 1; fi; " +
+				"sleep 0.1; done; "
 		}
 		if pollerScript != "" {
 			pollerCommand = []string{"sh", "-c", pollerScript + "exec /usr/local/bin/dispatch-poll.sh"}

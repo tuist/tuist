@@ -1436,10 +1436,13 @@ image's own runner externals.
 A pool whose image Tuist did not build sets `spec.agentImage` (the
 linux-runner-image `sidecar` image, which carries the agent bundle; Helm sets it on `osVersions`
 entries with `externalImage: true`). Build then requires a sidecar
-image, an `agent` init container copies `/opt/tuist-agent` into the
-`tuist-agent` emptyDir, the runner runs Tuist's binaries from
+image, an `agent` native sidecar copies `/opt/tuist-agent` into the
+`tuist-agent` emptyDir while dockerd starts (the poller waits for its
+`.tuist-agent-staged` marker, as for the externals), the runner runs Tuist's binaries from
 `/opt/tuist` (`TUIST_AGENT_ROOT`), and `dind-externals` copies the
-externals from the agent image instead. Only `runner` runs the job
+externals from the agent image instead. The agent copy leaves the
+externals out and the runner mounts the `dind-externals` volume
+read-only in their place, so they are copied once. Only `runner` runs the job
 image. Changing `agentImage` replaces the pool's idle Pods
 (`isStaleAgentImage`).
 
@@ -1695,10 +1698,10 @@ sparse file only consumes node-disk bytes as written (no pod-
 memory tax), and the loop mount is bounded by the
 `truncate -s` cap.
 
-The entrypoint installs `e2fsprogs` via apk on each boot
-because `docker:*-dind` doesn't ship `mkfs.ext4` by default;
-worth baking into a custom dind image once the shape settles.
-Docker-cache-enabled pools also install GNU `coreutils`: merging retained
+The entrypoint needs `mkfs.ext4`, which `docker:*-dind` doesn't
+ship. The linux-runner-image `dind` target bakes it in; on an image
+without it the entrypoint installs `e2fsprogs` via apk on each boot.
+Docker-cache-enabled pools also need GNU `coreutils`: merging retained
 BuildKit volumes requires archive copying with xattrs, hard links and sparse
 files preserved. BusyBox `cp -a` is insufficient for overlay snapshots. Deploy
 this controller change with the runner's BuildKit retention support; an older
@@ -1708,7 +1711,9 @@ the ~8 s of pre-dockerd setup time.
 
 The sidecar image is pinned via the chart's
 `runnersController.dindImage` value and threaded into the
-controller as `--dind-image`. Renovate keeps the pin bumped.
+controller as `--dind-image`. The linux-runner-image release
+publishes our image as `<version>-dind`; bump the pin to its digest
+after changing that Dockerfile stage.
 
 ## Pool variants
 
@@ -1719,9 +1724,6 @@ resolves a customer's `runs-on: tuist-<name>` to the matching
 shape-keyed `RunnerPool` CR. Keep that list in sync with
 `:runner_linux_shapes` in `server/config/config.exs` — same
 catalog from two sides.
-
-Follow-up: bake `e2fsprogs` into a custom `tuist-dind` image so
-the `apk add` on every Pod startup goes away.
 
 ## Nested virtualization (Android emulators)
 

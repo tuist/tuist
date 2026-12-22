@@ -90,6 +90,10 @@ fi
 # this rate a warm pool of N Pods generates ~N/2 QPS server-side,
 # which is negligible.
 interval=2
+# A runner that just booted usually did so for a job already queued, so its
+# first few empty polls retry sooner: 10 of them, about 5 s.
+boot_interval=0.5
+boot_attempts=10
 attempt=0
 
 stage_cache_endpoint() {
@@ -347,7 +351,11 @@ while true; do
       # minute at 2s interval) so the container log doesn't
       # balloon on a warm Pod that's been idle for hours.
       [ $((attempt % 30)) -eq 0 ] && echo "$(date -u +%FT%TZ) dispatch-poll: warm standby (attempt=${attempt})"
-      sleep "${interval}"
+      if [ "${attempt}" -le "${boot_attempts}" ]; then
+        sleep "${boot_interval}"
+      else
+        sleep "${interval}"
+      fi
       ;;
     401|403)
       echo "$(date -u +%FT%TZ) dispatch-poll: ${http} unauthorized; aborting"

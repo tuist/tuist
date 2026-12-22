@@ -311,8 +311,9 @@ func TestBuild_LinuxAgentImageKeepsTuistBinariesOutOfTheJobImage(t *testing.T) {
 			if copier.Image != agent || pod.Spec.InitContainers[0].Name != "agent" {
 				t.Errorf("agent copy = %q at index of %q, want %q first", copier.Image, pod.Spec.InitContainers[0].Name, agent)
 			}
-			if !strings.Contains(copier.Args[0], "cp -a /opt/tuist-agent/. /mnt/tuist-agent/") {
-				t.Errorf("agent copy args = %q", copier.Args[0])
+			// A native sidecar, so dockerd starts while it copies.
+			if copier.RestartPolicy == nil || *copier.RestartPolicy != corev1.ContainerRestartPolicyAlways || copier.StartupProbe != nil {
+				t.Errorf("agent copy blocks the containers after it: restartPolicy %v, startupProbe %v", copier.RestartPolicy, copier.StartupProbe)
 			}
 			staging := initContainerByName(t, pod, "dind-externals")
 			if staging.Image != agent || !strings.Contains(staging.Args[0], "test -d /opt/tuist-agent/actions-runner/externals;") {
@@ -332,6 +333,11 @@ func TestBuild_LinuxAgentImageKeepsTuistBinariesOutOfTheJobImage(t *testing.T) {
 			}
 			if !hasMount(runner.VolumeMounts, "tuist-agent", "/opt/tuist") || envValue(runner.Env, "TUIST_AGENT_ROOT") != "/opt/tuist" {
 				t.Errorf("runner mounts %v env %v, want the agent at /opt/tuist", runner.VolumeMounts, runner.Env)
+			}
+			// The bundle's copy leaves the externals out, so the runner needs
+			// dind's, which the job must not be able to change.
+			if !hasVolumeMount(runner.VolumeMounts, corev1.VolumeMount{Name: "dind-externals", MountPath: runnerExternals, ReadOnly: true}) {
+				t.Errorf("runner mounts %v, want dind-externals read-only at %s", runner.VolumeMounts, runnerExternals)
 			}
 			if pod.Annotations[AgentImageAnnotation] != agent {
 				t.Errorf("agent image annotation = %q", pod.Annotations[AgentImageAnnotation])
@@ -355,6 +361,85 @@ func TestBuild_LinuxAgentImageKeepsTuistBinariesOutOfTheJobImage(t *testing.T) {
 	plain := build(t, basePool("linux"))
 	if _, ok := plain.Annotations[AgentImageAnnotation]; ok || strings.Contains(strings.Join(plain.Spec.Containers[0].Command, " "), "/opt/tuist") {
 		t.Error("a pool without agentImage got the agent")
+	}
+}
+
+func TestBuild_LinuxAgentStagingGatesThePoller(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.AgentImage = "agent"
+	for name, dind := range map[string]string{"dind": testDindImage, "no dind": ""} {
+		t.Run(name, func(t *testing.T) {
+			pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", dind, "sidecar", "", "", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			source, stage, externals := filepath.Join(dir, "source"), filepath.Join(dir, "stage"), filepath.Join(dir, "externals")
+			write := func(path string, mode os.FileMode) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("x"), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{"bin/run-job.sh", "share/ca.crt", "state/keep", "actions-runner/run.sh", "actions-runner/.hidden", "actions-runner/bin/Runner.Listener", "actions-runner/externals/node24/bin/node"} {
+				write(filepath.Join(source, file), 0o755)
+			}
+			write(filepath.Join(externals, externalsStagedMarker), 0o644)
+			write(filepath.Join(dir, "dispatch-poll.sh"), 0o755)
+			if err := os.WriteFile(filepath.Join(dir, "dispatch-poll.sh"), []byte("#!/bin/sh\necho polling\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(stage, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			run := func(command string) (string, error) {
+				command = strings.NewReplacer(
+					agentImageRoot, source, agentStagePath, stage, externalsStagePath, externals,
+					"/usr/local/bin/dispatch-poll.sh", filepath.Join(dir, "dispatch-poll.sh"),
+					"-ge "+strconv.Itoa(externalsStageTimeoutTicks), "-ge 1",
+					"chown -R 1000:1000", "ls -d",
+				).Replace(command)
+				out, err := exec.Command("sh", "-c", command).CombinedOutput()
+				return string(out), err
+			}
+			wait := initContainerByName(t, pod, "poller").Command[2]
+			if out, err := run(wait); err == nil || strings.Contains(out, "polling") {
+				t.Fatalf("poller polled before the agent was staged: %v, %s", err, out)
+			}
+			copyOnly, _, ok := strings.Cut(initContainerByName(t, pod, "agent").Args[0], "; trap ")
+			if !ok {
+				t.Fatal("agent args do not end by idling")
+			}
+			if out, err := run(copyOnly); err != nil {
+				t.Fatalf("staging failed: %v, %s", err, out)
+			}
+			for _, file := range []string{"bin/run-job.sh", "share/ca.crt", "state/keep", "actions-runner/run.sh", "actions-runner/.hidden", "actions-runner/bin/Runner.Listener", "actions-runner/externals"} {
+				if _, err := os.Stat(filepath.Join(stage, file)); err != nil {
+					t.Errorf("staged agent misses %s: %v", file, err)
+				}
+			}
+			// Without dind nothing else brings the externals.
+			_, err = os.Stat(filepath.Join(stage, "actions-runner/externals/node24/bin/node"))
+			if (err == nil) != (dind == "") {
+				t.Errorf("externals in the agent copy: %v", err)
+			}
+			if out, err := run(wait); err != nil || !strings.Contains(out, "polling") {
+				t.Fatalf("poller did not start after staging: %v, %s", err, out)
+			}
+			// A restarted sidecar leaves files a job may be running alone.
+			if err := os.Remove(filepath.Join(stage, "bin/run-job.sh")); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := run(copyOnly); err != nil {
+				t.Fatalf("restart failed: %v, %s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(stage, "bin/run-job.sh")); !os.IsNotExist(err) {
+				t.Errorf("restart copied over a finished agent: %v", err)
+			}
+		})
 	}
 }
 
@@ -1831,7 +1916,7 @@ func TestDockerCacheOffKeepsTheSidecarCommand(t *testing.T) {
 	pool.Spec.CacheVolumeRoot = "/var/lib/cache"
 	pool.Spec.CacheVolumeURL = "http://agent:8090"
 	dind := initContainer(t, build(t, pool), "dind")
-	want := "set -e && ulimit -n 1048576 && mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && apk add --no-cache e2fsprogs >/dev/null && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
+	want := "set -e && ulimit -n 1048576 && mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && { { command -v mkfs.ext4 >/dev/null; } || apk add --no-cache e2fsprogs >/dev/null; } && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
 		"until [ -x /home/runner/actions-runner/externals/tuist-cache-volume ]; do sleep 0.1; done && " +
 		"rm -f " + workPath + "/.tuist-cache-mount.sock && (/home/runner/actions-runner/externals/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " +
 		"exec dockerd --host=unix:///var/run/docker.sock --group=123 --default-ulimit nofile=1048576:1048576"
@@ -1898,7 +1983,7 @@ func TestDockerCacheRunsDockerdUnderTheSupervisor(t *testing.T) {
 	if strings.Contains(command, "util-linux") {
 		t.Fatal("util-linux replaces the BusyBox loop mount used in Kata")
 	}
-	if !strings.Contains(command, "apk add --no-cache e2fsprogs coreutils") {
+	if !strings.Contains(command, "cp --version 2>/dev/null | grep -q coreutils; } || apk add --no-cache e2fsprogs coreutils") {
 		t.Fatal("BuildKit merges need GNU cp to preserve overlay xattrs")
 	}
 	if !strings.Contains(strings.Join(dind.StartupProbe.Exec.Command, " "), "test -S "+workPath+"/.tuist-cache-mount.sock") {
