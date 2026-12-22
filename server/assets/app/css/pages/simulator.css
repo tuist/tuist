@@ -24,7 +24,7 @@
   & [data-part="install-previews"] {
     display: flex;
     flex-direction: column;
-    padding: var(--noora-spacing-2) var(--noora-spacing-4);
+    padding: var(--noora-spacing-2) var(--noora-spacing-6);
     max-height: 60vh;
     overflow-y: auto;
 
@@ -37,44 +37,27 @@
     & > [data-part="install-list"] {
       display: flex;
       flex-direction: column;
-      gap: var(--noora-spacing-1);
       margin: 0;
       padding: 0;
       list-style: none;
     }
 
     /* Rows as the iOS app lists previews: icon, name and track, the first
-       line of the notes, then where the build came from. The whole row
-       launches it. */
+       line of the notes, then where the build came from, with Run beside. */
     & [data-part="install-item"] {
       display: flex;
       align-items: center;
       gap: var(--noora-spacing-6);
-      cursor: pointer;
-      border: none;
-      border-radius: var(--noora-radius-4);
-      background: none;
-      padding: var(--noora-spacing-5);
-      width: 100%;
-      color: inherit;
-      text-align: start;
+      border-block-end: 1px solid var(--noora-surface-border-primary);
+      padding: var(--noora-spacing-5) 0;
 
-      &:hover:not(:disabled),
-      &:focus-visible {
-        outline: none;
-        background: var(--noora-surface-background-secondary);
+      & > .noora-button {
+        flex: none;
       }
+    }
 
-      &:hover:not(:disabled) > [data-part="install-play"] {
-        box-shadow: none;
-        background: var(--noora-surface-label-brand);
-        color: #fff;
-      }
-
-      &:disabled {
-        opacity: 0.5;
-        cursor: default;
-      }
+    & > [data-part="install-list"] > li:last-child > [data-part="install-item"] {
+      border-block-end: none;
     }
 
     & [data-part="install-icon"] {
@@ -144,39 +127,6 @@
         width: 12px;
         height: 12px;
       }
-    }
-
-    & [data-part="install-play"] {
-      display: flex;
-      flex: none;
-      justify-content: center;
-      align-items: center;
-      transition:
-        background 0.15s,
-        color 0.15s;
-      box-shadow: var(--noora-border-small-default);
-      border-radius: 50%;
-      width: 32px;
-      height: 32px;
-      color: var(--noora-surface-label-primary);
-
-      & > svg {
-        width: 16px;
-        height: 16px;
-      }
-    }
-  }
-
-  & > [data-part="header"] > [data-part="title"] {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--noora-spacing-4);
-
-    & > h1 {
-      margin: 0;
-      color: var(--noora-surface-label-primary);
-      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
     }
   }
 
@@ -995,4 +945,10 @@
   #simulator [data-part="device"] {
     transition: none;
   }
+}
+
+/* Wide enough for a preview's details to sit beside its Run button. */
+#simulator-install-modal > [data-part="positioner"] > [data-part="content"] {
+  width: min(720px, 92vw);
+  max-width: 720px;
 }

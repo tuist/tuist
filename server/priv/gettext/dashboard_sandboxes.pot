@@ -19,7 +19,7 @@ msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:159
 #: lib/tuist_web/live/sandbox_live.html.heex:261
-#: lib/tuist_web/live/simulator_live.html.heex:631
+#: lib/tuist_web/live/simulator_live.html.heex:632
 #: lib/tuist_web/live/simulators_live.html.heex:121
 #, elixir-autogen, elixir-format
 msgid "Cancel"
@@ -1108,7 +1108,7 @@ msgstr ""
 msgid "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave this tab."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:604
+#: lib/tuist_web/live/simulator_live.html.heex:605
 #, elixir-autogen, elixir-format
 msgid "Close"
 msgstr ""
@@ -1135,8 +1135,8 @@ msgstr ""
 msgid "Creating…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:616
-#: lib/tuist_web/live/simulator_live.html.heex:639
+#: lib/tuist_web/live/simulator_live.html.heex:617
+#: lib/tuist_web/live/simulator_live.html.heex:640
 #, elixir-autogen, elixir-format
 msgid "Delete simulator"
 msgstr ""
@@ -1151,7 +1151,7 @@ msgstr ""
 msgid "The account's newest previews with an iOS simulator build."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:618
+#: lib/tuist_web/live/simulator_live.html.heex:619
 #, elixir-autogen, elixir-format
 msgid "The device and the apps on it are deleted. Anyone watching it loses the live view."
 msgstr ""
@@ -1564,7 +1564,12 @@ msgstr ""
 msgid "Booting the simulator… %{seconds} s"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:542
+#: lib/tuist_web/live/simulator_live.html.heex:583
 #, elixir-autogen, elixir-format
-msgid "Launch %{name}"
+msgid "Run"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:585
+#, elixir-autogen, elixir-format
+msgid "Run %{name}"
 msgstr ""

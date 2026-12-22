@@ -531,19 +531,7 @@
       </p>
       <ul :if={@previews not in [nil, []]} data-part="install-list">
         <li :for={preview <- @previews}>
-          <button
-            id={"simulator-install-#{preview.id}"}
-            type="button"
-            data-part="install-item"
-            phx-click="install_preview"
-            phx-value-id={preview.id}
-            disabled={not is_nil(@installing)}
-            aria-label={
-              dgettext("dashboard_sandboxes", "Launch %{name}",
-                name: preview.display_name || preview.bundle_identifier
-              )
-            }
-          >
+          <div data-part="install-item">
             <img
               id={"simulator-install-icon-#{preview.id}"}
               src={~p"/app/images/app-icon-placeholder.svg"}
@@ -590,10 +578,23 @@
                 </span>
               </span>
             </span>
-            <span data-part="install-play" aria-hidden="true">
-              <.icon name="player_play" />
-            </span>
-          </button>
+            <.button
+              id={"simulator-install-#{preview.id}"}
+              label={dgettext("dashboard_sandboxes", "Run")}
+              aria-label={
+                dgettext("dashboard_sandboxes", "Run %{name}",
+                  name: preview.display_name || preview.bundle_identifier
+                )
+              }
+              variant="secondary"
+              size="medium"
+              phx-click="install_preview"
+              phx-value-id={preview.id}
+              disabled={not is_nil(@installing)}
+            >
+              <:icon_left><.icon name="player_play" /></:icon_left>
+            </.button>
+          </div>
         </li>
       </ul>
     </div>
