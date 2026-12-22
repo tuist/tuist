@@ -9,6 +9,8 @@ defmodule Tuist.Sandboxes.ExposedPort do
     field :token_generation, :integer, default: 0
     # A request resumes the persistent sandbox when it sleeps.
     field :wake, :boolean, default: false
+    # While public, the gateway serves other origins without Tuist credentials.
+    field :cross_origin, :boolean, default: false
     belongs_to :sandbox, Tuist.Sandboxes.Sandbox, type: :binary_id
     timestamps(type: :utc_datetime)
   end

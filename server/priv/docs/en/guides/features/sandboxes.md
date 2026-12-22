@@ -112,7 +112,9 @@ Programs reach the URL with the exposure's access token instead of signing in. `
 
 To share an application with anyone who has the URL, without signing in or a token, expose it with `visibility=public`. Expose it again with `visibility=members` to make it private again. Public URLs are reachable by anyone on the internet, so only make an application public when it has its own authentication or holds nothing private.
 
-Use `--json` for structured results. The API provides `PUT` (with the optional `visibility` and `rotate_token` query parameters) and `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}` and `GET .../ports`. MCP provides `expose_sandbox_port`, `list_sandbox_ports`, and `unexpose_sandbox_port`. These URLs do not replace Amp's portals and cannot be embedded in an iframe. Cross-origin API requests and service workers are not supported.
+Tuist refuses requests to a sandbox URL from other origins, such as a script on another website or a desktop app's window. For a public URL whose clients are on another origin, expose it with `cross_origin=true` (`PUT .../ports/{port}?visibility=public&cross_origin=true`, or `cross_origin: true` in `expose_sandbox_port`). Those requests then reach your application without any Tuist sign-in or token, and your application's own CORS headers decide what the other origin can read. Members URLs never accept them.
+
+Use `--json` for structured results. The API provides `PUT` (with the optional `visibility` and `rotate_token` query parameters) and `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}` and `GET .../ports`. MCP provides `expose_sandbox_port`, `list_sandbox_ports`, and `unexpose_sandbox_port`. These URLs do not replace Amp's portals and cannot be embedded in an iframe. Service workers are not supported.
 
 ### Tuist inside the sandbox {#tuist-in-sandbox}
 

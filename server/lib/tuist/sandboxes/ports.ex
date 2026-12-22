@@ -53,26 +53,36 @@ defmodule Tuist.Sandboxes.Ports do
   Exposes `port`, idempotently. Options: `visibility` (`"members"` or
   `"public"`, kept when omitted), `wake` (whether a request resumes the
   sandbox when it sleeps; persistent sandboxes only, kept when omitted),
-  `rotate_token: true`, which revokes every access token, and `by`, the
+  `cross_origin` (whether the gateway serves requests from other origins,
+  such as a desktop app's window, kept when omitted), `rotate_token: true`, which revokes every access token, and `by`, the
   subject logged as changing any of them.
 
   A link otherwise never resumes a sandbox: visiting it must not spend
   compute. `wake` opts a persistent sandbox in, for an application that
   clients reconnect to, such as a T3 Code server; a public exposure with it
   lets anyone with the URL wake the sandbox.
+
+  The gateway otherwise refuses requests from other origins, so a page on
+  another site can't act as a viewer signed in to a members exposure.
+  `cross_origin` lifts that only while the exposure is public: those requests
+  carry no Tuist credential, and the guest application's CORS headers decide
+  what the browser lets the other origin read.
   """
   def expose(sandbox, port, opts \\ [])
 
   def expose(sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
     visibility = Keyword.get(opts, :visibility)
     wake = Keyword.get(opts, :wake)
+    cross_origin = Keyword.get(opts, :cross_origin)
 
-    with :ok <- check(sandbox, visibility, wake) do
+    with :ok <- check(sandbox, visibility, wake, cross_origin) do
       rotate_token = Keyword.get(opts, :rotate_token, false)
+      settings = Enum.filter([visibility: visibility, wake: wake, cross_origin: cross_origin], &(not is_nil(elem(&1, 1))))
 
-      with {:ok, exposed} <- upsert(sandbox, port, visibility, wake, rotate_token) do
+      with {:ok, exposed} <- upsert(sandbox, port, settings, rotate_token) do
         if visibility, do: log_change(sandbox, "HTTPS port #{port} visibility #{visibility}", opts)
         if is_boolean(wake), do: log_change(sandbox, "HTTPS port #{port} wake #{wake}", opts)
+        if is_boolean(cross_origin), do: log_change(sandbox, "HTTPS port #{port} cross-origin #{cross_origin}", opts)
         if rotate_token, do: log_change(sandbox, "HTTPS port #{port} access token rotation", opts)
         {:ok, exposed}
       end
@@ -81,12 +91,20 @@ defmodule Tuist.Sandboxes.Ports do
 
   def expose(_sandbox, _port, _opts), do: {:error, :invalid_port}
 
-  defp check(sandbox, visibility, wake) do
+  defp check(sandbox, visibility, wake, cross_origin) do
     cond do
       is_nil(Environment.sandbox_ports_domain()) -> {:error, :ports_unavailable}
       sandbox.platform not in [:darwin, :linux] -> {:error, :ports_unsupported}
-      visibility not in [nil | @visibilities] or wake not in [nil, true, false] -> {:error, :invalid_parameters}
+      visibility not in [nil | @visibilities] -> {:error, :invalid_parameters}
+      true -> check_options(sandbox, visibility, wake, cross_origin)
+    end
+  end
+
+  defp check_options(sandbox, visibility, wake, cross_origin) do
+    cond do
+      not Enum.all?([wake, cross_origin], &(&1 in [nil, true, false])) -> {:error, :invalid_parameters}
       wake == true and not sandbox.persistent -> {:error, :wake_requires_persistent}
+      cross_origin == true and visibility == "members" -> {:error, :cross_origin_requires_public}
       true -> :ok
     end
   end
@@ -96,18 +114,12 @@ defmodule Tuist.Sandboxes.Ports do
   defp plain({:mcp_user, subject}), do: subject
   defp plain(subject), do: subject
 
-  defp upsert(sandbox, port, visibility, wake, rotate_token) do
+  defp upsert(sandbox, port, settings, rotate_token) do
     now = DateTime.truncate(Tuist.Time.utc_now(), :second)
-
-    update = [
-      set:
-        [updated_at: now] ++
-          if(visibility, do: [visibility: visibility], else: []) ++ if(is_boolean(wake), do: [wake: wake], else: []),
-      inc: [token_generation: if(rotate_token, do: 1, else: 0)]
-    ]
+    update = [set: [updated_at: now] ++ settings, inc: [token_generation: if(rotate_token, do: 1, else: 0)]]
 
     Repo.insert(
-      %ExposedPort{sandbox_id: sandbox.id, port: port, visibility: visibility || "members", wake: wake == true},
+      struct(%ExposedPort{sandbox_id: sandbox.id, port: port}, settings),
       on_conflict: update,
       conflict_target: [:sandbox_id, :port],
       returning: true
@@ -149,8 +161,11 @@ defmodule Tuist.Sandboxes.Ports do
     }
 
     # Released CLIs reject keys they don't know, so only an exposure that
-    # wakes its sandbox, which only newer clients set, carries `wake`.
-    if port.wake, do: Map.put(serialized, :wake, true), else: serialized
+    # wakes its sandbox, which only newer clients set, carries `wake`, and
+    # likewise `cross_origin`.
+    serialized
+    |> then(&if(port.wake, do: Map.put(&1, :wake, true), else: &1))
+    |> then(&if(port.cross_origin, do: Map.put(&1, :cross_origin, true), else: &1))
   end
 
   @doc """

@@ -39,7 +39,7 @@ If you belong to more than one Tuist account, add `--account <handle>` or set `T
 
 ## Security {#security}
 
-The sandbox's T3 Code URL is public, because the T3 Code app can't sign in to Tuist. Anyone with the URL can wake the sandbox, which you pay for, but T3 Code lets in only clients paired with a one-time link. Keep pairing links private, and remove pairings you no longer use in T3 Code's settings. T3 Code shows every paired client's address as `127.0.0.1`, because Tuist connects to it from inside the sandbox.
+The sandbox's T3 Code URL is public, because the T3 Code app can't sign in to Tuist, and it accepts requests from other origins, because the T3 Code app connects from its own window. Anyone with the URL can wake the sandbox, which you pay for, but T3 Code lets in only clients paired with a one-time link. Keep pairing links private, and remove pairings you no longer use in T3 Code's settings. T3 Code shows every paired client's address as `127.0.0.1`, because Tuist connects to it from inside the sandbox.
 
 ## Delete the sandbox {#delete}
 

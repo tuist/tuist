@@ -44,9 +44,13 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :boolean,
         description:
           "Present and true when a request resumes the persistent sandbox while it sleeps, instead of being refused."
+      },
+      cross_origin: %Schema{
+        type: :boolean,
+        description: "Present and true when the URL serves requests from other origins while the exposure is public."
       }
     })
-    |> optional([:wake])
+    |> optional([:wake, :cross_origin])
   end
 
   # Fields only some responses carry, such as ones released CLIs, which
@@ -58,6 +62,13 @@ defmodule Tuist.Sandboxes.Schemas do
       type: :boolean,
       description:
         "Persistent sandboxes only: resume the sandbox when a request reaches the URL while it sleeps, instead of refusing it, so a client that reconnects, such as T3 Code, wakes it. Omitted keeps the current setting; new exposures don't wake. With `visibility: public`, anyone with the URL can wake the sandbox and bill its compute."
+    }
+
+  def cross_origin_input,
+    do: %Schema{
+      type: :boolean,
+      description:
+        "Serve requests from other origins, such as a desktop app's window like T3 Code's, while the exposure is public. They carry no Tuist credential, and the application's own CORS headers decide what the other origin can read. Omitted keeps the current setting; new exposures refuse other origins, and `visibility: members` with it is refused."
     }
 
   def background_input,
@@ -1548,7 +1559,8 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :boolean,
         description: "Revoke every access token of the exposure and return a new one."
       },
-      wake: wake_input()
+      wake: wake_input(),
+      cross_origin: cross_origin_input()
     })
   end
 

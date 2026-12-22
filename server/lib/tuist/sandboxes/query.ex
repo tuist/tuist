@@ -474,6 +474,7 @@ defmodule Tuist.Sandboxes.Query do
              visibility: params["visibility"],
              rotate_token: params["rotate_token"] == true,
              wake: params["wake"],
+             cross_origin: params["cross_origin"],
              by: viewer
            ) do
       {:ok, Ports.serialize(port, viewer)}
@@ -1007,6 +1008,11 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:unprocessable_entity, "requires_persistent",
        "Only a persistent sandbox's port can wake it: create the sandbox with `persistent: true`."}
+
+  defp describe(:cross_origin_requires_public),
+    do:
+      {:unprocessable_entity, "requires_public",
+       "Only a public exposure serves other origins: pass `visibility: public` with `cross_origin: true`."}
 
   defp describe(:background_requires_persistent),
     do:

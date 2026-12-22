@@ -153,6 +153,62 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
              |> json_response(409)
   end
 
+  test "the gateway serves other origins only while a cross-origin exposure is public", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: account, platform: :linux, state: :running)
+    path = "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3773"
+
+    assert %{"code" => "requires_public"} =
+             conn |> put(path <> "?visibility=members&cross_origin=true") |> json_response(422)
+
+    exposed = conn |> put(path <> "?visibility=public&cross_origin=true") |> json_response(200)
+    assert exposed["cross_origin"] == true
+    {:ok, plain} = Ports.expose(sandbox, 3000, visibility: "public", by: user)
+
+    stub(Environment, :sandbox_ports_service_account_username, fn -> "system:serviceaccount:tuist:ports" end)
+    stub(Client, :create_bound_token_review, fn _, _, _ -> {:ok, %{username: "system:serviceaccount:tuist:ports"}} end)
+    # A refused request must not reach open_port, which could wake the sandbox.
+    stub(Sandboxes, :open_port, fn admitted, 3773, _ ->
+      assert admitted.id == sandbox.id
+      {:ok, %{relay_host: "node.internal", relay_port: 5910, ticket: "t"}}
+    end)
+
+    gateway =
+      build_conn()
+      |> put_req_header("authorization", "Bearer gateway")
+      |> put_req_header("content-type", "application/json")
+
+    cross_origin = fn id, operation ->
+      post(gateway, "/_internal/sandboxes/ports", %{id: id, operation: operation, cross_origin: "true"})
+    end
+
+    assert %{"ticket" => "t", "cross_origin" => true} =
+             "connect" |> then(&cross_origin.(exposed["id"], &1)) |> json_response(200)
+
+    assert %{"cross_origin" => true} = "validate" |> then(&cross_origin.(exposed["id"], &1)) |> json_response(200)
+    assert "connect" |> then(&cross_origin.(plain.id, &1)) |> response(401)
+
+    # Made members again, it keeps the setting but no longer takes other
+    # origins, so open streams close on their next validation.
+    {:ok, members} = Ports.expose(sandbox, 3773, visibility: "members", by: user)
+    assert members.cross_origin
+    assert "validate" |> then(&cross_origin.(members.id, &1)) |> response(401)
+
+    token = Ports.access_token(members, user)
+
+    assert gateway
+           |> post("/_internal/sandboxes/ports", %{
+             id: members.id,
+             operation: "connect",
+             access_token: token,
+             cross_origin: "true"
+           })
+           |> response(401)
+  end
+
   test "a member's API token reaches the port through the gateway only while they keep access", %{user: user} do
     owner = AccountsFixtures.user_fixture()
     organization = AccountsFixtures.organization_fixture(creator: owner, preload: [:account])
