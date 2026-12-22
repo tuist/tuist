@@ -8,7 +8,7 @@ type Call = { method: string; path: string; body?: Record<string, unknown> };
 let calls: Call[];
 
 /** Answers the sandbox API like the server, with `existing` as the named sandbox and the T3 server `running` or not. */
-function stubServer(existing: Record<string, unknown> | undefined, running: boolean) {
+function stubServer(existing: Record<string, unknown> | undefined, running: boolean, legacy = false) {
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const url = new URL(input);
     const path = url.pathname.replace('/api/accounts/acme/sandboxes', '') + url.search;
@@ -24,6 +24,10 @@ function stubServer(existing: Record<string, unknown> | undefined, running: bool
       return json({ exit_code: 0, stdout: 't3 v0.1.17\n', stderr: '' });
     }
     if (path.endsWith('/commands')) return json({ id: body.id, status: 'running', background: true });
+    if (legacy && path.includes('cross_origin')) {
+      // What a server that predates the option answers, as production did.
+      return new Response(JSON.stringify({ message: 'Unexpected field: cross_origin' }), { status: 400 });
+    }
     if (path.includes('/ports/')) return json({ url: portURL, port: 3773, visibility: 'public', wake: true });
     return new Response('{}', { status: 404 });
   });
@@ -64,7 +68,7 @@ test('creates a persistent sandbox, starts T3 as a background command and expose
   const started = calls.find(call => call.path === '/new-id/commands');
   expect(started?.body).toMatchObject({ command: serveCommand, background: true });
   expect(started?.body).not.toHaveProperty('timeout_ms');
-  expect(calls.some(call => call.method === 'PUT' && call.path === '/new-id/ports/3773?visibility=public&wake=true')).toBe(true);
+  expect(calls.some(call => call.method === 'PUT' && call.path === '/new-id/ports/3773?visibility=public&wake=true&cross_origin=true')).toBe(true);
   expect(opened).toEqual({
     sandboxId: 'new-id',
     url: portURL,
@@ -88,4 +92,15 @@ test('refuses a sandbox of that name that cannot sleep and wake', async () => {
   stubServer({ id: 'old-id', name: 't3-code', state: 'running', platform: 'linux', persistent: false }, true);
   await expect(open({ server, account: 'acme', name: 't3-code' }, () => {})).rejects.toThrow(/not a persistent Linux sandbox/);
   expect(calls.filter(call => call.path.startsWith('/old-id'))).toEqual([]);
+});
+
+test('exposes without cross_origin on a server that predates it, and says so', async () => {
+  stubServer(undefined, true, true);
+  const messages: string[] = [];
+  const opened = await open({ server, account: 'acme', name: 't3-code' }, message => messages.push(message));
+
+  const puts = calls.filter(call => call.method === 'PUT').map(call => call.path);
+  expect(puts).toEqual(['/new-id/ports/3773?visibility=public&wake=true&cross_origin=true', '/new-id/ports/3773?visibility=public&wake=true']);
+  expect(opened.url).toBe(portURL);
+  expect(messages.some(message => message.includes('desktop app may not connect'))).toBe(true);
 });

@@ -98,7 +98,18 @@ export async function open(options: OpenOptions, log: (message: string) => void)
   }
 
   // Public, because the T3 Code app can't sign in to Tuist; T3's pairing guards the server.
-  const port = await api.request<ExposedPort>('PUT', `/${sandbox.id}/ports/${T3_PORT}?visibility=public&wake=true`);
+  // `cross_origin`, because the app connects from its own window.
+  const exposePath = `/${sandbox.id}/ports/${T3_PORT}?visibility=public&wake=true`;
+  let port: ExposedPort;
+  try {
+    port = await api.request<ExposedPort>('PUT', `${exposePath}&cross_origin=true`);
+  } catch (error) {
+    // A server that predates `cross_origin` rejects the parameter. Expose without it: pairing
+    // works from a browser there, and the app connects once the server takes the option.
+    if (!(error instanceof SandboxAPIError && error.status === 400 && error.message.includes('cross_origin'))) throw error;
+    log("This Tuist server doesn't accept cross-origin requests on sandbox ports yet, so the T3 Code desktop app may not connect.");
+    port = await api.request<ExposedPort>('PUT', exposePath);
+  }
 
   const paired = await api.exec(sandbox.id, pairScript(`Tuist (${hostname()})`), 120_000);
   if (paired.exitCode !== 0) throw new Error(`T3 Code didn't pair:\n${(paired.stderr || paired.stdout).trim()}`);

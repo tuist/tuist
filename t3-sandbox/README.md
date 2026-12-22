@@ -16,7 +16,7 @@ It prints the sandbox's T3 Code URL, a one-time browser pairing link and a `t3co
 
 - `open` finds the account's sandbox with the name, or creates a persistent Linux one (`persistent: true`). It refuses a sandbox of that name that isn't persistent and Linux.
 - It installs T3 Code with the `t3.codes` installer and starts `t3 serve --host 0.0.0.0 --port 3773` as a background command (`background: true`): it has no timeout, gets no Tuist credentials, and doesn't keep the sandbox awake, so the sandbox sleeps around it and the server carries on when it wakes. A server already running is reused. The image runs commands as root, so it sets `T3CODE_SERVER_BROWSER_SANDBOX=0`.
-- It exposes port 3773 as `public` with `wake=true`, so a request from T3 Code wakes the sleeping sandbox: in under a second when paused, about 15 seconds once archived. The URL is public because the T3 Code app can't sign in to Tuist; T3 Code's pairing guards the server: bound to `0.0.0.0`, it runs its `remote-reachable` auth policy, which signs clients in only with a one-time pairing token.
+- It exposes port 3773 as `public` with `wake=true`, so a request from T3 Code wakes the sleeping sandbox: in under a second when paused, about 15 seconds once archived, and `cross_origin=true`, because the T3 Code app connects from its own window, another origin, which Tuist otherwise refuses. The URL is public because the T3 Code app can't sign in to Tuist; T3 Code's pairing guards the server: bound to `0.0.0.0`, it runs its `remote-reachable` auth policy, which signs clients in only with a one-time pairing token.
 - It mints a token with `t3 pair` and builds the pairing URL on the sandbox's HTTPS URL, with the token in the fragment, so it never reaches Tuist's gateway.
 
 ## Limits

@@ -1,7 +1,7 @@
 import { tuistToken } from './tuist.js';
 
 export type Sandbox = { id: string; name?: string | null; state: string; platform: string; persistent?: boolean };
-export type ExposedPort = { url: string; port: number; visibility: string; wake?: boolean };
+export type ExposedPort = { url: string; port: number; visibility: string; wake?: boolean; cross_origin?: boolean };
 
 export class SandboxAPIError extends Error {
   constructor(readonly status: number, readonly code: string | undefined, message: string) {
