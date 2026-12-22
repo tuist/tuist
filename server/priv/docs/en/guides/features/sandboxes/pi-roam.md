@@ -37,6 +37,6 @@ The sandbox starts without your code, so ask Pi to clone your repository first. 
 
 ## Pausing and deleting {#pausing}
 
-A sandbox pauses about two hours after you last use it. Its files stay, but running commands stop. It's free while paused, and resumes the next time you or Pi use it.
+A sandbox pauses about two hours after you last use it. Its files stay, but running commands stop. It's free while paused, and resumes the next time you or Pi use it. A tab or terminal you leave open doesn't keep it running, but opening one of its sessions can resume it.
 
 To delete a sandbox and its files, open it in **Settings** and click **Delete**.
