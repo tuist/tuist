@@ -124,11 +124,15 @@ jobs:
           outputs: type=image,name=ghcr.io/tuist/tuist,push-by-digest=true,name-canonical=true,push=true
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
+          # Self-host images build on Debian trixie (OpenSSL 3.5), like every
+          # managed environment, so OTP's TLS offers x25519mlkem768. Revert:
+          # DEBIAN_SUITE=bookworm in both builds; server.yml builds both.
           build-args: |
             TUIST_HOSTED=0
             TUIST_VERSION=${{ inputs.version }}
             MIX_ENV=prod
             APT_CACHE_BUST=${{ inputs.ref }}
+            DEBIAN_SUITE=trixie
 
   release-server-arm64-image:
     name: Build Server image (arm64)
@@ -165,11 +169,15 @@ jobs:
           outputs: type=image,name=ghcr.io/tuist/tuist,push-by-digest=true,name-canonical=true,push=true
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
+          # Self-host images build on Debian trixie (OpenSSL 3.5), like every
+          # managed environment, so OTP's TLS offers x25519mlkem768. Revert:
+          # DEBIAN_SUITE=bookworm in both builds; server.yml builds both.
           build-args: |
             TUIST_HOSTED=0
             TUIST_VERSION=${{ inputs.version }}
             MIX_ENV=prod
             APT_CACHE_BUST=${{ inputs.ref }}
+            DEBIAN_SUITE=trixie
           cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-server-arm64
           cache-to: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-server-arm64,mode=max
 

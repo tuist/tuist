@@ -6,8 +6,9 @@ ARG DOCKER_OFFICIAL_IMAGE_PREFIX=
 # offer the post-quantum x25519mlkem768 TLS group. Managed deploys pick the
 # suite per environment from `server.image.debianSuite` in
 # infra/helm/tuist/values-managed-<env>.yaml, which also selects the image
-# tag (trixie builds are tagged `<tag>-trixie`). Drop the bookworm images
-# once every environment runs trixie.
+# tag (trixie builds are tagged `<tag>-trixie`). Self-host releases
+# (server-build-publish.yml) build trixie too. Drop the bookworm images
+# once nothing builds them.
 ARG DEBIAN_SUITE=bookworm
 # Renovate bumps the *_IMAGE tags below. The Elixir and OTP versions in the
 # builder tags match mise.toml.
