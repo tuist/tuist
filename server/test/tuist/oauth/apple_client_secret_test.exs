@@ -3,7 +3,6 @@ defmodule Tuist.OAuth.AppleClientSecretTest do
   use Mimic
 
   alias Tuist.Environment
-  alias Tuist.KeyValueStore
   alias Tuist.OAuth.Apple
 
   test "removes indentation from the configured private key" do
@@ -18,7 +17,6 @@ defmodule Tuist.OAuth.AppleClientSecretTest do
       |> String.split("\n")
       |> Enum.map_join("\n", &("    " <> &1))
 
-    stub(KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
     stub(Environment, :apple_private_key_id, fn -> "test_key_id" end)
     stub(Environment, :apple_team_id, fn -> "test_team_id" end)
     stub(Environment, :apple_private_key, fn -> indented_private_key end)

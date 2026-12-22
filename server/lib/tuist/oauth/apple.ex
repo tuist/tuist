@@ -18,22 +18,16 @@ defmodule Tuist.OAuth.Apple do
 
   @doc """
   Generates the client secret for Apple OAuth using the private key.
-  The client secret is a JWT token that expires in 6 months but cached for 5 months.
-  Uses Redis for persistent caching across deployments.
+  The client secret is a JWT token that expires in 6 months.
+
+  It is signed on every call rather than cached: signing is cheap, and a cache
+  shared through a Redis lock made every Sign in with Apple request queue on
+  one key, so a burst of requests failed while waiting for it.
   """
   def client_secret(config \\ []) do
-    client_id = Keyword.get(config, :client_id, Tuist.Environment.apple_service_client_id())
-    cache_key = [__MODULE__, "client_secret", client_id]
-
-    cache_opts = [
-      # 5 months
-      ttl: to_timeout(day: 30 * 5),
-      persist_across_deployments: true
-    ]
-
-    Tuist.KeyValueStore.get_or_update(cache_key, cache_opts, fn ->
-      generate_client_secret(client_id)
-    end)
+    config
+    |> Keyword.get(:client_id, Tuist.Environment.apple_service_client_id())
+    |> generate_client_secret()
   end
 
   defp generate_client_secret(client_id) do
