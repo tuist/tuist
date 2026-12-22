@@ -16,6 +16,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   alias TuistWeb.API.Schemas.Tests.TestImpact.Baseline
   alias TuistWeb.API.Schemas.Tests.TestImpact.Run
   alias TuistWeb.Authentication
+  alias TuistWeb.Headers
+
+  # The first CLI that undoes its module-hash skips when the run policy runs
+  # every test.
+  @undoes_hash_skips_minimum_cli_version Version.parse!("4.221.0-canary.109")
 
   # A skip list can name every skipped test, tens of MB at 200k tests.
   plug(TuistWeb.Plugs.GzipResponsePlug when action in [:create_run])
@@ -371,12 +376,22 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
 
   def create_run(%{assigns: %{selected_project: selected_project}} = conn, _params) do
     if Coverage.supported?(selected_project) do
-      {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, conn.body_params, actor(conn))
+      params = Map.put(conn.body_params, :keeps_hash_skips, keeps_hash_skips?(conn))
+      {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, params, actor(conn))
       json(conn, run_response(run, skipped_tests))
     else
       conn
       |> put_status(:not_found)
       |> json(%{message: "Test impact analysis isn't enabled for this project."})
+    end
+  end
+
+  # Requests without a CLI version (other clients) and development builds
+  # (`x.y.z`, which doesn't parse) count as current.
+  defp keeps_hash_skips?(conn) do
+    case Headers.get_cli_version(conn) do
+      nil -> false
+      cli_version -> Version.compare(cli_version, @undoes_hash_skips_minimum_cli_version) == :lt
     end
   end
 

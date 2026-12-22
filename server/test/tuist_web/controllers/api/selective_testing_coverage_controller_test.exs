@@ -460,6 +460,72 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert {:ok, %{changed_files_count: 3}} = Storage.get_diff(project.id, "head", "base")
     end
 
+    test "records a full run's module-hash skips as the CLI's version keeps or undoes them", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      FunWithFlags.enable(:test_selection_run_policy, for_actor: project)
+
+      CoverageFixtures.seed_history(user.account, [
+        CoverageFixtures.commit("base", [], 0),
+        CoverageFixtures.commit("head", ["base"], 1)
+      ])
+
+      baseline_run(user, project, [
+        {"AppTests", "LoginTests", "testLogin", ["App/Sources/Login.swift"]},
+        {"AppTests", "LoginTests", "testLogout", ["App/Sources/Logout.swift"]},
+        {"CoreTests", "CoreSuite", "testCore", ["Core/Sources/Core.swift"]}
+      ])
+
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
+
+      record = fn version, modules, baseline_sha ->
+        conn = if version, do: put_req_header(conn, "x-tuist-cli-version", version), else: conn
+
+        params = %{
+          @run_params
+          | head_sha: "head",
+            commit_sha: "head",
+            baseline_sha: baseline_sha,
+            git_branch: project.default_branch,
+            modules: modules
+        }
+
+        params = if baseline_sha, do: params, else: Map.delete(params, :baseline_sha)
+
+        assert %{"id" => id, "outcome" => "fallback", "reason" => "run_policy_all_tests"} =
+                 conn |> post(path, params) |> json_response(:ok)
+
+        {:ok, run} = Storage.get_run(project.id, id)
+        counts = {run.requested_count, run.selected_count, run.skipped_count}
+        {Enum.sort(run.requested_modules), run.skipped_modules, counts}
+      end
+
+      modules = [%{name: "AppTests", skipped: false}, %{name: "CoreTests", skipped: true}]
+
+      for version <- ["4.220.0-rc.1", "4.220.1", "4.221.0-canary.108"] do
+        assert {version, record.(version, modules, "base")} ==
+                 {version, {["AppTests"], %{"CoreTests" => 1}, {3, 2, 1}}}
+      end
+
+      # Without a version (another client) or with one that doesn't parse (a
+      # development build), the client counts as current.
+      for version <- ["4.221.0-canary.109", "4.221.0-rc.1", "4.221.0", "x.y.z", nil] do
+        assert {version, record.(version, modules, "base")} ==
+                 {version, {["AppTests", "CoreTests"], %{}, {3, 3, 0}}}
+      end
+
+      # Hashing skipped every module, so nothing ran.
+      all_skipped = Enum.map(modules, &%{&1 | skipped: true})
+
+      assert record.("4.220.0-rc.1", all_skipped, "base") ==
+               {[], %{"AppTests" => 2, "CoreTests" => 1}, {3, 0, 3}}
+
+      # Without a baseline there's nothing to count the tests from.
+      assert record.("4.220.0-rc.1", modules, nil) == {["AppTests"], %{"CoreTests" => 0}, {0, 0, 0}}
+    end
+
     test "falls back when a changed file matches a project's tracked pattern", %{
       conn: conn,
       user: user,

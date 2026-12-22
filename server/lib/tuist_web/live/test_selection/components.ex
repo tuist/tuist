@@ -204,13 +204,18 @@ defmodule TuistWeb.TestSelection.Components do
 
   @doc """
   What the run policy (`Tuist.TestImpactAnalysis.RunPolicy`) decided for a run,
-  from the policy it kept: which tests ran and at what coverage level.
+  from the policy it kept: which tests ran and at what coverage level. `run`
+  is the impact run: one the policy runs in full has skipped modules only when
+  its client kept its module-hash skips, so not every test ran.
   """
-  def policy_decision(%{"tests" => "all", "coverage" => "test"}),
+  def policy_decision(%{"tests" => "all"}, %{reason: "run_policy_all_tests", skipped_modules: skipped})
+      when skipped != %{}, do: dgettext("dashboard_tests", "Set to run every test, but skipped unchanged modules")
+
+  def policy_decision(%{"tests" => "all", "coverage" => "test"}, _run),
     do: dgettext("dashboard_tests", "Ran every test and recorded what each one executed")
 
-  def policy_decision(%{"tests" => "all"}), do: dgettext("dashboard_tests", "Ran every test")
-  def policy_decision(_policy), do: dgettext("dashboard_tests", "Ran the tests the changes reach")
+  def policy_decision(%{"tests" => "all"}, _run), do: dgettext("dashboard_tests", "Ran every test")
+  def policy_decision(_policy, _run), do: dgettext("dashboard_tests", "Ran the tests the changes reach")
 
   @doc """
   The branch rules a run was decided by, as they were when it asked, each

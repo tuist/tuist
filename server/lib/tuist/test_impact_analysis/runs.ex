@@ -73,6 +73,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   server was to diff the stored files (`resolve_baseline`) and can't, either
   commit's files not being stored, it records a fallback with the reason the
   client gave for its files (`fallback_reason`) or `diff_unavailable`.
+  `keeps_hash_skips` says the client keeps its module-hash skips on a run the
+  policy runs in full, as Xcode CLIs did before they could undo them.
   `actor` is who the request authenticated as (`auth_subject`,
   `actor_account_id`, `auth_token_id`), recorded on the run.
   """
@@ -109,7 +111,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
           attrs
           |> Map.merge(%{outcome: "fallback", reason: to_string(reason)})
           |> Map.merge(extra)
-          |> unskip_hashed(reason)
+          |> unskip_hashed(reason, keeps_hash_skips?(params))
 
         with {:ok, run} <- Storage.create_run(attrs) do
           {:ok, %{run: run, skipped_tests: nil}}
@@ -122,18 +124,22 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   # A run the policy runs in full doesn't skip the modules hashing would
   # have: the client drops those skips on this reason, so they're requested
-  # like the rest and nothing counts as skipped by hash.
-  defp unskip_hashed(attrs, :run_policy_all_tests),
+  # like the rest and nothing counts as skipped by hash. A client that keeps
+  # them anyway (`keeps_hash_skips`) has them recorded as skipped.
+  defp unskip_hashed(attrs, :run_policy_all_tests, false),
     do: %{attrs | requested_modules: attrs.requested_modules ++ Map.keys(attrs.skipped_modules), skipped_modules: %{}}
 
-  defp unskip_hashed(attrs, _reason), do: attrs
+  defp unskip_hashed(attrs, _reason, _keeps_hash_skips?), do: attrs
+
+  defp keeps_hash_skips?(params), do: Map.get(params, :keeps_hash_skips, false)
 
   # Every run of a project the policy is enabled for (`RunPolicy.enabled?/1`)
   # follows it, and no other: the first
   # branch rule matching the run's branch picks a mode. A run of every test
   # records a fallback (`run_policy_all_tests`) without diffing or deciding,
-  # which clients of any version run in full, the Xcode CLI without its
-  # module-hash skips. `auto` asks whether the scope needs fresh evidence
+  # which clients of any version run without selecting; the Xcode CLI drops
+  # its module-hash skips too, except versions that keep them
+  # (`keeps_hash_skips`). `auto` asks whether the scope needs fresh evidence
   # before selecting: then it runs every test instead of letting selection
   # fall back for the same reason (`tracked_file_changed`, no usable
   # baseline), which would keep module-hash skips and make no full run. The
@@ -231,20 +237,27 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   # A run the policy runs in full counts its tests like a rule fallback, all
   # selected, against the baseline it found: the hash-skipped modules too,
-  # since `unskip_hashed/2` requests them. Without a baseline it has nothing
-  # to count them from and keeps zeros.
+  # since `unskip_hashed/3` requests them, unless the client keeps those
+  # skips. Without a baseline it has nothing to count them from and keeps
+  # zeros.
   defp policy_counts(project, params, commit_sha) do
     case policy_baseline(project, params, commit_sha) do
       nil ->
         %{}
 
       baseline ->
-        requested =
-          project.id
-          |> Decision.module_counts(baseline.record, params.decided_modules ++ params.skipped_modules)
-          |> total()
+        counts = Decision.module_counts(project.id, baseline.record, params.decided_modules ++ params.skipped_modules)
+        skipped_modules = Map.take(counts, params.skipped_modules)
+        requested = total(counts)
+        module_skipped = if keeps_hash_skips?(params), do: total(skipped_modules), else: 0
 
-        %{baseline_run_ids: baseline.run_ids, requested_count: requested, selected_count: requested}
+        %{
+          baseline_run_ids: baseline.run_ids,
+          skipped_modules: skipped_modules,
+          requested_count: requested,
+          selected_count: requested - module_skipped,
+          skipped_count: module_skipped
+        }
     end
   end
 

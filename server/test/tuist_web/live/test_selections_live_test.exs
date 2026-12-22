@@ -599,6 +599,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
           selected: [],
           requested_count: 4,
           selected_count: 4,
+          skipped_modules: %{},
           policy: %{
             "rules" => rules,
             "position" => 1,
@@ -629,6 +630,32 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert lv |> element("#selection-branch-rules-table tbody tr:first-child") |> render() =~ "Matched"
       refute lv |> element("#selection-branch-rules-table tbody tr:last-child") |> render() =~ "Matched"
       refute has_element?(lv, "[data-part='selection-config-card'] a[href$='/settings/test-selection']")
+
+      # A CLI too old to undo its module-hash skips didn't run every test.
+      %{test_run: kept_skips} =
+        selection(project,
+          outcome: "fallback",
+          reason: "run_policy_all_tests",
+          selected: [],
+          skipped_modules: %{"CoreTests" => 2},
+          policy: %{
+            "rules" => rules,
+            "position" => 1,
+            "mode" => "auto",
+            "tests" => "all",
+            "coverage" => "test",
+            "reason" => "baseline_diverged"
+          }
+        )
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{kept_skips.id}?tab=test-optimizations"
+        )
+
+      assert has_element?(lv, "#test-selection-policy", "Set to run every test, but skipped unchanged modules")
+      refute has_element?(lv, "#test-selection-policy", "Ran every test")
 
       # A rule that selects, whose selection then fell back, says every test ran anyway.
       %{test_run: fell_back} =

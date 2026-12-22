@@ -332,7 +332,7 @@ defmodule TuistWeb.TestSelection.RunTab do
             type="secondary"
             status="information"
             size="large"
-            title={policy_decision(@selection_run.policy)}
+            title={policy_decision(@selection_run.policy, @selection_run)}
             description={policy_reason(@selection_run.policy, @selection_run)}
           >
             <:action>
