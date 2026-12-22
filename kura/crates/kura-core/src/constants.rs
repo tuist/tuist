@@ -66,7 +66,7 @@ pub const REAPI_ACTION_CACHE_EXPIRY_MAX_DELETES: usize = 100_000;
 // that skips a weekend; `KURA_ACTION_CACHE_KEPT_TTL_MS` overrides it.
 pub const DEFAULT_ACTION_CACHE_KEPT_TTL_MS: u64 = 3 * 24 * 60 * 60 * 1000;
 // Longest wait between kept-entry sweeps; a shorter TTL sweeps more often. An
-// hour splits a day's kept entries into passes of minutes, not half an hour.
+// hour splits a day of 9M kept entries into passes of about three minutes.
 pub const ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS: u64 = 60 * 60 * 1000;
 // Longest wait between backlog counts. A count reads every kept entry's row, so
 // it runs less often than the sweep, which reads only what has expired.
@@ -76,8 +76,8 @@ pub const ACTION_CACHE_KEPT_SWEEP_BATCH: usize = 1024;
 // Most kept entries marked or resolved per second. Resting as long as each
 // batch took bounds CPU, not disk traffic: once lookups got cheap, a sweep under
 // a tight memory limit read and wrote about 50 MiB/s and evicted the pages
-// serving needs. A day of 9M kept entries still clears in half an hour of work.
-pub const ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC: u64 = 5_000;
+// serving needs. A day of 9M kept entries still clears in 75 minutes of work.
+pub const ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC: u64 = 2_000;
 // Kept-entry marks and sweeps stop below this much free disk, and the next
 // pass carries on. Their writes and tombstones grow RocksDB until compaction
 // catches up, and RocksDB stops accepting writes on a full volume. One segment

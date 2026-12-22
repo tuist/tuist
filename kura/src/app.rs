@@ -1775,10 +1775,10 @@ mod tests {
     #[test]
     fn kept_work_stays_under_its_entry_rate_and_half_of_the_time() {
         let ms = Duration::from_millis;
-        // 1,000 entries at 5,000 per second need 200 ms from batch to batch.
-        assert_eq!(kept_action_cache_rest(ms(20), 1_000), ms(180));
+        // 1,000 entries at 2,000 per second need 500 ms from batch to batch.
+        assert_eq!(kept_action_cache_rest(ms(20), 1_000), ms(480));
         // A slow batch is already under the rate and rests as long as it took.
-        assert_eq!(kept_action_cache_rest(ms(150), 1_000), ms(150));
+        assert_eq!(kept_action_cache_rest(ms(300), 1_000), ms(300));
         assert_eq!(kept_action_cache_rest(ms(900), 1_000), ms(900));
         // A page with nothing to mark is not held to the entry rate.
         assert_eq!(kept_action_cache_rest(ms(3), 0), ms(3));

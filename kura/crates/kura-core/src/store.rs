@@ -5056,10 +5056,10 @@ impl Store {
         Ok(())
     }
 
-    /// Stops segment eviction and kept-entry work for shutdown and waits, up to
-    /// `budget`, for the chunk or batch in flight to commit, so the clean-shutdown stamp stays the
-    /// store's last write: a write after it reads as an index-unaware binary
-    /// at the next boot and rebuilds the backfill index.
+    /// Stops segment eviction and kept-entry work for shutdown and waits, up
+    /// to `budget`, for the chunk or batch in flight to commit, so the clean-shutdown
+    /// stamp stays the store's last write: a write after it reads as an
+    /// index-unaware binary at the next boot and rebuilds the backfill index.
     ///
     /// Retired segments still queued are evicted first, within half the
     /// budget, so the next boot (possibly an older binary after a rollback,
