@@ -212,7 +212,6 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply,
      socket
      |> assign(installing: nil, installing_name: nil)
-     |> put_flash(:info, dgettext("dashboard_sandboxes", "The preview was installed and launched."))
      |> load_apps()}
   end
 

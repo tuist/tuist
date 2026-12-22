@@ -166,7 +166,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     send(install_pid, :finish)
     render_async(view)
     refute has_element?(view, "#simulator-launching")
-    assert render(view) =~ "The preview was installed and launched."
+    refute render(view) =~ "The preview was installed and launched."
     assert has_element?(view, "#simulator-activity li", "Installed dev.tuist.Runnable")
     assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "Dashboard")
   end
@@ -207,7 +207,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     render_async(view)
     assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
     refute has_element?(view, "#simulator-launching")
-    assert render(view) =~ "The preview was installed and launched."
+    refute render(view) =~ "The preview was installed and launched."
   end
 
   test "streams the simulator and says why when the preview it was opened with does not install", %{

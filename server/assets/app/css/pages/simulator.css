@@ -24,7 +24,7 @@
   & [data-part="install-previews"] {
     display: flex;
     flex-direction: column;
-    padding: var(--noora-spacing-4) var(--noora-spacing-6);
+    padding: var(--noora-spacing-2) var(--noora-spacing-4);
     max-height: 60vh;
     overflow-y: auto;
 
@@ -37,41 +37,133 @@
     & > [data-part="install-list"] {
       display: flex;
       flex-direction: column;
+      gap: var(--noora-spacing-1);
       margin: 0;
       padding: 0;
       list-style: none;
     }
 
+    /* Rows as the iOS app lists previews: icon, name and track, the first
+       line of the notes, then where the build came from. The whole row
+       launches it. */
     & [data-part="install-item"] {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      gap: var(--noora-spacing-5);
-      border-block-end: 1px solid var(--noora-surface-border-primary);
-      padding: var(--noora-spacing-4) 0;
+      gap: var(--noora-spacing-6);
+      cursor: pointer;
+      border: none;
+      border-radius: var(--noora-radius-4);
+      background: none;
+      padding: var(--noora-spacing-5);
+      width: 100%;
+      color: inherit;
+      text-align: start;
 
-      &:last-child {
-        border-block-end: none;
+      &:hover:not(:disabled),
+      &:focus-visible {
+        outline: none;
+        background: var(--noora-surface-background-secondary);
       }
+
+      &:hover:not(:disabled) > [data-part="install-play"] {
+        box-shadow: none;
+        background: var(--noora-surface-label-brand);
+        color: #fff;
+      }
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+    }
+
+    & [data-part="install-icon"] {
+      flex: none;
+      --size: 44px;
+      border-radius: var(--tuist-app-icon-radius);
+      width: var(--size);
+      height: var(--size);
     }
 
     & [data-part="install-meta"] {
       display: flex;
+      flex: 1;
       flex-direction: column;
-      gap: var(--noora-spacing-1);
+      gap: var(--noora-spacing-2);
+      min-width: 0;
+    }
+
+    & [data-part="install-title"] {
+      display: flex;
+      align-items: center;
+      gap: var(--noora-spacing-3);
       min-width: 0;
     }
 
     & [data-part="install-name"] {
+      overflow: hidden;
       color: var(--noora-surface-label-primary);
       font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
-      overflow-wrap: anywhere;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
-    & [data-part="install-description"] {
+    & [data-part="install-track"] {
+      flex: none;
+      border-radius: var(--noora-radius-2);
+      background: var(--noora-surface-background-tertiary);
+      padding: 0 var(--noora-spacing-3);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
+    }
+
+    & [data-part="install-notes"] {
+      overflow: hidden;
       color: var(--noora-surface-label-secondary);
       font: var(--noora-font-weight-regular) var(--noora-font-body-small);
-      overflow-wrap: anywhere;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    & [data-part="install-details"] {
+      display: flex;
+      column-gap: var(--noora-spacing-5);
+      row-gap: var(--noora-spacing-1);
+      flex-wrap: wrap;
+      color: var(--noora-surface-label-tertiary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+    }
+
+    & [data-part="install-detail"] {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--noora-spacing-1);
+      white-space: nowrap;
+
+      & > svg {
+        width: 12px;
+        height: 12px;
+      }
+    }
+
+    & [data-part="install-play"] {
+      display: flex;
+      flex: none;
+      justify-content: center;
+      align-items: center;
+      transition:
+        background 0.15s,
+        color 0.15s;
+      box-shadow: var(--noora-border-small-default);
+      border-radius: 50%;
+      width: 32px;
+      height: 32px;
+      color: var(--noora-surface-label-primary);
+
+      & > svg {
+        width: 16px;
+        height: 16px;
+      }
     }
   }
 

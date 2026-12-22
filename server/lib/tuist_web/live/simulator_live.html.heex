@@ -530,35 +530,70 @@
         )}
       </p>
       <ul :if={@previews not in [nil, []]} data-part="install-list">
-        <li :for={preview <- @previews} data-part="install-item">
-          <div data-part="install-meta">
-            <span data-part="install-name">
-              {preview.display_name || preview.bundle_identifier}
-            </span>
-            <span data-part="install-description">
-              {Enum.join(
-                Enum.reject(
-                  [
-                    preview.project.name,
-                    preview.version,
-                    preview.git_branch,
-                    relative_time(preview.inserted_at)
-                  ],
-                  &(&1 in [nil, ""])
-                ),
-                " · "
-              )}
-            </span>
-          </div>
-          <.button
+        <li :for={preview <- @previews}>
+          <button
             id={"simulator-install-#{preview.id}"}
-            label={dgettext("dashboard_sandboxes", "Launch")}
-            variant="secondary"
-            size="small"
+            type="button"
+            data-part="install-item"
             phx-click="install_preview"
             phx-value-id={preview.id}
             disabled={not is_nil(@installing)}
-          />
+            aria-label={
+              dgettext("dashboard_sandboxes", "Launch %{name}",
+                name: preview.display_name || preview.bundle_identifier
+              )
+            }
+          >
+            <img
+              id={"simulator-install-icon-#{preview.id}"}
+              src={~p"/app/images/app-icon-placeholder.svg"}
+              data-image-src={
+                url(
+                  ~p"/#{@selected_account.name}/#{preview.project.name}/previews/#{preview.id}/icon.png"
+                )
+              }
+              phx-hook="ImageFallback"
+              alt=""
+              data-part="install-icon"
+              decoding="async"
+            />
+            <span data-part="install-meta">
+              <span data-part="install-title">
+                <span data-part="install-name">
+                  {preview.display_name || preview.bundle_identifier}
+                </span>
+                <span :if={preview.track not in [nil, ""]} data-part="install-track">
+                  {preview.track}
+                </span>
+              </span>
+              <span
+                :if={TuistWeb.Previews.AppPreview.release_notes_summary(preview.release_notes)}
+                data-part="install-notes"
+              >
+                {TuistWeb.Previews.AppPreview.release_notes_summary(preview.release_notes)}
+              </span>
+              <span data-part="install-details">
+                <span data-part="install-detail">
+                  <.icon name="folder" />{preview.project.name}
+                </span>
+                <span :if={preview.version} data-part="install-detail">
+                  {preview.version}
+                </span>
+                <span :if={preview.git_branch} data-part="install-detail">
+                  <.icon name="git_branch" />{preview.git_branch}
+                </span>
+                <span :if={preview.git_commit_sha} data-part="install-detail">
+                  <.icon name="git_commit" />{String.slice(preview.git_commit_sha, 0, 7)}
+                </span>
+                <span data-part="install-detail">
+                  <.icon name="history" />{relative_time(preview.inserted_at)}
+                </span>
+              </span>
+            </span>
+            <span data-part="install-play" aria-hidden="true">
+              <.icon name="player_play" />
+            </span>
+          </button>
         </li>
       </ul>
     </div>
