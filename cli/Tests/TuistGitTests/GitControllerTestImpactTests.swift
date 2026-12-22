@@ -195,6 +195,60 @@ struct GitControllerTestImpactTests {
         #expect(!deepenedFullClone)
     }
 
+    @Test(.inTemporaryDirectory) func gitHistory_finds_the_merge_base_of_a_merge_commit_no_remote_ref_reaches() async throws {
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let pullRequest = try await makeSupersededPullRequestCheckout(at: path)
+
+        let history = try await GitController().gitHistory(
+            workingDirectory: pullRequest.clone,
+            headSHA: pullRequest.mergeCommit,
+            baseBranch: "main",
+            limits: GitHistoryLimits(deepenBudgetSeconds: 30)
+        )
+
+        #expect(history.mergeBaseSHA == pullRequest.baseTip)
+        #expect(history.fallbackReason == nil)
+    }
+
+    @Test(.inTemporaryDirectory) func connectedGitHistory_connects_a_merge_commit_no_remote_ref_reaches() async throws {
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let pullRequest = try await makeSupersededPullRequestCheckout(at: path)
+        let controller = GitController()
+        let history = try await controller.gitHistory(
+            workingDirectory: pullRequest.clone,
+            headSHA: pullRequest.mergeCommit,
+            baseBranch: nil,
+            limits: GitHistoryLimits(deepenBudgetSeconds: 30)
+        )
+        let known = pullRequest.baseline
+
+        let connected = await controller.connectedGitHistory(
+            history,
+            workingDirectory: pullRequest.clone,
+            refs: ["refs/heads/main"],
+            limits: GitHistoryLimits(deepenBudgetSeconds: 30),
+            unknown: { shas in shas.filter { $0 != known } }
+        )
+
+        // The merge commit's first parent, which the server needs to place it, with its own parents.
+        #expect(connected.commits.first { $0.sha == pullRequest.baseTip }?.parents == [pullRequest.baseline])
+    }
+
+    @Test(.inTemporaryDirectory) func deepenShallowClone_deepens_a_merge_commit_no_remote_ref_reaches() async throws {
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let pullRequest = try await makeSupersededPullRequestCheckout(at: path)
+
+        let deepened = await GitController().deepenShallowClone(
+            workingDirectory: pullRequest.clone,
+            refs: ["refs/pull/1/merge", "main"],
+            limits: GitHistoryLimits()
+        )
+
+        #expect(deepened)
+        // The merge commit, both main commits and the five the pull request had when it was checked out.
+        #expect(try git(["rev-list", "--count", "HEAD"], in: pullRequest.clone) == "8")
+    }
+
     @Test(.inTemporaryDirectory) func changedFiles_never_reaches_the_remote_without_a_ref_to_deepen() async throws {
         let path = try #require(FileSystem.temporaryTestDirectory)
         let origin = try await makeRepository(at: path.appending(component: "origin"))
@@ -376,9 +430,11 @@ struct GitControllerTestImpactTests {
         #expect(try git(["rev-parse", "origin/main"], in: clone) == commits[59])
     }
 
-    @Test(.inTemporaryDirectory) func connectedGitHistory_stops_at_a_branch_the_remote_rewrote() async throws {
+    @Test(.inTemporaryDirectory) func connectedGitHistory_fetches_a_commit_the_remote_rewrote_its_branch_away_from(
+    ) async throws {
         // A force-push between the checkout and the report: the remote's branch no longer leads
-        // to the run's commit, so no fetch through it brings the commit's parent.
+        // to the run's commit, but the remote still has it, so naming it brings its parents, as
+        // far as one step; no branch of the remote leads past them.
         let path = try #require(FileSystem.temporaryTestDirectory)
         let origin = try await makeRepository(at: path.appending(component: "origin"))
         var commits: [String] = []
@@ -388,6 +444,35 @@ struct GitControllerTestImpactTests {
         }
         let clone = path.appending(component: "clone")
         try git(["clone", "-q", "--depth=1", "--branch=main", "file://\(origin.pathString)", clone.pathString], in: path)
+        try git(["reset", "-q", "--hard", commits[59]], in: origin)
+        try write("rewritten", to: "Core/Money.swift", in: origin)
+        _ = try commit("rewritten", in: origin)
+        let limits = GitHistoryLimits(deepenBudgetSeconds: 30)
+        let collected = try await GitController().gitHistory(
+            workingDirectory: clone, headSHA: nil, baseBranch: nil, limits: limits
+        )
+
+        let history = await GitController().connectedGitHistory(
+            collected, workingDirectory: clone, refs: ["refs/heads/main"], limits: limits, unknown: { $0 }
+        )
+
+        #expect(history.commits.first { $0.sha == commits[118] }?.parents == [commits[117]])
+    }
+
+    @Test(.inTemporaryDirectory) func connectedGitHistory_stops_at_a_branch_the_remote_rewrote() async throws {
+        // A force-push between the checkout and the report, against a remote that refuses commits it
+        // doesn't advertise: the remote's branch no longer leads to the run's commit, so no fetch
+        // through it brings the commit's parent.
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let origin = try await makeRepository(at: path.appending(component: "origin"))
+        var commits: [String] = []
+        for index in 1 ... 120 {
+            try write("money v\(index)", to: "Core/Money.swift", in: origin)
+            commits.append(try commit("change \(index)", in: origin))
+        }
+        let clone = path.appending(component: "clone")
+        try git(["clone", "-q", "--depth=1", "--branch=main", "file://\(origin.pathString)", clone.pathString], in: path)
+        try git(["config", "protocol.version", "0"], in: clone)
         try git(["reset", "-q", "--hard", commits[59]], in: origin)
         try write("rewritten", to: "Core/Money.swift", in: origin)
         _ = try commit("rewritten", in: origin)
@@ -436,6 +521,45 @@ struct GitControllerTestImpactTests {
             "Core/Models.swift",
             "Core/Money.swift",
         ])
+    }
+
+    /// A pull request's merge commit checked out at depth 1, as `actions/checkout` does, which no
+    /// ref of the remote reaches anymore: the pull request got another push and the provider
+    /// recomputed its merge ref, and the base branch moved on too.
+    private func makeSupersededPullRequestCheckout(
+        at path: AbsolutePath
+    ) async throws -> (clone: AbsolutePath, mergeCommit: String, baseTip: String, baseline: String) {
+        let origin = try await makeRepository(at: path.appending(component: "origin"))
+        try write("money v1", to: "Core/Money.swift", in: origin)
+        let baseline = try commit("baseline", in: origin)
+        try git(["checkout", "-q", "-b", "feature"], in: origin)
+        for index in 1 ... 5 {
+            try write("discount v\(index)", to: "Core/Discount.swift", in: origin)
+            _ = try commit("feature \(index)", in: origin)
+        }
+        try git(["checkout", "-q", "main"], in: origin)
+        try write("catalog v1", to: "Catalog/Catalog.swift", in: origin)
+        let baseTip = try commit("main", in: origin)
+        try git(["checkout", "-q", "--detach"], in: origin)
+        try git(["merge", "-q", "--no-ff", "-m", "merge", "feature"], in: origin)
+        let mergeCommit = try git(["rev-parse", "HEAD"], in: origin)
+        try git(["update-ref", "refs/pull/1/merge", mergeCommit], in: origin)
+        let clone = path.appending(component: "clone")
+        try await FileSystem().makeDirectory(at: clone)
+        try git(["init", "-q"], in: clone)
+        try git(["remote", "add", "origin", "file://\(origin.pathString)"], in: clone)
+        try git(["fetch", "-q", "--no-tags", "--depth=1", "origin", mergeCommit], in: clone)
+        try git(["checkout", "-q", "--detach", mergeCommit], in: clone)
+        try git(["checkout", "-q", "feature"], in: origin)
+        try write("discount v6", to: "Core/Discount.swift", in: origin)
+        _ = try commit("feature 6", in: origin)
+        try git(["checkout", "-q", "--detach", "main"], in: origin)
+        try git(["merge", "-q", "--no-ff", "-m", "merge again", "feature"], in: origin)
+        try git(["update-ref", "refs/pull/1/merge", "HEAD"], in: origin)
+        try git(["checkout", "-q", "main"], in: origin)
+        try write("catalog v2", to: "Catalog/Catalog.swift", in: origin)
+        _ = try commit("main again", in: origin)
+        return (clone, mergeCommit, baseTip, baseline)
     }
 
     private func makeRepository(at path: AbsolutePath) async throws -> AbsolutePath {
