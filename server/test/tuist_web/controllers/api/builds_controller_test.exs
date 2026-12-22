@@ -556,7 +556,7 @@ defmodule TuistWeb.API.BuildsControllerTest do
 
       stub(Builds, :get_build, fn _id, _opts -> {:error, :not_found} end)
 
-      stub(Builds, :create_build, fn _attrs ->
+      stub(Builds, :create_build, fn _attrs, _opts ->
         {:ok,
          %Build{
            id: build_id,
@@ -593,7 +593,7 @@ defmodule TuistWeb.API.BuildsControllerTest do
         {:error, :not_found}
       end)
 
-      stub(Builds, :create_build, fn _attrs ->
+      stub(Builds, :create_build, fn _attrs, _opts ->
         {:error,
          %Ecto.Changeset{
            errors: [id: {"has already been taken", [constraint: :unique]}],
@@ -679,22 +679,6 @@ defmodule TuistWeb.API.BuildsControllerTest do
       conn = Authentication.put_current_user(conn, user)
       build_id = UUIDv7.generate()
 
-      stub(Builds, :get_build, fn _id, _opts -> {:error, :not_found} end)
-
-      stub(Builds, :create_build, fn attrs ->
-        assert attrs.account_id == user.account.id
-
-        {:ok,
-         %Build{
-           id: build_id,
-           status: "processing",
-           duration: 0,
-           project_id: project.id,
-           account_id: attrs.account_id,
-           project: %{project | account: organization.account}
-         }}
-      end)
-
       conn =
         conn
         |> put_req_header("content-type", "application/json")
@@ -705,6 +689,9 @@ defmodule TuistWeb.API.BuildsControllerTest do
         })
 
       assert json_response(conn, 200)
+
+      assert {:ok, %{account_id: account_id}} = Builds.get_build(build_id, project_id: project.id)
+      assert account_id == user.account.id
 
       assert_enqueued(
         worker: ProcessBuildWorker,
@@ -723,20 +710,7 @@ defmodule TuistWeb.API.BuildsControllerTest do
       conn = Authentication.put_current_user(conn, user)
       build_id = UUIDv7.generate()
 
-      stub(Builds, :get_build, fn _id, _opts -> {:error, :not_found} end)
       stub(Tuist.VCS, :enqueue_vcs_pull_request_comment, fn _ -> :ok end)
-
-      stub(Builds, :create_build, fn attrs ->
-        {:ok,
-         %Build{
-           id: build_id,
-           status: "processing",
-           duration: 0,
-           project_id: project.id,
-           account_id: attrs.account_id,
-           project: project
-         }}
-      end)
 
       conn =
         conn
@@ -759,6 +733,46 @@ defmodule TuistWeb.API.BuildsControllerTest do
           "vcs_comment_params" => %{"git_remote_url_origin" => "https://github.com/tuist/tuist.git"}
         }
       )
+    end
+  end
+
+  describe "POST /api/projects/:account_handle/:project_handle/xcode/builds when enqueuing the processing job" do
+    setup %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+      create = fn build_id ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/xcode/builds", %{
+          id: build_id,
+          status: "processing",
+          is_ci: false
+        })
+      end
+
+      %{project: project, create: create}
+    end
+
+    test "leaves no build behind when it fails, so a retry processes the build", %{project: project, create: create} do
+      build_id = UUIDv7.generate()
+      expect(Oban, :insert!, fn _changeset -> raise DBConnection.ConnectionError, "connection not available" end)
+
+      assert_raise DBConnection.ConnectionError, fn -> create.(build_id) end
+      assert {:error, :not_found} = Builds.get_build(build_id, project_id: project.id)
+
+      expect(Oban, :insert!, fn changeset -> call_original(Oban, :insert!, [changeset]) end)
+
+      assert %{"status" => "processing"} = json_response(create.(build_id), 200)
+      assert_enqueued(worker: ProcessBuildWorker, args: %{build_id: build_id})
+    end
+
+    test "enqueues nothing for a build identifier of another project", %{create: create} do
+      {:ok, other_build} = RunsFixtures.build_fixture(project_id: ProjectsFixtures.project_fixture().id)
+
+      assert json_response(create.(other_build.id), 400)
+      refute_enqueued(worker: ProcessBuildWorker, args: %{build_id: other_build.id})
     end
   end
 

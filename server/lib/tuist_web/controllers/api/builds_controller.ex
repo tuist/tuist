@@ -1107,62 +1107,63 @@ defmodule TuistWeb.API.BuildsController do
           machine_metrics: Map.get(params, :machine_metrics, [])
         }
 
-        result =
-          build_attrs
-          |> Builds.create_build()
-          |> handle_build_creation_result(params.id, params.project.id)
-
-        with {:ok, build} <- result do
-          if build.status == "processing" do
-            storage_key = Builds.build_storage_key(params.project.account.name, params.project.name, params.id)
-
-            %{
-              build_id: build.id,
-              storage_key: storage_key,
-              account_id: params.ran_by_account.id,
-              project_id: params.project.id,
-              xcode_cache_upload_enabled: Map.get(params, :xcode_cache_upload_enabled, false)
-            }
-            |> Tuist.Builds.Workers.ProcessBuildWorker.new(
-              meta: %{
-                build_metadata: %{
-                  actor_account_id: params.actor_account_id,
-                  claimed_actor_id: params.claimed_actor_id,
-                  submission_auth: params.submission_auth,
-                  macos_version: Map.get(params, :macos_version),
-                  xcode_version: Map.get(params, :xcode_version),
-                  tuist_version: Map.get(params, :tuist_version),
-                  is_ci: Map.get(params, :is_ci),
-                  model_identifier: Map.get(params, :model_identifier),
-                  scheme: Map.get(params, :scheme),
-                  configuration: Map.get(params, :configuration),
-                  git_branch: Map.get(params, :git_branch),
-                  git_commit_sha: Map.get(params, :git_commit_sha),
-                  git_ref: Map.get(params, :git_ref),
-                  ci_run_id: Map.get(params, :ci_run_id),
-                  ci_project_handle: Map.get(params, :ci_project_handle),
-                  ci_host: Map.get(params, :ci_host),
-                  ci_provider: Map.get(params, :ci_provider),
-                  git_remote_url_origin: Map.get(params, :git_remote_url_origin),
-                  generation_id: Map.get(params, :generation_id),
-                  custom_tags: Map.get(custom_metadata, :tags, []),
-                  custom_values: Map.get(custom_metadata, :values, %{})
-                },
-                vcs_comment_params: %{
-                  git_commit_sha: Map.get(params, :git_commit_sha),
-                  git_ref: Map.get(params, :git_ref),
-                  git_remote_url_origin: Map.get(params, :git_remote_url_origin),
-                  project_id: params.project.id
-                }
-              }
-            )
-            |> Oban.insert!()
-          end
-
-          {:ok, build}
-        end
+        # A failed enqueue must not leave a placeholder that no job will replace:
+        # a retry finds it and does not enqueue again. The job can finish before
+        # the placeholder is written, because a placeholder loses to any result.
+        build_attrs
+        |> Builds.create_build(before_write: &enqueue_processing(&1, params))
+        |> handle_build_creation_result(params.id, params.project.id)
     end
   end
+
+  defp enqueue_processing(%{status: "processing"} = build, params) do
+    custom_metadata = Map.get(params, :custom_metadata, %{})
+    storage_key = Builds.build_storage_key(params.project.account.name, params.project.name, params.id)
+
+    %{
+      build_id: build.id,
+      storage_key: storage_key,
+      account_id: params.ran_by_account.id,
+      project_id: params.project.id,
+      xcode_cache_upload_enabled: Map.get(params, :xcode_cache_upload_enabled, false)
+    }
+    |> Tuist.Builds.Workers.ProcessBuildWorker.new(
+      meta: %{
+        build_metadata: %{
+          actor_account_id: params.actor_account_id,
+          claimed_actor_id: params.claimed_actor_id,
+          submission_auth: params.submission_auth,
+          macos_version: Map.get(params, :macos_version),
+          xcode_version: Map.get(params, :xcode_version),
+          tuist_version: Map.get(params, :tuist_version),
+          is_ci: Map.get(params, :is_ci),
+          model_identifier: Map.get(params, :model_identifier),
+          scheme: Map.get(params, :scheme),
+          configuration: Map.get(params, :configuration),
+          git_branch: Map.get(params, :git_branch),
+          git_commit_sha: Map.get(params, :git_commit_sha),
+          git_ref: Map.get(params, :git_ref),
+          ci_run_id: Map.get(params, :ci_run_id),
+          ci_project_handle: Map.get(params, :ci_project_handle),
+          ci_host: Map.get(params, :ci_host),
+          ci_provider: Map.get(params, :ci_provider),
+          git_remote_url_origin: Map.get(params, :git_remote_url_origin),
+          generation_id: Map.get(params, :generation_id),
+          custom_tags: Map.get(custom_metadata, :tags, []),
+          custom_values: Map.get(custom_metadata, :values, %{})
+        },
+        vcs_comment_params: %{
+          git_commit_sha: Map.get(params, :git_commit_sha),
+          git_ref: Map.get(params, :git_ref),
+          git_remote_url_origin: Map.get(params, :git_remote_url_origin),
+          project_id: params.project.id
+        }
+      }
+    )
+    |> Oban.insert!()
+  end
+
+  defp enqueue_processing(_build, _params), do: :ok
 
   defp handle_build_creation_result({:ok, build}, _build_id, _project_id), do: {:ok, build}
 

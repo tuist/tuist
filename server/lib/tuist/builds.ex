@@ -105,7 +105,13 @@ defmodule Tuist.Builds do
     )
   end
 
-  def create_build(attrs) do
+  @doc """
+  Creates a build with its issues, files, targets and steps.
+
+  `:before_write` is called with the validated build before any row is written.
+  When it raises, nothing is stored.
+  """
+  def create_build(attrs, opts \\ []) do
     cacheable_tasks = Map.get(attrs, :cacheable_tasks, [])
     cas_outputs = Map.get(attrs, :cas_outputs, [])
     machine_metrics = Map.get(attrs, :machine_metrics, [])
@@ -133,6 +139,8 @@ defmodule Tuist.Builds do
 
     if changeset.valid? do
       build = Ecto.Changeset.apply_changes(changeset)
+      Keyword.get(opts, :before_write, fn _build -> :ok end).(build)
+
       build_map = Build.to_buffer_map(build)
 
       {:ok, build_map} = Build.Buffer.insert(build_map)
