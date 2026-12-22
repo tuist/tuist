@@ -51,7 +51,9 @@ extension GitController {
         var baseHead: String?
         var localBaseHead: String?
         if let baseBranch {
-            let resolved = await resolveMergeBase(git: git, head: head, baseBranch: baseBranch, limits: limits)
+            let resolved = await resolveMergeBase(
+                git: git, workingDirectory: workingDirectory, head: head, baseBranch: baseBranch, limits: limits
+            )
             mergeBase = resolved.sha
             reasons = resolved.reasons
             // Read after any deepening, which fetches the base branch again and can move it.
@@ -154,15 +156,19 @@ extension GitController {
         var step = 50
         while !parents.isEmpty, Date() < deadline, depth < maxDepth, await !unknown(parents).isEmpty {
             step = min(step, maxDepth - depth)
-            // Deepening is relative to every commit the clone stops at, so naming one branch the
-            // remote has also deepens a head that is not on it, a pull request's merge commit. The
-            // empty refmap keeps the checkout's own `origin/<branch>` where the job's later steps
-            // expect it.
+            // Deepening is relative to every commit the clone stops at that a ref of the remote
+            // reaches, so naming one branch also deepens a head that is not on it, a pull request's
+            // merge commit, while its merge ref still leads to it; a head no ref leads to anymore is
+            // fetched by itself. The empty refmap keeps the checkout's own `origin/<branch>` where
+            // the job's later steps expect it.
             let deepen = git + ["fetch", "--no-tags", "--refmap=", "--filter=blob:none", "--deepen=\(step)", "origin"] + refs
-            guard await fetch(arguments: deepen, deadline: deadline) == .succeeded,
-                  let deepened = try? await windowCommits(
-                      git: git, workingDirectory: workingDirectory, heads: heads, limits: limits
-                  )
+            guard await fetch(arguments: deepen, deadline: deadline) == .succeeded else { break }
+            _ = await fetchStuckHeads(
+                git: git, workingDirectory: workingDirectory, heads: heads, options: ["--refmap="], by: step, deadline: deadline
+            )
+            guard let deepened = try? await windowCommits(
+                git: git, workingDirectory: workingDirectory, heads: heads, limits: limits
+            )
             else { break }
             commits = deepened
             // A parent the fetch left out of reach is not where the remote's branch leads, as
@@ -212,6 +218,7 @@ extension GitController {
     /// checkout lacks it and deepening a shallow clone in growing steps until the budget runs out.
     private func resolveMergeBase(
         git: [String],
+        workingDirectory: AbsolutePath,
         head: String,
         baseBranch: String,
         limits: GitHistoryLimits
@@ -285,7 +292,8 @@ extension GitController {
         // Deepening is relative to the current boundary, so the steps add up, and together they
         // stay within the history window. Never past a fetch that failed either: a deepen that
         // fails immediately, offline or against a remote that refuses it, returns before the
-        // budget is spent and would otherwise be retried until the budget ran out.
+        // budget is spent and would otherwise be retried until the budget ran out. A head the
+        // deepen left at the boundary, which no ref of the remote reaches, is fetched by itself.
         let maxDepth = max(limits.windowCommits, 50)
         var depth = 0
         var step = 50
@@ -293,6 +301,9 @@ extension GitController {
             step = min(step, maxDepth - depth)
             let deepen = git + ["fetch", "--no-tags", "--filter=blob:none", "--deepen=\(step)", "origin", baseRefspec]
             guard await fetch(arguments: deepen, deadline: deadline) == .succeeded else { break }
+            _ = await fetchStuckHeads(
+                git: git, workingDirectory: workingDirectory, heads: [head], options: [], by: step, deadline: deadline
+            )
             if let sha = await resolve(ref) { return MergeBaseResolution(sha: sha, ref: ref, reasons: []) }
             depth += step
             step *= 2
@@ -313,6 +324,38 @@ extension GitController {
 
     enum FetchOutcome {
         case succeeded, failed, timedOut
+    }
+
+    /// Fetches the heads a `--deepen` through the remote's refs left where they were: still at the
+    /// clone's boundary, because `--deepen` deepens only the boundaries the remote's refs reach. A
+    /// pull request's merge commit is such a head once the provider recomputes the merge ref (a
+    /// push to the branch, to the base, or to a stacked pull request below it), and so is a commit
+    /// a force-push left behind. They're named by SHA, which only an absolute `--depth` deepens.
+    /// That depth cuts every history passing the boundary it sets, other refs' included, so it
+    /// starts past every commit the checkout has (`rev-list --count --all`). Nil, without a fetch,
+    /// when no head is stuck or the checkout can't be counted; a remote that refuses the commits
+    /// (protocol v0 without `uploadpack.allowAnySHA1InWant`) fails the fetch and the deepening goes
+    /// on as before. Once fetched, the heads' history is on the remote's branches, so the `--deepen`
+    /// steps after it deepen it too.
+    func fetchStuckHeads(
+        git: [String],
+        workingDirectory: AbsolutePath,
+        heads: [String],
+        options: [String],
+        by step: Int,
+        deadline: Date
+    ) async -> FetchOutcome? {
+        let boundary = await shallowBoundary(git: git, workingDirectory: workingDirectory)
+        let stuck = heads.filter(boundary.contains)
+        guard !stuck.isEmpty,
+              let reach = (try? await capture(arguments: git + ["rev-list", "--count", "--all"]))
+              .flatMap({ Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
+        else { return nil }
+        return await fetch(
+            arguments: git + ["fetch", "--no-tags"] + options + ["--filter=blob:none", "--depth=\(reach + step)", "origin"] +
+                stuck,
+            deadline: deadline
+        )
     }
 
     /// The branch's latest commit as the remote has it: one `git ls-remote`, which transfers no

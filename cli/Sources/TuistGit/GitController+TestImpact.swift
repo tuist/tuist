@@ -59,7 +59,9 @@ extension GitController {
     public static let testImpactDeepenCommits = 100
 
     public func deepenShallowClone(workingDirectory: AbsolutePath, refs: [String], limits: GitHistoryLimits) async -> Bool {
-        await deepenOnce(git: ["git", "-C", workingDirectory.pathString], refs: refs, limits: limits) == .deepened
+        await deepenOnce(
+            git: ["git", "-C", workingDirectory.pathString], workingDirectory: workingDirectory, refs: refs, limits: limits
+        ) == .deepened
     }
 
     public func ancestorSHAs(workingDirectory: AbsolutePath, limit: Int) async -> [String] {
@@ -87,7 +89,9 @@ extension GitController {
     ) async throws -> GitChangedFilesResult {
         let git = ["git", "-C", workingDirectory.pathString]
         if await !hasCommit(git: git, sha: baselineSHA),
-           let reason = await deepen(git: git, toReach: baselineSHA, refs: refs, limits: limits)
+           let reason = await deepen(
+               git: git, workingDirectory: workingDirectory, toReach: baselineSHA, refs: refs, limits: limits
+           )
         {
             return .historyUnavailable(reason)
         }
@@ -268,9 +272,15 @@ extension GitController {
 
     /// Deepens a shallow clone once through `refs` to reach the commit. Returns why the commit wasn't
     /// reached, nil when it was.
-    private func deepen(git: [String], toReach sha: String, refs: [String], limits: GitHistoryLimits) async -> String? {
+    private func deepen(
+        git: [String],
+        workingDirectory: AbsolutePath,
+        toReach sha: String,
+        refs: [String],
+        limits: GitHistoryLimits
+    ) async -> String? {
         let baseline = sha.prefix(12)
-        switch await deepenOnce(git: git, refs: refs, limits: limits) {
+        switch await deepenOnce(git: git, workingDirectory: workingDirectory, refs: refs, limits: limits) {
         case .notShallow:
             return "the baseline \(baseline) is not in the checkout's history"
         case .notAllowed:
@@ -291,7 +301,12 @@ extension GitController {
     }
 
     /// Fetches `testImpactDeepenCommits` more commits into a shallow clone through `refs`.
-    private func deepenOnce(git: [String], refs: [String], limits: GitHistoryLimits) async -> DeepenOutcome {
+    private func deepenOnce(
+        git: [String],
+        workingDirectory: AbsolutePath,
+        refs: [String],
+        limits: GitHistoryLimits
+    ) async -> DeepenOutcome {
         let shallow = (try? await capture(arguments: git + ["rev-parse", "--is-shallow-repository"]))?
             .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
         guard shallow else { return .notShallow }
@@ -306,6 +321,21 @@ extension GitController {
         let otherRefs = refs.filter { !$0.hasPrefix("refs/pull/") }
         if outcome == .failed, !otherRefs.isEmpty, otherRefs.count < refs.count {
             outcome = await fetch(arguments: deepen + otherRefs, deadline: deadline)
+        }
+        // A checked-out commit no ref of the remote reaches anymore, a pull request's merge commit
+        // whose merge ref the provider recomputed, stays at the boundary: it's fetched by itself.
+        if outcome == .succeeded,
+           let head = (try? await capture(arguments: git + ["rev-parse", "HEAD"]))?
+           .trimmingCharacters(in: .whitespacesAndNewlines)
+        {
+            _ = await fetchStuckHeads(
+                git: git,
+                workingDirectory: workingDirectory,
+                heads: [head],
+                options: [],
+                by: Self.testImpactDeepenCommits,
+                deadline: deadline
+            )
         }
         switch outcome {
         case .succeeded: return .deepened
