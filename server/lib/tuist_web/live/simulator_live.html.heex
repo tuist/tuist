@@ -24,7 +24,9 @@
       />
     </div>
     <div :if={@can_manage} data-part="actions">
+      <%!-- Offered only while the account shares previews: none in 30 days, nothing worth picking. --%>
       <.button
+        :if={@recent_previews?}
         id="simulator-install-button"
         label={dgettext("dashboard_sandboxes", "Launch preview")}
         variant="secondary"
@@ -522,12 +524,58 @@
     on_dismiss="dismiss_install"
   >
     <:trigger><span hidden></span></:trigger>
+    <.content_divider />
+    <%!-- As the iOS app's Previews tab: pick the project, then search it. --%>
+    <div data-part="install-filters">
+      <.select
+        id="simulator-install-project"
+        name="project"
+        label={dgettext("dashboard_sandboxes", "Apps in")}
+        value={to_string(@install_project || "all")}
+        on_value_change="select_install_project"
+      >
+        <:item value="all" label={dgettext("dashboard_sandboxes", "All projects")} icon="folders" />
+        <:item
+          :for={project <- @install_projects}
+          value={to_string(project.id)}
+          label={project.name}
+          icon="folder"
+        />
+      </.select>
+      <.form
+        for={%{}}
+        id="simulator-install-search"
+        phx-change="search_install"
+        phx-submit="search_install"
+        phx-debounce="300"
+        data-part="install-search"
+      >
+        <.text_input
+          type="search"
+          id="simulator-install-search-input"
+          name="search"
+          placeholder={dgettext("dashboard_sandboxes", "Search previews…")}
+          show_suffix={false}
+          value={@install_search}
+        />
+      </.form>
+    </div>
+    <.content_divider />
     <div data-part="install-previews">
-      <p :if={@previews == []} data-part="install-empty">
+      <p
+        :if={@previews == [] and @install_search == "" and is_nil(@install_project)}
+        data-part="install-empty"
+      >
         {dgettext(
           "dashboard_sandboxes",
           "No previews to launch yet. Share one with tuist share, then launch it here."
         )}
+      </p>
+      <p
+        :if={@previews == [] and (@install_search != "" or not is_nil(@install_project))}
+        data-part="install-empty"
+      >
+        {dgettext("dashboard_sandboxes", "No previews match. Try another project or search.")}
       </p>
       <ul :if={@previews not in [nil, []]} data-part="install-list">
         <li :for={preview <- @previews}>
@@ -598,17 +646,7 @@
         </li>
       </ul>
     </div>
-    <:footer>
-      <.modal_footer>
-        <:action>
-          <.button
-            label={dgettext("dashboard_sandboxes", "Close")}
-            variant="secondary"
-            phx-click="dismiss_install"
-          />
-        </:action>
-      </.modal_footer>
-    </:footer>
+    <.content_divider />
   </.modal>
 
   <.modal

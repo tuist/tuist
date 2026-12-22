@@ -21,6 +21,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup do
     # Every Mac `create_sandbox/3` boots is a fixture of the caller's account.
@@ -542,7 +543,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert_received {:emulator, %{"TUIST_DEVICE" => "pixel_7", "TUIST_SESSION" => session}}
     assert session == hd(emulators).id
 
-    project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
 
     subject = %AuthenticatedAccount{
       account: account,
@@ -1185,5 +1186,37 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     else
       with {:ok, data} <- :gen_tcp.recv(socket, 0, 5_000), do: recv_until(socket, acc <> data, marker)
     end
+  end
+
+  test "the install picker narrows the account's runnable previews by project and search" do
+    account = AccountsFixtures.organization_fixture().account
+    app = ProjectsFixtures.project_fixture(account_id: account.id, name: "app")
+    widgets = ProjectsFixtures.project_fixture(account_id: account.id, name: "widgets")
+    foreign = ProjectsFixtures.project_fixture(name: "foreign")
+
+    preview = fn project, name, attrs ->
+      AppBuildsFixtures.preview_fixture(
+        Keyword.merge([project: project, display_name: name, supported_platforms: [:ios_simulator]], attrs)
+      )
+    end
+
+    preview.(app, "Shop", git_branch: "main")
+    preview.(app, "Shop", git_branch: "feature/100%_off")
+    preview.(widgets, "Weather", git_branch: "main")
+    preview.(widgets, "DeviceOnly", supported_platforms: [:ios])
+    preview.(foreign, "Shop", git_branch: "main")
+
+    simulator = %Simulator{account_id: account.id, platform: :ios}
+    names = fn previews -> previews |> Enum.map(&{&1.project.name, &1.display_name, &1.git_branch}) |> Enum.sort() end
+
+    assert [{"app", "Shop", _}, {"app", "Shop", _}, {"widgets", "Weather", "main"}] =
+             names.(Simulators.installable_previews(simulator))
+
+    assert [{"widgets", "Weather", "main"}] = names.(Simulators.installable_previews(simulator, project_id: widgets.id))
+    assert [{"widgets", "Weather", "main"}] = names.(Simulators.installable_previews(simulator, search: " weath "))
+    # % and _ are matched literally, not as wildcards.
+    assert [{"app", "Shop", "feature/100%_off"}] = names.(Simulators.installable_previews(simulator, search: "100%_"))
+    assert [] = Simulators.installable_previews(simulator, project_id: widgets.id, search: "shop")
+    assert ["app", "widgets"] = simulator |> Simulators.installable_projects() |> Enum.map(& &1.name)
   end
 end

@@ -21,6 +21,23 @@
     }
   }
 
+  & [data-part="install-filters"] {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--noora-spacing-5);
+    padding: var(--noora-spacing-4) var(--noora-spacing-6);
+
+    & > .noora-dropdown {
+      flex: none;
+      min-width: 220px;
+    }
+
+    & > [data-part="install-search"] {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
   & [data-part="install-previews"] {
     display: flex;
     flex-direction: column;
@@ -949,6 +966,8 @@
 
 /* Wide enough for a preview's details to sit beside its Run button. */
 #simulator-install-modal > [data-part="positioner"] > [data-part="content"] {
+  /* No footer: leaves room under the list's closing divider. */
+  padding-block-end: var(--noora-spacing-6);
   width: min(720px, 92vw);
   max-width: 720px;
 }

@@ -109,6 +109,35 @@ defmodule TuistWeb.SimulatorLiveTest do
     refute Repo.get(Simulator, simulator.id)
   end
 
+  test "offers Launch preview only while the account shared a runnable preview in the last 30 days", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+    AppBuildsFixtures.preview_fixture(
+      project: project,
+      supported_platforms: [:ios_simulator],
+      inserted_at: DateTime.add(DateTime.utc_now(), -31, :day)
+    )
+
+    AppBuildsFixtures.preview_fixture(project: project, supported_platforms: [:ios])
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    refute has_element?(view, "#simulator-install-button")
+
+    AppBuildsFixtures.preview_fixture(
+      project: project,
+      supported_platforms: [:ios_simulator],
+      inserted_at: DateTime.add(DateTime.utc_now(), -29, :day)
+    )
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert has_element?(view, "#simulator-install-button")
+  end
+
   test "installs one of the account's previews with a simulator build and launches it", %{
     conn: conn,
     user: user,

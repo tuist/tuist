@@ -79,6 +79,10 @@ defmodule TuistWeb.SimulatorLive do
         frame: DeviceFrame.for_simulator(simulator),
         can_manage: can_manage?(user, account),
         previews: nil,
+        recent_previews?: can_manage?(user, account) and Simulators.recent_installable_previews?(simulator),
+        install_projects: [],
+        install_project: nil,
+        install_search: "",
         installing: nil,
         installing_name: nil,
         # A Preview to launch once the device is ready, which the preview
@@ -134,9 +138,22 @@ defmodule TuistWeb.SimulatorLive do
   def handle_event("open_install", _params, %{assigns: %{can_manage: true, simulator: simulator}} = socket) do
     {:noreply,
      socket
-     |> assign(previews: Simulators.installable_previews(simulator))
+     |> assign(
+       install_projects: Simulators.installable_projects(simulator),
+       install_project: nil,
+       install_search: ""
+     )
+     |> load_previews()
      |> push_event("open-modal", %{id: "simulator-install-modal"})}
   end
+
+  def handle_event("select_install_project", %{"value" => [value]}, socket) do
+    project_id = Enum.find_value(socket.assigns.install_projects, &(to_string(&1.id) == value && &1.id))
+    {:noreply, socket |> assign(install_project: project_id) |> load_previews()}
+  end
+
+  def handle_event("search_install", %{"search" => search}, socket),
+    do: {:noreply, socket |> assign(install_search: search) |> load_previews()}
 
   def handle_event("dismiss_install", _params, socket),
     do: {:noreply, push_event(socket, "close-modal", %{id: "simulator-install-modal"})}
@@ -622,4 +639,11 @@ defmodule TuistWeb.SimulatorLive do
 
   defp error_message(_reason),
     do: dgettext("dashboard_sandboxes", "The live view could not start. Reload the page to retry.")
+
+  defp load_previews(%{assigns: %{can_manage: true}} = socket) do
+    %{simulator: simulator, install_project: project_id, install_search: search} = socket.assigns
+    assign(socket, previews: Simulators.installable_previews(simulator, project_id: project_id, search: search))
+  end
+
+  defp load_previews(socket), do: socket
 end

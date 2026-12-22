@@ -544,20 +544,74 @@ defmodule Tuist.Sandboxes.Simulators do
   @doc """
   The account's newest Previews with a build the simulator runs (a simulator
   .app on iOS, an APK on Android), for the dashboard's install picker, with
-  their projects. `install/3` still checks each one.
+  their projects. `install/3` still checks each one. `:project_id` keeps
+  one project's, `:search` those whose name, bundle ID, branch, version,
+  track or notes contain it, and `:limit` caps them (20).
   """
-  def installable_previews(%Simulator{account_id: account_id, platform: platform}, limit \\ 20) do
+  def installable_previews(%Simulator{} = simulator, opts \\ []) do
+    query =
+      from([p, project] in installable_query(simulator),
+        order_by: [desc: p.inserted_at],
+        limit: ^Keyword.get(opts, :limit, 20),
+        preload: [project: project]
+      )
+
+    query =
+      case Keyword.get(opts, :project_id) do
+        nil -> query
+        project_id -> where(query, [_p, project], project.id == ^project_id)
+      end
+
+    query =
+      case opts |> Keyword.get(:search, "") |> to_string() |> String.trim() do
+        "" ->
+          query
+
+        search ->
+          pattern = "%" <> String.replace(search, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+          where(
+            query,
+            [p],
+            ilike(p.display_name, ^pattern) or ilike(p.bundle_identifier, ^pattern) or
+              ilike(p.git_branch, ^pattern) or ilike(p.version, ^pattern) or ilike(p.track, ^pattern) or
+              ilike(p.release_notes, ^pattern)
+          )
+      end
+
+    Repo.all(query)
+  end
+
+  @doc """
+  The account's projects with at least one Preview `installable_previews/2`
+  would list, by name, for the install picker's project selector.
+  """
+  def installable_projects(%Simulator{} = simulator) do
+    Repo.all(
+      from([_p, project] in installable_query(simulator),
+        distinct: true,
+        order_by: project.name,
+        select: project
+      )
+    )
+  end
+
+  @doc """
+  Whether the account shared a Preview the simulator runs in the last 30
+  days, which the simulator page needs to offer Launch preview.
+  """
+  def recent_installable_previews?(%Simulator{} = simulator) do
+    since = DateTime.add(DateTime.utc_now(), -30, :day)
+    Repo.exists?(from([p] in installable_query(simulator), where: p.inserted_at >= ^since))
+  end
+
+  defp installable_query(%Simulator{account_id: account_id, platform: platform}) do
     wanted = if platform == :android, do: :android, else: :ios_simulator
     mapping = Ecto.Enum.mappings(Preview, :supported_platforms)[wanted]
 
-    Repo.all(
-      from(p in Preview,
-        join: project in assoc(p, :project),
-        where: project.account_id == ^account_id and fragment("? @> ?", p.supported_platforms, ^[mapping]),
-        order_by: [desc: p.inserted_at],
-        limit: ^limit,
-        preload: [project: project]
-      )
+    from(p in Preview,
+      join: project in assoc(p, :project),
+      where: project.account_id == ^account_id and fragment("? @> ?", p.supported_platforms, ^[mapping])
     )
   end
 
