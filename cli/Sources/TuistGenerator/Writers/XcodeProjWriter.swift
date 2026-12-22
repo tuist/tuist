@@ -141,7 +141,10 @@ public struct XcodeProjWriter: XcodeProjWriting {
         case .pbxproj:
             let outputSettings = PBXOutputSettings()
             let pbxprojPath = XcodeProj.pbxprojPath(path)
-            if let output = try xcodeProj.pbxproj.dataRepresentation(outputSettings: outputSettings) {
+            let data = try withRecoveredReferences(in: xcodeProj.pbxproj) {
+                try xcodeProj.pbxproj.dataRepresentation(outputSettings: outputSettings)
+            }
+            if let output = data {
                 let existing = pbxprojPath.exists ? try? pbxprojPath.read() : nil
                 if existing != output {
                     if pbxprojPath.exists { try pbxprojPath.delete() }
@@ -152,7 +155,9 @@ public struct XcodeProjWriter: XcodeProjWriting {
             if staleXCProj.exists { try staleXCProj.delete() }
         case .xcproj:
             let xcprojPath = XcodeProj.xcprojPath(path)
-            let output = try xcprojData(xcodeProj.pbxproj)
+            let output = try withRecoveredReferences(in: xcodeProj.pbxproj) {
+                try xcodeProj.pbxproj.xcprojData()
+            }
             let existing = xcprojPath.exists ? try? xcprojPath.read() : nil
             if existing != output {
                 if xcprojPath.exists { try xcprojPath.delete() }
@@ -166,11 +171,9 @@ public struct XcodeProjWriter: XcodeProjWriting {
         try xcodeProj.writeUserData(path: path, override: true)
     }
 
-    /// `project.xcproj` records build phase membership on the elements of the groups and files tree, so the
-    /// encoder drops files that no group holds, such as the compile-only sources of a SwiftPM C-family target
-    /// (`ProjectFileElements.finalizeBuildFileReferences`). Those files are held by a group while the body is
-    /// encoded, named like the one Xcode creates when it converts such a project.
-    private func xcprojData(_ pbxproj: PBXProj) throws -> Data {
+    /// Give compile-only sources a stable group during serialization. Otherwise Xcode creates a new group
+    /// each time it opens a .pbxproj, and the .xcproj encoder drops files outside the group tree.
+    private func withRecoveredReferences<T>(in pbxproj: PBXProj, encode: () throws -> T) throws -> T {
         let groups: [PBXGroup] = pbxproj.groups + pbxproj.variantGroups + pbxproj.versionGroups
         let grouped = Set(groups.flatMap(\.children).map(ObjectIdentifier.init))
         let ungrouped = Dictionary(
@@ -179,7 +182,7 @@ public struct XcodeProjWriter: XcodeProjWriting {
         )
         .filter { !grouped.contains($0.key) }.values
         .sorted { ($0.path ?? "", $0.uuid) < ($1.path ?? "", $1.uuid) }
-        guard !ungrouped.isEmpty, let mainGroup = try pbxproj.rootGroup() else { return try pbxproj.xcprojData() }
+        guard !ungrouped.isEmpty, let mainGroup = try pbxproj.rootGroup() else { return try encode() }
 
         let group = PBXGroup(children: ungrouped, sourceTree: .group, name: "Recovered References")
         pbxproj.add(object: group)
@@ -188,7 +191,7 @@ public struct XcodeProjWriter: XcodeProjWriting {
             mainGroup.children.removeAll { $0 === group }
             pbxproj.delete(object: group)
         }
-        return try pbxproj.xcprojData()
+        return try encode()
     }
 
     /// Writes the schemes, leaving the files of unchanged ones untouched, and removes shared schemes that are no longer

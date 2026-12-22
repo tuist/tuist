@@ -84,6 +84,40 @@ struct XcodeProjWriterXCProjTests {
         #expect(try await !fileSystem.exists(xcprojPath))
     }
 
+    @Test(.inTemporaryDirectory) func pbxproj_groupsCompileOnlySourcesAcrossRegenerations() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+
+        func writeProject() async throws -> String {
+            let descriptor = try makeProject(at: directory)
+            descriptor.xcodeProj.projectFormat = .pbxproj
+            let project = descriptor.xcodeProj.pbxproj
+            let target = try #require(project.nativeTargets.first)
+            let source = PBXFileReference(sourceTree: .sourceRoot, path: "Sources/foo.c")
+            let buildFile = PBXBuildFile(file: source)
+            let phase = PBXSourcesBuildPhase(files: [buildFile])
+            project.add(object: source)
+            project.add(object: buildFile)
+            project.add(object: phase)
+            target.buildPhases = [phase]
+
+            try await writer.write(project: descriptor)
+
+            #expect(!project.groups.contains { $0.name == "Recovered References" })
+            let written = try XcodeProj(pathString: descriptor.xcodeprojPath.pathString).pbxproj
+            let root = try #require(try written.rootGroup())
+            let group = try #require(root.children.first { $0.name == "Recovered References" } as? PBXGroup)
+            let file = try #require(group.children.first)
+            #expect(file.path == "Sources/foo.c")
+            let sources = try #require(written.nativeTargets.first?.buildPhases.first as? PBXSourcesBuildPhase)
+            #expect(sources.files?.first?.file?.uuid == file.uuid)
+            return group.uuid
+        }
+
+        let first = try await writeProject()
+        let second = try await writeProject()
+        #expect(first == second)
+    }
+
     private func makeProject(at directory: AbsolutePath, targetName: String = "App") throws -> ProjectDescriptor {
         let descriptor = ProjectDescriptor.test(
             path: directory,
