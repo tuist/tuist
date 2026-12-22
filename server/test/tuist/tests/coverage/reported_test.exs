@@ -1206,12 +1206,51 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert reasons(reported) == [:executed_file_changed]
   end
 
-  test "carries only the tests with evidence of a target a test was skipped in", %{project: project, account: account} do
+  test "counts no test the baseline reported without executing among a skipped target's", %{
+    project: project,
+    account: account
+  } do
     target_only_runs(project, account, trim_status: "skipped", head: :skipped)
 
-    # The skipped test executed nothing, so it has no evidence to carry.
-    assert %{kind: "partial", skipped_tests_count: 2, carried_tests_count: 1, carried_from: ["base"]} =
+    assert %{skipped_tests_count: 1, carried_tests_count: 1, carried_from: ["base"]} =
+             reported = Reported.compute(project, "head")
+
+    # The base covered lines of Text.swift that no executed test accounts for.
+    assert reasons(reported) == [:unbuilt_file_uncarried]
+  end
+
+  # The partial run says nothing of what it skipped, so a `measured` figure
+  # would be published as a lower bound (`Commits.recompute/3`).
+  test "a commit that skipped only a target of disabled tests is whole", %{project: project, account: account} do
+    target_only_runs(project, account, trim_status: "skipped")
+
+    assert %{kind: "reported", gap_reasons: 0, skipped_tests_count: 0, carried_tests_count: 0} =
              Reported.compute(project, "head")
+
+    assert %{reported_kind: "reported"} = Commits.recompute(project, "head")
+  end
+
+  test "counts no test the baseline reported without executing among those test selection skipped", %{
+    project: project,
+    account: account
+  } do
+    base_run(project, account, trim_status: "skipped")
+
+    {:ok, %{run: impact_run}} =
+      Runs.create(project, %{
+        build_system: "xcode",
+        head_sha: "head",
+        baseline_sha: "base",
+        git_branch: "feature",
+        modules: [%{name: "AppTests", skipped: true}],
+        changed_files: [%{path: "README.md", status: "M", blob: "r2", affected_modules: []}],
+        xcode: %{scheme: "App"}
+      })
+
+    skipped_head(project, account, [{"AppTests", :local}], %{test_impact_run_id: impact_run.id})
+
+    assert %{skipped_tests_count: 1, carried_tests_count: 1} = reported = Reported.compute(project, "head")
+    refute :no_evidence in reasons(reported)
   end
 
   test "carries a target whose inputs hashed differently only from its tests' evidence", %{

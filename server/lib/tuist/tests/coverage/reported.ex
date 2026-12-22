@@ -12,11 +12,12 @@ defmodule Tuist.Tests.Coverage.Reported do
   tests the commit's impact runs skipped, as their stored decisions say
   (`Tuist.TestImpactAnalysis.Carry.skipped_tests/2`). A test quarantine
   skipped is outside the suite: the client doesn't report it, so it is
-  neither carried nor a gap. A target's tests are the ones it executed in
-  the commit's baseline (per scheme and platform, the checkpoint
-  coverage-based test selection would decide from at the commit). What a caller's
-  `-only-testing` left out was never Tuist's to skip: it is not carried,
-  and the figure is a lower bound.
+  neither carried nor a gap, and neither is one the commit's baseline
+  reported without executing, such as a test disabled in code. A target's
+  tests are the ones it executed in the commit's baseline (per scheme and
+  platform, the checkpoint coverage-based test selection would decide from at
+  the commit). What a caller's `-only-testing` left out was never Tuist's to
+  skip: it is not carried, and the figure is a lower bound.
 
   Where each skipped test's coverage comes from, and its lines, are read
   from coverage-based test selection's content-addressed evidence
@@ -78,6 +79,7 @@ defmodule Tuist.Tests.Coverage.Reported do
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseRun
+  alias Tuist.Tests.TestCaseRunByTestRun
   alias Tuist.Tests.TestModuleRun
 
   # A lookup scoped to runs binds every run id as a query parameter too, so the
@@ -145,7 +147,9 @@ defmodule Tuist.Tests.Coverage.Reported do
       skipping = skipping(context, {runs, hits, skips, clean})
       skipping = %{skipping | gaps: skipping.gaps ++ uninstrumented(project.id, runs)}
 
-      if skipping.skipped == [] and skipping.gaps == [] do
+      # A commit that skipped only disabled tests still left their targets'
+      # code out of its build, so its files are completed like any other's.
+      if skipping.skipped_none? and skipping.gaps == [] do
         result(observed, "measured", [], [], {0, []}, [])
       else
         context = Map.merge(context, skipping)
@@ -766,17 +770,18 @@ defmodule Tuist.Tests.Coverage.Reported do
     runs |> Enum.map(&Map.get(&1, :test_impact_run_id)) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq()
   end
 
-  defp tuist_skipped(_context, {_runs, [], [], _clean}, []), do: %{skipped: [], gaps: [], baseline: []}
+  defp tuist_skipped(_context, {_runs, [], [], _clean}, []),
+    do: %{skipped: [], gaps: [], baseline: [], skipped_none?: true}
 
   # A commit that changes a tracked file carries nothing.
   defp tuist_skipped(%{project: project, repository_id: repository_id, sha: sha} = context, runs, impact_skipped) do
     if carriable?(context),
       do: skipped_tests(project, repository_id, sha, runs, impact_skipped),
-      else: %{skipped: [], gaps: [:tracked_file_changed], baseline: []}
+      else: %{skipped: [], gaps: [:tracked_file_changed], baseline: [], skipped_none?: false}
   end
 
   defp skipped_tests(_project, repository_id, _sha, _runs, _impact_skipped) when repository_id in [nil, 0],
-    do: %{skipped: [], gaps: [:no_ancestor], baseline: []}
+    do: %{skipped: [], gaps: [:no_ancestor], baseline: [], skipped_none?: false}
 
   defp skipped_tests(project, repository_id, sha, {runs, hits, skips, clean}, impact_skipped) do
     # An identifier naming a test needs no target's tests to resolve it.
@@ -799,15 +804,18 @@ defmodule Tuist.Tests.Coverage.Reported do
         end) ++ named_tests(project.id, named) ++ impact_skipped
 
     ran = ran(project.id, Enum.map(runs, & &1.test_run_id))
+    skipped = candidates |> Enum.uniq_by(& &1.test_case_id) |> Enum.reject(&MapSet.member?(ran, &1.test_case_id))
+    disabled = if skipped == [], do: MapSet.new(), else: disabled(project.id, Enum.map(baseline, & &1.test_run_id))
 
     # A hit target `baseline_lists/4` found without tests leaves no gap.
     unlisted =
       Enum.reject(hits, &(Map.has_key?(inventory, &1.name) or match?({:ok, nil}, Map.fetch(list_gaps, &1.name))))
 
     %{
-      skipped: candidates |> Enum.uniq_by(& &1.test_case_id) |> Enum.reject(&MapSet.member?(ran, &1.test_case_id)),
+      skipped: Enum.reject(skipped, &MapSet.member?(disabled, &1.test_case_id)),
       gaps: unlisted |> Enum.map(&Map.get(list_gaps, &1.name, :target_without_history)) |> Enum.uniq(),
-      baseline: baseline
+      baseline: baseline,
+      skipped_none?: skipped == []
     }
   end
 
@@ -1140,6 +1148,24 @@ defmodule Tuist.Tests.Coverage.Reported do
         r.project_id == ^project_id and r.test_run_id in ^run_ids and not is_nil(r.test_case_id) and
           r.status != "skipped",
       distinct: true,
+      select: r.test_case_id
+    )
+    |> ClickHouseRepo.all()
+    |> MapSet.new()
+  end
+
+  # The skipped tests the baseline's runs reported but never executed, such as
+  # those disabled in code. The baseline ran every test of its scope, so they
+  # wouldn't have run at the commit either: there is no coverage to carry, and
+  # none is missing. Read by test run, the sorting key of
+  # `test_case_runs_by_test_run`, so it doesn't grow with the project's history.
+  defp disabled(_project_id, []), do: MapSet.new()
+
+  defp disabled(project_id, run_ids) do
+    from(r in TestCaseRunByTestRun,
+      where: r.test_run_id in ^run_ids and r.project_id == ^project_id and not is_nil(r.test_case_id),
+      group_by: r.test_case_id,
+      having: fragment("countIf(? != 'skipped') = 0", r.status),
       select: r.test_case_id
     )
     |> ClickHouseRepo.all()
