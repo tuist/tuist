@@ -31,7 +31,7 @@ You only sign in once. The next sandbox you add starts at step 3.
 
 ## Work in the sandbox {#work}
 
-Open a session, click the computer icon below the message box, and choose **Tuist sandbox** and a folder. Then ask Pi to run `xcodebuild -version`, or `uname -a` on Linux.
+Open a session and send a first message. Then click the computer icon that appears below the message box, and choose **Tuist sandbox** and a folder. Ask Pi to run `xcodebuild -version`, or `uname -a` on Linux.
 
 The sandbox starts without your code, so ask Pi to clone your repository first. To run commands yourself, click **+** at the top of the session and choose **Terminals**.
 
