@@ -7,8 +7,8 @@ import TuistSupport
 
 @Suite(.coverageAttribution)
 struct FileUnarchiverTests {
-    @Test(.inTemporaryDirectory)
-    func preserves_optional_resource_links_in_app_archives() async throws {
+    @Test(.inTemporaryDirectory, arguments: [false, true])
+    func preserves_optional_resource_links_in_app_archives(compressed: Bool) async throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)
         let app = directory.appending(component: "App.app")
         let fileSystem = FileSystem()
@@ -18,7 +18,7 @@ struct FileUnarchiverTests {
             atPath: app.appending(component: "optional").pathString, withDestinationPath: "missing.txt"
         )
         let archiver = try FileArchivingFactory().makeFileArchiver(for: [app])
-        let archive = try await archiver.zip(name: "preview")
+        let archive = try await archiver.zip(name: "preview", compressed: compressed)
         let unarchiver = try FileUnarchiver(path: archive)
 
         let unpacked = try await unarchiver.unzip()
@@ -29,6 +29,24 @@ struct FileUnarchiverTests {
             atPath: unpacked.appending(components: "App.app", "optional").pathString
         ) == "missing.txt")
         try await unarchiver.delete()
+        try await archiver.delete()
+    }
+
+    @Test(.inTemporaryDirectory)
+    func compressed_archives_are_smaller() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let file = directory.appending(component: "App")
+        let fileSystem = FileSystem()
+        try await fileSystem.writeText(String(repeating: "tuist", count: 20000), at: file)
+        let archiver = try FileArchivingFactory().makeFileArchiver(for: [file])
+
+        let stored = try await archiver.zip(name: "stored")
+        let compressed = try await archiver.zip(name: "compressed", compressed: true)
+
+        let storedSize = try #require(try await fileSystem.fileMetadata(at: stored)).size
+        let compressedSize = try #require(try await fileSystem.fileMetadata(at: compressed)).size
+        #expect(storedSize >= 100_000)
+        #expect(compressedSize < 10000)
         try await archiver.delete()
     }
 

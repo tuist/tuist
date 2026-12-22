@@ -193,7 +193,7 @@ struct PreviewsUploadServiceTests {
             try await fileSystem.makeDirectory(at: preview)
 
             given(fileArchiver)
-                .zip(name: .any)
+                .zip(name: .any, compressed: .value(true))
                 .willReturn(temporaryDirectory.appending(component: "App.zip"))
 
             precompiledMetadataProvider.uuidsStub = { _ in [UUID()] }
@@ -276,10 +276,10 @@ struct PreviewsUploadServiceTests {
             let app2ArchivePath = temporaryDirectory.appending(component: "App2.zip")
 
             given(fileArchiver)
-                .zip(name: .value("App1.app"))
+                .zip(name: .value("App1.app"), compressed: .value(true))
                 .willReturn(app1ArchivePath)
             given(fileArchiver)
-                .zip(name: .value("App2.app"))
+                .zip(name: .value("App2.app"), compressed: .value(true))
                 .willReturn(app2ArchivePath)
 
             precompiledMetadataProvider.uuidsStub = { _ in [UUID()] }
@@ -513,7 +513,7 @@ struct PreviewsUploadServiceTests {
         let expectedUUID = UUID()
 
         given(fileArchiver)
-            .zip(name: .any)
+            .zip(name: .any, compressed: .value(true))
             .willReturn(temporaryDirectory.appending(component: "\(appName).zip"))
 
         precompiledMetadataProvider.uuidsStub = { path in
@@ -579,7 +579,7 @@ struct PreviewsUploadServiceTests {
         let debugDylibUUID = UUID()
 
         given(fileArchiver)
-            .zip(name: .any)
+            .zip(name: .any, compressed: .value(true))
             .willReturn(temporaryDirectory.appending(component: "\(appName).zip"))
 
         precompiledMetadataProvider.uuidsStub = { path in
@@ -644,7 +644,7 @@ struct PreviewsUploadServiceTests {
         let expectedUUID = UUID()
 
         given(fileArchiver)
-            .zip(name: .any)
+            .zip(name: .any, compressed: .value(true))
             .willReturn(temporaryDirectory.appending(component: "\(executableName).zip"))
 
         precompiledMetadataProvider.uuidsStub = { path in
@@ -731,7 +731,7 @@ struct PreviewsUploadServiceTests {
             .willReturn()
 
         given(fileArchiver)
-            .zip(name: .any)
+            .zip(name: .any, compressed: .value(true))
             .willReturn(temporaryDirectory.appending(component: "\(appName).zip"))
 
         precompiledMetadataProvider.uuidsStub = { path in
@@ -826,7 +826,7 @@ struct PreviewsUploadServiceTests {
                 return nil
             }))
         given(fileArchiver)
-            .zip(name: .any)
+            .zip(name: .any, compressed: .value(true))
             .willReturn(temporaryDirectory.appending(component: "\(appName).zip"))
         given(multipartUploadArtifactService)
             .multipartUploadArtifact(artifactPath: .any, generateUploadURL: .any, updateProgress: .any)
@@ -865,7 +865,7 @@ struct PreviewsUploadServiceTests {
         try await fileSystem.makeDirectory(at: preview)
 
         given(fileArchiver)
-            .zip(name: .any)
+            .zip(name: .any, compressed: .value(true))
             .willReturn(temporaryDirectory.appending(component: "\(appName).zip"))
 
         precompiledMetadataProvider.uuidsStub = { _ in [] }

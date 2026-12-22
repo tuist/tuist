@@ -179,7 +179,7 @@ public protocol PreviewsUploadServicing {
                         at: manifestPath
                     )
                     let archiver = try fileArchiver.makeFileArchiver(for: [path, manifestPath])
-                    let archivePath = try await archiver.zip(name: path.basename)
+                    let archivePath = try await archiver.zip(name: path.basename, compressed: true)
                     do {
                         let binaryId = try await contentHash(at: archivePath)
                         let platforms: [Components.Schemas.PreviewSupportedPlatform] = target.platform == "macos" ? [.macos] :
@@ -301,7 +301,7 @@ public protocol PreviewsUploadServicing {
                         let progressScale = 1.0 / Double(bundles.count)
                         let bundleArchivePath = try await fileArchiver
                             .makeFileArchiver(for: [bundle.path])
-                            .zip(name: bundle.path.basename)
+                            .zip(name: bundle.path.basename, compressed: true)
                         let buildVersion = resolvedBuildVersion(bundle.infoPlist.buildVersion)
                         let binaryId = try appBundleBinaryId(
                             at: bundle.path,
