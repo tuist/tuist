@@ -94,18 +94,33 @@ export async function machineTransport(
     // The next use after ten minutes tries again, well before the lifetime ends.
     void request(machine, 'POST', '/extend', {}).catch(() => {});
   };
+  // Aborting cancels the daemon's command, which is a request too: `signal` does that only until the daemon started.
+  const starting = new AbortController();
+  const abort = () => starting.abort(signal.reason);
+  if (signal.aborted) abort();
+  signal.addEventListener('abort', abort, { once: true });
   const transport = await daemonTransport(session, daemon, token, {
     ...events,
     data(chunk) {
       if (chunk.length > PING_BYTES) used();
       events.data(chunk);
     },
-  }, signal);
+  }, starting.signal).finally(() => signal.removeEventListener('abort', abort));
+  // Tuist pauses the sandbox up to a minute after its lifetime ends. A request about the daemon sent meanwhile waits for
+  // the pause and then wakes the sandbox, so once the lifetime ended neither a keepalive nor the closing sends one.
+  const runs = () => tuistMachineRuns(machine).catch(() => false);
   return {
-    ...transport,
+    async close() {
+      // Left alone, the daemon ends with the pause, or after 30 seconds without a keepalive.
+      if (await runs()) await transport.close();
+    },
     write(data) {
-      if (data[4] !== PING_FRAME) used();
-      transport.write(data);
+      if (data[4] !== PING_FRAME) {
+        used();
+        transport.write(data);
+        return;
+      }
+      void runs().then(running => running && transport.write(data));
     },
   };
 }

@@ -19,43 +19,34 @@ import { TuistSandbox, type TuistSandboxId } from "./contract.ts";
 import { filesOf } from "./own.ts";
 import type { SandboxStore } from "./store.ts";
 
-/** The connector; `lost` runs when a machine's connection ended by itself, so the keeper lets go of it. */
-export function tuistConnector(
-	store: Reference<typeof SandboxStore>,
-	lost: (machine: TuistSandboxId) => void,
-): MachineConnector {
+export function tuistConnector(store: Reference<typeof SandboxStore>): MachineConnector {
 	return {
 		kind: TuistSandbox.name,
 		// The keeper calls a kind's connector only for things of its kind.
-		connect: (machine, context) => connect(store, machine as TuistSandboxId, lost, context),
+		connect: (machine, context) => connect(store, machine as TuistSandboxId, context),
 	};
 }
 
 /**
  * Reaches `machine` without waking it: Pi Roam reaches a machine on its own too, to attach the terminals people left
- * open, after each lost connection and each start of the server. A paused sandbox wakes at the first use of its files,
- * commands or requests, or with a new terminal.
+ * open, at each start of the server. A paused sandbox wakes at the first use of its files, commands or requests, or
+ * with a new terminal.
  */
 async function connect(
 	store: Reference<typeof SandboxStore>,
 	machine: TuistSandboxId,
-	lost: (machine: TuistSandboxId) => void,
 	context: Context,
 ): Promise<MachineConnection> {
 	const sandbox = await store.sandboxes.get(machine, context);
 	if (sandbox === undefined) throw new Error(`tuist: no sandbox for machine ${machine}`);
 	const report = (problem: string | null) => store.report({ thing: machine, problem }, context);
-	let started = false;
-	const connection = connectTo(
+	const opened = connectTo(
 		sandbox,
-		{ Connection, piEnvDaemons },
-		() => lost(machine),
-		(problem) => {
-			started = problem === null;
-			void report(problem).catch(() => {});
-		},
+		{ Connection, RemoteExecutionEnv, piEnvDaemons },
+		(problem) => void report(problem).catch(() => {}),
 	);
-	const env = new RemoteExecutionEnv({ connection, id: filesOf(machine), cwd: "/" });
+	const { connection } = opened;
+	const env = opened.env({ id: filesOf(machine), cwd: "/" });
 	let folders: { readonly home: FolderPath; readonly uploads: string };
 	try {
 		const runs = await tuistMachineRuns(sandbox);
@@ -76,7 +67,7 @@ async function connect(
 	const terminals = keptTerminals(connection);
 	// Its terminals live on in a paused sandbox. A refusal has Pi Roam try again later, so they attach once it wakes.
 	const awake = async (): Promise<void> => {
-		if (!started && !(await tuistMachineRuns(sandbox))) throw new Error(`tuist: machine ${machine} is paused`);
+		if (!(await tuistMachineRuns(sandbox))) throw new Error(`tuist: machine ${machine} is paused`);
 	};
 	return {
 		host: {

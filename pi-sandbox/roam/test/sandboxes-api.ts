@@ -18,10 +18,13 @@ type Sandbox = {
 	readonly home: string;
 	state: "running" | "paused";
 	ends: number;
+	pausing: Promise<void> | undefined;
 	readonly commands: Map<string, Command>;
 };
 
 const LIFETIME_MS = 2 * 60 * 60_000;
+/** How often pi-env's client sends a keepalive. */
+const KEEPALIVE_MS = 5000;
 
 export type SandboxesApi = {
 	readonly url: string;
@@ -105,6 +108,7 @@ export async function sandboxesApi(token: string): Promise<SandboxesApi> {
 				home: await mkdtemp(join(root, "home-")),
 				state: "running",
 				ends: Date.now() + LIFETIME_MS,
+				pausing: undefined,
 				commands: new Map(),
 			};
 			const name = randomUUID();
@@ -121,14 +125,20 @@ export async function sandboxesApi(token: string): Promise<SandboxesApi> {
 		}
 		if (action === "" || action === "extend") return json(200, record(id, sandbox));
 		if (action === "pause") {
+			// As a lifetime's end: the commands hear of it late, and the sandbox still says it runs for a while.
 			sandbox.ends = Date.now();
-			for (const command of sandbox.commands.values()) await stop(command);
-			// The end of a lifetime cancels the commands first: the sandbox still says it runs for a while.
-			await new Promise((resolve) => setTimeout(resolve, 2500));
-			sandbox.state = "paused";
+			sandbox.pausing = (async () => {
+				await new Promise((resolve) => setTimeout(resolve, KEEPALIVE_MS + 500));
+				for (const command of sandbox.commands.values()) await stop(command);
+				await new Promise((resolve) => setTimeout(resolve, 2500));
+				sandbox.state = "paused";
+			})();
+			await sandbox.pausing;
+			sandbox.pausing = undefined;
 			return json(200, record(id, sandbox));
 		}
-		// As at Tuist, running anything in a paused sandbox resumes it.
+		// As at Tuist, running anything in a paused sandbox resumes it, and in one being paused waits for that first.
+		await sandbox.pausing;
 		if (sandbox.state === "paused" || sandbox.ends <= Date.now()) sandbox.ends = Date.now() + LIFETIME_MS;
 		sandbox.state = "running";
 		if (action === "resume") return json(200, record(id, sandbox));
@@ -154,6 +164,7 @@ export async function sandboxesApi(token: string): Promise<SandboxesApi> {
 			return json(200, { id: commandId, status: "cancelled" });
 		}
 		if (verb === "stdin") {
+			if (command.done) return json(409, { message: "The command ended" });
 			if (body.data) command.child.stdin!.write(Buffer.from(body.data, "base64"));
 			if (body.close) command.child.stdin!.end();
 			return json(200, { id: commandId, status: "running" });

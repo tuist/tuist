@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
 import { type ExecutionEnv, makeThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
+import { MachineConnections, reachMachine, reconnectMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import {
 	builtInPlugin,
 	ids,
@@ -166,12 +166,29 @@ for (const platform of platforms) {
 			assert.doesNotMatch(await output(env, "env"), /TUIST_TOKEN/);
 		});
 
-		it("stays paused with a watcher and a terminal open, and wakes for the next use with its files", async () => {
+		it("stays paused with watchers and a terminal open, and wakes for the next use with its files", async () => {
 			const host = await reach(machine);
-			const watched = await host.env.watch([{ path: host.home }], () => {}, context);
-			assert.ok(watched.ok);
 			const env = await workerEnv(machine, host.home);
 			await output(env, "true");
+			// As Pi Roam follows a session's skills and AGENTS.md files: each report has it look again, the machine reached anew.
+			const reports = { server: 0, worker: 0 };
+			const follow = async (side: keyof typeof reports, now: () => Promise<ExecutionEnv>) => {
+				const look = async () => (await now()).fileInfo(`${host.home}/AGENTS.md`, context);
+				const watching = await (await now()).watch(
+					[{ path: host.home }],
+					() => {
+						reports[side]++;
+						void look().catch(() => {});
+					},
+					context,
+				);
+				assert.ok(watching.ok);
+				return watching.value;
+			};
+			const watchers = [
+				await follow("server", async () => (await reach(machine)).env),
+				await follow("worker", () => workerEnv(machine, host.home)),
+			];
 			const terminal = await host.terminals!.open({
 				cwd: host.home,
 				cols: 80,
@@ -185,6 +202,8 @@ for (const platform of platforms) {
 			let detached = false;
 			terminal.exited.catch(() => void (detached = true));
 
+			// The terminal's start may have changed the folder, which is told within about two seconds.
+			await new Promise((resolve) => setTimeout(resolve, 3000));
 			// Live, the shortest lifetime (five minutes) runs out, which Tuist checks every minute.
 			const ending = live
 				? await tuist("POST", sandbox, "/extend", { lifetime_seconds: 300 })
@@ -206,7 +225,27 @@ for (const platform of platforms) {
 			(await attach()).detach();
 			assert.equal(await output(await workerEnv(machine, host.home), "cat note.txt"), "π from the server\n");
 			await again.terminals!.close("e2e", terminal.kept!);
-			await watched.value.stop(context);
+
+			// The watchers follow the folder again by themselves.
+			const before = { ...reports };
+			await eventually(
+				async () => {
+					await output(again.env, "date > ~/AGENTS.md");
+					return reports.server > before.server && reports.worker > before.worker;
+				},
+				"the watchers' reports",
+			);
+			for (const watcher of watchers) await watcher.stop(context);
+		});
+
+		it("stays paused when its connection closes just before the pause", { skip: live }, async () => {
+			await output((await reach(machine)).env, "true");
+			const pausing = tuist("POST", sandbox, "/pause");
+			await eventually(() => api!.sandboxes.get(sandbox)!.pausing !== undefined, "the end of the lifetime");
+			await t.host.root((ctx) => reconnectMachine(machine, ctx), context, { principal: owner });
+			await pausing;
+			await new Promise((resolve) => setTimeout(resolve, 2000));
+			assert.equal((await tuist("GET", sandbox)).state, "paused");
 		});
 
 		it("is deleted with its machine", async () => {

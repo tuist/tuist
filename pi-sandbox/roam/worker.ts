@@ -23,6 +23,7 @@ export default defineFacet((host, self) => {
 			async () =>
 				new WorkerConnections({
 					Connection,
+					RemoteExecutionEnv,
 					connectionFetch,
 					piEnvDaemons,
 					lookup: (machine, workspace, context) =>
@@ -35,8 +36,8 @@ export default defineFacet((host, self) => {
 			{
 				kind: TuistSandbox.name,
 				env: async (machine, workspace, { folder }, context) => {
-					const { connection } = await connections.value.to(machine as TuistSandboxId, workspace, context);
-					return new RemoteExecutionEnv({ connection, id: filesOf(machine as TuistSandboxId), cwd: folder });
+					const { env } = await connections.value.to(machine as TuistSandboxId, workspace, context);
+					return env({ id: filesOf(machine as TuistSandboxId), cwd: folder });
 				},
 				process: async (machine, workspace, { folder }, options, context) => {
 					const { connection } = await connections.value.to(machine as TuistSandboxId, workspace, context);
