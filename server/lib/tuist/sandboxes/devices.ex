@@ -41,6 +41,8 @@ defmodule Tuist.Sandboxes.Devices do
   @view_unavailable 13
   @runtime_not_found 14
   @saved_runtime_gone 15
+  @network_unavailable 16
+  @request_not_found 17
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
@@ -53,6 +55,12 @@ defmodule Tuist.Sandboxes.Devices do
   @max_log_seconds 600
   @max_recording_seconds 300
   @recording_stop_wait_seconds 20
+  # A capture keeps every request on the Mac. A first read takes the newest of
+  # them, and the HAR as many of the newest as fit its size.
+  @max_network_requests 1000
+  @max_network_read_bytes 800_000
+  @max_network_body_bytes 300_000
+  @max_har_bytes 200_000_000
   @emulator_boot_seconds 120
   @cuttlefish_boot_seconds 300
   @android_template "android"
@@ -243,9 +251,29 @@ defmodule Tuist.Sandboxes.Devices do
 
   @list_script @prelude <> "sim list devices available -j\n"
 
+  # Network capture. A session's device gets libTuistNetwork.dylib
+  # (infra/simstream/network) in its own launchd environment right after it
+  # boots, before anything is installed (or, restored, launched), so every app launched on it records
+  # its requests to the session's capture directory and no app needs a
+  # relaunch. Only processes this device's launchd_sim starts inherit it: the
+  # Mac and the other simulators on it never load the library. A device on an
+  # image without the library, or created before it shipped, has no capture
+  # directory and answers `@network_unavailable`.
+  @network_lib "/opt/simstream/libTuistNetwork.dylib"
+  @network """
+  netdir="$HOME/.tuist/network/${TUIST_SESSION:-}"
+  enable_network() {
+    [ -n "$set_dir" ] && [ -f #{@network_lib} ] || return 0
+    mkdir -p "$netdir" || return 0
+    sim spawn "$1" launchctl setenv TUIST_NETWORK_DIR "$netdir" >&2 &&
+      sim spawn "$1" launchctl setenv DYLD_INSERT_LIBRARIES #{@network_lib} >&2 || rm -rf "$netdir"
+  }
+  """
+
   # The Simulator app shows only the default set, so a session's device boots
   # without a window.
   @boot_script @prelude <>
+                 @network <>
                  """
                  sim list devices available | grep -qF -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" || exit #{@device_not_found}
                  out="$(sim boot "$TUIST_DEVICE" 2>&1)" || case "$out" in *"current state: Booted"*) ;; *) echo "$out" >&2; exit 1 ;; esac
@@ -254,6 +282,8 @@ defmodule Tuist.Sandboxes.Devices do
                    sim list devices | grep -F -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" | grep -q '(Booted)' && break
                    sleep 1
                  done
+                 # A boot drops the device's launchd environment, and capture with it.
+                 [ ! -d "$netdir" ] || enable_network "$TUIST_DEVICE"
                  sim list devices available -j
                  """
 
@@ -363,6 +393,7 @@ defmodule Tuist.Sandboxes.Devices do
     for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
     kill "$warmer" 2>/dev/null
   fi
+  enable_network "$udid"
   # The second line says whether the device got its resident helper.
   helper=0
   [ -z "${TUIST_HELPER_PORT:-}" ] || ! install_helper "$udid" || helper=1
@@ -373,6 +404,7 @@ defmodule Tuist.Sandboxes.Devices do
   @create_script @prelude <>
                    @pick_source <>
                    @helper <>
+                   @network <>
                    """
                    count="$(sim list devices | grep -cF -e "    $TUIST_DEVICE (" -e "    $TUIST_DEVICE #")"
                    name="$TUIST_DEVICE"; [ "$count" -eq 0 ] || name="$TUIST_DEVICE #$((count + 1))"
@@ -397,13 +429,14 @@ defmodule Tuist.Sandboxes.Devices do
   # copy's size, leaving the device shut down on the Mac for `delete` to
   # remove once the server recorded the save. The copy is the device's
   # directory (its `device.plist` and `data`: apps, their data, the keychain,
-  # settings, Safari's cookies) as a zstd tar, without `MobileAsset`, the
+  # settings, Safari's cookies) and its network capture as a zstd tar, without `MobileAsset`, the
   # assets iOS downloads and downloads again: 3.7 GB of the 4.8 GB a device
   # held after a few minutes of use, which left a 353 MB copy, packed in 3 s
   # (production, 2026-12-22). A failed save boots the device again and
   # restarts its helper, so it stays as it was.
   @save_script @prelude <>
                  @helper <>
+                 @network <>
                  """
                  [ -n "$set_dir" ] || exit 1
                  case "$TUIST_DEVICE" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
@@ -422,9 +455,11 @@ defmodule Tuist.Sandboxes.Devices do
                    sleep 1
                  done
                  sim list devices | grep -F "($TUIST_DEVICE)" | grep -q '(Shutdown)' || restore_device "The device did not shut down."
+                 capture=""; [ ! -d "$netdir" ] || capture=1
                  ( set -o pipefail
                    cd "$set_dir" &&
-                     tar -cf - --exclude "$TUIST_DEVICE/data/private/var/MobileAsset" "$TUIST_DEVICE" |
+                     tar -cf - --exclude "$TUIST_DEVICE/data/private/var/MobileAsset" "$TUIST_DEVICE" \\
+                       ${capture:+-C "$HOME/.tuist/network" "$TUIST_SESSION"} |
                      /opt/homebrew/bin/zstd -T0 -3 -q -c > "$archive" ) || restore_device "Packing the device failed."
                  curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$archive" "$TUIST_UPLOAD_URL" >&2 ||
                    restore_device "Uploading the saved device failed."
@@ -439,16 +474,21 @@ defmodule Tuist.Sandboxes.Devices do
   # exits `@saved_runtime_gone`.
   @restore_script @prelude <>
                     @helper <>
+                    @network <>
                     """
                     [ -n "$set_dir" ] || exit 1
                     udid="$TUIST_DEVICE"
                     case "$udid" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
-                    trap 'status=$?; if [ "$status" -ne 0 ]; then remove_helper; sim shutdown "$udid" >/dev/null 2>&1; rm -rf "$set_dir/$udid"; fi' EXIT
-                    rm -rf "$set_dir/$udid"
+                    trap 'status=$?; if [ "$status" -ne 0 ]; then remove_helper; sim shutdown "$udid" >/dev/null 2>&1; rm -rf "$set_dir/$udid" "$set_dir/$TUIST_SESSION" "$netdir"; fi' EXIT
+                    rm -rf "$set_dir/$udid" "$netdir"
                     ( set -o pipefail
                       curl -gfsS --retry 3 "$TUIST_DOWNLOAD_URL" | /opt/homebrew/bin/zstd -d -q -c | tar -xf - -C "$set_dir" ) ||
                       { echo "Downloading the saved device failed." >&2; exit 1; }
                     [ -f "$set_dir/$udid/device.plist" ] || { echo "The saved copy holds no device." >&2; exit 1; }
+                    # Its capture, with the switches that say what it records.
+                    if [ -d "$set_dir/$TUIST_SESSION" ]; then
+                      mkdir -p "$HOME/.tuist/network" && mv "$set_dir/$TUIST_SESSION" "$netdir" || exit 1
+                    fi
                     runtime_id="$(/usr/libexec/PlistBuddy -c 'Print :runtime' "$set_dir/$udid/device.plist")" || exit 1
                     runtimes="$(xcrun simctl list runtimes -j)" || exit 1
                     printf '%s' "$runtimes" | /opt/homebrew/bin/jq -e --arg id "$runtime_id" \\
@@ -459,6 +499,7 @@ defmodule Tuist.Sandboxes.Devices do
   # `$created` lists in the default set, so the image's warm devices stay.
   @delete_script @prelude <>
                    @helper <>
+                   @network <>
                    """
                    sim list devices | grep -qF "($TUIST_DEVICE)" || exit #{@device_not_found}
                    [ -n "$set_dir" ] || grep -qx "$TUIST_DEVICE" "$created" 2>/dev/null || exit #{@not_created}
@@ -466,7 +507,7 @@ defmodule Tuist.Sandboxes.Devices do
                    sim shutdown "$TUIST_DEVICE" >/dev/null 2>&1
                    sim delete "$TUIST_DEVICE" >&2 || exit 1
                    if [ -z "$set_dir" ]; then grep -vx "$TUIST_DEVICE" "$created" > "$created.tmp"; mv "$created.tmp" "$created"
-                   else rm -rf "$HOME/.tuist/recordings/$TUIST_SESSION"; fi
+                   else rm -rf "$HOME/.tuist/recordings/$TUIST_SESSION" "$netdir"; fi
                    """
 
   @launch_script @prelude <>
@@ -750,6 +791,241 @@ defmodule Tuist.Sandboxes.Devices do
                         wc -c < "$rec/video.mp4" | tr -d ' '
                         rm -f "$rec/video.mp4"
                         """
+
+  # `show` prints the request's record with its bodies, as base64, up to
+  # `@max_network_body_bytes` each so the reply stays under the exec's stdout
+  # cap; `har` keeps whole bodies, up to the library's 1 MB. `list` answers each
+  # request once, as its last line in the read has it, and without the headers
+  # only `show` and `har` use, so a first read fits its requests in one reply.
+  @network_py """
+  import base64, collections, datetime, json, os, sys, urllib.parse
+  d = os.environ["NETDIR"]
+  log = os.path.join(d, "requests.jsonl")
+  op = os.environ.get("TUIST_NETWORK_OP", "list")
+
+  def flags():
+      return {"paused": os.path.exists(os.path.join(d, "paused")), "full": os.path.exists(os.path.join(d, "full"))}
+
+  def records():
+      if not os.path.exists(log):
+          return []
+      with open(log, "rb") as f:
+          out = []
+          for line in f:
+              try:
+                  out.append(json.loads(line))
+              except ValueError:
+                  pass
+          return out
+
+  # Where the lines of the newest #{@max_network_requests} requests start,
+  # reading back from the log's end only as far as they go.
+  def newest(f, size):
+      span = 1 << 20
+      while True:
+          start = max(0, size - span)
+          f.seek(start)
+          if start:
+              start += len(f.readline())
+          lines = f.read(max(0, size - start)).splitlines(True)
+          at = start + sum(map(len, lines))
+          ids = set()
+          for line in reversed(lines):
+              try:
+                  ids.add(json.loads(line)["id"])
+              except ValueError:
+                  pass
+              if len(ids) > #{@max_network_requests}:
+                  return at
+              at -= len(line)
+          if start == 0 or span >= size:
+              return 0
+          span *= 2
+
+  def body_path(record, kind):
+      return os.path.join(d, "bodies", record["id"] + "." + ("req" if kind == "request" else "res"))
+
+  def body(record, kind, limit):
+      meta = record.get(kind + "_body")
+      if not meta:
+          return None
+      try:
+          with open(body_path(record, kind), "rb") as f:
+              data = f.read(limit)
+      except OSError:
+          return None
+      return {"size": meta.get("size", len(data)), "mime": meta.get("mime"), "kept": len(data), "base64": base64.b64encode(data).decode()}
+
+  if op == "set":
+      for name, env in (("paused", "TUIST_PAUSED"), ("full", "TUIST_FULL")):
+          value = os.environ.get(env, "")
+          path = os.path.join(d, name)
+          if value == "true":
+              open(path, "a").close()
+          elif value == "false" and os.path.exists(path):
+              os.remove(path)
+      print(json.dumps(flags()))
+
+  elif op == "list":
+      st = os.stat(log) if os.path.exists(log) else None
+      ino, size = (st.st_ino, st.st_size) if st else (0, 0)
+      cursor = os.environ.get("TUIST_CURSOR", "")
+      reset = True
+      offset = 0
+      if ":" in cursor:
+          c_ino, c_off = cursor.split(":", 1)
+          if c_ino == str(ino) and c_off.isdigit() and int(c_off) <= size:
+              reset, offset = False, int(c_off)
+      events = {}
+      total = 0
+      more = False
+      if st:
+          with open(log, "rb") as f:
+              if reset:
+                  offset = newest(f, size)
+              f.seek(offset)
+              for line in f:
+                  if not line.endswith(b"\\n"):
+                      break
+                  try:
+                      event = json.loads(line)
+                  except ValueError:
+                      offset += len(line)
+                      continue
+                  event.pop("request_headers", None)
+                  event.pop("response_headers", None)
+                  text = json.dumps(event)
+                  total += len(text) + 2 - len(events.get(event["id"], ""))
+                  if events and total > #{@max_network_read_bytes}:
+                      more = True
+                      break
+                  events[event["id"]] = text
+                  offset += len(line)
+      state = json.dumps(dict(flags(), cursor="%d:%d" % (ino, offset), reset=reset, more=more))
+      print(state[:-1] + ', "events": [' + ", ".join(events.values()) + "]}")
+
+  elif op == "show":
+      found = None
+      for record in records():
+          if record.get("id") == os.environ.get("TUIST_REQUEST"):
+              found = record
+      if found is None:
+          sys.exit(#{@request_not_found})
+      for kind in ("request", "response"):
+          found[kind + "_body"] = body(found, kind, #{@max_network_body_bytes})
+      print(json.dumps(found))
+
+  elif op == "har":
+      def iso(ms):
+          return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+      def headers(pairs):
+          return [{"name": k, "value": v} for k, v in (pairs or [])]
+
+      def content(record, kind):
+          b = body(record, kind, 1 << 20)
+          if not b:
+              return {}
+          raw = base64.b64decode(b["base64"])
+          try:
+              return {"text": raw.decode("utf-8")}
+          except UnicodeDecodeError:
+              return {"text": b["base64"], "encoding": "base64"}
+
+      # About what a record takes in the HAR: its line, its bodies as base64,
+      # and the HAR's own keys.
+      def har_size(line, record):
+          total = len(line) + 1000
+          for kind in ("request", "response"):
+              if record.get(kind + "_body"):
+                  try:
+                      total += os.path.getsize(body_path(record, kind)) * 4 // 3
+                  except OSError:
+                      pass
+          return total
+
+      def entry(r):
+          t = r.get("timing") or {}
+          tls = t.get("tls", -1)
+          connect = t.get("connect", -1)
+          request = {
+              "method": r["method"], "url": r["url"], "httpVersion": r.get("protocol") or "HTTP/1.1",
+              "headers": headers(r.get("request_headers")), "cookies": [], "headersSize": -1,
+              "queryString": [{"name": k, "value": v} for k, v in urllib.parse.parse_qsl(urllib.parse.urlsplit(r["url"]).query, keep_blank_values=True)],
+              "bodySize": r.get("request_bytes", 0),
+          }
+          if r.get("request_body"):
+              request["postData"] = dict({"mimeType": r["request_body"].get("mime") or ""}, **content(r, "request"))
+          return {
+              "startedDateTime": iso(r["started_at"]), "time": max(r.get("duration_ms", 0), 0),
+              "request": request,
+              "response": {
+                  "status": r.get("status", 0), "statusText": r.get("error") or "", "httpVersion": r.get("protocol") or "HTTP/1.1",
+                  "headers": headers(r.get("response_headers")), "cookies": [], "redirectURL": "", "headersSize": -1,
+                  "bodySize": r.get("response_bytes", 0),
+                  "content": dict({"size": r.get("response_bytes", 0), "mimeType": r.get("mime") or ""}, **content(r, "response")),
+              },
+              "cache": {},
+              "timings": {"blocked": -1, "dns": t.get("dns", -1), "connect": connect + max(tls, 0) if connect >= 0 else -1,
+                          "ssl": tls, "send": max(t.get("send", 0), 0), "wait": max(t.get("wait", 0), 0), "receive": max(t.get("receive", 0), 0)},
+              "_app": r.get("app"),
+          }
+      # Entries are written one by one, since a capture with bodies can be
+      # larger than what is worth holding in memory.
+      kept = collections.deque()
+      total = left_out = 0
+      if os.path.exists(log):
+          with open(log, "rb") as f:
+              at = 0
+              for line in f:
+                  try:
+                      record = json.loads(line)
+                  except ValueError:
+                      record = {}
+                  if record.get("t") == "e":
+                      kept.append((at, har_size(line, record)))
+                      total += kept[-1][1]
+                      while total > #{@max_har_bytes} and len(kept) > 1:
+                          total -= kept.popleft()[1]
+                          left_out += 1
+                  at += len(line)
+              head = {"version": "1.2", "creator": {"name": "Tuist", "version": "1"}}
+              if left_out:
+                  head["comment"] = "The %d oldest requests are left out to limit the file's size." % left_out
+              sys.stdout.write('{"log": ' + json.dumps(head)[:-1] + ', "entries": [')
+              for index, (at, _) in enumerate(kept):
+                  f.seek(at)
+                  sys.stdout.write((", " if index else "") + json.dumps(entry(json.loads(f.readline()))))
+              print("]}}")
+      else:
+          print(json.dumps({"log": {"version": "1.2", "creator": {"name": "Tuist", "version": "1"}, "entries": []}}))
+  """
+
+  # One program reads and changes a capture (`TUIST_NETWORK_OP`): `list`
+  # the log's lines past `TUIST_CURSOR`, `show` one request with its bodies,
+  # `har` the requests as an HTTP Archive of about #{div(@max_har_bytes, 1_000_000)} MB at most, and
+  # `set` the `paused` and `full` switches the library checks per request. A
+  # cursor is the log's inode and a byte offset, so a cleared log, a new file,
+  # starts over instead of skipping what was written past the old offset.
+  @network_script @prelude <>
+                    @network <>
+                    """
+                    [ -n "$set_dir" ] && [ -d "$netdir" ] || exit #{@network_unavailable}
+                    if [ "$TUIST_NETWORK_OP" = clear ]; then rm -rf "$netdir/requests.jsonl" "$netdir/bodies"; exit 0; fi
+                    if [ "$TUIST_NETWORK_OP" = har ]; then
+                      har="$(mktemp /tmp/tuist-network.XXXXXX)"; trap 'rm -f "$har"' EXIT
+                      NETDIR="$netdir" /usr/bin/python3 - > "$har" <<'PY' || exit 1
+                    #{@network_py}
+                    PY
+                      curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$har" "$TUIST_UPLOAD_URL" >&2 ||
+                        { echo "Uploading the HAR failed." >&2; exit 1; }
+                      wc -c < "$har" | tr -d ' '
+                      exit 0
+                    fi
+                    NETDIR="$netdir" /usr/bin/python3 - <<'PY'
+                    #{@network_py}
+                    PY
+                    """
 
   # The simulated world and the device's settings, one `simctl` verb each.
   # simctl answers some failures with exit status 0: `location set` when the
@@ -1572,6 +1848,7 @@ defmodule Tuist.Sandboxes.Devices do
     logs: @logs_script,
     crashes: @crashes_script,
     crash: @crash_script,
+    network: @network_script,
     record_stop: @record_stop_script,
     screenshot: @screenshot_script,
     view_status: @view_status_script,
@@ -2063,6 +2340,179 @@ defmodule Tuist.Sandboxes.Devices do
       end
     end
   end
+
+  @doc """
+  The requests a session's device recorded past `cursor` (the newest
+  #{@max_network_requests} when nil), and the `cursor` to pass next. A request appears `pending` when it
+  starts and again, whole, when it ends, so a caller keeps the last it saw of
+  each `id`. `reset` means the capture was cleared, or the cursor is not this
+  capture's, and the requests start over. `more` means more are past the
+  cursor already. Also answers whether recording is `paused` and whether it
+  keeps `headers_and_bodies`.
+  """
+  def network_requests(%Sandbox{} = sandbox, opts) do
+    env = with_session(%{"TUIST_NETWORK_OP" => "list", "TUIST_CURSOR" => opts[:cursor] || ""}, opts[:session])
+
+    with {:ok, stdout} <- run(sandbox, :network, env, 60, opts[:device]),
+         {:ok, %{"events" => events} = state} <- decode_network(stdout) do
+      requests =
+        events
+        |> Enum.reduce({%{}, []}, fn %{"id" => id} = event, {by_id, order} ->
+          {Map.put(by_id, id, network_request_summary(event)), if(Map.has_key?(by_id, id), do: order, else: [id | order])}
+        end)
+        |> then(fn {by_id, order} -> order |> Enum.reverse() |> Enum.map(&by_id[&1]) end)
+
+      {:ok,
+       %{
+         requests: requests,
+         cursor: state["cursor"],
+         reset: state["reset"],
+         more: state["more"],
+         paused: state["paused"],
+         headers_and_bodies: state["full"]
+       }}
+    end
+  end
+
+  @doc """
+  One request `network_requests/2` listed, with its headers and its bodies as
+  base64 (up to #{@max_network_body_bytes} bytes each) when it was recorded
+  with headers and bodies.
+  """
+  def network_request(%Sandbox{} = sandbox, id, opts) do
+    env = with_session(%{"TUIST_NETWORK_OP" => "show", "TUIST_REQUEST" => id || ""}, opts[:session])
+
+    with {:ok, stdout} <- run(sandbox, :network, env, 60, opts[:device]),
+         {:ok, record} <- decode_network(stdout) do
+      {:ok,
+       record
+       |> network_request_summary()
+       |> Map.merge(%{
+         request_headers: network_headers(record["request_headers"]),
+         response_headers: network_headers(record["response_headers"]),
+         request_body: network_body(record["request_body"]),
+         response_body: network_body(record["response_body"])
+       })}
+    end
+  end
+
+  @doc """
+  Pauses or resumes recording (`paused`) and keeps or drops headers and
+  bodies (`headers_and_bodies`) for the requests that start next. A value
+  left out stays as it is.
+  """
+  def network_settings(%Sandbox{} = sandbox, params, opts) do
+    with {:ok, paused} <- optional_boolean(params, "paused"),
+         {:ok, full} <- optional_boolean(params, "headers_and_bodies") do
+      env =
+        with_session(
+          %{"TUIST_NETWORK_OP" => "set", "TUIST_PAUSED" => paused, "TUIST_FULL" => full},
+          opts[:session]
+        )
+
+      with {:ok, stdout} <- run(sandbox, :network, env, 60, opts[:device]),
+           {:ok, state} <- decode_network(stdout),
+           do: {:ok, %{paused: state["paused"], headers_and_bodies: state["full"]}}
+    end
+  end
+
+  @doc "Deletes what the capture recorded so far; recording goes on."
+  def network_clear(%Sandbox{} = sandbox, opts) do
+    env = with_session(%{"TUIST_NETWORK_OP" => "clear"}, opts[:session])
+    with {:ok, _} <- run(sandbox, :network, env, 60, opts[:device]), do: {:ok, %{cleared: true}}
+  end
+
+  @doc """
+  Writes the requests as an HTTP Archive and PUTs it to `upload_url`. A capture
+  that would make it larger than about #{div(@max_har_bytes, 1_000_000)} MB
+  loses its oldest requests. Returns the file's size.
+  """
+  def network_har(%Sandbox{} = sandbox, upload_url, opts) do
+    env = with_session(%{"TUIST_NETWORK_OP" => "har", "TUIST_UPLOAD_URL" => upload_url}, opts[:session])
+
+    with {:ok, stdout} <- run(sandbox, :network, env, 300, opts[:device]) do
+      case Integer.parse(String.trim(stdout)) do
+        {size, ""} -> {:ok, %{size_bytes: size}}
+        _ -> {:error, {:simulator_failed, "The sandbox did not report the HAR's size."}}
+      end
+    end
+  end
+
+  defp decode_network(stdout) do
+    case JSON.decode(stdout) do
+      {:ok, %{} = decoded} -> {:ok, decoded}
+      _ -> {:error, {:simulator_failed, "The sandbox's network capture answered something unreadable."}}
+    end
+  end
+
+  defp optional_boolean(params, key) do
+    case Map.get(params, key) do
+      nil -> {:ok, ""}
+      value when is_boolean(value) -> {:ok, to_string(value)}
+      value when value in ["true", "false"] -> {:ok, value}
+      _ -> {:error, {:invalid_input, "`#{key}` is true or false."}}
+    end
+  end
+
+  # What the library recorded (infra/simstream/network/TuistNetwork.m): a
+  # start line (`"t":"s"`) while the request runs, the whole record (`"e"`)
+  # once it ended. Status 0 with an error is a request that got no response.
+  defp network_request_summary(%{"t" => "e"} = record) do
+    record
+    |> network_request_started()
+    |> Map.merge(%{
+      state: if(record["error"], do: "failed", else: "complete"),
+      status: if(record["status"] not in [nil, 0], do: record["status"]),
+      error: record["error"],
+      duration_ms: record["duration_ms"],
+      request_bytes: record["request_bytes"],
+      response_bytes: record["response_bytes"]
+    })
+  end
+
+  defp network_request_summary(record),
+    do:
+      Map.merge(network_request_started(record), %{
+        state: "pending",
+        status: nil,
+        error: nil,
+        duration_ms: nil,
+        request_bytes: nil,
+        response_bytes: nil
+      })
+
+  defp network_request_started(record) do
+    %{
+      id: record["id"],
+      app_id: record["app"],
+      method: record["method"],
+      url: record["url"],
+      # Whole seconds, like the API's other timestamps: the CLI's generated client rejects fractional ones.
+      started_at: record["started_at"] && DateTime.from_unix!(div(record["started_at"], 1000)),
+      started_at_ms: record["started_at"],
+      mime_type: record["mime"],
+      protocol: record["protocol"],
+      timing: network_timing(record["timing"]),
+      headers_and_bodies: record["full"] == true
+    }
+  end
+
+  defp network_timing(%{} = timing) do
+    Map.new([:dns, :connect, :tls, :send, :wait, :receive], fn phase ->
+      ms = timing[Atom.to_string(phase)]
+      {phase, if(is_integer(ms) and ms >= 0, do: ms)}
+    end)
+  end
+
+  defp network_timing(_timing), do: nil
+
+  defp network_headers(pairs) when is_list(pairs), do: for([name, value] <- pairs, do: %{name: name, value: value})
+  defp network_headers(_pairs), do: nil
+
+  defp network_body(%{"base64" => base64} = body),
+    do: %{size: body["size"], mime_type: body["mime"], truncated: body["kept"] < body["size"], base64: base64}
+
+  defp network_body(_body), do: nil
 
   # The simulated world and the device's settings. Each takes the caller's
   # string-keyed `params` and `opts` naming the `device` (a UDID, or `booted`)
@@ -2648,6 +3098,8 @@ defmodule Tuist.Sandboxes.Devices do
   defp exit_error(@crash_not_found, _device, _stderr), do: :crash_not_found
   defp exit_error(@view_unavailable, _device, _stderr), do: :view_unavailable
   defp exit_error(@saved_runtime_gone, _device, _stderr), do: :saved_runtime_gone
+  defp exit_error(@network_unavailable, _device, _stderr), do: :network_unavailable
+  defp exit_error(@request_not_found, _device, _stderr), do: :request_not_found
 
   defp exit_error(@runtime_not_found, device, stderr) do
     available = String.trim(stderr)

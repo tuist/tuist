@@ -249,6 +249,20 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # Network capture: the requests the simulator's apps made, and its switches.
+  def run({:simulator, action}, account, params)
+      when action in [:network_requests, :network_request, :network_settings, :network_clear, :network_har] do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+      case action do
+        :network_requests -> Simulators.network_requests(found, params)
+        :network_request -> Simulators.network_request(found, params["request_id"])
+        :network_settings -> Simulators.network_settings(found, params)
+        :network_clear -> Simulators.network_clear(found)
+        :network_har -> Simulators.network_har(found)
+      end
+    end
+  end
+
   # The simulated world and the device's settings.
   def run({:simulator, action}, account, params)
       when action in [:set_location, :push, :settings, :status_bar, :clipboard, :set_clipboard, :privacy, :apps] do
@@ -1517,6 +1531,16 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "app_not_found",
        "No app with the bundle ID #{app_id} is installed on the device. `list_simulator_apps` lists the installed apps' bundle IDs; install the app with `install_simulator_app` first."}
 
+  defp describe(:network_unavailable),
+    do:
+      {:conflict, "network_unavailable",
+       "This simulator records no network requests: capture runs on iOS simulators created on a host that has it, and not yet on Android emulators. Create a new iOS simulator once its host is replaced."}
+
+  defp describe(:request_not_found),
+    do:
+      {:not_found, "request_not_found",
+       "The simulator recorded no request with that `id`, or its capture was cleared since. List its requests first."}
+
   defp describe(:view_unavailable),
     do:
       {:conflict, "view_unavailable",
@@ -1635,7 +1659,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit egress_policy_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy simulator_limit host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_restore_failed archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error requires_persistent)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit egress_policy_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy simulator_limit host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_restore_failed archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable desktop_view_unavailable desktop_view_unsupported element_not_found element_ambiguous element_disabled element_covered not_a_field device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable persistent_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error requires_persistent network_unavailable request_not_found)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another
@@ -2061,6 +2085,15 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   defp activity(:status_bar, _params, _result), do: {"status_bar", %{}}
+
+  defp activity(:network_settings, params, _result),
+    do:
+      {"network",
+       params
+       |> Map.take(["paused", "headers_and_bodies"])
+       |> Map.new(fn {key, value} -> {String.to_existing_atom(key), value in [true, "true"]} end)}
+
+  defp activity(:network_clear, _params, _result), do: {"network_cleared", %{}}
   defp activity(:set_clipboard, _params, _result), do: {"clipboard", %{}}
 
   defp activity(:privacy, params, _result),

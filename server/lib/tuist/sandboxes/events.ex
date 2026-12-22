@@ -11,7 +11,7 @@ defmodule Tuist.Sandboxes.Events do
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
 
-  @events ~w(created started paused archived failed deleted setup api_command_succeeded simulator_app_launched simulator_started simulator_stopped)
+  @events ~w(created started paused archived failed deleted setup api_command_succeeded simulator_app_launched simulator_network_viewed simulator_started simulator_stopped)
   @stop_events ~w(paused archived failed deleted)
   @boot_sources ~w(template template_fallback disk_snapshot disk_snapshot_archive memory_snapshot archive warm)
 

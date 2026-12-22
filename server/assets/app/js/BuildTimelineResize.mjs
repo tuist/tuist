@@ -1,11 +1,25 @@
-export function bindInspectorResize(divider, { availableWidth, setWidth, signal }) {
-  let preferred;
+// Defaults are the timeline inspector's. `onResize` gets each width the user
+// chooses, not the ones the available space forces.
+export function bindInspectorResize(
+  divider,
+  {
+    availableWidth,
+    setWidth,
+    signal,
+    minWidth = 180,
+    reservedWidth = 260 + 24,
+    defaultWidth = () => Math.min(240, availableWidth() * 0.25),
+    initialWidth,
+    onResize = () => {},
+  },
+) {
+  let preferred = initialWidth;
   let current;
   let drag;
-  const limits = () => ({ min: 180, max: Math.max(180, availableWidth() - 260 - 24) });
+  const limits = () => ({ min: minWidth, max: Math.max(minWidth, availableWidth() - reservedWidth) });
   const update = () => {
     const { min, max } = limits();
-    current = Math.max(min, Math.min(max, preferred ?? Math.min(240, availableWidth() * 0.25)));
+    current = Math.max(min, Math.min(max, preferred ?? defaultWidth()));
     setWidth(current);
     divider.setAttribute("aria-valuemin", min);
     divider.setAttribute("aria-valuemax", max);
@@ -22,6 +36,8 @@ export function bindInspectorResize(divider, { availableWidth, setWidth, signal 
     if (restore) {
       preferred = previous.preferred;
       update();
+    } else if (preferred !== previous.preferred) {
+      onResize(preferred);
     }
     divider.removeAttribute("data-dragging");
     if (divider.hasPointerCapture(previous.id)) divider.releasePointerCapture(previous.id);
@@ -63,6 +79,7 @@ export function bindInspectorResize(divider, { availableWidth, setWidth, signal 
           : current + inlineSign() * (event.key === "ArrowLeft" ? 20 : -20);
     preferred = Math.max(min, Math.min(max, preferred));
     update();
+    onResize(preferred);
   });
   signal.addEventListener("abort", () => finish(), { once: true });
   update();

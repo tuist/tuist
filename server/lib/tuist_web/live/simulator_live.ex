@@ -38,6 +38,7 @@ defmodule TuistWeb.SimulatorLive do
   alias TuistWeb.SandboxesLive
   alias TuistWeb.SimulatorLive.Artifacts
   alias TuistWeb.SimulatorLive.DeviceFrame
+  alias TuistWeb.SimulatorLive.Network
 
   @custom_log_app "__custom__"
   @boot_poll_ms 2_000
@@ -59,6 +60,10 @@ defmodule TuistWeb.SimulatorLive do
 
   @previews_page 20
   @artifacts_page 24
+  # The Network tab's rows per "Show more".
+  @network_page 100
+  # How often the Network tab asks the Mac for new requests while it shows.
+  @network_poll_ms 2_000
 
   @impl true
   def mount(
@@ -139,7 +144,22 @@ defmodule TuistWeb.SimulatorLive do
         artifact_entries: [],
         artifact_count: 0,
         can_capture: Authorization.authorize(:sandboxes_update, user, account) == :ok,
-        capturing: false
+        capturing: false,
+        panel_tab: :activity,
+        activity_marks: [],
+        network_state: :loading,
+        network_requests: [],
+        network_cursor: nil,
+        network_polling?: false,
+        network_paused: false,
+        network_full: false,
+        network_filter: "",
+        network_kind: "all",
+        network_range: nil,
+        network_limit: @network_page,
+        network_selected: nil,
+        network_detail_tab: "headers",
+        network_exporting: false
       )
       |> load_activity(@activity_page)
 
@@ -330,6 +350,57 @@ defmodule TuistWeb.SimulatorLive do
     end
   end
 
+  def handle_event("panel_tab", %{"tab" => tab}, socket) when tab in ["activity", "network"] do
+    {:noreply, socket |> assign(panel_tab: String.to_existing_atom(tab)) |> poll_network()}
+  end
+
+  def handle_event("show_more_requests", _params, socket),
+    do: {:noreply, update(socket, :network_limit, &min(&1 + @network_page, Network.max_requests()))}
+
+  def handle_event("network_filter", %{"filter" => filter}, socket),
+    do: {:noreply, assign(socket, network_filter: filter)}
+
+  def handle_event("network_kind", %{"kind" => kind}, socket) do
+    if kind in Network.kinds(), do: {:noreply, assign(socket, network_kind: kind)}, else: {:noreply, socket}
+  end
+
+  # The waterfall's drag, in milliseconds since the epoch on the requests' clock.
+  def handle_event("network_range", %{"from" => from, "to" => to}, socket) when is_integer(from) and is_integer(to) do
+    {:noreply, assign(socket, network_range: if(to > from, do: {from, to}))}
+  end
+
+  def handle_event("network_range_clear", _params, socket), do: {:noreply, assign(socket, network_range: nil)}
+
+  def handle_event("network_select", %{"id" => id}, %{assigns: %{simulator: simulator}} = socket) do
+    {:noreply,
+     socket
+     |> assign(network_selected: :loading, network_detail_tab: "headers")
+     |> start_async(:network_detail, fn -> Simulators.network_request(simulator, id) end)}
+  end
+
+  def handle_event("network_back", _params, socket), do: {:noreply, assign(socket, network_selected: nil)}
+
+  def handle_event("network_detail_tab", %{"tab" => tab}, socket) when tab in ~w(headers request response timing),
+    do: {:noreply, assign(socket, network_detail_tab: tab)}
+
+  # The toggle sends `checked` as a boolean, the detail's Turn on button as text.
+  def handle_event("network_full", %{"checked" => checked}, socket),
+    do: {:noreply, network_settings(socket, %{"headers_and_bodies" => checked in [true, "true"]})}
+
+  def handle_event("network_pause", %{"paused" => paused}, socket),
+    do: {:noreply, network_settings(socket, %{"paused" => paused == "true"})}
+
+  def handle_event("network_clear", _params, socket) do
+    if allowed?(socket) do
+      case network_query(socket, :network_clear, %{}) do
+        {:ok, _} -> {:noreply, assign(socket, network_requests: [], network_range: nil, network_limit: @network_page)}
+        _error -> {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("load_more_artifacts", _params, %{assigns: %{artifact_entries: [_ | _] = entries}} = socket) do
     %{selected_account: account, simulator_id: id} = socket.assigns
     last = List.last(entries).artifact
@@ -342,9 +413,18 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply, assign(socket, artifact_entries: entries ++ more)}
   end
 
+  def handle_event("network_har", _params, %{assigns: %{network_exporting: false, simulator: simulator}} = socket) do
+    {:noreply,
+     socket
+     |> assign(network_exporting: true)
+     |> start_async(:network_har, fn -> Simulators.network_har(simulator) end)}
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_info(:poll_network, socket), do: {:noreply, socket |> assign(network_polling?: false) |> poll_network()}
+
   def handle_info(:poll_boot, socket), do: {:noreply, open_when_ready(socket)}
   def handle_info(:poll_pause, %{assigns: %{state: :pausing}} = socket), do: {:noreply, stay_paused(socket)}
   def handle_info(:poll_pause, socket), do: {:noreply, socket}
@@ -375,6 +455,7 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply,
      socket
      |> assign(activity_empty?: false, activity_count: min(count, limit))
+     |> assign(activity_marks: Enum.take([activity_mark(activity) | socket.assigns.activity_marks], @activity_page))
      |> assign(activity_more?: socket.assigns.activity_more? or count > limit)
      |> stream_insert(:activity, activity, at: 0, limit: limit)}
   end
@@ -464,6 +545,88 @@ defmodule TuistWeb.SimulatorLive do
   def handle_async(:apps, {:ok, {:error, _reason}}, socket), do: {:noreply, assign(socket, apps_loading: false)}
   def handle_async(:apps, {:exit, _reason}, socket), do: {:noreply, assign(socket, apps_loading: false)}
 
+  def handle_async(:network, {:ok, {:ok, read}}, socket) do
+    socket =
+      assign(socket,
+        network_state: :ready,
+        network_requests: Network.merge(socket.assigns.network_requests, read),
+        network_cursor: read.cursor,
+        network_paused: read.paused,
+        network_full: read.headers_and_bodies
+      )
+
+    {:noreply, schedule_network(socket, if(read.more, do: 0, else: @network_poll_ms))}
+  end
+
+  def handle_async(:network, {:ok, {:error, :network_unavailable}}, socket),
+    do: {:noreply, assign(socket, network_state: :unavailable, network_polling?: false)}
+
+  def handle_async(:network, _result, socket) do
+    state = if socket.assigns.network_state == :ready, do: :ready, else: :error
+    {:noreply, socket |> assign(network_state: state) |> schedule_network(@network_poll_ms * 3)}
+  end
+
+  def handle_async(:network_detail, {:ok, {:ok, request}}, %{assigns: %{network_selected: :loading}} = socket),
+    do: {:noreply, assign(socket, network_selected: request)}
+
+  def handle_async(:network_detail, _result, socket), do: {:noreply, assign(socket, network_selected: nil)}
+
+  def handle_async(:network_har, {:ok, {:ok, %{url: url}}}, socket) do
+    {:noreply, socket |> assign(network_exporting: false) |> push_event("simulator-network-download", %{url: url})}
+  end
+
+  def handle_async(:network_har, _result, socket) do
+    {:noreply,
+     socket
+     |> assign(network_exporting: false)
+     |> put_flash(:error, dgettext("dashboard_sandboxes", "Couldn't export the requests. Try again."))}
+  end
+
+  # Reads past the cursor while the Network tab shows, one read at a time.
+  defp poll_network(%{assigns: %{panel_tab: :network, network_polling?: false, network_state: state}} = socket)
+       when state != :unavailable do
+    %{simulator: simulator, network_cursor: cursor} = socket.assigns
+
+    if simulator.state == :ready do
+      socket
+      |> assign(network_polling?: true)
+      |> start_async(:network, fn -> Simulators.network_requests(simulator, %{"cursor" => cursor}) end)
+    else
+      schedule_network(socket, @network_poll_ms)
+    end
+  end
+
+  defp poll_network(socket), do: socket
+
+  defp schedule_network(%{assigns: %{panel_tab: :network}} = socket, delay) do
+    Process.send_after(self(), :poll_network, delay)
+    assign(socket, network_polling?: true)
+  end
+
+  defp schedule_network(socket, _delay), do: assign(socket, network_polling?: false)
+
+  defp network_settings(socket, params) do
+    if allowed?(socket) do
+      case network_query(socket, :network_settings, params) do
+        {:ok, %{paused: paused, headers_and_bodies: full}} -> assign(socket, network_paused: paused, network_full: full)
+        _ -> socket
+      end
+    else
+      socket
+    end
+  end
+
+  # A change the timeline shows, as one through the API would.
+  defp network_query(%{assigns: %{selected_account: account, current_user: user, simulator: simulator}}, action, params) do
+    params = Map.put(params, "simulator_id", simulator.id)
+
+    {:simulator, action}
+    |> Query.run(account, params)
+    |> Query.record_activity({:simulator, action}, account, params, user, :dashboard)
+  end
+
+  defp activity_mark(activity), do: %{at: activity.inserted_at, label: activity_title(activity)}
+
   # A dropped socket reopens the view; the timeline shows the page opening it once.
   defp record_view(%{assigns: %{viewed?: true}} = socket), do: socket
 
@@ -481,7 +644,8 @@ defmodule TuistWeb.SimulatorLive do
       activity_limit: limit,
       activity_count: length(activities),
       activity_more?: older != [],
-      activity_empty?: activities == []
+      activity_empty?: activities == [],
+      activity_marks: Enum.map(activities, &activity_mark/1)
     )
     |> stream(:activity, activities, limit: limit, reset: true)
   end

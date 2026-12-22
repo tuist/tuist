@@ -1087,6 +1087,65 @@ defmodule Tuist.Sandboxes.Simulators do
   def crash(%Simulator{} = simulator, name),
     do: on_device(simulator, &Devices.crash(&1, simulator.device_id, name, simulator.id))
 
+  # Network capture, iOS only: every app on a simulator records its HTTP(S)
+  # requests from the start (`Devices.network_requests/2`), metadata only
+  # until `headers_and_bodies` is turned on. The capture stays on its Mac and
+  # goes with the simulator; a HAR export is an upload like a recording.
+
+  @doc """
+  The requests the simulator's apps made past `params["cursor"]`
+  (`Devices.network_requests/2`). A first read, without a cursor, that finds
+  requests records the account's `simulator_network_viewed` activation event.
+  """
+  def network_requests(%Simulator{} = simulator, params) do
+    cursor = params["cursor"]
+
+    on_network(simulator, fn host ->
+      with {:ok, %{requests: [_ | _]}} = result <-
+             Devices.network_requests(host, Keyword.put(device_opts(simulator), :cursor, cursor)) do
+        if cursor in [nil, ""], do: Events.record(host, "simulator_network_viewed")
+        result
+      end
+    end)
+  end
+
+  @doc "One request with its headers and bodies (`Devices.network_request/3`)."
+  def network_request(%Simulator{} = simulator, id),
+    do: on_network(simulator, &Devices.network_request(&1, id, device_opts(simulator)))
+
+  @doc "Pauses or resumes recording and keeps or drops headers and bodies (`Devices.network_settings/3`)."
+  def network_settings(%Simulator{} = simulator, params),
+    do: on_network(simulator, &Devices.network_settings(&1, params, device_opts(simulator)))
+
+  @doc "Deletes the requests recorded so far (`Devices.network_clear/2`)."
+  def network_clear(%Simulator{} = simulator),
+    do: on_network(simulator, &Devices.network_clear(&1, device_opts(simulator)))
+
+  @doc """
+  Exports the requests as an HTTP Archive to the account's storage, as
+  an upload (`Uploads`), deleted soon after its download `url` expires at
+  `expires_at`.
+  """
+  def network_har(%Simulator{} = simulator) do
+    account = Repo.get!(Account, simulator.account_id)
+
+    on_network(simulator, fn host ->
+      upload =
+        Uploads.create(account, host,
+          content_disposition: ~s(attachment; filename="simulator-#{String.slice(simulator.id, 0, 8)}.har")
+        )
+
+      with {:ok, %{size_bytes: size}} <- Devices.network_har(host, upload.upload_url, device_opts(simulator)) do
+        {:ok,
+         %{mime_type: "application/har+json", size_bytes: size, url: upload.download_url, expires_at: upload.expires_at}}
+      end
+    end)
+  end
+
+  # Android emulators record nothing yet.
+  defp on_network(%Simulator{platform: :android}, _fun), do: {:error, :network_unavailable}
+  defp on_network(%Simulator{} = simulator, fun), do: on_device(simulator, fun)
+
   # The simulated world and the device's settings, iOS only: each runs one
   # `Devices` script on the simulator's own device.
 

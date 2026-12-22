@@ -252,6 +252,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
           env["TUIST_TARGET"] -> "390 844\n" <> image
           env["TUIST_SINCE"] -> "0\nApp[42:1] launched\n"
           env["TUIST_CRASH"] -> ~s({"app_name":"App"})
+          env["TUIST_NETWORK_OP"] == "set" -> ~s({"paused": true, "full": false})
+          env["TUIST_NETWORK_OP"] -> network_list_stdout()
           env["TUIST_HELPER_PORT"] -> udid <> "\n0\n" <> JSON.encode!(devices)
           true -> udid <> "\n" <> JSON.encode!(devices)
         end
@@ -306,6 +308,33 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              |> json_response(:ok)
 
     assert_received {:exec, ^sandbox_id, %{"TUIST_DEVICE" => ^udid, "TUIST_CRASH" => "App-2026-12-14-120000.ips"}}
+
+    assert %{
+             "requests" => [
+               %{
+                 "id" => "r1",
+                 "state" => "complete",
+                 "status" => 200,
+                 "started_at" => "2025-12-22T10:40:00Z",
+                 "started_at_ms" => 1_766_400_000_000
+               }
+             ],
+             "cursor" => "3:90",
+             "paused" => false
+           } =
+             ci
+             |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/network/requests?cursor=3:40")
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id,
+                     %{"TUIST_SESSION" => ^id, "TUIST_NETWORK_OP" => "list", "TUIST_CURSOR" => "3:40"}}
+
+    assert %{"paused" => true, "headers_and_bodies" => false} =
+             ci
+             |> patch(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/network", %{paused: true})
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_NETWORK_OP" => "set", "TUIST_PAUSED" => "true"}}
 
     # The body cannot point the action at another session or Mac.
     ci
@@ -4169,5 +4198,19 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert get_resp_header(conn, "retry-after") == ["30"]
       assert Repo.reload!(sandbox).egress == nil
     end
+  end
+
+  defp network_list_stdout do
+    request = %{
+      "t" => "e",
+      "id" => "r1",
+      "method" => "GET",
+      "url" => "https://api.test/",
+      "started_at" => 1_766_400_000_000,
+      "status" => 200,
+      "duration_ms" => 80
+    }
+
+    JSON.encode!(%{paused: false, full: false, cursor: "3:90", reset: false, more: false, events: [request]})
   end
 end

@@ -729,6 +729,65 @@ defmodule Tuist.Sandboxes.Schemas do
         }
       })
 
+  def response(:simulator_network_requests),
+    do:
+      object("SimulatorNetworkRequests", %{
+        requests: array(network_request()),
+        cursor: %Schema{type: :string, description: "Pass it as `cursor` to get only what was recorded since."},
+        reset: %Schema{
+          type: :boolean,
+          description: "The capture was cleared, or `cursor` is not this capture's: drop the requests you kept."
+        },
+        more: %Schema{type: :boolean, description: "More requests are past `cursor` already; ask again at once."},
+        paused: %Schema{type: :boolean, description: "Recording is paused."},
+        headers_and_bodies: %Schema{
+          type: :boolean,
+          description: "Requests that start now keep their headers and bodies, not only their metadata."
+        }
+      })
+
+  def response(:simulator_network_request) do
+    header = object("SimulatorNetworkHeader", %{name: %Schema{type: :string}, value: %Schema{type: :string}})
+
+    body =
+      object("SimulatorNetworkBody", %{
+        size: %Schema{type: :integer, description: "The whole body's size in bytes."},
+        mime_type: %Schema{type: :string, nullable: true},
+        truncated: %Schema{type: :boolean, description: "`base64` holds only the body's first bytes."},
+        base64: %Schema{type: :string}
+      })
+
+    summary = network_request()
+
+    %{
+      summary
+      | title: "SimulatorNetworkRequestDetail",
+        properties:
+          Map.merge(summary.properties, %{
+            request_headers: %{array(header) | nullable: true},
+            response_headers: %{array(header) | nullable: true},
+            request_body: %{body | nullable: true},
+            response_body: %{body | nullable: true}
+          }),
+        required: Enum.sort(summary.required ++ [:request_headers, :response_headers, :request_body, :response_body])
+    }
+  end
+
+  def response(:update_simulator_network),
+    do:
+      object("SimulatorNetworkSettings", %{paused: %Schema{type: :boolean}, headers_and_bodies: %Schema{type: :boolean}})
+
+  def response(:clear_simulator_network), do: object("SimulatorNetworkCleared", %{cleared: boolean()})
+
+  def response(:export_simulator_network_har),
+    do:
+      object("SimulatorNetworkHar", %{
+        mime_type: %Schema{type: :string},
+        size_bytes: integer(),
+        url: %Schema{type: :string, description: "Where to download the HAR file until `expires_at`."},
+        expires_at: timestamp()
+      })
+
   def response(:start_simulator_recording),
     do:
       object("SimulatorRecording", %{
@@ -1310,6 +1369,40 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(:simulator_network_requests) do
+    %{
+      simulator_id: uuid(),
+      cursor: %Schema{
+        type: :string,
+        maxLength: 64,
+        description:
+          "The `cursor` the last call answered, to get only what was recorded since. Omitted, the newest requests."
+      }
+    }
+  end
+
+  defp fields(:simulator_network_request) do
+    %{
+      simulator_id: uuid(),
+      request_id: %Schema{type: :string, minLength: 1, maxLength: 64, description: "The request's `id` from the list."}
+    }
+  end
+
+  defp fields(:update_simulator_network) do
+    %{
+      simulator_id: uuid(),
+      paused: %Schema{type: :boolean, description: "Stops recording until set back to false."},
+      headers_and_bodies: %Schema{
+        type: :boolean,
+        description:
+          "Keeps headers and bodies (up to 1 MB each) of the requests that start from now on, and their URLs' query values. Authorization and cookie headers stay hidden."
+      }
+    }
+  end
+
+  defp fields(action) when action in [:clear_simulator_network, :export_simulator_network_har],
+    do: %{simulator_id: uuid()}
+
   defp fields(:simulator_crash) do
     %{
       simulator_id: uuid(),
@@ -1749,6 +1842,16 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
   defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]
   defp required(:simulator_crash), do: [:account_handle, :simulator_id, :name]
+  defp required(:simulator_network_request), do: [:account_handle, :simulator_id, :request_id]
+
+  defp required(action)
+       when action in [
+              :simulator_network_requests,
+              :update_simulator_network,
+              :clear_simulator_network,
+              :export_simulator_network_har
+            ], do: [:account_handle, :simulator_id]
+
   defp required(:push_simulator_notification), do: [:account_handle, :simulator_id, :app_id, :payload]
   defp required(:set_simulator_clipboard), do: [:account_handle, :simulator_id, :text]
   defp required(:simulator_privacy), do: [:account_handle, :simulator_id, :action, :service]
@@ -1793,7 +1896,9 @@ defmodule Tuist.Sandboxes.Schemas do
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
       location =
-        if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id, :snapshot_id], do: :path, else: :query
+        if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id, :snapshot_id, :request_id],
+          do: :path,
+          else: :query
 
       parameter = [in: location, type: type, required: key in schema.required]
       # An object in the query, such as `labels`, is sent as `labels[key]=value`.
@@ -1938,6 +2043,51 @@ defmodule Tuist.Sandboxes.Schemas do
             else: "With `short`: the screen reduced to what an agent acts on, instead of `elements`."
           )
     }
+  end
+
+  # A request a simulator's app made, as its network capture recorded it.
+  defp network_request do
+    nullable_ms = %Schema{type: :integer, nullable: true}
+
+    object("SimulatorNetworkRequest", %{
+      id: %Schema{type: :string, description: "Names the request to get it with its headers and bodies."},
+      app_id: %Schema{type: :string, description: "The bundle identifier of the app that made it."},
+      method: %Schema{type: :string},
+      url: %Schema{
+        type: :string,
+        description: "With query values replaced by `*` unless the request kept its headers and bodies."
+      },
+      state: %Schema{
+        type: :string,
+        enum: ["pending", "complete", "failed"],
+        description: "`failed` got no response, `error` says why."
+      },
+      status: %Schema{type: :integer, nullable: true, description: "The HTTP status."},
+      error: %Schema{type: :string, nullable: true},
+      started_at: %{timestamp() | nullable: true},
+      started_at_ms: %Schema{
+        type: :integer,
+        nullable: true,
+        description: "When it started, in milliseconds since the Unix epoch, to order requests within a second."
+      },
+      duration_ms: nullable_ms,
+      request_bytes: nullable_ms,
+      response_bytes: nullable_ms,
+      mime_type: %Schema{type: :string, nullable: true},
+      protocol: %Schema{type: :string, nullable: true, description: "Such as `h2` or `http/1.1`."},
+      timing: %Schema{
+        type: :object,
+        nullable: true,
+        description: "Milliseconds in each phase; null when it did not happen, such as on a reused connection.",
+        properties: Map.new([:dns, :connect, :tls, :send, :wait, :receive], &{&1, nullable_ms}),
+        required: [:connect, :dns, :receive, :send, :tls, :wait],
+        additionalProperties: false
+      },
+      headers_and_bodies: %Schema{
+        type: :boolean,
+        description: "It was recorded with its headers and bodies, which getting it returns."
+      }
+    })
   end
 
   defp array(items), do: %Schema{type: :array, items: items}

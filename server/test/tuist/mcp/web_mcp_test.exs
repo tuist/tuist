@@ -79,7 +79,8 @@ defmodule Tuist.MCP.WebMCPTest do
     # so browser agents, which get these tools without asking, never get them.
     guest_commands =
       ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot list_sandbox_commands get_simulator_logs list_simulator_crashes get_simulator_crash
-         get_simulator_clipboard list_simulator_apps)
+         get_simulator_clipboard list_simulator_apps list_simulator_network_requests get_simulator_network_request
+         export_simulator_network_har)
 
     # Browser tools inherit page access; organization-wide analytics are exclusive to explicit MCP connections.
     not_offered = account_spanning ++ admin_only ++ guest_commands ++ ["get_organization_context"]

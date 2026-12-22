@@ -184,7 +184,8 @@
      beside it and moves below on narrower screens. */
   & > [data-part="workspace"] {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+    /* The SimulatorPanel hook sets the width the divider was dragged to. */
+    grid-template-columns: minmax(0, 1fr) var(--simulator-panel-width, 380px);
     align-items: start;
     gap: var(--noora-spacing-6);
 
@@ -200,9 +201,42 @@
 
   & [data-part="panel"] {
     display: flex;
+    position: relative;
     flex-direction: column;
     gap: var(--noora-spacing-6);
     min-width: 0;
+  }
+
+  /* Fills the gap between the device and the panel, and draws its line only
+     while it is used. */
+  & [data-part="panel-divider"] {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(-1 * var(--noora-spacing-6));
+    outline: none;
+    cursor: col-resize;
+    width: var(--noora-spacing-6);
+    touch-action: none;
+    user-select: none;
+
+    &::after {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: calc(50% - 1px);
+      background: transparent;
+      width: 2px;
+      content: "";
+    }
+
+    &:hover::after,
+    &:focus-visible::after,
+    &[data-dragging]::after {
+      background: var(--noora-chart-primary);
+    }
+
+    @media (width <= 1100px) {
+      display: none;
+    }
   }
 
   /* Status pill in the card header, driven by the hook. */
@@ -666,7 +700,7 @@
 
   /* The activity timeline: newest first, each entry an icon on a rail, what
      happened, then who, from where and when. Beside the device it ends where
-     the device card does; the SimulatorActivity hook marks the entries that
+     the device card does; the SimulatorFeed hook marks the entries that
      don't fit, which "Show more" reveals. */
   & [data-part="activity-empty"] {
     margin: 0;
@@ -686,7 +720,8 @@
     }
   }
 
-  & [data-part="activity-item"][data-clipped="true"] {
+  & [data-part="activity-item"][data-clipped="true"],
+  & [data-part="net-row"][data-clipped="true"] {
     display: none;
   }
 
@@ -697,26 +732,27 @@
 
   /* When entries are cut, the card reaches the device card's bottom edge and
      the space left under the last whole entry goes above "Show more". With
-     few entries it keeps its own height. */
-  & [data-part="panel"]:has([data-part="activity-item"][data-clipped="true"]) {
+     few entries it keeps its own height. The network requests do the same. */
+  & [data-part="panel"]:has(> .noora-card:not([hidden]) [data-clipped="true"]) {
     align-self: stretch;
 
-    & > #simulator-activity-card {
+    & > .noora-card:not([hidden]) {
       flex: 1;
     }
 
-    & [data-part="activity-section"] {
+    & [data-part="activity-section"],
+    & [data-part="net-section"] {
       display: flex;
       flex: 1;
       flex-direction: column;
     }
 
-    & [data-part="activity-more"] {
+    & [data-part="feed-more"] {
       margin-block-start: auto;
     }
   }
 
-  & [data-part="activity-more"] {
+  & [data-part="feed-more"] {
     display: flex;
     justify-content: center;
 
@@ -1116,4 +1152,579 @@
   padding-block-end: var(--noora-spacing-6);
   width: min(720px, 92vw);
   max-width: 720px;
+}
+
+/* The panel's Activity and Network tabs, the Network card and the rail the
+   panel collapses to. */
+#simulator {
+  & [data-part="panel-tabs"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+
+    & > .noora-tab-menu-horizontal {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  & #simulator-activity-card[hidden] {
+    display: none;
+  }
+
+  /* The panel gives its column to the device and leaves the rail. */
+  & > [data-part="workspace"] > [data-part="panel-rail"] {
+    display: none;
+  }
+
+  & > [data-part="workspace"][data-collapsed] {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    & > [data-part="panel"] {
+      display: none;
+    }
+
+    & > [data-part="panel-rail"] {
+      display: flex;
+    }
+  }
+
+  & [data-part="panel-rail"] {
+    flex-direction: column;
+    align-items: center;
+    gap: var(--noora-spacing-2);
+    box-shadow: inset 0 0 0 1px var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-4, 12px);
+    background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-3);
+
+    & > button {
+      display: inline-flex;
+      position: relative;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      border: 0;
+      border-radius: var(--noora-radius-3, 8px);
+      background: transparent;
+      width: 32px;
+      height: 32px;
+      color: var(--noora-surface-label-secondary);
+
+      &:hover {
+        background: var(--noora-surface-background-secondary);
+      }
+
+      & svg {
+        width: 18px;
+        height: 18px;
+      }
+    }
+
+    & [data-part="rail-divider"] {
+      background: var(--noora-surface-border-primary);
+      width: 20px;
+      height: 1px;
+    }
+
+    & [data-part="rail-badge"] {
+      position: absolute;
+      top: 1px;
+      right: 0;
+      border-radius: 999px;
+      background: var(--noora-red-500);
+      padding: 0 3px;
+      min-width: 14px;
+      height: 14px;
+      color: white;
+      font: 600 9px/14px system-ui;
+    }
+  }
+
+  & #simulator-network-card {
+    & [data-part="connection"][data-state="paused"] > [data-part="dot"] {
+      background: var(--noora-yellow-500);
+    }
+  }
+
+  & [data-part="net-section"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="net-toggle"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+
+    & [data-part="trigger"] {
+      display: inline-flex;
+      cursor: help;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--noora-surface-label-secondary);
+
+      & svg {
+        width: 16px;
+        height: 16px;
+      }
+    }
+  }
+
+  & [data-part="net-empty"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  /* Where the list ends, once there is nothing more to show. */
+  & [data-part="net-limit"] {
+    margin: 0;
+    color: var(--noora-surface-label-tertiary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+    text-align: center;
+
+    [data-part="feed-more"]:has(button:not([hidden])) + & {
+      display: none;
+    }
+  }
+
+  & [data-part="net-search"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    box-shadow: inset 0 0 0 1px var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-3, 8px);
+    background: var(--noora-surface-input-primary, var(--noora-surface-background-primary));
+    padding: 6px 10px;
+    color: var(--noora-surface-label-secondary);
+
+    & svg {
+      flex: none;
+      width: 16px;
+      height: 16px;
+    }
+
+    & input {
+      flex: 1;
+      outline: 0;
+      border: 0;
+      background: transparent;
+      min-width: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+  }
+
+  & [data-part="net-chips"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="net-chip"] {
+    cursor: pointer;
+    border: 0;
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    padding: 2px 10px;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+
+    & span {
+      margin-inline-start: 4px;
+      opacity: 0.7;
+    }
+
+    &[data-selected] {
+      background: var(--noora-surface-label-primary);
+      color: var(--noora-surface-background-primary);
+    }
+  }
+
+  & [data-part="net-waterfall"] {
+    position: relative;
+    outline: none;
+    cursor: crosshair;
+    padding-top: 18px;
+    user-select: none;
+    touch-action: none;
+  }
+
+  & [data-part="net-wf-lanes"] {
+    position: relative;
+    border-radius: 6px;
+    background: var(--noora-surface-background-secondary);
+  }
+
+  & [data-part="net-wf-bar"] {
+    position: absolute;
+    border-radius: 3px;
+    background: var(--noora-purple-500);
+    transition: opacity 100ms;
+
+    /* Hovering a request in the list picks out its bar. */
+    [data-highlighting] > &:not([data-highlighted]) {
+      opacity: 0.15;
+    }
+
+    &[data-highlighted] {
+      z-index: 2;
+      box-shadow: 0 0 0 1px var(--noora-surface-label-primary);
+      min-width: 4px;
+    }
+
+    &[data-kind="img"] {
+      background: var(--noora-blue-500, #3b82f6);
+    }
+
+    &[data-kind="doc"] {
+      background: var(--noora-green-500);
+    }
+
+    &[data-kind="failed"] {
+      /* Over the bars sharing its lane, so a burst can't hide a failure. */
+      z-index: 1;
+      background: var(--noora-red-500);
+    }
+
+    &[data-kind="pending"] {
+      background: repeating-linear-gradient(90deg, var(--noora-surface-label-tertiary) 0 4px, transparent 4px 7px);
+    }
+  }
+
+  & [data-part="net-wf-mark"] {
+    position: absolute;
+    top: 0;
+    bottom: 16px;
+    z-index: 1;
+    border-left: 1px dashed var(--noora-surface-label-tertiary);
+    pointer-events: none;
+
+    & span {
+      position: absolute;
+      top: 0;
+      left: 3px;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) 10px/14px system-ui;
+      white-space: nowrap;
+    }
+
+    &[data-align="end"] span {
+      right: 3px;
+      left: auto;
+    }
+  }
+
+  /* The focus preview and the hover cursor follow the build timeline's. */
+  & [data-part="net-wf-selection"] {
+    position: absolute;
+    top: 0;
+    bottom: 16px;
+    z-index: 2;
+    box-sizing: border-box;
+    border-inline: 1px solid var(--noora-chart-primary);
+    background: color-mix(in srgb, var(--noora-chart-primary) 16%, transparent);
+    pointer-events: none;
+  }
+
+  & [data-part="net-wf-duration"] {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 1px solid var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-3);
+    background: var(--noora-surface-background-primary);
+    padding: 0 var(--noora-spacing-3);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  & [data-part="net-wf-cursor"] {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  & [data-part="net-wf-cursor-line"] {
+    position: absolute;
+    top: 16px;
+    bottom: 16px;
+    border-left: 1px dashed var(--noora-chart-primary);
+  }
+
+  & [data-part="net-wf-cursor-time"] {
+    position: absolute;
+    top: 0;
+    border-radius: var(--noora-radius-3);
+    background: var(--noora-chart-primary);
+    padding: 0 var(--noora-spacing-3);
+    color: var(--noora-neutral-light-50, #fff);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  & [data-part="net-range-tag"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  & [data-part="net-wf-axis"] {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 2px;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) 10px/14px system-ui;
+  }
+
+  & [data-part="net-list"] {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  & [data-part="net-row"] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    cursor: pointer;
+    margin-inline: calc(-1 * var(--noora-spacing-3));
+    border-block-end: 1px solid var(--noora-surface-border-primary);
+    border-radius: 6px;
+    padding: var(--noora-spacing-3);
+
+    &:hover {
+      background: var(--noora-surface-background-secondary);
+    }
+
+    &[data-failed] [data-part="net-path"] {
+      color: var(--noora-red-500);
+    }
+  }
+
+  & [data-part="net-row-main"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    min-width: 0;
+
+    /* A long error leaves room for the path and keeps the row to its two lines. */
+    & > .noora-badge {
+      flex: none;
+      box-sizing: border-box;
+      max-width: 55%;
+
+      & > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+  }
+
+  & [data-part="net-method"] {
+    flex: none;
+    min-width: 34px;
+    color: var(--noora-surface-label-secondary);
+    font: 600 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  & [data-part="net-path"] {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--noora-surface-label-primary);
+    font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & [data-part="net-row-meta"] {
+    display: flex;
+    gap: var(--noora-spacing-3);
+    padding-inline-start: calc(34px + var(--noora-spacing-3));
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    white-space: nowrap;
+
+    /* The host gives way first in a narrow panel. */
+    & > :first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    & time {
+      margin-inline-start: auto;
+    }
+  }
+
+  & [data-part="net-pending"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+
+    & [data-part="spinner"] {
+      animation: simulator-network-spin 1s linear infinite;
+      border: 2px solid var(--noora-surface-border-primary);
+      border-top-color: var(--noora-surface-label-secondary);
+      border-radius: 999px;
+      width: 10px;
+      height: 10px;
+    }
+  }
+
+  & [data-part="net-detail"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="net-detail-top"] {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--noora-spacing-3);
+  }
+
+  & [data-part="net-detail-title"] {
+    display: flex;
+    align-items: baseline;
+    gap: var(--noora-spacing-3);
+  }
+
+  & [data-part="net-url"] {
+    color: var(--noora-surface-label-primary);
+    font: 13px/19px ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="net-detail-badges"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="net-subhead"] {
+    margin: var(--noora-spacing-2) 0 0;
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+  }
+
+  & [data-part="net-kv"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+    margin: 0;
+
+    & > div {
+      display: grid;
+      grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+      gap: var(--noora-spacing-3);
+    }
+
+    & dt,
+    & dd {
+      margin: 0;
+      font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+      overflow-wrap: anywhere;
+    }
+
+    & dt {
+      color: var(--noora-surface-label-secondary);
+    }
+
+    & dd {
+      color: var(--noora-surface-label-primary);
+    }
+  }
+
+  & [data-part="net-body"] {
+    margin: 0;
+    border-radius: 6px;
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-3);
+    max-height: 480px;
+    overflow: auto;
+    color: var(--noora-surface-label-primary);
+    font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="net-timing"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="net-timing-row"] {
+    display: grid;
+    grid-template-columns: 70px 1fr 56px;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    & > span:last-child {
+      color: var(--noora-surface-label-primary);
+      text-align: end;
+    }
+  }
+
+  & [data-part="net-bar"] {
+    position: relative;
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    height: 8px;
+
+    & > span {
+      position: absolute;
+      inset-block: 0;
+      border-radius: 999px;
+      background: var(--noora-purple-500);
+    }
+  }
+
+  & [data-part="net-off-note"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    border-radius: 8px;
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    & svg {
+      flex: none;
+      width: 16px;
+      height: 16px;
+    }
+
+    & strong {
+      color: var(--noora-surface-label-primary);
+      font-weight: 500;
+    }
+
+    & .noora-button {
+      flex: none;
+    }
+  }
+}
+
+@keyframes simulator-network-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

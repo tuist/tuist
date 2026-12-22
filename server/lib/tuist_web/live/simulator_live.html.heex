@@ -182,7 +182,13 @@
 
   <%!-- Both tabs stay rendered: the SimulatorScreen hook streams the device and
   follows the log, so hiding a tab keeps the stream and the log's lines. --%>
-  <div :if={@simulator} data-part="workspace" hidden={@selected_tab != :live}>
+  <div
+    :if={@simulator}
+    id="simulator-workspace"
+    phx-hook="SimulatorPanel"
+    data-part="workspace"
+    hidden={@selected_tab != :live}
+  >
     <.card
       id="simulator-card"
       title={dgettext("dashboard_sandboxes", "Live view")}
@@ -350,8 +356,75 @@
     </.card>
 
     <div data-part="panel">
+      <div
+        id="simulator-panel-divider"
+        phx-update="ignore"
+        data-part="panel-divider"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        aria-label={dgettext("dashboard_sandboxes", "Resize panel")}
+      >
+      </div>
+      <div data-part="panel-tabs">
+        <.button
+          id="simulator-panel-collapse"
+          type="button"
+          variant="secondary"
+          size="medium"
+          icon_only
+          aria-label={dgettext("dashboard_sandboxes", "Hide panel")}
+          title={dgettext("dashboard_sandboxes", "Hide panel")}
+          phx-click={JS.set_attribute({"data-collapsed", "true"}, to: "#simulator-workspace")}
+          data-part="panel-collapse"
+        >
+          <.icon name="layout_sidebar_right_collapse" />
+        </.button>
+        <.tab_menu_horizontal>
+          <.tab_menu_horizontal_item
+            id="simulator-panel-tab-activity"
+            label={dgettext("dashboard_sandboxes", "Activity")}
+            selected={@panel_tab == :activity}
+            phx-click="panel_tab"
+            phx-value-tab="activity"
+          />
+          <.tab_menu_horizontal_item
+            :if={@simulator.platform == :ios}
+            id="simulator-panel-tab-network"
+            label={dgettext("dashboard_sandboxes", "Network")}
+            selected={@panel_tab == :network}
+            phx-click="panel_tab"
+            phx-value-tab="network"
+          />
+        </.tab_menu_horizontal>
+      </div>
+      <Network.network_card
+        :if={@panel_tab == :network}
+        requests={@network_requests}
+        visible={
+          Network.visible(@network_requests, @network_filter, @network_kind, @network_range)
+        }
+        waterfall={
+          Network.waterfall(
+            Network.visible(@network_requests, @network_filter, @network_kind, nil),
+            @activity_marks,
+            @network_range
+          )
+        }
+        state={@network_state}
+        paused={@network_paused}
+        full={@network_full}
+        filter={@network_filter}
+        kind={@network_kind}
+        limit={@network_limit}
+        selected={@network_selected}
+        detail_tab={@network_detail_tab}
+        can_manage={@can_manage}
+        exporting={@network_exporting}
+      />
       <.card
         id="simulator-activity-card"
+        hidden={@panel_tab != :activity}
         title={dgettext("dashboard_sandboxes", "Activity")}
         icon="history"
       >
@@ -365,7 +438,8 @@
           <ol
             id="simulator-activity"
             phx-update="stream"
-            phx-hook="SimulatorActivity"
+            phx-hook="SimulatorFeed"
+            data-more-event="show_more_activity"
             data-part="activity"
             data-has-more={@activity_more? && "true"}
           >
@@ -418,21 +492,68 @@
               </div>
             </li>
           </ol>
-          <%!-- The SimulatorActivity hook shows it when entries don't fit beside
+          <%!-- The SimulatorFeed hook shows it when entries don't fit beside
           the device or older ones can load, so LiveView leaves it alone. --%>
-          <div id="simulator-activity-more" phx-update="ignore" data-part="activity-more">
+          <div id="simulator-activity-more" phx-update="ignore" data-part="feed-more">
             <.button
               type="button"
               variant="secondary"
               size="medium"
               label={dgettext("dashboard_sandboxes", "Show more")}
-              data-part="activity-show-more"
+              data-part="feed-show-more"
               hidden
             />
           </div>
         </.card_section>
       </.card>
     </div>
+    <%!-- Shown in place of the panel once it is hidden, so the device gets the width. --%>
+    <nav
+      id="simulator-panel-rail"
+      data-part="panel-rail"
+      aria-label={dgettext("dashboard_sandboxes", "Panel")}
+    >
+      <button
+        type="button"
+        aria-label={dgettext("dashboard_sandboxes", "Show panel")}
+        title={dgettext("dashboard_sandboxes", "Show panel")}
+        phx-click={JS.remove_attribute("data-collapsed", to: "#simulator-workspace")}
+      >
+        <.icon name="layout_sidebar_right_expand" />
+      </button>
+      <span data-part="rail-divider"></span>
+      <button
+        type="button"
+        aria-label={dgettext("dashboard_sandboxes", "Activity")}
+        title={dgettext("dashboard_sandboxes", "Activity")}
+        phx-click={
+          "panel_tab"
+          |> JS.push(value: %{tab: "activity"})
+          |> JS.remove_attribute("data-collapsed", to: "#simulator-workspace")
+        }
+      >
+        <.icon name="history" />
+      </button>
+      <button
+        :if={@simulator.platform == :ios}
+        type="button"
+        aria-label={dgettext("dashboard_sandboxes", "Network")}
+        title={dgettext("dashboard_sandboxes", "Network")}
+        phx-click={
+          "panel_tab"
+          |> JS.push(value: %{tab: "network"})
+          |> JS.remove_attribute("data-collapsed", to: "#simulator-workspace")
+        }
+      >
+        <.icon name="world" />
+        <span
+          :if={Enum.any?(@network_requests, &Network.failed?/1)}
+          data-part="rail-badge"
+        >
+          {Enum.count(@network_requests, &Network.failed?/1)}
+        </span>
+      </button>
+    </nav>
   </div>
 
   <div :if={@simulator} data-part="logs-panel" hidden={@selected_tab != :logs}>

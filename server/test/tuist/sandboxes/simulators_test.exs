@@ -412,6 +412,149 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert {:error, :crash_not_found} = Query.run({:simulator, :crash}, account, Map.put(args, "name", "../x.ips"))
   end
 
+  test "network capture reads the simulator's own capture, keeps each request's last line, and counts a first look once" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id, "device" => "booted", "session" => "other"}
+    test_pid = self()
+
+    # `b` started before `a` and ended after it: the list keeps first-seen
+    # order and each request's newest line, while `a` is still running.
+    events = [
+      %{"t" => "s", "id" => "b", "method" => "GET", "url" => "https://b.test/", "started_at" => 1_766_400_000_000},
+      %{"t" => "s", "id" => "a", "method" => "POST", "url" => "https://a.test/", "started_at" => 1_766_400_000_100},
+      %{
+        "t" => "e",
+        "id" => "b",
+        "method" => "GET",
+        "url" => "https://b.test/",
+        "started_at" => 1_766_400_000_000,
+        "status" => 0,
+        "error" => "The request timed out.",
+        "duration_ms" => 60_000
+      }
+    ]
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:env, opts[:env]})
+
+      case opts[:env] do
+        %{"TUIST_NETWORK_OP" => "list"} ->
+          stdout = JSON.encode!(%{paused: false, full: true, cursor: "7:420", reset: true, more: false, events: events})
+          {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+
+        %{"TUIST_NETWORK_OP" => "show"} ->
+          {:ok, %{exit_code: 17, stdout: "", stderr: ""}}
+
+        %{"TUIST_NETWORK_OP" => "set"} ->
+          {:ok, %{exit_code: 0, stdout: ~s({"paused": true, "full": false}), stderr: ""}}
+      end
+    end)
+
+    assert {:ok, %{requests: [b, a], cursor: "7:420", reset: true, headers_and_bodies: true}} =
+             Query.run({:simulator, :network_requests}, account, args)
+
+    assert %{id: "b", state: "failed", status: nil, error: "The request timed out.", duration_ms: 60_000} = b
+    assert %{id: "a", method: "POST", state: "pending", duration_ms: nil} = a
+    # The capture is the simulator's session's, whatever session the caller names.
+    assert_received {:env, %{"TUIST_SESSION" => session, "TUIST_CURSOR" => ""}}
+    assert session == simulator.id
+
+    assert {:ok, _} = Query.run({:simulator, :network_requests}, account, Map.put(args, "cursor", "7:420"))
+    assert_received {:env, %{"TUIST_CURSOR" => "7:420"}}
+
+    assert {:error, :request_not_found} =
+             Query.run({:simulator, :network_request}, account, Map.put(args, "request_id", "gone"))
+
+    assert {:error, {:invalid_input, _}} =
+             Query.run({:simulator, :network_settings}, account, Map.put(args, "paused", "maybe"))
+
+    assert {:ok, %{paused: true, headers_and_bodies: false}} =
+             Query.run({:simulator, :network_settings}, account, Map.put(args, "paused", true))
+
+    assert_received {:env, %{"TUIST_NETWORK_OP" => "set", "TUIST_PAUSED" => "true", "TUIST_FULL" => ""}}
+
+    # A device created before the host had the library has no capture.
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 16, stdout: "", stderr: ""}} end)
+    assert {:error, :network_unavailable} = Query.run({:simulator, :network_clear}, account, args)
+
+    assert {:error, :network_unavailable} = Simulators.network_requests(%Simulator{platform: :android}, %{})
+
+    SandboxEvent.Buffer.flush()
+
+    assert ClickHouseRepo.all(
+             from(e in SandboxEvent,
+               where: e.account_id == ^account.id and e.event == "simulator_network_viewed",
+               select: e.sandbox_id
+             )
+           ) == [simulator.sandbox_id]
+  end
+
+  @tag :tmp_dir
+  test "a first network read reaches the newest 1,000 requests recorded with headers, and the HAR has all of them", %{
+    tmp_dir: home
+  } do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id}
+
+    # Runs the real script, as the Mac would, against a capture in `home`.
+    bin = Path.join(home, "bin")
+    File.mkdir_p!(bin)
+    File.write!(Path.join(bin, "uname"), "#!/bin/sh\necho Darwin\n")
+    # The script's `-T <file>` is the HAR it uploads.
+    File.write!(
+      Path.join(bin, "curl"),
+      ~s(#!/bin/sh\nwhile [ "$1" != -T ]; do shift; done\ncp "$2" "$HOME/uploaded.har"\n)
+    )
+
+    for command <- ["uname", "curl"], do: File.chmod!(Path.join(bin, command), 0o755)
+
+    stub(Sandboxes, :exec, fn _sandbox, ["/bin/bash", "-c", script], opts ->
+      env = Map.merge(opts[:env], %{"HOME" => home, "PATH" => bin <> ":" <> System.get_env("PATH")})
+      {stdout, code} = System.cmd("/bin/bash", ["-c", script], env: env)
+      # What an exec's reply holds.
+      assert byte_size(stdout) < 1024 * 1024
+      {:ok, %{exit_code: code, stdout: stdout, stderr: ""}}
+    end)
+
+    line = fn i, type ->
+      record = %{
+        "t" => type,
+        "id" => "r#{i}",
+        "method" => "GET",
+        "url" => "https://api.test/items/#{i}",
+        "started_at" => 1_766_400_000_000 + i
+      }
+
+      ended = %{"status" => 200, "duration_ms" => 5, "response_headers" => [["X-Trace", String.duplicate("x", 4000)]]}
+      JSON.encode!(if(type == "e", do: Map.merge(record, ended), else: record)) <> "\n"
+    end
+
+    capture = Path.join([home, ".tuist", "network", simulator.id])
+    File.mkdir_p!(capture)
+    log = Path.join(capture, "requests.jsonl")
+    File.write!(log, for(i <- 1..1200, type <- ["s", "e"], do: line.(i, type)))
+
+    assert {:ok, %{requests: requests, reset: true, more: false, cursor: cursor}} =
+             Query.run({:simulator, :network_requests}, account, args)
+
+    assert Enum.map(requests, & &1.id) == for(i <- 201..1200, do: "r#{i}")
+    assert Enum.all?(requests, &(&1.state == "complete"))
+
+    # A line the library is still writing waits for the next read.
+    File.write!(log, [line.(1201, "s"), ~s({"t": "e", "id": "r12)], [:append])
+
+    assert {:ok, %{requests: [%{id: "r1201", state: "pending"}], reset: false, more: false}} =
+             Query.run({:simulator, :network_requests}, account, Map.put(args, "cursor", cursor))
+
+    assert {:ok, %{size_bytes: size}} = Query.run({:simulator, :network_har}, account, args)
+    har = File.read!(Path.join(home, "uploaded.har"))
+    assert byte_size(har) == size
+    assert %{"log" => %{"entries" => entries}} = JSON.decode!(har)
+    assert Enum.map(entries, & &1["request"]["url"]) == for(i <- 1..1200, do: "https://api.test/items/#{i}")
+  end
+
   test "the simulated world and settings reach only the simulator's own device, with checked values as environment" do
     account = AccountsFixtures.account_fixture()
     {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")

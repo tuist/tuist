@@ -17,6 +17,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     simulator_logs: :logs,
     simulator_crashes: :crashes,
     simulator_crash: :crash,
+    simulator_network_requests: :network_requests,
+    simulator_network_request: :network_request,
+    update_simulator_network: :network_settings,
+    clear_simulator_network: :network_clear,
+    export_simulator_network_har: :network_har,
     start_simulator_recording: :record_start,
     stop_simulator_recording: :record_stop,
     set_simulator_location: :set_location,
@@ -1116,6 +1121,96 @@ defmodule Tuist.MCP.Components.Tools.GetSimulatorCrash do
       "Read one crash report of a cloud simulator, by its `simulator_id` and the report's `name` from `list_simulator_crashes`: the .ips text, a JSON header line and a JSON body with the exception and each thread's frames. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_crash, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSimulatorNetworkRequests do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_simulator_network_requests",
+    title: "List Simulator Network Requests",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_network_requests)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_network_requests))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the HTTP(S) requests the apps on a cloud iOS simulator made, by its `simulator_id`, recorded from the simulator's start: method, URL (query values hidden), `state`, status or error, timing and sizes. Pass the answered `cursor` to get only newer ones; a request first appears `pending`, then again once it ended. Use it to see what the app sent and what failed after driving it. Get one with its headers and bodies with `get_simulator_network_request`, after turning them on with `update_simulator_network`. Safari, Apple's apps, Flutter networking and raw sockets are not recorded. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_network_requests, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSimulatorNetworkRequest do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_simulator_network_request",
+    title: "Get Simulator Network Request",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_network_request)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_network_request))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Get one request a cloud simulator's app made, by `simulator_id` and the `request_id` from `list_simulator_network_requests`, with its request and response headers and bodies (base64, up to 300 KB each) when it was recorded with them. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_network_request, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateSimulatorNetwork do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "update_simulator_network",
+    title: "Update Simulator Network Capture",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:update_simulator_network)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:update_simulator_network))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Change what a cloud simulator's network capture records, by `simulator_id`: `headers_and_bodies: true` keeps headers, bodies and query values of requests that start from now on (Authorization and cookies stay hidden), and `paused` stops recording until set back. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_simulator_network, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ClearSimulatorNetwork do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "clear_simulator_network",
+    title: "Clear Simulator Network Requests",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:clear_simulator_network)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:clear_simulator_network))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Delete the requests a cloud simulator recorded so far, by `simulator_id`, for example before reproducing a bug. Recording goes on. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:clear_simulator_network, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ExportSimulatorNetworkHar do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "export_simulator_network_har",
+    title: "Export Simulator Network HAR",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:export_simulator_network_har)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:export_simulator_network_har))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Export the requests of a cloud simulator, by `simulator_id`, as an HTTP Archive (HAR), and get a `url` to download it until `expires_at`, to open in browser developer tools or Proxyman. A capture past about 200 MB loses its oldest requests. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:export_simulator_network_har, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.OpenSimulatorView do

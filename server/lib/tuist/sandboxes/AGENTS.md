@@ -2162,6 +2162,22 @@ socket, the poller and the caller share a replica:
   simulator is gone, with that tab alone. They are deleted 30 days after
   capture (`SimulatorArtifactsRetentionWorker`, daily) and with the account.
   Nothing bills their storage.
+  Network capture (`network_requests`, `network_request`, `network_settings`,
+  `network_clear`, `network_har`) has no proxy and no certificate: the create
+  script sets `DYLD_INSERT_LIBRARIES` to `/opt/simstream/libTuistNetwork.dylib`
+  (`infra/simstream/network`) in the new device's own launchd environment, so
+  only its apps load it, and they append to
+  `$HOME/.tuist/network/<session>/requests.jsonl`, which `delete` removes and a pause saves with the device. The
+  library replays requests through `NSURLProtocol`, so it skips background
+  sessions and delegates that answer auth challenges (pinning) rather than
+  change what they see. Capture is on from boot, metadata only; the `full`
+  file adds headers (Authorization and cookies hidden) and bodies, and
+  `paused` stops it. One Python program in `@network_py` reads it: a list's
+  cursor is the log's inode and offset, so a cleared log starts over. A device
+  without the directory (an image without the library, or created before it)
+  exits 16, `network_unavailable`; Android answers that before exec. The
+  first read without a cursor that finds requests records
+  `simulator_network_viewed`, the capture's activation event.
   The simulated world and settings (`set_location`, `push`, `settings`,
   `status_bar`, `clipboard`, `set_clipboard`, `privacy`, `apps`) are thin
   `simctl` scripts, like the other verbs, so a per-simulator helper can take
@@ -2259,7 +2275,8 @@ socket, the poller and the caller share a replica:
   The page's Activity card is the simulator's timeline (`simulator_activities`,
   `Simulators.record_activity/3`, live over PubSub). Its details sit in a row
   under the title so the panel beside the device is the timeline alone, which
-  the `SimulatorActivity` hook cuts at the device card's bottom; "Show more"
+  the `SimulatorFeed` hook cuts at the device card's bottom, as it does the
+  Network tab's requests; "Show more"
   reveals the rest and then loads 100 older entries at a time. The API controller and
   `SandboxTools.execute/3` record every simulator action after it runs, failures
   with their `code` included, through `Query.record_activity/6`, which also

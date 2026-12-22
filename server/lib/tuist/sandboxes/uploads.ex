@@ -23,6 +23,8 @@ defmodule Tuist.Sandboxes.Uploads do
   @doc """
   Creates an upload for `sandbox`. `expires_in` shortens the URLs' lifetime
   below the default hour; the object is deleted on the same schedule.
+  `content_disposition` makes the download URL save the file, such as
+  `attachment; filename="capture.har"`, instead of a browser showing it.
   """
   def create(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, opts \\ []) do
     id = Ecto.UUID.generate()
@@ -33,7 +35,8 @@ defmodule Tuist.Sandboxes.Uploads do
       # Names the upload to `download_url/3`, so an API can take it instead of a URL.
       id: id,
       upload_url: Storage.generate_upload_url(key, account, expires_in: ttl),
-      download_url: Storage.generate_download_url(key, account, expires_in: ttl),
+      download_url:
+        Storage.generate_download_url(key, account, [expires_in: ttl] ++ Keyword.take(opts, [:content_disposition])),
       # Whole seconds, like the API's other timestamps: the CLI's generated client rejects fractional ones.
       expires_at: DateTime.add(DateTime.utc_now(:second), ttl)
     }

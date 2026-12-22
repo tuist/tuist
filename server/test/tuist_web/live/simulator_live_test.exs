@@ -588,6 +588,182 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-tab-logs[data-selected]")
   end
 
+  test "the Network tab lists the simulator's requests as they end, opens one, and turns on headers and bodies", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    test_pid = self()
+    start = %{"id" => "r1", "method" => "GET", "url" => "https://api.test/feed?page=*", "started_at" => 1_766_400_000_000}
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:network, opts[:env]})
+
+      stdout =
+        case opts[:env] do
+          # The first read sees the request start; the next, its end.
+          %{"TUIST_NETWORK_OP" => "list", "TUIST_CURSOR" => ""} ->
+            JSON.encode!(%{
+              paused: false,
+              full: false,
+              cursor: "1:10",
+              reset: true,
+              more: false,
+              events: [Map.put(start, "t", "s")]
+            })
+
+          %{"TUIST_NETWORK_OP" => "list"} ->
+            done = Map.merge(start, %{"t" => "e", "status" => 503, "duration_ms" => 120, "mime" => "application/json"})
+            JSON.encode!(%{paused: false, full: false, cursor: "1:20", reset: false, more: false, events: [done]})
+
+          %{"TUIST_NETWORK_OP" => "show"} ->
+            JSON.encode!(Map.merge(start, %{"t" => "e", "status" => 503, "duration_ms" => 120, "full" => false}))
+
+          %{"TUIST_NETWORK_OP" => "set"} ->
+            ~s({"paused": false, "full": true})
+
+          _other ->
+            "running\n"
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    refute has_element?(view, "#simulator-network-card")
+
+    view |> element("#simulator-panel-tab-network") |> render_click()
+    render_async(view, 1_000)
+    assert has_element?(view, "#simulator-network-r1", "/feed?page=*")
+    refute has_element?(view, "#simulator-network-r1", "503")
+
+    send(view.pid, :poll_network)
+    render_async(view, 1_000)
+    assert_received {:network, %{"TUIST_NETWORK_OP" => "list", "TUIST_CURSOR" => "1:10"}}
+    assert has_element?(view, "#simulator-network-list > li", "503")
+    assert has_element?(view, "[data-part='net-wf-bar'][data-kind='failed']")
+
+    assert view
+           |> element("#simulator-network-list")
+           |> render()
+           |> Floki.parse_fragment!()
+           |> Floki.find("li")
+           |> length() == 1
+
+    # Focusing the waterfall on a window after the request ended rescales it and leaves the request out.
+    render_hook(view, "network_range", %{"from" => 1_766_400_000_500, "to" => 1_766_400_001_500})
+    assert has_element?(view, "#simulator-network-range", "500 ms – 1.50 s")
+    refute has_element?(view, "#simulator-network-r1")
+    view |> element("#simulator-network-range [phx-click='network_range_clear']") |> render_click()
+    refute has_element?(view, "#simulator-network-range")
+    assert has_element?(view, "#simulator-network-r1")
+
+    view |> element("#simulator-network-filter-form") |> render_change(%{"filter" => "nothing-matches"})
+    refute has_element?(view, "#simulator-network-r1")
+    view |> element("#simulator-network-filter-form") |> render_change(%{"filter" => "FEED"})
+
+    view |> element("#simulator-network-r1") |> render_click()
+    render_async(view, 1_000)
+    assert_received {:network, %{"TUIST_NETWORK_OP" => "show", "TUIST_REQUEST" => "r1"}}
+
+    # The toggle's hook pushes its checked state.
+    render_hook(view, "network_full", %{"checked" => true})
+    assert_received {:network, %{"TUIST_NETWORK_OP" => "set", "TUIST_FULL" => "true", "TUIST_PAUSED" => ""}}
+  end
+
+  test "the Network tab shows a page of a busy capture's requests and loads the rest", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    # All overlapping, so without a cap each would take a waterfall lane of its own.
+    events =
+      for i <- 1..150 do
+        %{
+          "t" => "e",
+          "id" => "r#{i}",
+          "method" => "GET",
+          "url" => "https://api.test/items/#{i}",
+          "started_at" => 1_766_400_000_000 + i,
+          "duration_ms" => 5_000,
+          "status" => 200
+        }
+      end
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      stdout =
+        case opts[:env] do
+          %{"TUIST_NETWORK_OP" => "list"} ->
+            JSON.encode!(%{paused: false, full: false, cursor: "1:10", reset: true, more: false, events: events})
+
+          _other ->
+            "running\n"
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    view |> element("#simulator-panel-tab-network") |> render_click()
+    render_async(view, 1_000)
+
+    assert has_element?(view, "#simulator-network-r150")
+    assert has_element?(view, "#simulator-network-r51")
+    refute has_element?(view, "#simulator-network-r50")
+    assert has_element?(view, "#simulator-network-list[data-has-more]")
+    refute has_element?(view, "#simulator-network-limit")
+
+    # Every request keeps a bar, in a waterfall capped at 20 lanes.
+    assert view |> render() |> Floki.parse_document!() |> Floki.find("[data-part='net-wf-bar']") |> length() == 150
+    assert has_element?(view, "[data-part='net-wf-lanes'][style='height: 84px;']")
+    assert has_element?(view, "[data-part='net-wf-bar'][data-request='r1']")
+
+    # A window of 90 ms labels its ticks apart.
+    render_hook(view, "network_range", %{"from" => 1_766_400_002_001, "to" => 1_766_400_002_091})
+    assert has_element?(view, "#simulator-network-range", "2.000 s – 2.090 s")
+    render_hook(view, "network_range_clear", %{})
+
+    render_hook(view, "show_more_requests", %{})
+    assert has_element?(view, "#simulator-network-r1")
+    refute has_element?(view, "#simulator-network-list[data-has-more]")
+  end
+
+  test "the Network tab says when a capture reached the requests it keeps", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    events =
+      for i <- 1..1001 do
+        %{
+          "t" => "s",
+          "id" => "r#{i}",
+          "method" => "GET",
+          "url" => "https://api.test/items/#{i}",
+          "started_at" => 1_766_400_000_000 + i * 1000
+        }
+      end
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      stdout =
+        case opts[:env] do
+          %{"TUIST_NETWORK_OP" => "list"} ->
+            JSON.encode!(%{paused: false, full: false, cursor: "1:10", reset: true, more: false, events: events})
+
+          _other ->
+            "running\n"
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    view |> element("#simulator-panel-tab-network") |> render_click()
+    render_async(view, 1_000)
+
+    assert has_element?(view, "#simulator-network-limit", "latest 1,000 requests")
+  end
+
   test "shows who created the simulator", %{conn: conn, user: user, account: account, simulator: simulator} do
     simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")

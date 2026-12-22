@@ -42,6 +42,11 @@ defmodule TuistWeb.API.SandboxesController do
     :simulator_logs,
     :simulator_crashes,
     :simulator_crash,
+    :simulator_network_requests,
+    :simulator_network_request,
+    :update_simulator_network,
+    :clear_simulator_network,
+    :export_simulator_network_har,
     :simulator_view,
     :start_simulator_recording,
     :stop_simulator_recording,
@@ -1226,6 +1231,91 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def simulator_crash(conn, params), do: simulator_action(conn, :crash, params)
+
+  operation(:simulator_network_requests,
+    tags: ["Sandbox simulators"],
+    summary: "List a simulator's network requests.",
+    description:
+      "Lists the HTTP(S) requests the simulator's apps made through URLSession, recorded from the simulator's start: the newest ones, or with `cursor` only those recorded since the last call. A request appears `pending` while it runs and again once it ended, so keep the last of each `id`. Recording keeps the method, the URL with query values hidden, the status, timing and sizes; turn on headers and bodies with `updateSimulatorNetwork`. Safari, Apple's apps, Flutter's networking and raw sockets are not recorded. iOS simulators only.",
+    operation_id: "listSimulatorNetworkRequests",
+    parameters: SandboxSchemas.parameters(:simulator_network_requests),
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Requests", "application/json", SandboxSchemas.response(:simulator_network_requests)}
+      )
+  )
+
+  def simulator_network_requests(conn, params), do: simulator_action(conn, :network_requests, params)
+
+  operation(:simulator_network_request,
+    tags: ["Sandbox simulators"],
+    summary: "Get a simulator's network request.",
+    description:
+      "Returns one request with its headers and its bodies as base64 (each up to 300 KB here, the whole body up to 1 MB in the HAR), when it was recorded with headers and bodies.",
+    operation_id: "getSimulatorNetworkRequest",
+    parameters: SandboxSchemas.parameters(:simulator_network_request),
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Request", "application/json", SandboxSchemas.response(:simulator_network_request)}
+      )
+  )
+
+  def simulator_network_request(conn, params), do: simulator_action(conn, :network_request, params)
+
+  operation(:update_simulator_network,
+    tags: ["Sandbox simulators"],
+    summary: "Change what a simulator's network capture records.",
+    description:
+      "Pauses or resumes recording, and keeps or drops headers and bodies for the requests that start from now on. A value left out stays as it is.",
+    operation_id: "updateSimulatorNetwork",
+    parameters: @simulator_parameters,
+    request_body: {"Settings", "application/json", SandboxSchemas.simulator_body(:update_simulator_network)},
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Settings", "application/json", SandboxSchemas.response(:update_simulator_network)}
+      )
+  )
+
+  def update_simulator_network(conn, params), do: simulator_action(conn, :network_settings, params)
+
+  operation(:clear_simulator_network,
+    tags: ["Sandbox simulators"],
+    summary: "Clear a simulator's network requests.",
+    description: "Deletes the requests recorded so far. Recording goes on.",
+    operation_id: "clearSimulatorNetwork",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Cleared", "application/json", SandboxSchemas.response(:clear_simulator_network)}
+      )
+  )
+
+  def clear_simulator_network(conn, params), do: simulator_action(conn, :network_clear, params)
+
+  operation(:export_simulator_network_har,
+    tags: ["Sandbox simulators"],
+    summary: "Export a simulator's network requests as a HAR file.",
+    description:
+      "Writes the requests as an HTTP Archive and returns where to download it. A capture past about 200 MB loses its oldest requests. The file is deleted soon after its URL expires.",
+    operation_id: "exportSimulatorNetworkHar",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"HAR file", "application/json", SandboxSchemas.response(:export_simulator_network_har)}
+      )
+  )
+
+  def export_simulator_network_har(conn, params), do: simulator_action(conn, :network_har, params)
 
   operation(:simulator_view,
     tags: ["Sandbox simulators"],
