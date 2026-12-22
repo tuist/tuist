@@ -319,6 +319,14 @@ defmodule Tuist.OIDC do
     end
   end
 
+  # The workflow file and the branch it ran on, both GitHub's word, so the
+  # exchange can grant one workflow more than its repository gets.
+  defp identity_from_claims(claims, :github_actions) do
+    with {:ok, repository} <- repository_from_claims(claims, :github_actions) do
+      {:ok, %{repository: repository, workflow_ref: claims["job_workflow_ref"], ref: claims["ref"]}}
+    end
+  end
+
   defp identity_from_claims(claims, provider) do
     with {:ok, repository} <- repository_from_claims(claims, provider) do
       {:ok, %{repository: repository}}

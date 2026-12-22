@@ -36,6 +36,7 @@ defmodule TuistWeb.API.OIDCController do
   # What agent environments an account connected (Amp workspaces, Claude Code
   # environments) get besides CI access.
   @agent_scopes ["ci", "account:sandboxes:write", "account:remote_builds:write"]
+  @simulators_probe_workflow_ref "tuist/tuist/.github/workflows/simulators-probe.yml@refs/heads/main"
 
   operation(:exchange_token,
     summary: "Exchange an OIDC identity token for a Tuist access token.",
@@ -336,10 +337,23 @@ defmodule TuistWeb.API.OIDCController do
 
       projects ->
         with {:ok, account} <- single_account(projects, identity) do
-          {:ok, account, %{"project_ids" => Enum.map(projects, & &1.id)}}
+          grant = %{"project_ids" => Enum.map(projects, & &1.id)}
+          {:ok, account, Map.merge(grant, simulators_probe_grant(account, identity))}
         end
     end
   end
+
+  # The cloud simulators probe creates simulators on Tuist's own account. The
+  # scope also reaches inside the account's sandboxes, so only that workflow
+  # on main gets it: a repository's other workflows and branches stay CI-only,
+  # since anyone who can push a branch runs those.
+  defp simulators_probe_grant(%{name: "tuist"}, %{
+         repository: "tuist/tuist",
+         workflow_ref: @simulators_probe_workflow_ref,
+         ref: "refs/heads/main"
+       }), do: %{"scopes" => ["ci", "account:sandboxes:write"]}
+
+  defp simulators_probe_grant(_account, _identity), do: %{}
 
   defp legacy_bitrise_account({:ok, account, _grant}), do: "account_id=#{account.id} account=#{account.name}"
   defp legacy_bitrise_account(_error), do: "account_id=none"

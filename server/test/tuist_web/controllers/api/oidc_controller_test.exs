@@ -256,6 +256,38 @@ defmodule TuistWeb.API.OIDCControllerTest do
       assert claims["sub"] == to_string(project.account.id)
       assert claims["project_ids"] == [project.id]
     end
+
+    test "grants sandbox access only to the simulators probe workflow on tuist/tuist's main branch", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture(name: "tuist", preload: [:account]).account
+
+      for repository <- ["tuist/tuist", "tuist/other"] do
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: repository])
+      end
+
+      workflows = "tuist/tuist/.github/workflows"
+      probe = %{"job_workflow_ref" => "#{workflows}/simulators-probe.yml@refs/heads/main", "ref" => "refs/heads/main"}
+
+      assert scopes(conn, "tuist/tuist", probe) == ["ci", "account:sandboxes:write"]
+
+      for {repository, claims} <- [
+            {"tuist/tuist", %{}},
+            {"tuist/tuist", %{probe | "job_workflow_ref" => "#{workflows}/server.yml@refs/heads/main"}},
+            {"tuist/tuist", %{probe | "job_workflow_ref" => "#{workflows}/simulators-probe.yml@refs/heads/feature"}},
+            {"tuist/tuist", %{probe | "ref" => "refs/heads/feature"}},
+            {"tuist/other", probe}
+          ] do
+        assert scopes(conn, repository, claims) == ["ci"]
+      end
+    end
+
+    test "keeps the simulators probe workflow CI-only on any other account", %{conn: conn} do
+      ProjectsFixtures.project_fixture(vcs_connection: [repository_full_handle: "tuist/tuist"])
+
+      assert scopes(conn, "tuist/tuist", %{
+               "job_workflow_ref" => "tuist/tuist/.github/workflows/simulators-probe.yml@refs/heads/main",
+               "ref" => "refs/heads/main"
+             }) == ["ci"]
+    end
   end
 
   describe "POST /api/auth/oidc/token with a signed Bitrise token" do
@@ -605,7 +637,13 @@ defmodule TuistWeb.API.OIDCControllerTest do
     |> post(~p"/api/auth/oidc/token", body)
   end
 
-  defp exchange(conn, repository) do
+  defp scopes(conn, repository, claims) do
+    response = conn |> exchange(repository, claims) |> json_response(:ok)
+    {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
+    claims["scopes"]
+  end
+
+  defp exchange(conn, repository, extra_claims \\ %{}) do
     jwk = JOSE.JWK.generate_key({:rsa, 2048})
     {_, public_jwk} = jwk |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
     jwks = %{"keys" => [Map.merge(public_jwk, %{"use" => "sig", "alg" => "RS256", "kid" => "test-key"})]}
@@ -616,6 +654,8 @@ defmodule TuistWeb.API.OIDCControllerTest do
       "exp" => DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_unix(),
       "repository" => repository
     }
+
+    claims = Map.merge(claims, extra_claims)
 
     {_, token} =
       jwk |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => "test-key"}, JOSE.JWT.from_map(claims)) |> JOSE.JWS.compact()
