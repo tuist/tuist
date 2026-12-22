@@ -548,7 +548,8 @@ defmodule Tuist.Docs.Sidebar do
                 ]
               }
             ]
-          }
+          },
+          %Item{label: "Cloud simulators", slug: "/en/guides/features/simulators"}
         ]
       },
       %Group{
