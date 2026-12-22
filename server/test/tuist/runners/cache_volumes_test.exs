@@ -5,7 +5,6 @@ defmodule Tuist.Runners.CacheVolumesTest do
   import Mimic
 
   alias Tuist.Environment
-  alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Repo
   alias Tuist.Runners
@@ -3126,16 +3125,13 @@ defmodule Tuist.Runners.CacheVolumesTest do
       refute read.may_start_master
     end
 
-    test "is refused when the job opts out, the account lacks the flag, or the URL is not a plain HTTPS URL", %{
+    test "is refused when the job opts out or the URL is not a plain HTTPS URL", %{
       account: account
     } do
       opted_out = api_checkout_job(account, %{cached_checkout: false, pod: "opted-out"})
       query = api_checkout_job(account, %{repository_url: "https://git.example.com/acme/app?x=1", pod: "query"})
       assert {:error, :unavailable} = CacheVolumes.allocate_checkout(opted_out)
       assert {:error, :unavailable} = CacheVolumes.allocate_checkout(query)
-
-      stub(FeatureFlags, :runner_api_checkouts_enabled?, fn _ -> false end)
-      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(api_checkout_job(account, %{pod: "unflagged"}))
     end
 
     test "never reaches custom volumes, and its master is listed with the URL a host restores it from", %{

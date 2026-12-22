@@ -279,8 +279,8 @@ these schemas persist volume identities and per-job uses.
   hand hosts. The caller's word decides trust: `trusted` only when `ref` is
   `refs/heads/<default_branch>` as the job names it; a job without one reads the
   volume's recorded default branch and never starts or moves the master. The job's
-  `cached_checkout` (default true), its profile's `cached_checkouts` and
-  `FeatureFlags.runner_api_checkouts_enabled?/1` must all allow it.
+  `cached_checkout` (default true) and its profile's `cached_checkouts` must both
+  allow it.
 
 - `docker` is a reserved key: `allocate/1` refuses it, and only
   `allocate_docker/1` (host agent, `/runners/cache-volumes/docker`) allocates it,

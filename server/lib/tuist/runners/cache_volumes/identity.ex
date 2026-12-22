@@ -117,7 +117,6 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   """
   def resolve_checkout(%{provider: "api", account_id: account_id} = job) do
     with nil <- RemoteBuilds.get(account_id, job.workflow_job_id),
-         true <- FeatureFlags.runner_api_checkouts_enabled?(%Account{id: account_id}),
          %{cached_checkout: true} = api_job <- api_job(account_id, job.workflow_job_id),
          {:ok, clone_url, instance} <- api_clone_url(api_job.repository_url) do
       scope = :sha256 |> :crypto.hash(clone_url) |> Base.encode16(case: :lower)
