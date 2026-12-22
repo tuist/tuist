@@ -243,21 +243,29 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
   defp matches?("{long_lived_branches}", branch, long_lived, default_branch),
     do: Enum.any?(long_lived, &matches?(&1, branch, [], default_branch))
 
-  defp matches?(pattern, branch, _long_lived, _default_branch), do: Regex.match?(glob_regex(pattern), branch)
+  defp matches?(pattern, branch, _long_lived, default_branch),
+    do: Regex.match?(Regex.compile!("^(?:#{glob_source(pattern, default_branch)})$", "u"), branch)
+
+  @doc """
+  The policy's long-lived patterns as the source of one regular expression,
+  which PostgreSQL's `~` reads as `long_lived?/3` does, so a query can keep
+  the long-lived branches without reading every branch's name.
+  """
+  def long_lived_regex(%__MODULE__{} = policy, default_branch),
+    do: "^(?:#{Enum.map_join(policy.long_lived_branches, "|", &glob_source(&1, default_branch))})$"
 
   # `**` matches across slashes; `*` and `?` stay within one segment.
-  defp glob_regex(pattern) do
-    source =
-      pattern
-      |> String.split("**")
-      |> Enum.map_join(".*", fn part ->
-        part
-        |> Regex.escape()
-        |> String.replace("\\*", "[^/]*")
-        |> String.replace("\\?", "[^/]")
-      end)
+  defp glob_source("{default_branch}", default_branch), do: Regex.escape(default_branch)
 
-    Regex.compile!("^" <> source <> "$")
+  defp glob_source(pattern, _default_branch) do
+    pattern
+    |> String.split("**")
+    |> Enum.map_join(".*", fn part ->
+      part
+      |> Regex.escape()
+      |> String.replace("\\*", "[^/]*")
+      |> String.replace("\\?", "[^/]")
+    end)
   end
 
   @doc """

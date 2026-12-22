@@ -1,6 +1,7 @@
 defmodule Tuist.TestImpactAnalysis.RunPolicyTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
+  alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -43,6 +44,32 @@ defmodule Tuist.TestImpactAnalysis.RunPolicyTest do
       assert %{position: 1, long_lived: true} = RunPolicy.match(policy, "release/2.0", "main")
       assert %{position: 1} = RunPolicy.match(policy, "main", "main")
       assert %{position: 2} = RunPolicy.match(policy, "releases", "main")
+    end
+  end
+
+  describe "long_lived_regex/2" do
+    # PostgreSQL and Elixir run different regular expression engines, so every
+    # pattern is matched against every branch in both.
+    test "matches in PostgreSQL the branches long_lived?/3 does" do
+      patterns = ["{default_branch}", "develop", "release/*", "hotfix/**", "v?.x", "a+b(c)|d$#-&!", "**-stable"]
+
+      branches =
+        ~w[main mainx xmain develop develop/x release release/ release/1.2 release/1.2/fix prerelease/1 hotfix/a hotfix/a/b
+           v1.x v12.x v1ax v/.x vé.x a+b(c)|d$#-&! aab(c) d d$ 1.2-stable team/1.2-stable stable Release/1]
+
+      for long_lived <- [[], patterns | Enum.map(patterns, &[&1])], default <- ["main", "release/1.2", "d$"] do
+        policy = policy([{["*"], "select"}], long_lived)
+
+        %{rows: rows} =
+          Repo.query!("SELECT b FROM unnest($1::text[]) b WHERE b ~ $2", [
+            branches,
+            RunPolicy.long_lived_regex(policy, default)
+          ])
+
+        assert List.flatten(rows) == Enum.filter(branches, &RunPolicy.long_lived?(policy, &1, default))
+      end
+
+      assert RunPolicy.long_lived?(policy([], ["v?.x"]), "vé.x", "main")
     end
   end
 

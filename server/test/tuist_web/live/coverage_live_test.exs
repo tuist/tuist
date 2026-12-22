@@ -6,6 +6,7 @@ defmodule TuistWeb.CoverageLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -691,6 +692,28 @@ defmodule TuistWeb.CoverageLiveTest do
       })
 
       :ok
+    end
+
+    test "lists the long-lived branches the project's settings match first, one with a pull request included", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      FunWithFlags.enable(:test_selection_run_policy, for_actor: project)
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/coverage"
+
+      {:ok, lv, _html} = live(conn, path)
+      assert branch_items(lv) == [{"main", true}, {"release", false}]
+
+      {:ok, _policy} =
+        RunPolicy.update(project, %{
+          long_lived_branches: ["{default_branch}", "feature/**"],
+          rules: [%{branches: ["*"], mode: "select"}]
+        })
+
+      {:ok, lv, _html} = live(conn, path <> "?branch=feature/gates")
+      assert branch_items(lv) == [{"main", false}, {"feature/gates", true}, {"release", false}]
+      assert has_element?(lv, "#widget-coverage", "100.0%")
     end
 
     test "lists the branches without a pull request, the default branch selected", %{

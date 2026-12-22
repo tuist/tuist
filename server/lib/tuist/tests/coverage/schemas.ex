@@ -307,7 +307,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
       title: "CoverageBranches",
       type: :object,
       description:
-        "The branches with coverage: those whose runs never named a pull request, the most recently measured first, the default branch leading.",
+        "The branches with coverage that are long-lived or whose runs never named a pull request. The default branch leads, then the long-lived ones, then the others, the most recently measured first.",
       properties: %{
         default_branch: %Schema{type: :string},
         branches: %Schema{type: :array, items: %Schema{type: :string}}

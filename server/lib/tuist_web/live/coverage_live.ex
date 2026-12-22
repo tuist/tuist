@@ -8,7 +8,8 @@ defmodule TuistWeb.CoverageLive do
   period (`History.commit_cursor_page/3`) and its five newest test runs
   there (`Commits.run_cursor_page/3`), each card's View more opening the
   branch's page (`TuistWeb.CoverageDetailLive`) on the matching tab. The
-  branch is picked among those whose runs never named a pull request
+  branch is picked among the long-lived branches and those whose runs never
+  named a pull request
   (`History.branches/2`), the default branch unless `branch` names another.
   Every figure is a commit's, pooled over the schemes that measured it.
   Coverage has no project settings: the excluded paths and tracked files are

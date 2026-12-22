@@ -42,6 +42,14 @@ Code coverage tells you which lines of your code your tests executed. Tuist uplo
 />
 </.home_cards>
 
+## Branches {#branches}
+
+The **Code Coverage** page opens on your default branch. Its branch dropdown also lists the branches with coverage that never had a pull request, and your project's long-lived branches, whether or not they have one.
+
+To keep a branch in the list, such as a release branch you open pull requests from, add it in **Project settings → Test selection → Long-lived branches**, by name (`develop`) or with a pattern (`release/**`). Patterns match branches as <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> do: `*` and `?` stay between slashes and `**` crosses them.
+
+The dropdown lists up to 100 branches: the default branch, then the long-lived ones, then the others, each group the most recently measured first. Coverage on every other branch is still collected and shows on its commits and pull requests.
+
 ## Pull request comments {#pull-request-comments}
 
 When a project is connected to <.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link>, Tuist's run report comment on a pull request has a Coverage section. It appears once every test run of the pull request's latest commit has reported and your pipeline signals completion, for example with `tuist coverage complete` or `mix tuist.coverage.complete`, as each build system's guide describes. Until then, the section says coverage is still being collected.

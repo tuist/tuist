@@ -162,8 +162,8 @@ defmodule Tuist.Tests.Coverage.Query do
   end
 
   @doc """
-  The branches with coverage: those whose runs never named a pull request,
-  the most recently measured first, the default branch leading
+  The branches with coverage that are long-lived or whose runs never named a
+  pull request, the default branch leading, then the long-lived ones
   (`History.branches/2`).
   """
   def branches(%Project{} = project) do

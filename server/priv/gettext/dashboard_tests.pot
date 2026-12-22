@@ -2202,7 +2202,7 @@ msgstr ""
 #: lib/tuist_web/live/coverage_detail_live.ex:135
 #: lib/tuist_web/live/coverage_detail_live.html.heex:108
 #: lib/tuist_web/live/coverage_file_live.ex:242
-#: lib/tuist_web/live/coverage_live.ex:53
+#: lib/tuist_web/live/coverage_live.ex:54
 #, elixir-autogen, elixir-format
 msgid "Code Coverage"
 msgstr ""
@@ -2384,7 +2384,7 @@ msgstr ""
 msgid "Test suites"
 msgstr ""
 
-#: lib/tuist_web/live/coverage_live.ex:200
+#: lib/tuist_web/live/coverage_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "%{count} file"
 msgid_plural "%{count} files"
@@ -3249,7 +3249,7 @@ msgstr ""
 #: lib/tuist_web/live/coverage_commits_live.ex:30
 #: lib/tuist_web/live/coverage_detail_live.ex:50
 #: lib/tuist_web/live/coverage_file_live.ex:33
-#: lib/tuist_web/live/coverage_live.ex:48
+#: lib/tuist_web/live/coverage_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Code coverage isn't available for this project's build system."
 msgstr ""
@@ -3284,11 +3284,6 @@ msgstr ""
 #: lib/tuist_web/live/once_test_run_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Struo version"
-msgstr ""
-
-#: lib/tuist_web/live/coverage_live.html.heex:26
-#, elixir-autogen, elixir-format
-msgid "A commit is complete once its pipeline runs `tuist coverage complete` and no run left its figure incomplete. Commits still in progress, incomplete ones, and runs on pull requests aren't charted here."
 msgstr ""
 
 #: lib/tuist_web/live/coverage_commits_live.ex:37
@@ -4133,4 +4128,9 @@ msgstr ""
 #: lib/tuist_web/live/test_selection/components.ex:212
 #, elixir-autogen, elixir-format
 msgid "Set to run every test, but skipped unchanged modules"
+msgstr ""
+
+#: lib/tuist_web/live/coverage_live.html.heex:26
+#, elixir-autogen, elixir-format
+msgid "A commit is complete once its pipeline runs `tuist coverage complete` and no run left its figure incomplete. Commits still in progress and incomplete ones aren't charted here."
 msgstr ""

@@ -25695,7 +25695,7 @@ components:
       x-struct:
       x-validate:
     CoverageBranches:
-      description: 'The branches with coverage: those whose runs never named a pull request, the most recently measured first, the default branch leading.'
+      description: The branches with coverage that are long-lived or whose runs never named a pull request. The default branch leads, then the long-lived ones, then the others, the most recently measured first.
       properties:
         branches:
           items:
@@ -52096,7 +52096,7 @@ paths:
   /api/projects/{account_handle}/{project_handle}/tests/coverage/branches:
     get:
       callbacks: {}
-      description: The branches whose runs never named a pull request and that have a measured commit, the most recently measured first, at most 100. The project's default branch leads, whether or not it has coverage.
+      description: The branches with a measured commit that are long-lived (Project settings → Test selection) or whose runs never named a pull request, at most 100. The project's default branch leads, whether or not it has coverage, then the long-lived branches, then the others, the most recently measured first.
       operationId: listCoverageBranches
       parameters:
         - description: The handle of the account.
@@ -52120,7 +52120,7 @@ paths:
           content:
             application/json:
               schema:
-                description: 'The branches with coverage: those whose runs never named a pull request, the most recently measured first, the default branch leading.'
+                description: The branches with coverage that are long-lived or whose runs never named a pull request. The default branch leads, then the long-lived ones, then the others, the most recently measured first.
                 properties:
                   branches:
                     items:

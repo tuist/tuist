@@ -818,7 +818,7 @@ public protocol APIProtocol: Sendable {
     func listCacheRuns(_ input: Operations.listCacheRuns.Input) async throws -> Operations.listCacheRuns.Output
     /// List the branches with code coverage.
     ///
-    /// The branches whose runs never named a pull request and that have a measured commit, the most recently measured first, at most 100. The project's default branch leads, whether or not it has coverage.
+    /// The branches with a measured commit that are long-lived (Project settings → Test selection) or whose runs never named a pull request, at most 100. The project's default branch leads, whether or not it has coverage, then the long-lived branches, then the others, the most recently measured first.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/branches`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/branches/get(listCoverageBranches)`.
@@ -4248,7 +4248,7 @@ extension APIProtocol {
     }
     /// List the branches with code coverage.
     ///
-    /// The branches whose runs never named a pull request and that have a measured commit, the most recently measured first, at most 100. The project's default branch leads, whether or not it has coverage.
+    /// The branches with a measured commit that are long-lived (Project settings → Test selection) or whose runs never named a pull request, at most 100. The project's default branch leads, whether or not it has coverage, then the long-lived branches, then the others, the most recently measured first.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/branches`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/branches/get(listCoverageBranches)`.
@@ -47495,7 +47495,7 @@ public enum Components {
                 case time_origin
             }
         }
-        /// The branches with coverage: those whose runs never named a pull request, the most recently measured first, the default branch leading.
+        /// The branches with coverage that are long-lived or whose runs never named a pull request. The default branch leads, then the long-lived ones, then the others, the most recently measured first.
         ///
         /// - Remark: Generated from `#/components/schemas/CoverageBranches`.
         public struct CoverageBranches: Codable, Hashable, Sendable {
@@ -122846,7 +122846,7 @@ public enum Operations {
     }
     /// List the branches with code coverage.
     ///
-    /// The branches whose runs never named a pull request and that have a measured commit, the most recently measured first, at most 100. The project's default branch leads, whether or not it has coverage.
+    /// The branches with a measured commit that are long-lived (Project settings → Test selection) or whose runs never named a pull request, at most 100. The project's default branch leads, whether or not it has coverage, then the long-lived branches, then the others, the most recently measured first.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/branches`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/branches/get(listCoverageBranches)`.
@@ -122906,7 +122906,7 @@ public enum Operations {
             public struct Ok: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/branches/GET/responses/200/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// The branches with coverage: those whose runs never named a pull request, the most recently measured first, the default branch leading.
+                    /// The branches with coverage that are long-lived or whose runs never named a pull request. The default branch leads, then the long-lived ones, then the others, the most recently measured first.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/branches/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {

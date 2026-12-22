@@ -22714,7 +22714,7 @@ public struct Client: APIProtocol {
     }
     /// List the branches with code coverage.
     ///
-    /// The branches whose runs never named a pull request and that have a measured commit, the most recently measured first, at most 100. The project's default branch leads, whether or not it has coverage.
+    /// The branches with a measured commit that are long-lived (Project settings → Test selection) or whose runs never named a pull request, at most 100. The project's default branch leads, whether or not it has coverage, then the long-lived branches, then the others, the most recently measured first.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/branches`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/branches/get(listCoverageBranches)`.
