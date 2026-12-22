@@ -13,6 +13,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DeviceActions
+  alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
@@ -1471,6 +1472,29 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     else
       with {:ok, data} <- :gen_tcp.recv(socket, 0, 5_000), do: recv_until(socket, acc <> data, marker)
     end
+  end
+
+  test "an install reports its download, and only its own errors when it fails" do
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      assert opts[:env]["TUIST_PROGRESS"] == "1"
+      # Two lines in one chunk, and one the transport cut.
+      opts[:on_output].({:stderr, "@progress 10 400\n@progress 90 400\n"})
+      opts[:on_output].({:stderr, "@progress 200 4"})
+      opts[:on_output].({:stdout, "@progress 1 2\n"})
+      opts[:on_output].({:stderr, "@progress 400 400\n"})
+      {:ok, %{exit_code: 1, stdout: "", stderr: "@progress 90 400\n@progress 400 400\nThe app is damaged.\n"}}
+    end)
+
+    assert {:error, {:simulator_failed, "The app is damaged.\n"}} =
+             Devices.install(%Sandbox{platform: :darwin}, "https://example.com/app.zip",
+               on_progress: fn bytes, total -> send(test_pid, {bytes, total}) end
+             )
+
+    assert_received {90, 400}
+    assert_received {400, 400}
+    refute_received {_bytes, _total}
   end
 
   test "the install picker narrows the account's runnable previews by project and search" do

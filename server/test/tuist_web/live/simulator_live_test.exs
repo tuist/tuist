@@ -170,6 +170,13 @@ defmodule TuistWeb.SimulatorLiveTest do
       assert %{id: ^user_id} = opts[:subject]
       # Holds the launch until the test has seen the page while it runs.
       send(test_pid, {:installing, self()})
+      opts[:on_progress].(45_000_000, 180_000_000)
+
+      receive do
+        :downloaded -> opts[:on_progress].(180_000_000, 180_000_000)
+      end
+
+      send(test_pid, :downloaded)
 
       receive do
         :finish -> {:ok, %{app_id: "dev.tuist.Runnable", launched: true}}
@@ -191,6 +198,13 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert_push_event(view, "close-modal", %{id: "simulator-install-modal"})
     assert_receive {:installing, install_pid}
     assert view |> element("#simulator-launching") |> render() =~ "Launching Runnable"
+    assert has_element?(view, "#simulator-launching", "Downloading 45.0 MB of 180.0 MB")
+    assert has_element?(view, "#simulator-launching [data-part='launching-progress'][style='width: 25%']")
+
+    send(install_pid, :downloaded)
+    assert_receive :downloaded
+    assert has_element?(view, "#simulator-launching", "Installing it on the simulator…")
+    refute has_element?(view, "#simulator-launching [data-determinate]")
 
     send(install_pid, :finish)
     render_async(view)

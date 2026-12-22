@@ -691,7 +691,7 @@ defmodule Tuist.Sandboxes.Simulators do
   emulator) it takes, or `{:upload, id}`, a zipped .app or an APK the caller
   PUT to an `upload/1` URL. Either way the host downloads from a URL the
   server signs for it, a Preview's from the store in its rack once that holds
-  a copy (`Tuist.AppBuilds.RackStorage`).
+  a copy (`Tuist.AppBuilds.RackStorage`). `:on_progress` is `Devices.install/3`'s.
   """
   def install(%Simulator{} = simulator, source, opts \\ []) do
     account = Repo.get!(Account, simulator.account_id)
@@ -704,7 +704,8 @@ defmodule Tuist.Sandboxes.Simulators do
       Devices.install(host, url,
         device: simulator.device_id,
         session: simulator.id,
-        launch: opts[:launch] == true
+        launch: opts[:launch] == true,
+        on_progress: opts[:on_progress]
       )
     end
   end

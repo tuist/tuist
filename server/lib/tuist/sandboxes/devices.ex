@@ -416,15 +416,36 @@ defmodule Tuist.Sandboxes.Devices do
                    printf '%s' "$app"
                    """
 
+  # Downloads the app to `$1`, in `$work`. With `TUIST_PROGRESS`, stderr also
+  # gets a `@progress <bytes> <total>` line twice a second while the size is
+  # known, and one with both equal once it is done (`install/3`).
+  @download """
+  download() {
+    if [ -z "${TUIST_PROGRESS:-}" ]; then curl -fsS --retry 3 -o "$1" "$TUIST_APP_URL" >&2; return; fi
+    curl -fsS --retry 3 -D "$work/headers" -o "$1" "$TUIST_APP_URL" >&2 &
+    local pid=$! total bytes
+    while kill -0 "$pid" 2>/dev/null; do
+      total="$(awk 'tolower($1) == "content-length:" { size = $2 } END { printf "%d", size }' "$work/headers" 2>/dev/null)"
+      bytes="$(wc -c 2>/dev/null <"$1" | tr -d ' ')"
+      [ "${total:-0}" -gt 0 ] && [ "${bytes:-0}" -lt "$total" ] && echo "@progress ${bytes:-0} $total" >&2
+      sleep 0.5
+    done
+    wait "$pid" || return 1
+    bytes="$(wc -c <"$1" | tr -d ' ')"
+    echo "@progress $bytes $bytes" >&2
+  }
+  """
+
   # The app arrives as a zip (`tuist share`'s archive) or a gzipped tar (the
   # CLI's upload of an .app) with the .app at its root, downloaded from the
   # account's storage by a URL the server signed, never one the caller chose.
   @install_script @prelude <>
+                    @download <>
                     @require_booted <>
                     """
                     work="$(mktemp -d /tmp/tuist-install.XXXXXX)" || exit 1
                     trap 'rm -rf "$work"' EXIT
-                    curl -fsS --retry 3 -o "$work/archive" "$TUIST_APP_URL" >&2 || { echo "Downloading the app failed." >&2; exit 1; }
+                    download "$work/archive" || { echo "Downloading the app failed." >&2; exit 1; }
                     mkdir "$work/app" || exit 1
                     if [ "$(head -c 2 "$work/archive")" = PK ]; then ditto -x -k "$work/archive" "$work/app" >&2
                     else tar -xzf "$work/archive" -C "$work/app" >&2; fi || { echo "The download is not a zip or gzipped tar archive." >&2; exit 1; }
@@ -1116,11 +1137,12 @@ defmodule Tuist.Sandboxes.Devices do
   # as uploads may be) is unpacked first. The download is named `.apk`
   # because `adb install` refuses any other file name.
   @android_install_script @android_prelude <>
+                            @download <>
                             """
                             require_emulator
                             work="$(mktemp -d /tmp/tuist-install.XXXXXX)" || exit 1
                             trap 'rm -rf "$work"' EXIT
-                            curl -fsS --retry 3 -o "$work/download.apk" "$TUIST_APP_URL" >&2 || { echo "Downloading the app failed." >&2; exit 1; }
+                            download "$work/download.apk" || { echo "Downloading the app failed." >&2; exit 1; }
                             apk="$work/download.apk"
                             if ! unzip -l "$apk" AndroidManifest.xml >/dev/null 2>&1; then
                               mkdir "$work/app" || exit 1
@@ -1667,7 +1689,9 @@ defmodule Tuist.Sandboxes.Devices do
   Downloads the zipped simulator `.app` at `url`, installs it on `device`
   (default: the booted one) and, with `launch: true`, launches it, restarting
   a running copy. Returns its bundle ID. `url` must be one the server signed:
-  the Mac fetches whatever it names.
+  the Mac fetches whatever it names. `on_progress` is called in this process
+  with the downloaded and total bytes while the app downloads, and with both
+  equal once the install starts.
   """
   def install(%Sandbox{} = sandbox, url, opts) do
     env =
@@ -1675,12 +1699,14 @@ defmodule Tuist.Sandboxes.Devices do
         %{
           "TUIST_DEVICE" => opts[:device] || "booted",
           "TUIST_APP_URL" => url,
-          "TUIST_LAUNCH" => if(opts[:launch], do: "1", else: "")
+          "TUIST_LAUNCH" => if(opts[:launch], do: "1", else: ""),
+          "TUIST_PROGRESS" => if(opts[:on_progress], do: "1", else: "")
         },
         opts[:session]
       )
 
-    with {:ok, app_id} <- run(sandbox, :install, env, @background_boot_wait_seconds + 600, opts[:device]),
+    with {:ok, app_id} <-
+           run(sandbox, :install, env, @background_boot_wait_seconds + 600, opts[:device], opts[:on_progress]),
          do: {:ok, %{app_id: app_id, device: env["TUIST_DEVICE"], launched: opts[:launch] == true}}
   end
 
@@ -2431,7 +2457,7 @@ defmodule Tuist.Sandboxes.Devices do
   # The action's script for the sandbox's platform. Sandboxes without one, and
   # actions Android lacks, answer before exec, which would resume a paused
   # sandbox only to fail.
-  defp run(sandbox, action, env, timeout_seconds \\ 60, device \\ nil) do
+  defp run(sandbox, action, env, timeout_seconds \\ 60, device \\ nil, on_progress \\ nil) do
     scripts =
       cond do
         cuttlefish?(sandbox) -> @cuttlefish_scripts
@@ -2443,18 +2469,39 @@ defmodule Tuist.Sandboxes.Devices do
     case_result = Map.fetch(scripts, action)
 
     case case_result do
-      {:ok, script} -> exec(sandbox, script, env, timeout_seconds, device)
+      {:ok, script} -> exec(sandbox, script, env, timeout_seconds, device, on_progress)
       :error -> {:error, :devices_unsupported}
     end
   end
 
-  defp exec(sandbox, script, env, timeout_seconds, device) do
-    case Sandboxes.exec(sandbox, ["/bin/bash", "-c", script], env: env, timeout_ms: timeout_seconds * 1000) do
-      {:ok, %{exit_code: 0, stdout: stdout}} -> {:ok, stdout}
-      {:ok, %{exit_code: exit_code, stderr: stderr}} -> {:error, exit_error(exit_code, device, stderr)}
-      {:error, reason} -> {:error, reason}
+  defp exec(sandbox, script, env, timeout_seconds, device, on_progress) do
+    opts = [env: env, timeout_ms: timeout_seconds * 1000]
+    opts = if on_progress, do: [{:on_output, &report_progress(&1, on_progress)} | opts], else: opts
+
+    case Sandboxes.exec(sandbox, ["/bin/bash", "-c", script], opts) do
+      {:ok, %{exit_code: 0, stdout: stdout}} ->
+        {:ok, stdout}
+
+      {:ok, %{exit_code: exit_code, stderr: stderr}} ->
+        {:error, exit_error(exit_code, device, String.replace(stderr, progress_line(), ""))}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
+
+  # The script writes each line at once, so a chunk holds whole lines; one cut
+  # by the transport is skipped, and the next follows half a second later.
+  defp report_progress({:stderr, data}, on_progress) do
+    case progress_line() |> Regex.scan(data, capture: :all_but_first) |> List.last() do
+      [bytes, total] -> on_progress.(String.to_integer(bytes), String.to_integer(total))
+      nil -> :ok
+    end
+  end
+
+  defp report_progress(_output, _on_progress), do: :ok
+
+  defp progress_line, do: ~r/^@progress (\d+) (\d+)\n/m
 
   defp exit_error(@unsupported, _device, _stderr), do: :devices_unsupported
   defp exit_error(@not_booted, device, _stderr), do: {:device_not_booted, device}

@@ -322,9 +322,10 @@
     & [data-part="launching-detail"] {
       color: var(--noora-surface-label-secondary);
       font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      font-variant-numeric: tabular-nums;
     }
 
-    /* An indeterminate bar along the bottom edge. */
+    /* A bar along the bottom edge: the download's share, else indeterminate. */
     & > [data-part="launching-progress"] {
       position: absolute;
       bottom: 0;
@@ -333,6 +334,11 @@
       background: var(--noora-surface-label-brand);
       width: 40%;
       height: 2px;
+
+      &[data-determinate="true"] {
+        animation: none;
+        transition: width 0.5s linear;
+      }
     }
   }
 

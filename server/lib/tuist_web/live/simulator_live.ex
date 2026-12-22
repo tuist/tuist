@@ -24,6 +24,7 @@ defmodule TuistWeb.SimulatorLive do
   alias Tuist.FeatureFlags
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Simulators
+  alias Tuist.Utilities.ByteFormatter
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
   alias TuistWeb.SimulatorLive.DeviceFrame
@@ -89,6 +90,7 @@ defmodule TuistWeb.SimulatorLive do
         install_more?: false,
         installing: nil,
         installing_name: nil,
+        install_progress: nil,
         # A Preview to launch once the device is ready, which the preview
         # page's Run in simulator sends as `?preview=`.
         launch_preview: if(is_binary(params["preview"]) and can_manage?(user, account), do: params["preview"]),
@@ -221,6 +223,13 @@ defmodule TuistWeb.SimulatorLive do
 
   @impl true
   def handle_info(:poll_boot, socket), do: {:noreply, open_when_ready(socket)}
+
+  def handle_info({:install_progress, id, bytes, total}, %{assigns: %{installing: id}} = socket) do
+    {:noreply, assign(socket, install_progress: {bytes, total})}
+  end
+
+  # Left over from a launch that already ended.
+  def handle_info({:install_progress, _id, _bytes, _total}, socket), do: {:noreply, socket}
 
   # At the limit, the stream drops its oldest entry, which "Show more" loads again.
   def handle_info({:simulator_activity, activity}, %{assigns: %{activity_limit: limit}} = socket) do
@@ -369,15 +378,32 @@ defmodule TuistWeb.SimulatorLive do
 
   defp launch(%{assigns: %{selected_account: account, current_user: user, simulator: simulator}} = socket, id, name) do
     params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
+    page = self()
+    on_progress = fn bytes, total -> send(page, {:install_progress, id, bytes, total}) end
 
     socket
-    |> assign(installing: id, installing_name: name)
+    |> assign(installing: id, installing_name: name, install_progress: nil)
     |> start_async(:install, fn ->
       simulator
-      |> Simulators.install({:preview, id}, launch: true, subject: user)
+      |> Simulators.install({:preview, id}, launch: true, subject: user, on_progress: on_progress)
       |> Query.record_activity({:simulator, :install}, account, params, user, :dashboard)
     end)
   end
+
+  defp launch_detail(nil), do: dgettext("dashboard_sandboxes", "Preparing the download…")
+
+  defp launch_detail({bytes, total}) when bytes < total do
+    dgettext("dashboard_sandboxes", "Downloading %{downloaded} of %{total}",
+      downloaded: ByteFormatter.format_bytes(bytes),
+      total: ByteFormatter.format_bytes(total)
+    )
+  end
+
+  defp launch_detail(_downloaded), do: dgettext("dashboard_sandboxes", "Installing it on the simulator…")
+
+  # The bar shows a share only while the app downloads; otherwise it sweeps.
+  defp download_percent({bytes, total}) when bytes < total, do: floor(bytes * 100 / total)
+  defp download_percent(_progress), do: nil
 
   # Authorization and the flag are rechecked on every action, since an open
   # page can outlive both.

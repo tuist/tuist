@@ -3254,7 +3254,9 @@ defmodule Tuist.Sandboxes do
   is paused, and returns the exit code with the collected output. Output
   is capped at 1 MiB per stream.
 
-  Options: `:timeout_ms` (default 60s, max 10min), `:env`, `:cwd`.
+  Options: `:timeout_ms` (default 60s, max 10min), `:env`, `:cwd`, and
+  `:on_output`, called in this process with each `{:stdout | :stderr, binary}`
+  chunk as it arrives.
   """
   def exec(%Sandbox{} = sandbox, cmd, opts \\ []) when is_list(cmd) do
     timeout_ms =
@@ -3631,7 +3633,12 @@ defmodule Tuist.Sandboxes do
 
     ref = make_ref()
     caller = self()
-    on_stream = fn {stream, data} -> capture_output(caller, ref, stream, data) end
+    on_output = Keyword.get(opts, :on_output)
+
+    on_stream = fn {stream, data} = output ->
+      if on_output, do: on_output.(output)
+      capture_output(caller, ref, stream, data)
+    end
 
     result =
       node_call(sandbox, "exec", args, timeout: timeout_ms + @exec_timeout_slack_ms, on_stream: on_stream)
