@@ -1,0 +1,41 @@
+{
+  "name": "@tuist/t3-sandbox",
+  "version": "0.0.0",
+  "description": "Run T3 Code on a persistent Tuist Linux sandbox that sleeps when idle and wakes when T3 Code reconnects",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "tuist-t3-sandbox": "./dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/t3.js"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "typescript": "5",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test": "vitest run"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "t3-sandbox"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

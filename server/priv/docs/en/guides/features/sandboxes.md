@@ -449,7 +449,7 @@ A Linux sandbox reaches the internet by default. To limit what it can reach, giv
 
 ## Persistent sandboxes {#persistent}
 
-A persistent sandbox is a Linux machine you keep: it has no lifetime, sleeps when nothing uses it, and wakes when you use it again. Use one for a long-lived dev box or an agent that comes back to the same machine over days.
+A persistent sandbox is a Linux machine you keep: it has no lifetime, sleeps when nothing uses it, and wakes when you use it again. Use one for a long-lived dev box or an agent that comes back to the same machine over days, such as <.localized_link href="/guides/features/sandboxes/t3-code">T3 Code</.localized_link>.
 
 | Task | CLI | API | MCP |
 | --- | --- | --- | --- |

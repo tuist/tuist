@@ -359,6 +359,14 @@
       "include_paths": ["orca-sandbox/**/*"]
       },
       {
+      "name": "t3-sandbox",
+      "tag_prefix": "t3-sandbox@",
+      "tag_regex": "^t3-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "t3-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["t3-sandbox/**/*"]
+      },
+      {
       "name": "opencode-sandbox",
       "tag_prefix": "opencode-sandbox@",
       "tag_regex": "^opencode-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",

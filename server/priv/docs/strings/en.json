@@ -70,6 +70,7 @@
       "single-sign-on": { "text": "Single Sign-On" },
       "smolagents": { "text": "smolagents" },
       "supported-types": { "text": "Supported types" },
+      "t3-code": { "text": "T3 Code" },
       "testing": { "text": "Testing" },
       "vercel-ai-sdk": { "text": "Vercel AI SDK" },
       "openai-agents-sdk": { "text": "OpenAI Agents SDK" },
