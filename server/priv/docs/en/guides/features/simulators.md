@@ -120,9 +120,9 @@ A simulator's apps and their data live only on that simulator. Nothing is kept o
 
 ## Limits {#limits}
 
-- **Up to 4 iOS simulators per account at once.** They share one Mac, and an account gets one simulator Mac. Creating a fifth is refused until you delete one or one is deleted for not being used.
-- **Each Android emulator runs on a Linux machine of its own**, which counts against your account's Linux sandbox limits. A simulator Mac counts against its macOS sandbox limit. At a limit, a create gets an `account_limit` or `member_limit` error. See <.localized_link href="/guides/features/sandboxes#member-limit">sandbox limits</.localized_link>.
-- **Tuist's simulator hosts are shared by every account.** When there's no room for the new Mac or Linux machine a create needs, it fails with the HTTP status 503 and the code `fleet_busy`. Don't retry in a loop: try again in a few minutes. An iOS simulator that fits on your account's running Mac needs no new Mac, so it isn't refused this way.
+- **A free account runs up to 4 iOS simulators at once, and a Pro or Enterprise account up to 8.** A simulator counts from its create until it's deleted, booting included. A create past the limit fails at once with the HTTP status 429 and the code `simulator_limit`. Retrying doesn't help: delete a simulator you no longer need, or wait for an unused one to be deleted, then create again. To raise the limit, upgrade or write to contact@tuist.dev.
+- **iOS simulators have a limit of their own.** Their Macs don't count against your account's macOS sandbox limit. Each Android emulator runs on a Linux machine of its own, which counts against your account's Linux sandbox limits, so at a limit an Android create gets an `account_limit` or `member_limit` error. See <.localized_link href="/guides/features/sandboxes#member-limit">sandbox limits</.localized_link>.
+- **Tuist's simulator hosts are shared by every account.** When there's no room for the new Mac or Linux machine a create needs, it fails with the HTTP status 503 and the code `fleet_busy`. Don't retry in a loop: try again in a few minutes. An iOS simulator that fits on one of your account's Macs, even one still booting, needs no new Mac, so it isn't refused this way.
 - **<.localized_link href="/guides/features/sandboxes#creator-only">Limit sandbox access to their creator</.localized_link> applies to simulators too.** While it's on, only whoever created a simulator can use it, install on it or watch it.
 
 ## What Android emulators can't do yet {#android}
