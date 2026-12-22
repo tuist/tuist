@@ -3237,7 +3237,9 @@ runnersFleetLinux:
     hostPath: /var/lib/kubelet/tuist-runner-cache
     maxSlots: 100
     minFreeGB: 40
-    imagePrefetchMinFreePercent: 40
+    # Hosts sat at 28-44% free on 2026-12-22, so 40 kept the image on 6 of 25;
+    # 30 admits 23.
+    imagePrefetchMinFreePercent: 30
     volumeGB: 20
     provisioning:
       enabled: true
