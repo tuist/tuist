@@ -147,9 +147,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     stub(Tuist.Authorization, :authorize, fn :sandboxes_write, ^user, %{id: id} when id == account.id -> :ok end)
 
-    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
-    end)
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, opts -> simulator_host_fixture(account, opts) end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
       {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}

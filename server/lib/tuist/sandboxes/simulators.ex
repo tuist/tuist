@@ -105,6 +105,11 @@ defmodule Tuist.Sandboxes.Simulators do
   # key is its id, which starts at 1.
   @fleet_lock_key 0
   @capacity_wait_ms 25_000
+  # How long a create that packed onto a Mac still booting waits for it,
+  # past the booting create's own wait for room and its boot. Under the
+  # reaper's 5 minutes for a stuck create (`@stuck_seconds`).
+  @booting_host_wait_ms 240_000
+  @booting_host_poll_ms 500
   # The Mac ports simulators' live views serve on, one each.
   @view_ports 3300..3399
   # The Mac ports simulators' resident helpers take actions on, one each.
@@ -427,15 +432,57 @@ defmodule Tuist.Sandboxes.Simulators do
     )
   end
 
-  defp boot(account, simulator, opts) do
+  defp boot(account, simulator, opts),
+    do: boot(account, simulator, opts, System.monotonic_time(:millisecond) + @booting_host_wait_ms)
+
+  # A create that packed onto a Mac another create of the account is still
+  # booting waits for it to run. When that boot fails, it lets the Mac go
+  # and places itself again, booting a Mac of its own if it has to.
+  defp boot(account, simulator, opts, deadline) do
     case reserve(account, simulator, opts) do
       {:ok, simulator, boot_source} ->
-        boot_on_host(simulator, boot_source, opts)
+        case await_host(simulator.sandbox_id, deadline) do
+          :running ->
+            boot_on_host(simulator, boot_source, opts)
+
+          :gone ->
+            boot(account, detach(simulator), opts, deadline)
+
+          :timeout ->
+            fail(simulator, :no_capacity, boot_source, opts)
+            {:error, :no_capacity}
+        end
 
       {:error, reason} = error ->
         fail(simulator, reason, new_host_source(account), opts)
         error
     end
+  end
+
+  defp await_host(host_id, deadline) do
+    case Repo.get(Sandbox, host_id) do
+      %Sandbox{state: state, delete_requested_at: nil} when state in [:running, :paused] ->
+        :running
+
+      %Sandbox{state: state, delete_requested_at: nil} when state in [:creating, :resuming] ->
+        if System.monotonic_time(:millisecond) + @booting_host_poll_ms < deadline do
+          Process.sleep(@booting_host_poll_ms)
+          await_host(host_id, deadline)
+        else
+          :timeout
+        end
+
+      _failed_or_gone ->
+        :gone
+    end
+  end
+
+  # Gives back a slot on a Mac whose boot failed, deleting the Mac once its
+  # last simulator let it go.
+  defp detach(%Simulator{id: id, sandbox_id: host_id} = simulator) do
+    Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [sandbox_id: nil, helper_port: nil])
+    if host = Repo.get(Sandbox, host_id), do: delete_empty_host(host)
+    %{simulator | sandbox_id: nil, helper_port: nil}
   end
 
   defp boot_on_host(simulator, boot_source, opts) do
@@ -1290,15 +1337,23 @@ defmodule Tuist.Sandboxes.Simulators do
       {:ok, simulator} ->
         {:ok, simulator, "packed"}
 
+      # The slot is taken in the transaction that inserts the Mac, so the
+      # account's other creates pack onto it while it boots instead of
+      # each booting a Mac of its own.
+      # A create that finds a slot opened meanwhile, such as on a Mac a
+      # parallel create of the account just inserted, packs onto it.
       {:error, :no_slot} ->
-        with {:ok, host} <-
-               Sandboxes.create_sandbox(account, host_attrs(platform),
-                 capacity_wait_ms: Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms),
-                 simulator_host: true,
-                 before_insert: fn -> fleet_room(platform) end
-               ),
-             {:ok, simulator} <- take_slot(simulator, host) do
-          {:ok, simulator, new_host_source(account)}
+        case Sandboxes.create_sandbox(account, host_attrs(platform),
+               capacity_wait_ms: Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms),
+               simulator_host: true,
+               before_insert: fn -> with :ok <- no_slot(account.id, platform), do: fleet_room(platform) end,
+               after_insert: fn host ->
+                 with {:ok, _simulator} <- take_slot(simulator, host), do: :ok
+               end
+             ) do
+          {:ok, _host} -> {:ok, Repo.get!(Simulator, simulator.id), new_host_source(account)}
+          {:error, :slot_opened} -> reserve(account, simulator, opts)
+          error -> error
         end
     end
   end
@@ -1345,6 +1400,14 @@ defmodule Tuist.Sandboxes.Simulators do
       |> Ecto.Changeset.change(sandbox_id: host_id, helper_port: if(platform == :ios, do: free_helper_port(host_id)))
       |> Repo.update!()
     end)
+  end
+
+  # Checked under the account's create lock, which the transaction keeps
+  # until its Mac is inserted with this create's slot, so parallel creates
+  # of an account boot one Mac and pack onto it while it boots.
+  defp no_slot(account_id, platform) do
+    Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
+    if host_with_slot(account_id, platform), do: {:error, :slot_opened}, else: :ok
   end
 
   # Under the account's create lock, like the slot itself.

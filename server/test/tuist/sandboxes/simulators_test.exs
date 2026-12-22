@@ -118,6 +118,71 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute sixth.sandbox_id == mac
   end
 
+  test "parallel creates pack onto the account's Mac while it boots, as one Mac of the fleet" do
+    # The fleet has room for one Mac: a create that booted another would
+    # answer fleet_busy (load test, 2026-12-22: 3 of 4 parallel creates did).
+    stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
+      with {:ok, mac} <- boot_mac(account, opts, :creating) do
+        send(test_pid, {:booting, self(), mac.id})
+        receive do: (:booted -> :ok)
+        {:ok, Repo.update!(Ecto.Changeset.change(mac, state: :running))}
+      end
+    end)
+
+    creates = for _ <- 1..4, do: Task.async(fn -> Simulators.create(account, "iPhone 18 Pro") end)
+    assert_receive {:booting, booter, mac_id}, 5_000
+
+    # The other three take the booting Mac's slots instead of booting Macs.
+    wait_until(fn -> Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^mac_id), :count) == 4 end)
+    refute_received {:booting, _, _}
+    # Each holds its own helper port on it.
+    ports = Repo.all(from(s in Simulator, where: s.sandbox_id == ^mac_id, select: s.helper_port))
+    assert ports |> Enum.uniq() |> length() == 4
+    send(booter, :booted)
+
+    results = Enum.map(creates, &Task.await(&1, 10_000))
+    assert Enum.all?(results, &match?({:ok, %Simulator{state: :ready, sandbox_id: ^mac_id}}, &1))
+    refute_received {:booting, _, _}
+  end
+
+  test "creates packed onto a Mac whose boot failed place themselves again" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
+      with {:ok, mac} <- boot_mac(account, opts, :creating) do
+        send(test_pid, {:booting, self(), mac.id})
+
+        receive do
+          :fail ->
+            Repo.update!(Ecto.Changeset.change(mac, state: :error))
+            {:error, :no_capacity}
+
+          :booted ->
+            {:ok, Repo.update!(Ecto.Changeset.change(mac, state: :running))}
+        end
+      end
+    end)
+
+    first = Task.async(fn -> Simulators.create(account, "iPhone 18 Pro") end)
+    assert_receive {:booting, failing, failed_mac}, 5_000
+    second = Task.async(fn -> Simulators.create(account, "iPhone 18 Pro") end)
+    wait_until(fn -> Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^failed_mac), :count) == 2 end)
+
+    send(failing, :fail)
+    # The packed create boots a Mac of its own, and the failed Mac goes.
+    assert_receive {:booting, booter, mac}, 5_000
+    send(booter, :booted)
+
+    assert Task.await(first, 10_000) == {:error, :no_capacity}
+    assert {:ok, %Simulator{state: :ready, sandbox_id: ^mac}} = Task.await(second, 10_000)
+    refute Repo.get(Sandbox, failed_mac)
+  end
+
   test "creates of one account racing for its last simulators never run more than its limit" do
     account = AccountsFixtures.account_fixture()
 
@@ -215,11 +280,11 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     account = AccountsFixtures.account_fixture()
     test_pid = self()
 
-    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
       send(test_pid, {:placing, self()})
 
       receive do
-        :room -> {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+        :room -> boot_mac(account, opts)
         :no_room -> {:error, :no_capacity}
       end
     end)
@@ -534,13 +599,13 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     test_pid = self()
 
     stub(Sandboxes, :create_sandbox, fn
-      account, %{platform: :darwin}, _opts ->
-        {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+      account, %{platform: :darwin}, opts ->
+        boot_mac(account, opts)
 
       account, attrs, opts ->
         assert %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16} = attrs
         assert opts[:simulator_host]
-        {:ok, sandbox_fixture(account: account, platform: :linux, template: "android")}
+        boot_host(account, opts, platform: :linux, template: "android")
     end)
 
     # The emulator runs as a command that holds the host awake.
@@ -674,10 +739,10 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       {:ok, %{host | account_id: nil}}
     end)
 
-    stub(Sandboxes, :create_sandbox, fn account, attrs, _opts ->
+    stub(Sandboxes, :create_sandbox, fn account, attrs, opts ->
       assert %{platform: :linux, template: "android"} = attrs
       send(test_pid, {:host_booted, account.id})
-      {:ok, sandbox_fixture(account: account, platform: :linux, template: "android", vcpus: 4, memory_mb: 8192)}
+      boot_host(account, opts, platform: :linux, template: "android", vcpus: 4, memory_mb: 8192)
     end)
 
     stub(Commands, :start, fn sandbox, _params ->
@@ -841,9 +906,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
 
-    stub(Sandboxes, :create_sandbox, fn account, _attrs, _opts ->
+    stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
       send(test_pid, :mac_booted)
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
+      boot_mac(account, opts)
     end)
 
     # The Mac answers the device on the runtime the create named.
@@ -1029,20 +1094,32 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   end
 
   # As `Sandboxes.create_sandbox/3` and `create_unowned_sandbox/2` do, a Mac
-  # is inserted in the transaction its `before_insert:` check runs in. A
-  # warm one (no account) belongs to nobody.
-  defp boot_mac(account, opts) do
-    Repo.transaction(fn ->
-      case Keyword.get(opts, :before_insert, fn -> :ok end).() do
-        :ok ->
-          owner = account || AccountsFixtures.account_fixture()
-          host = sandbox_fixture(account: owner, platform: :darwin, template: "macos", simulator_host: true)
-          if account, do: host, else: unowned(host)
+  # is inserted in the transaction its `before_insert:` check and
+  # `after_insert:` run in, `state` until its boot ends. A warm one (no
+  # account) belongs to nobody.
+  defp boot_mac(account, opts, state \\ :running),
+    do: boot_host(account, opts, platform: :darwin, template: "macos", state: state)
 
-        {:error, reason} ->
-          Repo.rollback(reason)
+  defp boot_host(account, opts, attrs) do
+    Repo.transaction(fn ->
+      with :ok <- Keyword.get(opts, :before_insert, fn -> :ok end).(),
+           owner = account || AccountsFixtures.account_fixture(),
+           host = sandbox_fixture([account: owner, simulator_host: true] ++ attrs),
+           host = if(account, do: host, else: unowned(host)),
+           :ok <- Keyword.get(opts, :after_insert, fn _host -> :ok end).(host) do
+        host
+      else
+        {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  defp wait_until(check, attempts \\ 250) do
+    cond do
+      check.() -> :ok
+      attempts > 0 -> Process.sleep(20) && wait_until(check, attempts - 1)
+      true -> flunk("timed out")
+    end
   end
 
   defp unowned(host) do

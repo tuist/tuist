@@ -72,6 +72,24 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
     })
   end
 
+  @doc """
+  A cloud simulator host as a stubbed `Tuist.Sandboxes.create_sandbox/3`
+  answers it: inserted in a transaction with the create's `before_insert:`
+  check and `after_insert:` hook, which takes the simulator's slot on it.
+  `attrs` go to `sandbox_fixture/1`, a Mac by default.
+  """
+  def simulator_host_fixture(account, create_opts, attrs \\ []) do
+    Repo.transaction(fn ->
+      with :ok <- Keyword.get(create_opts, :before_insert, fn -> :ok end).(),
+           host = sandbox_fixture([account: account, platform: :darwin, template: "macos", simulator_host: true] ++ attrs),
+           :ok <- Keyword.get(create_opts, :after_insert, fn _host -> :ok end).(host) do
+        host
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
   def sandbox_fixture(opts \\ []) do
     account = Keyword.get_lazy(opts, :account, fn -> AccountsFixtures.account_fixture() end)
 

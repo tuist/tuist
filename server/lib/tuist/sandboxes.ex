@@ -976,7 +976,10 @@ defmodule Tuist.Sandboxes do
   (`Concurrency.admit/3`), in the transaction that inserts the row, and its
   `{:error, reason}` refuses the create without a row: a caller's own
   count, such as cloud simulators' Macs, then stays true until the row
-  exists.
+  exists. `after_insert:` gets the inserted row in the same transaction,
+  before the boot, so a caller can attach its own rows to the sandbox while
+  it boots, as a cloud simulator takes its slot on its Mac; its
+  `{:error, reason}` refuses the create the same way.
 
   `prefer_nodes:` names nodes a template boot tries first when they have
   room, such as the nodes holding the session repository's checkout
@@ -1085,7 +1088,8 @@ defmodule Tuist.Sandboxes do
   Nobody reaches it through the API, MCP or dashboard, which all look
   sandboxes up by account, and it records no events or usage until
   `adopt/4` gives it one, so Tuist covers its idle time. `before_insert:`
-  works as in `create_sandbox/3`, in the transaction that inserts the row.
+  and `after_insert:` work as in `create_sandbox/3`, in the transaction that
+  inserts the row.
   """
   def create_unowned_sandbox(attrs, opts \\ []) when is_map(attrs) do
     attrs = platform_defaults(attrs)
@@ -1114,9 +1118,13 @@ defmodule Tuist.Sandboxes do
     end)
   end
 
-  # Inserts the row once the caller's `before_insert:` allows it.
+  # Inserts the row once the caller's `before_insert:` allows it, and hands
+  # it to `after_insert:`.
   defp checked_insert(changeset, opts) do
-    with :ok <- Keyword.get(opts, :before_insert, fn -> :ok end).(), do: Repo.insert(changeset)
+    with :ok <- Keyword.get(opts, :before_insert, fn -> :ok end).(),
+         {:ok, sandbox} <- Repo.insert(changeset),
+         :ok <- Keyword.get(opts, :after_insert, fn _sandbox -> :ok end).(sandbox),
+         do: {:ok, sandbox}
   end
 
   @doc """

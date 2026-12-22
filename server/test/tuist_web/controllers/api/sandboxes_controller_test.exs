@@ -102,9 +102,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       }
     }
 
-    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
-    end)
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, opts -> simulator_host_fixture(account, opts) end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
       {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> JSON.encode!(devices), stderr: ""}}
@@ -174,9 +172,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
     devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
 
-    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
-    end)
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, opts -> simulator_host_fixture(account, opts) end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
       env = opts[:env]
@@ -242,9 +238,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     image = Base.encode64("jpeg")
     test_pid = self()
 
-    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
-    end)
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, opts -> simulator_host_fixture(account, opts) end)
 
     stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
       env = opts[:env]
@@ -348,9 +342,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
     test_pid = self()
 
-    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
-    end)
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, opts -> simulator_host_fixture(account, opts) end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
       env = opts[:env]
@@ -416,9 +408,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
     test_pid = self()
 
-    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
-    end)
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, opts -> simulator_host_fixture(account, opts) end)
 
     stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
       env = opts[:env]

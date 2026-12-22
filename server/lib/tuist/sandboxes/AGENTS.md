@@ -2006,6 +2006,16 @@ socket, the poller and the caller share a replica:
   ```
 
   A create's telemetry fires in its task's process, not the caller's.
+  A create that boots a new host takes its slot in the transaction that
+  inserts the host (`after_insert:`), and checks for an open slot again
+  first under the account's lock (`before_insert:`), so parallel creates of
+  an account boot one Mac and pack onto it while it boots; a host counts as
+  one more fleet Mac only once full. A create packed onto a booting host
+  waits for it (up to 4 minutes, under the reaper's 5), and when its boot
+  fails lets it go and places itself again. Before, a booting Mac held no
+  simulator until its boot ended, so the account's other creates booted
+  Macs of their own and, past the fleet cap, answered `fleet_busy` after
+  25 s (load test, 2026-12-22: 3 of 4 parallel creates).
   A `creating` simulator cannot be deleted: its task would boot a host for a
   gone row.
   An Android emulator (`platform: :android`, default device `pixel_7`) is an
