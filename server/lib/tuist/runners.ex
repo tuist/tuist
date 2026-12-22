@@ -889,7 +889,7 @@ defmodule Tuist.Runners do
   # account-wide, so an account using several pools counts in each of them.
   defp claimable_learned_warm_floor(fleet_name) do
     with floor when floor > 0 <- LearnedWarmFloors.for_fleet(fleet_name),
-         {:ok, resources} <- Catalog.resources_for_fleet(fleet_name) do
+         {:ok, resources} <- Catalog.demand_resources_for_fleet(fleet_name) do
       claimable =
         fleet_name
         |> LearnedWarmFloors.account_ids()
@@ -978,7 +978,7 @@ defmodule Tuist.Runners do
     raw = queued_by_account |> Map.values() |> Enum.sum()
 
     {dispatchable, withheld} =
-      case Catalog.resources_for_fleet(fleet_name) do
+      case Catalog.demand_resources_for_fleet(fleet_name) do
         {:ok, resources} ->
           headrooms = Concurrency.headroom_jobs_by_account(Map.keys(queued_by_account), resources)
           air_ids = AirShare.air_account_ids(Map.keys(queued_by_account))

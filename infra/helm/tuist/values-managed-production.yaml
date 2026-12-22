@@ -3464,10 +3464,20 @@ runnersFleetLinux:
       # 4vcpu-16gb out for up to an hour. The taint keeps new sandboxes off a
       # host but does not shrink those already there, so the hosts it held
       # seated no 16 vCPU runner either.
+      #
+      # Since 2026-12-22 this shape's jobs run on the 16vcpu-64gb pool
+      # (`runsOn`), which holds both shapes' warm runners. Each runner takes
+      # 30.25 of a host's 31 CPUs whichever its memory, so a warm 16vcpu-64gb
+      # runner costs the fleet the same host, and one pool covers both shapes'
+      # bursts with fewer idle hosts: 16vcpu-64gb's fan-outs rarely meet this
+      # shape's. Jobs keep their own shape for billing and concurrency. This
+      # pool stays rendered with no warm runners, so dropping `runsOn` and
+      # restoring floor 3 and learned spare 2 rolls back.
+      runsOn: { vcpus: 16, memoryGb: 64 }
       autoscaling:
-        minWarmPoolFloor: 3
+        minWarmPoolFloor: 0
         protectFloorFromSandboxes: true
-        maxLearnedWarmPoolFloor: 2
+        maxLearnedWarmPoolFloor: 0
     # Ceiling shape, production-only. On exclusive CPUs since 2026-11-19, under
     # kata-qemu-64g, whose 6400Mi podFixed makes 70.25 GiB per Pod (67.5 GiB
     # with the 3.5 GiB kata podFixed the figures below were written for). That
@@ -3537,13 +3547,21 @@ runnersFleetLinux:
       # every day from 08:00 to 13:00 UTC for the day's first burst (08:21 to
       # 12:24 from 2026-11-30 to 12-05), would have warmed 27 of the 28 bursts
       # from 2026-11-29 to 12-05.
+      #
+      # Also runs 16vcpu-32gb's jobs (its `runsOn`), so it holds both shapes'
+      # floors (3 + 2) and a learned spare of up to 10 idle runners, about
+      # ten whole hosts. Counting both shapes' customer jobs as one pool, 10
+      # warm runners would have started every weekday from 2026-12-15 to
+      # 12-21 within 10 s at p90 (8 missed 18 Dec at 60 s); the two pools
+      # apart needed 10 for 16vcpu-32gb alone. The hold window spans the
+      # weekday bursts of both shapes, 07:00 to 17:00 UTC.
       autoscaling:
-        minWarmPoolFloor: 2
+        minWarmPoolFloor: 5
         protectFloorFromSandboxes: true
-        maxLearnedWarmPoolFloor: 5
+        maxLearnedWarmPoolFloor: 10
         learnedSpareHoldMinutes: 240
-        learnedSpareFromHourUTC: 8
-        learnedSpareUntilHourUTC: 13
+        learnedSpareFromHourUTC: 7
+        learnedSpareUntilHourUTC: 17
 
 # In-cluster Valkey backs the auth rate limiter (Hammer.Redis). The
 # chart wires TUIST_REDIS_URL to the embedded Service; without it the

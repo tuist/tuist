@@ -779,7 +779,7 @@ defmodule Tuist.Runners.Dispatch do
   # A Linux shape's pool has a candidate only while a Linux runner image
   # rollout has it open, and only for the default Ubuntu release's pool.
   defp profile_pool_name(account, profile) do
-    pool = Catalog.pool_name(profile)
+    pool = Catalog.dispatch_pool_name(profile)
     candidate_pool_name(account, pool) || pool
   end
 

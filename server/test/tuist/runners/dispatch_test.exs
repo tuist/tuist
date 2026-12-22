@@ -1046,6 +1046,44 @@ defmodule Tuist.Runners.DispatchTest do
                Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-default"])
     end
 
+    test "runs a shape on its runsOn shape's pool while the job keeps its own shape", %{account: account} do
+      catalog = [
+        %{vcpus: 4, memory_gb: 16, key: "4vcpu-16gb", default?: true, runs_on: nil},
+        %{vcpus: 16, memory_gb: 32, key: "16vcpu-32gb", default?: false, runs_on: %{vcpus: 16, memory_gb: 64}},
+        %{vcpus: 16, memory_gb: 64, key: "16vcpu-64gb", default?: false, runs_on: nil}
+      ]
+
+      stub(Catalog, :shapes, fn
+        :linux -> catalog
+        :macos -> []
+      end)
+
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      source = "ghcr.io/acme/ci@sha256:#{String.duplicate("d4", 32)}"
+      {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: source})
+      image |> Ecto.Changeset.change(state: "converted") |> Repo.update!()
+
+      {:ok, _} = Profiles.create(account, %{"name" => "linux-16x32", "vcpus" => 16, "memory_gb" => 32})
+
+      {:ok, _} =
+        Profiles.create(account, %{"name" => "jammy", "vcpus" => 16, "memory_gb" => 32, "os_version" => "ubuntu-22.04"})
+
+      {:ok, _} =
+        Profiles.create(account, %{"name" => "custom", "vcpus" => 16, "memory_gb" => 32, "account_image_id" => image.id})
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-16vcpu-64gb", vcpus: 16, memory_gb: 32}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-linux-16x32"])
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-16vcpu-64gb-ubuntu-22-04", memory_gb: 32}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-jammy"])
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-16vcpu-32gb-images", memory_gb: 32}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-custom"])
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-4vcpu-16gb"}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-default"])
+    end
+
     test "routes each OS version to its own pool", %{account: account} do
       {:ok, _} =
         Profiles.create(account, %{"name" => "jammy", "vcpus" => 4, "memory_gb" => 16, "os_version" => "ubuntu-22.04"})

@@ -474,6 +474,27 @@ defmodule Tuist.Runners.Catalog do
   end
 
   @doc """
+  The pool a Linux profile's jobs run on. A shape whose catalog entry names
+  `runsOn` (`runnersFleetLinux.shapes[].runsOn`) runs on that shape's pool, so
+  shapes that both take a whole host share one warm pool. The job keeps its
+  own shape, which billing and account concurrency read. Account-image
+  profiles keep their own shape's image pool, which holds no warm runners.
+  """
+  def dispatch_pool_name(%{platform: :linux, vcpus: vcpus, memory_gb: memory_gb} = profile)
+      when is_integer(vcpus) and is_integer(memory_gb) do
+    runs_on =
+      if is_nil(Map.get(profile, :account_image_id)) do
+        Enum.find_value(__MODULE__.shapes(:linux), fn shape ->
+          shape.vcpus == vcpus and shape.memory_gb == memory_gb and Map.get(shape, :runs_on)
+        end)
+      end
+
+    pool_name(Map.merge(profile, runs_on || %{}))
+  end
+
+  def dispatch_pool_name(profile), do: pool_name(profile)
+
+  @doc """
   The Xcode bundle (`Tuist.Environment.runner_macos_bundles/0`) holding a macOS
   profile's Xcode on the profile's macOS release, as
   `%{name:, os_version:}` (`bundle-27` on `macos-26`, `bundle-27-macos-27` on
@@ -659,6 +680,26 @@ defmodule Tuist.Runners.Catalog do
     end
   end
 
+  @doc """
+  The shape a fleet's demand signals measure account headroom in: its own,
+  or, when another Linux shape runs on it (`runsOn`), the smallest of them.
+  A 16 vCPU / 32 GB job on the 16 vCPU / 64 GB pool needs half the memory
+  headroom, and counted in the pool's shape a memory-bound account's burst
+  read as half held back, so the pool asked for Pods for only half of it.
+  Claims still check each job's own shape.
+  """
+  def demand_resources_for_fleet(fleet_name) when is_binary(fleet_name) do
+    with {:ok, %{platform: :linux} = own} <- resources_for_fleet(fleet_name) do
+      :linux
+      |> __MODULE__.shapes()
+      |> Enum.filter(&(Map.get(&1, :runs_on) == %{vcpus: own.vcpus, memory_gb: own.memory_gb}))
+      |> Enum.reduce(own, fn shape, acc ->
+        %{acc | vcpus: min(acc.vcpus, shape.vcpus), memory_gb: min(acc.memory_gb, shape.memory_gb)}
+      end)
+      |> then(&{:ok, &1})
+    end
+  end
+
   defp macos_resources_for_fleet(fleet_name) do
     shape =
       Enum.find(shapes(:macos), fn shape ->
@@ -740,7 +781,12 @@ defmodule Tuist.Runners.Catalog do
       {:ok, list} when is_list(list) ->
         Enum.map(list, fn shape ->
           base = %{vcpus: shape["vcpus"], memory_gb: shape["memoryGb"]}
-          if shape["default"] == true, do: Map.put(base, :default, true), else: base
+          base = if shape["default"] == true, do: Map.put(base, :default, true), else: base
+
+          case shape["runsOn"] do
+            %{"vcpus" => vcpus, "memoryGb" => memory_gb} -> Map.put(base, :runs_on, %{vcpus: vcpus, memory_gb: memory_gb})
+            _ -> base
+          end
         end)
 
       _ ->
@@ -867,11 +913,17 @@ defmodule Tuist.Runners.Catalog do
       vcpus: vcpus,
       memory_gb: memory_gb,
       key: "#{vcpus}vcpu-#{memory_gb}gb",
-      default?: Map.get(shape, :default, false)
+      default?: Map.get(shape, :default, false),
+      runs_on: normalize_runs_on(Map.get(shape, :runs_on))
     }
   end
 
   defp normalize_shape(_), do: nil
+
+  defp normalize_runs_on(%{vcpus: vcpus, memory_gb: memory_gb}) when is_integer(vcpus) and is_integer(memory_gb),
+    do: %{vcpus: vcpus, memory_gb: memory_gb}
+
+  defp normalize_runs_on(_), do: nil
 
   defp normalize_linux_pool(%{name: name, cpu_milli: cpu_milli, memory_mb: memory_mb})
        when is_binary(name) and name != "" and is_integer(cpu_milli) and cpu_milli > 0 and is_integer(memory_mb) and

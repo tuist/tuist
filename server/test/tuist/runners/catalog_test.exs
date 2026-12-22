@@ -266,6 +266,28 @@ defmodule Tuist.Runners.CatalogTest do
       end)
     end
 
+    test "measures demand on a shared pool in the smallest shape that runs on it" do
+      shapes = Catalog.shapes(:linux)
+
+      stub(Catalog, :shapes, fn
+        :linux ->
+          Enum.map(shapes, fn
+            %{vcpus: 16, memory_gb: 32} = shape -> Map.put(shape, :runs_on, %{vcpus: 16, memory_gb: 64})
+            shape -> shape
+          end)
+
+        platform ->
+          Application.get_env(:tuist, :"runner_#{platform}_shapes", [])
+      end)
+
+      shared = Catalog.pool_name(%{platform: :linux, vcpus: 16, memory_gb: 64})
+      own = Catalog.pool_name(%{platform: :linux, vcpus: 8, memory_gb: 32})
+
+      assert Catalog.resources_for_fleet(shared) == {:ok, %{platform: :linux, vcpus: 16, memory_gb: 64}}
+      assert Catalog.demand_resources_for_fleet(shared) == {:ok, %{platform: :linux, vcpus: 16, memory_gb: 32}}
+      assert Catalog.demand_resources_for_fleet(own) == {:ok, %{platform: :linux, vcpus: 8, memory_gb: 32}}
+    end
+
     test "uses platform defaults for legacy Linux and macOS rows" do
       linux = Catalog.default_shape(:linux)
       macos = Catalog.default_shape(:macos)

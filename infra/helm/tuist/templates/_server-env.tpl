@@ -445,6 +445,7 @@ environment.
             {{- range . }}
             {{- $shape := dict "vcpus" (.vcpus | int) "memoryGb" (.memoryGb | int) }}
             {{- if .default }}{{- $_ := set $shape "default" true }}{{- end }}
+            {{- with .runsOn }}{{- $_ := set $shape "runsOn" (dict "vcpus" (.vcpus | int) "memoryGb" (.memoryGb | int)) }}{{- end }}
             {{- $serverShapes = append $serverShapes $shape }}
             {{- end }}
             - name: TUIST_RUNNER_LINUX_SHAPES
