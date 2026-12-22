@@ -1,0 +1,55 @@
+# Runs `generate.sh` first. Each module is a swift_library, chained so the
+# build has a critical path, over one objc_library; a swift_binary links them.
+load("@apple_support//xcode:xcode_config.bzl", "xcode_config")
+load("@apple_support//xcode:xcode_version.bzl", "xcode_version")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
+load("@rules_swift//swift:swift_binary.bzl", "swift_binary")
+load("@rules_swift//swift:swift_library.bzl", "swift_library")
+
+platform(
+    name = "macos",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:arm64",
+    ],
+    exec_properties = {
+        "OSFamily": "Darwin",
+        "Arch": "arm64",
+    },
+)
+
+xcode_version(
+    name = "xcode",
+    default_macos_sdk_version = "27.2",
+    version = "27.2",
+)
+
+xcode_config(
+    name = "xcodes",
+    default = ":xcode",
+    versions = [":xcode"],
+)
+
+objc_library(
+    name = "Store",
+    srcs = ["Sources/Store/Store.m"],
+    hdrs = ["Sources/Store/Store.h"],
+    includes = ["Sources/Store"],
+    module_name = "Store",
+    sdk_frameworks = ["Foundation"],
+)
+
+COUNT = len(glob(["Sources/Model*/*.swift"]))
+
+[swift_library(
+    name = "Model%d" % i,
+    srcs = ["Sources/Model%d/Model%d.swift" % (i, i)],
+    module_name = "Model%d" % i,
+    deps = [":Store"] + ([":Model%d" % (i - 1)] if i > 1 else []),
+) for i in range(1, COUNT + 1)]
+
+swift_binary(
+    name = "benchmark",
+    srcs = ["Sources/main.swift"],
+    deps = [":Model%d" % COUNT] if COUNT else [],
+)
