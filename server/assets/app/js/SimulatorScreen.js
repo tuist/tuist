@@ -125,6 +125,7 @@ export default {
     this.closeDecoder();
     this.resizeObserver?.disconnect();
     clearTimeout(this.typingTimer);
+    clearTimeout(this.customAppTimer);
     this.listeners.forEach(([target, type, listener]) => target.removeEventListener(type, listener));
   },
 
@@ -505,7 +506,20 @@ export default {
         if (!this.logApp) this.setLogState("idle", this.logsEl.dataset.statusMissing);
         return;
       }
-      this.followLogs(app);
+      clearTimeout(this.customAppTimer);
+      if (app !== this.logApp) this.followLogs(app);
+    });
+    // The log follows what the person types once they pause, so the field has
+    // no Follow button. Only a whole identifier such as `dev.tuist.app` counts,
+    // so half-typed ones don't start a log that fails.
+    this.listen(this.logsCard, "input", (event) => {
+      if (!event.target.closest('[data-part="logs-form"]')) return;
+      clearTimeout(this.customAppTimer);
+      const app = event.target.value.trim();
+      if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/.test(app)) return;
+      this.customAppTimer = setTimeout(() => {
+        if (app !== this.logApp) this.followLogs(app);
+      }, 800);
     });
 
     const search = this.logTools.querySelector('input[data-part="logs-search"]');
