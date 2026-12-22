@@ -248,3 +248,9 @@
     }
   }
 }
+
+/* The Run menu's descriptions sit right under their labels. The menu content
+   can render outside #preview, so it is scoped by its own ID. */
+#preview-run-dropdown-content-target .noora-menu-item > [data-part="body"] {
+  gap: 0;
+}
