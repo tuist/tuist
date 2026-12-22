@@ -580,6 +580,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             name: .value("thread-42"),
             labels: .value(["team": "ios", "thread": "42"]),
             egress: .value(nil),
+            egressPolicy: .value(nil),
             snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
@@ -622,7 +623,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
             osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any,
             lifetimeSeconds: .value(nil), persistent: .value(true), retentionDays: .value(30), repository: .any, name: .any,
-            labels: .any, egress: .any, snapshotID: .any
+            labels: .any, egress: .any, egressPolicy: .value(nil), snapshotID: .any
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--persistent", "--retention-days", "30"])
@@ -659,8 +660,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
             vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any, egress: .any, egressPolicy: .value(nil),
+            snapshotID: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -786,6 +788,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             name: .value(nil),
             labels: .value([:]),
             egress: .value(nil),
+            egressPolicy: .value(nil),
             snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
@@ -826,6 +829,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             name: .value(nil),
             labels: .value([:]),
             egress: .value(nil),
+            egressPolicy: .value(nil),
             snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
@@ -866,6 +870,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             name: .value(nil),
             labels: .value([:]),
             egress: .value(nil),
+            egressPolicy: .value(nil),
             snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
@@ -908,6 +913,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             name: .value(nil),
             labels: .value([:]),
             egress: .value(nil),
+            egressPolicy: .value(nil),
             snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
@@ -1006,7 +1012,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .any, serverURL: .any, platform: .value(nil), template: .value(nil), xcodeVersion: .value(nil),
             osVersion: .value(nil), vcpus: .any, memoryMB: .any, workspaceGB: .value(nil), guaranteedVCPUs: .any,
             lifetimeSeconds: .any, persistent: .any, retentionDays: .any, repository: .value(nil), name: .any, labels: .any,
-            egress: .value(nil),
+            egress: .value(nil), egressPolicy: .value(nil),
             snapshotID: .value(snapshotID)
         ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
 
@@ -1050,6 +1056,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
                 cidrs: ["203.0.113.0/24", "10.0.0.5"],
                 domains: ["api.github.com", "*.npmjs.org"]
             )),
+            egressPolicy: .value(nil),
             snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
@@ -1077,6 +1084,91 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(throws: (any Error).self) {
             try SandboxCreateCommand.parse(["--snapshot", "6d1f0a2e-3c4b-4d5e-8f90-a1b2c3d4e5f6", "--no-internet"])
         }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func changesASandboxsEgressAndPrintsTheCommandThatEnforcesItsLog() async throws {
+        let observing = Self.sandbox(status: "active").replacingOccurrences(
+            of: "\"vcpus\":4",
+            with: "\"vcpus\":4,\"egress\":{\"cidrs\":[],\"domains\":[\"github.com\"],\"mode\":\"observe\"}"
+        )
+        given(sandboxesService).updateSandboxEgress(
+            accountHandle: .any, serverURL: .any, sandboxID: .value(Self.id),
+            egress: .value(ServerSandboxEgress(cidrs: [], domains: ["github.com"], mode: .observe))
+        ).willReturn(try Self.decode(observing))
+        given(sandboxesService).updateSandboxEgress(
+            accountHandle: .any, serverURL: .any, sandboxID: .value(Self.id), egress: .value(nil)
+        ).willReturn(try Self.decode(Self.sandbox(status: "active")))
+        given(sandboxesService).getSandboxEgressLog(
+            accountHandle: .any, serverURL: .any, sandboxID: .value(Self.id), since: .value(nil)
+        ).willReturn(try Self.decode("""
+        {"since":"2026-11-01T10:00:00Z","suggested_egress":{"cidrs":["104.16.27.34"],"domains":["github.com","registry.npmjs.org"],
+         "mode":"enforce"},"records":[{"kind":"dns","host":"registry.npmjs.org","verdict":"observed","count":31,
+         "first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:05:00Z"},{"kind":"connection","host":null,
+         "addr":"104.16.27.34","port":443,"protocol":"tcp","verdict":"allowed","count":2,
+         "first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:05:00Z"}]}
+        """))
+
+        let set = try SandboxEgressSetCommand.parse([Self.id, "--allow", "github.com", "--observe"])
+        try await subject().updateEgress(
+            options: Self.values(),
+            sandboxID: Self.id,
+            egress: SandboxEgress.policy(allow: set.allow, noInternet: set.noInternet, observe: set.observe)
+        )
+        try await subject().updateEgress(options: Self.values(), sandboxID: Self.id, egress: nil)
+        try await subject().egressLog(options: Self.values(), sandboxID: Self.id, since: nil)
+
+        #expect(ui().contains("egress: github.com (and Tuist), observing: nothing is blocked."))
+        #expect(ui().contains("Sandbox \(Self.id) reaches the internet."))
+        #expect(ui().contains("registry.npmjs.org\tlookup\twould block\t31"))
+        #expect(ui().contains("104.16.27.34:443\ttcp\tallowed\t2"))
+        #expect(ui().contains(
+            "tuist sandbox egress set \(Self.id) --allow 104.16.27.34 --allow github.com --allow registry.npmjs.org"
+        ))
+        #expect(throws: (any Error).self) { try SandboxEgressSetCommand.parse([Self.id]) }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func managesEgressPoliciesAndGivesOneToASandbox() async throws {
+        let policy = """
+        {"id":"7d5bb2a4-3e0f-4b8e-9a51-8a9d2a1c3f02","name":"ci-github","default":true,
+         "egress":{"cidrs":[],"domains":["api.github.com"],"mode":"enforce"},
+         "created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}
+        """
+        given(sandboxesService).createSandboxEgressPolicy(
+            accountHandle: .any, serverURL: .any, name: .value("ci-github"),
+            egress: .value(ServerSandboxEgress(cidrs: [], domains: ["api.github.com"])), isDefault: .value(true)
+        ).willReturn(try Self.decode(policy))
+        given(sandboxesService).listSandboxEgressPolicies(accountHandle: .any, serverURL: .any)
+            .willReturn([try Self.decode(policy)])
+        given(sandboxesService).applySandboxEgressPolicy(
+            accountHandle: .any, serverURL: .any, sandboxID: .value(Self.id), policy: .value("ci-github")
+        ).willReturn(try Self.decode(Self.sandbox(status: "active").replacingOccurrences(
+            of: "\"vcpus\":4",
+            with: "\"vcpus\":4,\"egress\":{\"cidrs\":[],\"domains\":[\"api.github.com\"],\"mode\":\"enforce\"}"
+        )))
+
+        let create = try SandboxEgressPoliciesCreateCommand.parse(["ci-github", "--allow", "api.github.com", "--default"])
+        try await subject().createEgressPolicy(
+            options: Self.values(),
+            name: create.name,
+            egress: try #require(create.rules.egress),
+            isDefault: create.default
+        )
+        try await subject().listEgressPolicies(options: Self.values())
+        let set = try SandboxEgressSetCommand.parse([Self.id, "--policy", "ci-github"])
+        try await subject().applyEgressPolicy(options: Self.values(), sandboxID: Self.id, policy: try #require(set.policy))
+
+        #expect(ui().contains("Created egress policy ci-github (default): api.github.com (and Tuist)"))
+        #expect(ui().contains("Sandbox \(Self.id) follows egress policy ci-github: api.github.com (and Tuist)."))
+        // A policy replaces the sandbox's own rules, so they can't be passed together.
+        #expect(throws: (any Error).self) { try SandboxEgressSetCommand.parse([Self.id, "--policy", "ci", "--no-internet"]) }
+        #expect(throws: (any Error).self) {
+            try SandboxCreateCommand.parse(["--egress-policy", "ci", "--egress-allow", "github.com"])
+        }
+        #expect(try SandboxCreateCommand.parse(["--egress-policy", "ci"]).egressPolicy == "ci")
+        #expect(throws: (any Error).self) { try SandboxEgressPoliciesUpdateCommand.parse(["ci"]) }
+        #expect(try SandboxEgressPoliciesUpdateCommand.parse(["ci", "--no-default"]).default == false)
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -1462,7 +1554,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .value(.linux), template: .any, xcodeVersion: .any,
             osVersion: .any, vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any, egress: .any, snapshotID: .any
+            persistent: .any, retentionDays: .any, repository: .any, name: .any, labels: .any, egress: .any, egressPolicy: .value(nil),
+            snapshotID: .any
         ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,

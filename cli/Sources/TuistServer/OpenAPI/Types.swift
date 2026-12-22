@@ -1317,6 +1317,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/get(listTestRunSelectiveTestingChangedFiles)`.
     func listTestRunSelectiveTestingChangedFiles(_ input: Operations.listTestRunSelectiveTestingChangedFiles.Input) async throws -> Operations.listTestRunSelectiveTestingChangedFiles.Output
+    /// Read a sandbox's egress log.
+    ///
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
+    func getSandboxEgressLog(_ input: Operations.getSandboxEgressLog.Input) async throws -> Operations.getSandboxEgressLog.Output
     /// List the account's build secrets.
     ///
     /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
@@ -1827,6 +1834,20 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/get(getBranchCoverage)`.
     func getBranchCoverage(_ input: Operations.getBranchCoverage.Input) async throws -> Operations.getBranchCoverage.Output
+    /// List egress policies.
+    ///
+    /// The account's named egress policies, the default first. Linux sandboxes take one by name (`egress_policy`) and copy its rules. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/egress-policies`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/get(listSandboxEgressPolicies)`.
+    func listSandboxEgressPolicies(_ input: Operations.listSandboxEgressPolicies.Input) async throws -> Operations.listSandboxEgressPolicies.Output
+    /// Create an egress policy.
+    ///
+    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
+    func createSandboxEgressPolicy(_ input: Operations.createSandboxEgressPolicy.Input) async throws -> Operations.createSandboxEgressPolicy.Output
     /// Updates a member in an organization
     ///
     /// Updates a member in a given organization
@@ -1889,6 +1910,27 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/suites`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/suites/get(listTestSuiteRuns)`.
     func listTestSuiteRuns(_ input: Operations.listTestSuiteRuns.Input) async throws -> Operations.listTestSuiteRuns.Output
+    /// Get an egress policy.
+    ///
+    /// One of the account's named egress policies, by name or ID. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)`.
+    func getSandboxEgressPolicy(_ input: Operations.getSandboxEgressPolicy.Input) async throws -> Operations.getSandboxEgressPolicy.Output
+    /// Update an egress policy.
+    ///
+    /// Changes a named egress policy's name, rules or default flag; only the fields given change. Sandboxes already created keep the rules they copied; only sandboxes created afterwards get the new ones. Requires an account admin.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)`.
+    func updateSandboxEgressPolicy(_ input: Operations.updateSandboxEgressPolicy.Input) async throws -> Operations.updateSandboxEgressPolicy.Output
+    /// Delete an egress policy.
+    ///
+    /// Deletes a named egress policy. Sandboxes and snapshots created with it keep the rules they copied. Requires an account admin.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)`.
+    func deleteSandboxEgressPolicy(_ input: Operations.deleteSandboxEgressPolicy.Input) async throws -> Operations.deleteSandboxEgressPolicy.Output
     /// Get a cache action item.
     ///
     /// This endpoint gets an item from the action cache.
@@ -1955,6 +1997,20 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/get(getBazelInvocation)`.
     func getBazelInvocation(_ input: Operations.getBazelInvocation.Input) async throws -> Operations.getBazelInvocation.Output
+    /// Change a sandbox's egress policy.
+    ///
+    /// Replaces a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`), whose rules it copies, or with rules of its own (`egress`; `null` opens it to the internet). A running sandbox gets the new policy at once and loses its connections to destinations it no longer allows; a paused or archived one gets it when it resumes.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)`.
+    func updateSandboxEgress(_ input: Operations.updateSandboxEgress.Input) async throws -> Operations.updateSandboxEgress.Output
+    /// Open a sandbox to the internet.
+    ///
+    /// Removes a Linux sandbox's egress policy, as `PUT .../egress` with `egress: null` does.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)`.
+    func openSandboxEgress(_ input: Operations.openSandboxEgress.Input) async throws -> Operations.openSandboxEgress.Output
     /// Get a webhook endpoint.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
@@ -5457,6 +5513,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Read a sandbox's egress log.
+    ///
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
+    public func getSandboxEgressLog(
+        path: Operations.getSandboxEgressLog.Input.Path,
+        query: Operations.getSandboxEgressLog.Input.Query = .init(),
+        headers: Operations.getSandboxEgressLog.Input.Headers = .init()
+    ) async throws -> Operations.getSandboxEgressLog.Output {
+        try await getSandboxEgressLog(Operations.getSandboxEgressLog.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// List the account's build secrets.
     ///
     /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
@@ -6685,6 +6758,38 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List egress policies.
+    ///
+    /// The account's named egress policies, the default first. Linux sandboxes take one by name (`egress_policy`) and copy its rules. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/egress-policies`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/get(listSandboxEgressPolicies)`.
+    public func listSandboxEgressPolicies(
+        path: Operations.listSandboxEgressPolicies.Input.Path,
+        headers: Operations.listSandboxEgressPolicies.Input.Headers = .init()
+    ) async throws -> Operations.listSandboxEgressPolicies.Output {
+        try await listSandboxEgressPolicies(Operations.listSandboxEgressPolicies.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Create an egress policy.
+    ///
+    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
+    public func createSandboxEgressPolicy(
+        path: Operations.createSandboxEgressPolicy.Input.Path,
+        headers: Operations.createSandboxEgressPolicy.Input.Headers = .init(),
+        body: Operations.createSandboxEgressPolicy.Input.Body
+    ) async throws -> Operations.createSandboxEgressPolicy.Output {
+        try await createSandboxEgressPolicy(Operations.createSandboxEgressPolicy.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Updates a member in an organization
     ///
     /// Updates a member in a given organization
@@ -6841,6 +6946,53 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get an egress policy.
+    ///
+    /// One of the account's named egress policies, by name or ID. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)`.
+    public func getSandboxEgressPolicy(
+        path: Operations.getSandboxEgressPolicy.Input.Path,
+        headers: Operations.getSandboxEgressPolicy.Input.Headers = .init()
+    ) async throws -> Operations.getSandboxEgressPolicy.Output {
+        try await getSandboxEgressPolicy(Operations.getSandboxEgressPolicy.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Update an egress policy.
+    ///
+    /// Changes a named egress policy's name, rules or default flag; only the fields given change. Sandboxes already created keep the rules they copied; only sandboxes created afterwards get the new ones. Requires an account admin.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)`.
+    public func updateSandboxEgressPolicy(
+        path: Operations.updateSandboxEgressPolicy.Input.Path,
+        headers: Operations.updateSandboxEgressPolicy.Input.Headers = .init(),
+        body: Operations.updateSandboxEgressPolicy.Input.Body
+    ) async throws -> Operations.updateSandboxEgressPolicy.Output {
+        try await updateSandboxEgressPolicy(Operations.updateSandboxEgressPolicy.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete an egress policy.
+    ///
+    /// Deletes a named egress policy. Sandboxes and snapshots created with it keep the rules they copied. Requires an account admin.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)`.
+    public func deleteSandboxEgressPolicy(
+        path: Operations.deleteSandboxEgressPolicy.Input.Path,
+        headers: Operations.deleteSandboxEgressPolicy.Input.Headers = .init()
+    ) async throws -> Operations.deleteSandboxEgressPolicy.Output {
+        try await deleteSandboxEgressPolicy(Operations.deleteSandboxEgressPolicy.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Get a cache action item.
     ///
     /// This endpoint gets an item from the action cache.
@@ -6985,6 +7137,38 @@ extension APIProtocol {
         headers: Operations.getBazelInvocation.Input.Headers = .init()
     ) async throws -> Operations.getBazelInvocation.Output {
         try await getBazelInvocation(Operations.getBazelInvocation.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Change a sandbox's egress policy.
+    ///
+    /// Replaces a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`), whose rules it copies, or with rules of its own (`egress`; `null` opens it to the internet). A running sandbox gets the new policy at once and loses its connections to destinations it no longer allows; a paused or archived one gets it when it resumes.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)`.
+    public func updateSandboxEgress(
+        path: Operations.updateSandboxEgress.Input.Path,
+        headers: Operations.updateSandboxEgress.Input.Headers = .init(),
+        body: Operations.updateSandboxEgress.Input.Body? = nil
+    ) async throws -> Operations.updateSandboxEgress.Output {
+        try await updateSandboxEgress(Operations.updateSandboxEgress.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Open a sandbox to the internet.
+    ///
+    /// Removes a Linux sandbox's egress policy, as `PUT .../egress` with `egress: null` does.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)`.
+    public func openSandboxEgress(
+        path: Operations.openSandboxEgress.Input.Path,
+        headers: Operations.openSandboxEgress.Input.Headers = .init()
+    ) async throws -> Operations.openSandboxEgress.Output {
+        try await openSandboxEgress(Operations.openSandboxEgress.Input(
             path: path,
             headers: headers
         ))
@@ -9397,21 +9581,36 @@ public enum Components {
                     ///
                     /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress/domains`.
                     public var domains: [Swift.String]?
+                    /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress/mode`.
+                    @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case enforce = "enforce"
+                        case observe = "observe"
+                    }
+                    /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress/mode`.
+                    public var mode: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload.modePayload?
                     /// Creates a new `egressPayload`.
                     ///
                     /// - Parameters:
                     ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                     ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                     public init(
                         cidrs: [Swift.String]? = nil,
-                        domains: [Swift.String]? = nil
+                        domains: [Swift.String]? = nil,
+                        mode: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload.modePayload? = nil
                     ) {
                         self.cidrs = cidrs
                         self.domains = domains
+                        self.mode = mode
                     }
                     public enum CodingKeys: String, CodingKey {
                         case cidrs
                         case domains
+                        case mode
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -9423,9 +9622,14 @@ public enum Components {
                             [Swift.String].self,
                             forKey: .domains
                         )
+                        self.mode = try container.decodeIfPresent(
+                            Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload.modePayload.self,
+                            forKey: .mode
+                        )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
                             "cidrs",
-                            "domains"
+                            "domains",
+                            "mode"
                         ])
                     }
                 }
@@ -9433,6 +9637,10 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress`.
                 public var egress: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload?
+                /// The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/egress_policy_id`.
+                public var egress_policy_id: Swift.String?
                 /// When it is deleted.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/expires_at`.
@@ -9475,6 +9683,7 @@ public enum Components {
                 /// - Parameters:
                 ///   - created_at:
                 ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                ///   - egress_policy_id: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
                 ///   - expires_at: When it is deleted.
                 ///   - id:
                 ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
@@ -9488,6 +9697,7 @@ public enum Components {
                 public init(
                     created_at: Foundation.Date,
                     egress: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload? = nil,
+                    egress_policy_id: Swift.String? = nil,
                     expires_at: Foundation.Date,
                     id: Swift.String,
                     memory: Swift.Bool,
@@ -9501,6 +9711,7 @@ public enum Components {
                 ) {
                     self.created_at = created_at
                     self.egress = egress
+                    self.egress_policy_id = egress_policy_id
                     self.expires_at = expires_at
                     self.id = id
                     self.memory = memory
@@ -9515,6 +9726,7 @@ public enum Components {
                 public enum CodingKeys: String, CodingKey {
                     case created_at
                     case egress
+                    case egress_policy_id
                     case expires_at
                     case id
                     case memory
@@ -9535,6 +9747,10 @@ public enum Components {
                     self.egress = try container.decodeIfPresent(
                         Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.egressPayload.self,
                         forKey: .egress
+                    )
+                    self.egress_policy_id = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .egress_policy_id
                     )
                     self.expires_at = try container.decode(
                         Foundation.Date.self,
@@ -9579,6 +9795,7 @@ public enum Components {
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "created_at",
                         "egress",
+                        "egress_policy_id",
                         "expires_at",
                         "id",
                         "memory",
@@ -16806,6 +17023,185 @@ public enum Components {
                 case message
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies`.
+        public struct SandboxEgressPolicies: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload`.
+            public struct egress_policiesPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/created_at`.
+                public var created_at: Foundation.Date
+                /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/default`.
+                public var _default: Swift.Bool
+                /// Its rules, which sandboxes created with it copy.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/egress`.
+                public struct egressPayload: Codable, Hashable, Sendable {
+                    /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/egress/cidrs`.
+                    public var cidrs: [Swift.String]?
+                    /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/egress/domains`.
+                    public var domains: [Swift.String]?
+                    /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/egress/mode`.
+                    @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case enforce = "enforce"
+                        case observe = "observe"
+                    }
+                    /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/egress/mode`.
+                    public var mode: Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload.egressPayload.modePayload?
+                    /// Creates a new `egressPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    public init(
+                        cidrs: [Swift.String]? = nil,
+                        domains: [Swift.String]? = nil,
+                        mode: Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload.egressPayload.modePayload? = nil
+                    ) {
+                        self.cidrs = cidrs
+                        self.domains = domains
+                        self.mode = mode
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case cidrs
+                        case domains
+                        case mode
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.cidrs = try container.decodeIfPresent(
+                            [Swift.String].self,
+                            forKey: .cidrs
+                        )
+                        self.domains = try container.decodeIfPresent(
+                            [Swift.String].self,
+                            forKey: .domains
+                        )
+                        self.mode = try container.decodeIfPresent(
+                            Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload.egressPayload.modePayload.self,
+                            forKey: .mode
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "cidrs",
+                            "domains",
+                            "mode"
+                        ])
+                    }
+                }
+                /// Its rules, which sandboxes created with it copy.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/egress`.
+                public var egress: Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload.egressPayload
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/id`.
+                public var id: Swift.String
+                /// Its name, unique in the account, such as `ci-github`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/name`.
+                public var name: Swift.String
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policiesPayload/updated_at`.
+                public var updated_at: Foundation.Date
+                /// Creates a new `egress_policiesPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - created_at:
+                ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                ///   - egress: Its rules, which sandboxes created with it copy.
+                ///   - id:
+                ///   - name: Its name, unique in the account, such as `ci-github`.
+                ///   - updated_at:
+                public init(
+                    created_at: Foundation.Date,
+                    _default: Swift.Bool,
+                    egress: Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload.egressPayload,
+                    id: Swift.String,
+                    name: Swift.String,
+                    updated_at: Foundation.Date
+                ) {
+                    self.created_at = created_at
+                    self._default = _default
+                    self.egress = egress
+                    self.id = id
+                    self.name = name
+                    self.updated_at = updated_at
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case created_at
+                    case _default = "default"
+                    case egress
+                    case id
+                    case name
+                    case updated_at
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.created_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .created_at
+                    )
+                    self._default = try container.decode(
+                        Swift.Bool.self,
+                        forKey: ._default
+                    )
+                    self.egress = try container.decode(
+                        Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload.egressPayload.self,
+                        forKey: .egress
+                    )
+                    self.id = try container.decode(
+                        Swift.String.self,
+                        forKey: .id
+                    )
+                    self.name = try container.decode(
+                        Swift.String.self,
+                        forKey: .name
+                    )
+                    self.updated_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .updated_at
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "created_at",
+                        "default",
+                        "egress",
+                        "id",
+                        "name",
+                        "updated_at"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policies`.
+            public typealias egress_policiesPayload = [Components.Schemas.SandboxEgressPolicies.egress_policiesPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicies/egress_policies`.
+            public var egress_policies: Components.Schemas.SandboxEgressPolicies.egress_policiesPayload
+            /// Creates a new `SandboxEgressPolicies`.
+            ///
+            /// - Parameters:
+            ///   - egress_policies:
+            public init(egress_policies: Components.Schemas.SandboxEgressPolicies.egress_policiesPayload) {
+                self.egress_policies = egress_policies
+            }
+            public enum CodingKeys: String, CodingKey {
+                case egress_policies
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.egress_policies = try container.decode(
+                    Components.Schemas.SandboxEgressPolicies.egress_policiesPayload.self,
+                    forKey: .egress_policies
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "egress_policies"
+                ])
+            }
+        }
         /// A shard with its assigned modules, suites, and download URLs.
         ///
         /// - Remark: Generated from `#/components/schemas/Shard`.
@@ -19957,6 +20353,125 @@ public enum Components {
             case local = "local"
             case remote = "remote"
         }
+        /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy`.
+        public struct CreateSandboxEgressPolicy: Codable, Hashable, Sendable {
+            /// Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/default`.
+            public var _default: Swift.Bool?
+            /// Its rules.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/egress/domains`.
+                public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/egress/mode`.
+                public var mode: Components.Schemas.CreateSandboxEgressPolicy.egressPayload.modePayload?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.CreateSandboxEgressPolicy.egressPayload.modePayload? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                    self.mode = mode
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                    case mode
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.CreateSandboxEgressPolicy.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains",
+                        "mode"
+                    ])
+                }
+            }
+            /// Its rules.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/egress`.
+            public var egress: Components.Schemas.CreateSandboxEgressPolicy.egressPayload
+            /// Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxEgressPolicy/name`.
+            public var name: Swift.String
+            /// Creates a new `CreateSandboxEgressPolicy`.
+            ///
+            /// - Parameters:
+            ///   - _default: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+            ///   - egress: Its rules.
+            ///   - name: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+            public init(
+                _default: Swift.Bool? = nil,
+                egress: Components.Schemas.CreateSandboxEgressPolicy.egressPayload,
+                name: Swift.String
+            ) {
+                self._default = _default
+                self.egress = egress
+                self.name = name
+            }
+            public enum CodingKeys: String, CodingKey {
+                case _default = "default"
+                case egress
+                case name
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self._default = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: ._default
+                )
+                self.egress = try container.decode(
+                    Components.Schemas.CreateSandboxEgressPolicy.egressPayload.self,
+                    forKey: .egress
+                )
+                self.name = try container.decode(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "default",
+                    "egress",
+                    "name"
+                ])
+            }
+        }
         /// A page of a branch's commits, newest first.
         ///
         /// - Remark: Generated from `#/components/schemas/CoverageCommits`.
@@ -22470,6 +22985,148 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PreviewIndexPage`.
         public typealias PreviewIndexPage = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord`.
+        public struct SandboxEgressRecord: Codable, Hashable, Sendable {
+            /// The IPv4 address a connection went to.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/addr`.
+            public var addr: Swift.String?
+            /// Lookups, or new connections, at most 20 a second per verdict.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/count`.
+            public var count: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/first_seen`.
+            public var first_seen: Foundation.Date
+            /// The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/host`.
+            public var host: Swift.String?
+            /// `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case dns = "dns"
+                case connection = "connection"
+            }
+            /// `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/kind`.
+            public var kind: Components.Schemas.SandboxEgressRecord.kindPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/last_seen`.
+            public var last_seen: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/port`.
+            public var port: Swift.Int?
+            /// `tcp`, `udp` or `icmp`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/protocol`.
+            public var _protocol: Swift.String?
+            /// `observed` is traffic the policy refuses that observe mode let through.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/verdict`.
+            @frozen public enum verdictPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case allowed = "allowed"
+                case denied = "denied"
+                case observed = "observed"
+            }
+            /// `observed` is traffic the policy refuses that observe mode let through.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressRecord/verdict`.
+            public var verdict: Components.Schemas.SandboxEgressRecord.verdictPayload
+            /// Creates a new `SandboxEgressRecord`.
+            ///
+            /// - Parameters:
+            ///   - addr: The IPv4 address a connection went to.
+            ///   - count: Lookups, or new connections, at most 20 a second per verdict.
+            ///   - first_seen:
+            ///   - host: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+            ///   - kind: `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+            ///   - last_seen:
+            ///   - port:
+            ///   - _protocol: `tcp`, `udp` or `icmp`.
+            ///   - verdict: `observed` is traffic the policy refuses that observe mode let through.
+            public init(
+                addr: Swift.String? = nil,
+                count: Swift.Int,
+                first_seen: Foundation.Date,
+                host: Swift.String? = nil,
+                kind: Components.Schemas.SandboxEgressRecord.kindPayload,
+                last_seen: Foundation.Date,
+                port: Swift.Int? = nil,
+                _protocol: Swift.String? = nil,
+                verdict: Components.Schemas.SandboxEgressRecord.verdictPayload
+            ) {
+                self.addr = addr
+                self.count = count
+                self.first_seen = first_seen
+                self.host = host
+                self.kind = kind
+                self.last_seen = last_seen
+                self.port = port
+                self._protocol = _protocol
+                self.verdict = verdict
+            }
+            public enum CodingKeys: String, CodingKey {
+                case addr
+                case count
+                case first_seen
+                case host
+                case kind
+                case last_seen
+                case port
+                case _protocol = "protocol"
+                case verdict
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.addr = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .addr
+                )
+                self.count = try container.decode(
+                    Swift.Int.self,
+                    forKey: .count
+                )
+                self.first_seen = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .first_seen
+                )
+                self.host = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .host
+                )
+                self.kind = try container.decode(
+                    Components.Schemas.SandboxEgressRecord.kindPayload.self,
+                    forKey: .kind
+                )
+                self.last_seen = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .last_seen
+                )
+                self.port = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .port
+                )
+                self._protocol = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: ._protocol
+                )
+                self.verdict = try container.decode(
+                    Components.Schemas.SandboxEgressRecord.verdictPayload.self,
+                    forKey: .verdict
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "addr",
+                    "count",
+                    "first_seen",
+                    "host",
+                    "kind",
+                    "last_seen",
+                    "port",
+                    "protocol",
+                    "verdict"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxUpload`.
         public struct SandboxUpload: Codable, Hashable, Sendable {
             /// Presigned URL to GET the file from in the sandbox.
@@ -23822,6 +24479,112 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case endpoint
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress`.
+        public struct UpdateSandboxEgress: Codable, Hashable, Sendable {
+            /// The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress/domains`.
+                public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress/mode`.
+                public var mode: Components.Schemas.UpdateSandboxEgress.egressPayload.modePayload?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.UpdateSandboxEgress.egressPayload.modePayload? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                    self.mode = mode
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                    case mode
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.UpdateSandboxEgress.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains",
+                        "mode"
+                    ])
+                }
+            }
+            /// The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress`.
+            public var egress: Components.Schemas.UpdateSandboxEgress.egressPayload?
+            /// One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgress/egress_policy`.
+            public var egress_policy: Swift.String?
+            /// Creates a new `UpdateSandboxEgress`.
+            ///
+            /// - Parameters:
+            ///   - egress: The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+            ///   - egress_policy: One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`.
+            public init(
+                egress: Components.Schemas.UpdateSandboxEgress.egressPayload? = nil,
+                egress_policy: Swift.String? = nil
+            ) {
+                self.egress = egress
+                self.egress_policy = egress_policy
+            }
+            public enum CodingKeys: String, CodingKey {
+                case egress
+                case egress_policy
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.egress = try container.decodeIfPresent(
+                    Components.Schemas.UpdateSandboxEgress.egressPayload.self,
+                    forKey: .egress
+                )
+                self.egress_policy = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .egress_policy
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "egress",
+                    "egress_policy"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/RunnerWorkflow`.
@@ -27909,6 +28672,158 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case expires_at
                 case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy`.
+        public struct SandboxEgressPolicy: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/created_at`.
+            public var created_at: Foundation.Date
+            /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/default`.
+            public var _default: Swift.Bool
+            /// Its rules, which sandboxes created with it copy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/egress/domains`.
+                public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/egress/mode`.
+                public var mode: Components.Schemas.SandboxEgressPolicy.egressPayload.modePayload?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.SandboxEgressPolicy.egressPayload.modePayload? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                    self.mode = mode
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                    case mode
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.SandboxEgressPolicy.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains",
+                        "mode"
+                    ])
+                }
+            }
+            /// Its rules, which sandboxes created with it copy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/egress`.
+            public var egress: Components.Schemas.SandboxEgressPolicy.egressPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/id`.
+            public var id: Swift.String
+            /// Its name, unique in the account, such as `ci-github`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/name`.
+            public var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressPolicy/updated_at`.
+            public var updated_at: Foundation.Date
+            /// Creates a new `SandboxEgressPolicy`.
+            ///
+            /// - Parameters:
+            ///   - created_at:
+            ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+            ///   - egress: Its rules, which sandboxes created with it copy.
+            ///   - id:
+            ///   - name: Its name, unique in the account, such as `ci-github`.
+            ///   - updated_at:
+            public init(
+                created_at: Foundation.Date,
+                _default: Swift.Bool,
+                egress: Components.Schemas.SandboxEgressPolicy.egressPayload,
+                id: Swift.String,
+                name: Swift.String,
+                updated_at: Foundation.Date
+            ) {
+                self.created_at = created_at
+                self._default = _default
+                self.egress = egress
+                self.id = id
+                self.name = name
+                self.updated_at = updated_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case created_at
+                case _default = "default"
+                case egress
+                case id
+                case name
+                case updated_at
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.created_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .created_at
+                )
+                self._default = try container.decode(
+                    Swift.Bool.self,
+                    forKey: ._default
+                )
+                self.egress = try container.decode(
+                    Components.Schemas.SandboxEgressPolicy.egressPayload.self,
+                    forKey: .egress
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.name = try container.decode(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                self.updated_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .updated_at
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "created_at",
+                    "default",
+                    "egress",
+                    "id",
+                    "name",
+                    "updated_at"
+                ])
             }
         }
         /// The maximum number of files to return in a single page.
@@ -37602,6 +38517,271 @@ public enum Components {
                 ])
             }
         }
+        /// What a sandbox with an egress policy looked up and connected to.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SandboxEgressLog`.
+        public struct SandboxEgressLog: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload`.
+            public struct recordsPayloadPayload: Codable, Hashable, Sendable {
+                /// The IPv4 address a connection went to.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/addr`.
+                public var addr: Swift.String?
+                /// Lookups, or new connections, at most 20 a second per verdict.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/count`.
+                public var count: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/first_seen`.
+                public var first_seen: Foundation.Date
+                /// The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/host`.
+                public var host: Swift.String?
+                /// `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/kind`.
+                @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case dns = "dns"
+                    case connection = "connection"
+                }
+                /// `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/kind`.
+                public var kind: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.kindPayload
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/last_seen`.
+                public var last_seen: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/port`.
+                public var port: Swift.Int?
+                /// `tcp`, `udp` or `icmp`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/protocol`.
+                public var _protocol: Swift.String?
+                /// `observed` is traffic the policy refuses that observe mode let through.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/verdict`.
+                @frozen public enum verdictPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case allowed = "allowed"
+                    case denied = "denied"
+                    case observed = "observed"
+                }
+                /// `observed` is traffic the policy refuses that observe mode let through.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/recordsPayload/verdict`.
+                public var verdict: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.verdictPayload
+                /// Creates a new `recordsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - addr: The IPv4 address a connection went to.
+                ///   - count: Lookups, or new connections, at most 20 a second per verdict.
+                ///   - first_seen:
+                ///   - host: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+                ///   - kind: `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+                ///   - last_seen:
+                ///   - port:
+                ///   - _protocol: `tcp`, `udp` or `icmp`.
+                ///   - verdict: `observed` is traffic the policy refuses that observe mode let through.
+                public init(
+                    addr: Swift.String? = nil,
+                    count: Swift.Int,
+                    first_seen: Foundation.Date,
+                    host: Swift.String? = nil,
+                    kind: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.kindPayload,
+                    last_seen: Foundation.Date,
+                    port: Swift.Int? = nil,
+                    _protocol: Swift.String? = nil,
+                    verdict: Components.Schemas.SandboxEgressLog.recordsPayloadPayload.verdictPayload
+                ) {
+                    self.addr = addr
+                    self.count = count
+                    self.first_seen = first_seen
+                    self.host = host
+                    self.kind = kind
+                    self.last_seen = last_seen
+                    self.port = port
+                    self._protocol = _protocol
+                    self.verdict = verdict
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case addr
+                    case count
+                    case first_seen
+                    case host
+                    case kind
+                    case last_seen
+                    case port
+                    case _protocol = "protocol"
+                    case verdict
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.addr = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .addr
+                    )
+                    self.count = try container.decode(
+                        Swift.Int.self,
+                        forKey: .count
+                    )
+                    self.first_seen = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .first_seen
+                    )
+                    self.host = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .host
+                    )
+                    self.kind = try container.decode(
+                        Components.Schemas.SandboxEgressLog.recordsPayloadPayload.kindPayload.self,
+                        forKey: .kind
+                    )
+                    self.last_seen = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .last_seen
+                    )
+                    self.port = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .port
+                    )
+                    self._protocol = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: ._protocol
+                    )
+                    self.verdict = try container.decode(
+                        Components.Schemas.SandboxEgressLog.recordsPayloadPayload.verdictPayload.self,
+                        forKey: .verdict
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "addr",
+                        "count",
+                        "first_seen",
+                        "host",
+                        "kind",
+                        "last_seen",
+                        "port",
+                        "protocol",
+                        "verdict"
+                    ])
+                }
+            }
+            /// By destination and verdict: refused first, then the busiest, at most 500.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/records`.
+            public typealias recordsPayload = [Components.Schemas.SandboxEgressLog.recordsPayloadPayload]
+            /// By destination and verdict: refused first, then the busiest, at most 500.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/records`.
+            public var records: Components.Schemas.SandboxEgressLog.recordsPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/since`.
+            public var since: Foundation.Date
+            /// The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/suggested_egress`.
+            public struct suggested_egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/suggested_egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/suggested_egress/domains`.
+                public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/suggested_egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/suggested_egress/mode`.
+                public var mode: Components.Schemas.SandboxEgressLog.suggested_egressPayload.modePayload?
+                /// Creates a new `suggested_egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.SandboxEgressLog.suggested_egressPayload.modePayload? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                    self.mode = mode
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                    case mode
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.SandboxEgressLog.suggested_egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains",
+                        "mode"
+                    ])
+                }
+            }
+            /// The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxEgressLog/suggested_egress`.
+            public var suggested_egress: Components.Schemas.SandboxEgressLog.suggested_egressPayload?
+            /// Creates a new `SandboxEgressLog`.
+            ///
+            /// - Parameters:
+            ///   - records: By destination and verdict: refused first, then the busiest, at most 500.
+            ///   - since:
+            ///   - suggested_egress: The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+            public init(
+                records: Components.Schemas.SandboxEgressLog.recordsPayload,
+                since: Foundation.Date,
+                suggested_egress: Components.Schemas.SandboxEgressLog.suggested_egressPayload? = nil
+            ) {
+                self.records = records
+                self.since = since
+                self.suggested_egress = suggested_egress
+            }
+            public enum CodingKeys: String, CodingKey {
+                case records
+                case since
+                case suggested_egress
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.records = try container.decode(
+                    Components.Schemas.SandboxEgressLog.recordsPayload.self,
+                    forKey: .records
+                )
+                self.since = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .since
+                )
+                self.suggested_egress = try container.decodeIfPresent(
+                    Components.Schemas.SandboxEgressLog.suggested_egressPayload.self,
+                    forKey: .suggested_egress
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "records",
+                    "since",
+                    "suggested_egress"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CoverageTarget`.
         public struct CoverageTarget: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CoverageTarget/coverage`.
@@ -39195,7 +40375,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSandbox`.
         public struct CreateSandbox: Codable, Hashable, Sendable {
-            /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+            /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress`.
             public struct egressPayload: Codable, Hashable, Sendable {
@@ -39207,21 +40387,36 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress/domains`.
                 public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress/mode`.
+                public var mode: Components.Schemas.CreateSandbox.egressPayload.modePayload?
                 /// Creates a new `egressPayload`.
                 ///
                 /// - Parameters:
                 ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                 ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                 public init(
                     cidrs: [Swift.String]? = nil,
-                    domains: [Swift.String]? = nil
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.CreateSandbox.egressPayload.modePayload? = nil
                 ) {
                     self.cidrs = cidrs
                     self.domains = domains
+                    self.mode = mode
                 }
                 public enum CodingKeys: String, CodingKey {
                     case cidrs
                     case domains
+                    case mode
                 }
                 public init(from decoder: any Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -39233,16 +40428,25 @@ public enum Components {
                         [Swift.String].self,
                         forKey: .domains
                     )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.CreateSandbox.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "cidrs",
-                        "domains"
+                        "domains",
+                        "mode"
                     ])
                 }
             }
-            /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+            /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress`.
             public var egress: Components.Schemas.CreateSandbox.egressPayload?
+            /// Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/egress_policy`.
+            public var egress_policy: Swift.String?
             /// Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/guaranteed_vcpus`.
@@ -39315,7 +40519,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/retention_days`.
             public var retention_days: Swift.Int?
-            /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+            /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/snapshot_id`.
             public var snapshot_id: Swift.String?
@@ -39348,7 +40552,8 @@ public enum Components {
             /// Creates a new `CreateSandbox`.
             ///
             /// - Parameters:
-            ///   - egress: Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+            ///   - egress: Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it.
+            ///   - egress_policy: Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards.
             ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
             ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
             ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
@@ -39359,7 +40564,7 @@ public enum Components {
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///   - retention_days: With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.
-            ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+            ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
             ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
@@ -39367,6 +40572,7 @@ public enum Components {
             ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
             public init(
                 egress: Components.Schemas.CreateSandbox.egressPayload? = nil,
+                egress_policy: Swift.String? = nil,
                 guaranteed_vcpus: Swift.Double? = nil,
                 labels: Components.Schemas.CreateSandbox.labelsPayload? = nil,
                 lifetime_seconds: Swift.Int? = nil,
@@ -39385,6 +40591,7 @@ public enum Components {
                 xcode_version: Swift.String? = nil
             ) {
                 self.egress = egress
+                self.egress_policy = egress_policy
                 self.guaranteed_vcpus = guaranteed_vcpus
                 self.labels = labels
                 self.lifetime_seconds = lifetime_seconds
@@ -39404,6 +40611,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case egress
+                case egress_policy
                 case guaranteed_vcpus
                 case labels
                 case lifetime_seconds
@@ -42855,21 +44063,36 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/Sandbox/egress/domains`.
                 public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandbox/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandbox/egress/mode`.
+                public var mode: Components.Schemas.Sandbox.egressPayload.modePayload?
                 /// Creates a new `egressPayload`.
                 ///
                 /// - Parameters:
                 ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                 ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                 public init(
                     cidrs: [Swift.String]? = nil,
-                    domains: [Swift.String]? = nil
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.Sandbox.egressPayload.modePayload? = nil
                 ) {
                     self.cidrs = cidrs
                     self.domains = domains
+                    self.mode = mode
                 }
                 public enum CodingKeys: String, CodingKey {
                     case cidrs
                     case domains
+                    case mode
                 }
                 public init(from decoder: any Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -42881,9 +44104,14 @@ public enum Components {
                         [Swift.String].self,
                         forKey: .domains
                     )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.Sandbox.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "cidrs",
-                        "domains"
+                        "domains",
+                        "mode"
                     ])
                 }
             }
@@ -42891,6 +44119,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Sandbox/egress`.
             public var egress: Components.Schemas.Sandbox.egressPayload?
+            /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/egress_policy_id`.
+            public var egress_policy_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Sandbox/error_message`.
             public var error_message: Swift.String?
             /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -43005,6 +44237,7 @@ public enum Components {
             ///   - archive_bytes: Size of the stored archive in bytes.
             ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
             ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+            ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
             ///   - error_message:
             ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
             ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -43037,6 +44270,7 @@ public enum Components {
                 archive_bytes: Swift.Int? = nil,
                 archived_at: Foundation.Date? = nil,
                 egress: Components.Schemas.Sandbox.egressPayload? = nil,
+                egress_policy_id: Swift.String? = nil,
                 error_message: Swift.String? = nil,
                 expires_at: Foundation.Date? = nil,
                 guaranteed_vcpus: Swift.Double? = nil,
@@ -43069,6 +44303,7 @@ public enum Components {
                 self.archive_bytes = archive_bytes
                 self.archived_at = archived_at
                 self.egress = egress
+                self.egress_policy_id = egress_policy_id
                 self.error_message = error_message
                 self.expires_at = expires_at
                 self.guaranteed_vcpus = guaranteed_vcpus
@@ -43102,6 +44337,7 @@ public enum Components {
                 case archive_bytes
                 case archived_at
                 case egress
+                case egress_policy_id
                 case error_message
                 case expires_at
                 case guaranteed_vcpus
@@ -46314,21 +47550,36 @@ public enum Components {
                     ///
                     /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress/domains`.
                     public var domains: [Swift.String]?
+                    /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress/mode`.
+                    @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case enforce = "enforce"
+                        case observe = "observe"
+                    }
+                    /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress/mode`.
+                    public var mode: Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload.modePayload?
                     /// Creates a new `egressPayload`.
                     ///
                     /// - Parameters:
                     ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                     ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                     public init(
                         cidrs: [Swift.String]? = nil,
-                        domains: [Swift.String]? = nil
+                        domains: [Swift.String]? = nil,
+                        mode: Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload.modePayload? = nil
                     ) {
                         self.cidrs = cidrs
                         self.domains = domains
+                        self.mode = mode
                     }
                     public enum CodingKeys: String, CodingKey {
                         case cidrs
                         case domains
+                        case mode
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -46340,9 +47591,14 @@ public enum Components {
                             [Swift.String].self,
                             forKey: .domains
                         )
+                        self.mode = try container.decodeIfPresent(
+                            Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload.modePayload.self,
+                            forKey: .mode
+                        )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
                             "cidrs",
-                            "domains"
+                            "domains",
+                            "mode"
                         ])
                     }
                 }
@@ -46350,6 +47606,10 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress`.
                 public var egress: Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload?
+                /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/egress_policy_id`.
+                public var egress_policy_id: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/error_message`.
                 public var error_message: Swift.String?
                 /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -46464,6 +47724,7 @@ public enum Components {
                 ///   - archive_bytes: Size of the stored archive in bytes.
                 ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                 ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                 ///   - error_message:
                 ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                 ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -46496,6 +47757,7 @@ public enum Components {
                     archive_bytes: Swift.Int? = nil,
                     archived_at: Foundation.Date? = nil,
                     egress: Components.Schemas.Sandboxes.sandboxesPayloadPayload.egressPayload? = nil,
+                    egress_policy_id: Swift.String? = nil,
                     error_message: Swift.String? = nil,
                     expires_at: Foundation.Date? = nil,
                     guaranteed_vcpus: Swift.Double? = nil,
@@ -46528,6 +47790,7 @@ public enum Components {
                     self.archive_bytes = archive_bytes
                     self.archived_at = archived_at
                     self.egress = egress
+                    self.egress_policy_id = egress_policy_id
                     self.error_message = error_message
                     self.expires_at = expires_at
                     self.guaranteed_vcpus = guaranteed_vcpus
@@ -46561,6 +47824,7 @@ public enum Components {
                     case archive_bytes
                     case archived_at
                     case egress
+                    case egress_policy_id
                     case error_message
                     case expires_at
                     case guaranteed_vcpus
@@ -49179,21 +50443,36 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress/domains`.
                 public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress/mode`.
+                public var mode: Components.Schemas.SandboxSnapshot.egressPayload.modePayload?
                 /// Creates a new `egressPayload`.
                 ///
                 /// - Parameters:
                 ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                 ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                 public init(
                     cidrs: [Swift.String]? = nil,
-                    domains: [Swift.String]? = nil
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.SandboxSnapshot.egressPayload.modePayload? = nil
                 ) {
                     self.cidrs = cidrs
                     self.domains = domains
+                    self.mode = mode
                 }
                 public enum CodingKeys: String, CodingKey {
                     case cidrs
                     case domains
+                    case mode
                 }
                 public init(from decoder: any Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -49205,9 +50484,14 @@ public enum Components {
                         [Swift.String].self,
                         forKey: .domains
                     )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.SandboxSnapshot.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                         "cidrs",
-                        "domains"
+                        "domains",
+                        "mode"
                     ])
                 }
             }
@@ -49215,6 +50499,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress`.
             public var egress: Components.Schemas.SandboxSnapshot.egressPayload?
+            /// The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/egress_policy_id`.
+            public var egress_policy_id: Swift.String?
             /// When it is deleted.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/expires_at`.
@@ -49257,6 +50545,7 @@ public enum Components {
             /// - Parameters:
             ///   - created_at:
             ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+            ///   - egress_policy_id: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
             ///   - expires_at: When it is deleted.
             ///   - id:
             ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
@@ -49270,6 +50559,7 @@ public enum Components {
             public init(
                 created_at: Foundation.Date,
                 egress: Components.Schemas.SandboxSnapshot.egressPayload? = nil,
+                egress_policy_id: Swift.String? = nil,
                 expires_at: Foundation.Date,
                 id: Swift.String,
                 memory: Swift.Bool,
@@ -49283,6 +50573,7 @@ public enum Components {
             ) {
                 self.created_at = created_at
                 self.egress = egress
+                self.egress_policy_id = egress_policy_id
                 self.expires_at = expires_at
                 self.id = id
                 self.memory = memory
@@ -49297,6 +50588,7 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case created_at
                 case egress
+                case egress_policy_id
                 case expires_at
                 case id
                 case memory
@@ -49317,6 +50609,10 @@ public enum Components {
                 self.egress = try container.decodeIfPresent(
                     Components.Schemas.SandboxSnapshot.egressPayload.self,
                     forKey: .egress
+                )
+                self.egress_policy_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .egress_policy_id
                 )
                 self.expires_at = try container.decode(
                     Foundation.Date.self,
@@ -49361,6 +50657,7 @@ public enum Components {
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "created_at",
                     "egress",
+                    "egress_policy_id",
                     "expires_at",
                     "id",
                     "memory",
@@ -51235,6 +52532,125 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/BuildFilesIndexPage`.
         public typealias BuildFilesIndexPage = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy`.
+        public struct UpdateSandboxEgressPolicy: Codable, Hashable, Sendable {
+            /// Whether it is the default; true replaces the previous default.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/default`.
+            public var _default: Swift.Bool?
+            /// Its new rules. Sandboxes already created keep theirs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/egress`.
+            public struct egressPayload: Codable, Hashable, Sendable {
+                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/egress/cidrs`.
+                public var cidrs: [Swift.String]?
+                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/egress/domains`.
+                public var domains: [Swift.String]?
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/egress/mode`.
+                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case enforce = "enforce"
+                    case observe = "observe"
+                }
+                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/egress/mode`.
+                public var mode: Components.Schemas.UpdateSandboxEgressPolicy.egressPayload.modePayload?
+                /// Creates a new `egressPayload`.
+                ///
+                /// - Parameters:
+                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                public init(
+                    cidrs: [Swift.String]? = nil,
+                    domains: [Swift.String]? = nil,
+                    mode: Components.Schemas.UpdateSandboxEgressPolicy.egressPayload.modePayload? = nil
+                ) {
+                    self.cidrs = cidrs
+                    self.domains = domains
+                    self.mode = mode
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case cidrs
+                    case domains
+                    case mode
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.cidrs = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .cidrs
+                    )
+                    self.domains = try container.decodeIfPresent(
+                        [Swift.String].self,
+                        forKey: .domains
+                    )
+                    self.mode = try container.decodeIfPresent(
+                        Components.Schemas.UpdateSandboxEgressPolicy.egressPayload.modePayload.self,
+                        forKey: .mode
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "cidrs",
+                        "domains",
+                        "mode"
+                    ])
+                }
+            }
+            /// Its new rules. Sandboxes already created keep theirs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/egress`.
+            public var egress: Components.Schemas.UpdateSandboxEgressPolicy.egressPayload?
+            /// Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxEgressPolicy/name`.
+            public var name: Swift.String?
+            /// Creates a new `UpdateSandboxEgressPolicy`.
+            ///
+            /// - Parameters:
+            ///   - _default: Whether it is the default; true replaces the previous default.
+            ///   - egress: Its new rules. Sandboxes already created keep theirs.
+            ///   - name: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+            public init(
+                _default: Swift.Bool? = nil,
+                egress: Components.Schemas.UpdateSandboxEgressPolicy.egressPayload? = nil,
+                name: Swift.String? = nil
+            ) {
+                self._default = _default
+                self.egress = egress
+                self.name = name
+            }
+            public enum CodingKeys: String, CodingKey {
+                case _default = "default"
+                case egress
+                case name
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self._default = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: ._default
+                )
+                self.egress = try container.decodeIfPresent(
+                    Components.Schemas.UpdateSandboxEgressPolicy.egressPayload.self,
+                    forKey: .egress
+                )
+                self.name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "default",
+                    "egress",
+                    "name"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Prebuilds`.
         public struct Prebuilds: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata`.
@@ -59053,21 +60469,36 @@ public enum Operations {
                                 ///
                                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress/domains`.
                                 public var domains: [Swift.String]?
+                                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress/mode`.
+                                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                    case enforce = "enforce"
+                                    case observe = "observe"
+                                }
+                                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress/mode`.
+                                public var mode: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload.modePayload?
                                 /// Creates a new `egressPayload`.
                                 ///
                                 /// - Parameters:
                                 ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                                 ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                                 public init(
                                     cidrs: [Swift.String]? = nil,
-                                    domains: [Swift.String]? = nil
+                                    domains: [Swift.String]? = nil,
+                                    mode: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload.modePayload? = nil
                                 ) {
                                     self.cidrs = cidrs
                                     self.domains = domains
+                                    self.mode = mode
                                 }
                                 public enum CodingKeys: String, CodingKey {
                                     case cidrs
                                     case domains
+                                    case mode
                                 }
                                 public init(from decoder: any Decoder) throws {
                                     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -59079,9 +60510,14 @@ public enum Operations {
                                         [Swift.String].self,
                                         forKey: .domains
                                     )
+                                    self.mode = try container.decodeIfPresent(
+                                        Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload.modePayload.self,
+                                        forKey: .mode
+                                    )
                                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                                         "cidrs",
-                                        "domains"
+                                        "domains",
+                                        "mode"
                                     ])
                                 }
                             }
@@ -59089,6 +60525,10 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress`.
                             public var egress: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload?
+                            /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/egress_policy_id`.
+                            public var egress_policy_id: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/error_message`.
                             public var error_message: Swift.String?
                             /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -59203,6 +60643,7 @@ public enum Operations {
                             ///   - archive_bytes: Size of the stored archive in bytes.
                             ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                             ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                            ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                             ///   - error_message:
                             ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                             ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -59235,6 +60676,7 @@ public enum Operations {
                                 archive_bytes: Swift.Int? = nil,
                                 archived_at: Foundation.Date? = nil,
                                 egress: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.egressPayload? = nil,
+                                egress_policy_id: Swift.String? = nil,
                                 error_message: Swift.String? = nil,
                                 expires_at: Foundation.Date? = nil,
                                 guaranteed_vcpus: Swift.Double? = nil,
@@ -59267,6 +60709,7 @@ public enum Operations {
                                 self.archive_bytes = archive_bytes
                                 self.archived_at = archived_at
                                 self.egress = egress
+                                self.egress_policy_id = egress_policy_id
                                 self.error_message = error_message
                                 self.expires_at = expires_at
                                 self.guaranteed_vcpus = guaranteed_vcpus
@@ -59300,6 +60743,7 @@ public enum Operations {
                                 case archive_bytes
                                 case archived_at
                                 case egress
+                                case egress_policy_id
                                 case error_message
                                 case expires_at
                                 case guaranteed_vcpus
@@ -59665,7 +61109,7 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+                    /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress`.
                     public struct egressPayload: Codable, Hashable, Sendable {
@@ -59677,21 +61121,36 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress/domains`.
                         public var domains: [Swift.String]?
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress/mode`.
+                        @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case enforce = "enforce"
+                            case observe = "observe"
+                        }
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress/mode`.
+                        public var mode: Operations.createSandbox.Input.Body.jsonPayload.egressPayload.modePayload?
                         /// Creates a new `egressPayload`.
                         ///
                         /// - Parameters:
                         ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                         ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                         public init(
                             cidrs: [Swift.String]? = nil,
-                            domains: [Swift.String]? = nil
+                            domains: [Swift.String]? = nil,
+                            mode: Operations.createSandbox.Input.Body.jsonPayload.egressPayload.modePayload? = nil
                         ) {
                             self.cidrs = cidrs
                             self.domains = domains
+                            self.mode = mode
                         }
                         public enum CodingKeys: String, CodingKey {
                             case cidrs
                             case domains
+                            case mode
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -59703,16 +61162,25 @@ public enum Operations {
                                 [Swift.String].self,
                                 forKey: .domains
                             )
+                            self.mode = try container.decodeIfPresent(
+                                Operations.createSandbox.Input.Body.jsonPayload.egressPayload.modePayload.self,
+                                forKey: .mode
+                            )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "cidrs",
-                                "domains"
+                                "domains",
+                                "mode"
                             ])
                         }
                     }
-                    /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+                    /// Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress`.
                     public var egress: Operations.createSandbox.Input.Body.jsonPayload.egressPayload?
+                    /// Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/egress_policy`.
+                    public var egress_policy: Swift.String?
                     /// Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/guaranteed_vcpus`.
@@ -59785,7 +61253,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/retention_days`.
                     public var retention_days: Swift.Int?
-                    /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+                    /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/snapshot_id`.
                     public var snapshot_id: Swift.String?
@@ -59818,7 +61286,8 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - egress: Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it.
+                    ///   - egress: Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it.
+                    ///   - egress_policy: Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards.
                     ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
                     ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
                     ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
@@ -59829,7 +61298,7 @@ public enum Operations {
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///   - retention_days: With `persistent: true` only: delete the sandbox once it has slept this many days without waking, counted from each sleep. Leave it out to keep the sandbox until it is deleted.
-                    ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+                    ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
                     ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
@@ -59837,6 +61306,7 @@ public enum Operations {
                     ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
                     public init(
                         egress: Operations.createSandbox.Input.Body.jsonPayload.egressPayload? = nil,
+                        egress_policy: Swift.String? = nil,
                         guaranteed_vcpus: Swift.Double? = nil,
                         labels: Operations.createSandbox.Input.Body.jsonPayload.labelsPayload? = nil,
                         lifetime_seconds: Swift.Int? = nil,
@@ -59855,6 +61325,7 @@ public enum Operations {
                         xcode_version: Swift.String? = nil
                     ) {
                         self.egress = egress
+                        self.egress_policy = egress_policy
                         self.guaranteed_vcpus = guaranteed_vcpus
                         self.labels = labels
                         self.lifetime_seconds = lifetime_seconds
@@ -59874,6 +61345,7 @@ public enum Operations {
                     }
                     public enum CodingKeys: String, CodingKey {
                         case egress
+                        case egress_policy
                         case guaranteed_vcpus
                         case labels
                         case lifetime_seconds
@@ -59946,21 +61418,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress/mode`.
+                            public var mode: Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -59972,9 +61459,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -59982,6 +61474,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress`.
                         public var egress: Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -60096,6 +61592,7 @@ public enum Operations {
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                         ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -60128,6 +61625,7 @@ public enum Operations {
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
                             egress: Operations.createSandbox.Output.Created.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -60160,6 +61658,7 @@ public enum Operations {
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -60193,6 +61692,7 @@ public enum Operations {
                             case archive_bytes
                             case archived_at
                             case egress
+                            case egress_policy_id
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -81750,21 +83250,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -81776,9 +83291,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -81786,6 +83306,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress`.
                         public var egress: Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -81900,6 +83424,7 @@ public enum Operations {
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                         ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -81932,6 +83457,7 @@ public enum Operations {
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
                             egress: Operations.getSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -81964,6 +83490,7 @@ public enum Operations {
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -81997,6 +83524,7 @@ public enum Operations {
                             case archive_bytes
                             case archived_at
                             case egress
+                            case egress_policy_id
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -107289,21 +108817,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -107315,9 +108858,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -107325,6 +108873,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress`.
                         public var egress: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -107439,6 +108991,7 @@ public enum Operations {
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                         ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -107471,6 +109024,7 @@ public enum Operations {
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
                             egress: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -107503,6 +109057,7 @@ public enum Operations {
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -107536,6 +109091,7 @@ public enum Operations {
                             case archive_bytes
                             case archived_at
                             case egress
+                            case egress_policy_id
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -128620,21 +130176,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -128646,9 +130217,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -128656,6 +130232,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress`.
                         public var egress: Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -128770,6 +130350,7 @@ public enum Operations {
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                         ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -128802,6 +130383,7 @@ public enum Operations {
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
                             egress: Operations.extendSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -128834,6 +130416,7 @@ public enum Operations {
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -128867,6 +130450,7 @@ public enum Operations {
                             case archive_bytes
                             case archived_at
                             case egress
+                            case egress_policy_id
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -143615,21 +145199,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress/mode`.
+                            public var mode: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -143641,9 +145240,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -143651,6 +145255,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress`.
                         public var egress: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload?
+                        /// The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// When it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/expires_at`.
@@ -143693,6 +145301,7 @@ public enum Operations {
                         /// - Parameters:
                         ///   - created_at:
                         ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                        ///   - egress_policy_id: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
                         ///   - expires_at: When it is deleted.
                         ///   - id:
                         ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
@@ -143706,6 +145315,7 @@ public enum Operations {
                         public init(
                             created_at: Foundation.Date,
                             egress: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             expires_at: Foundation.Date,
                             id: Swift.String,
                             memory: Swift.Bool,
@@ -143719,6 +145329,7 @@ public enum Operations {
                         ) {
                             self.created_at = created_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.expires_at = expires_at
                             self.id = id
                             self.memory = memory
@@ -143733,6 +145344,7 @@ public enum Operations {
                         public enum CodingKeys: String, CodingKey {
                             case created_at
                             case egress
+                            case egress_policy_id
                             case expires_at
                             case id
                             case memory
@@ -143753,6 +145365,10 @@ public enum Operations {
                             self.egress = try container.decodeIfPresent(
                                 Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.egressPayload.self,
                                 forKey: .egress
+                            )
+                            self.egress_policy_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .egress_policy_id
                             )
                             self.expires_at = try container.decode(
                                 Foundation.Date.self,
@@ -143797,6 +145413,7 @@ public enum Operations {
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "created_at",
                                 "egress",
+                                "egress_policy_id",
                                 "expires_at",
                                 "id",
                                 "memory",
@@ -144470,21 +146087,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress/mode`.
+                            public var mode: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -144496,9 +146128,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -144506,6 +146143,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress`.
                         public var egress: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -144620,6 +146261,7 @@ public enum Operations {
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                         ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -144652,6 +146294,7 @@ public enum Operations {
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
                             egress: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -144684,6 +146327,7 @@ public enum Operations {
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -144717,6 +146361,7 @@ public enum Operations {
                             case archive_bytes
                             case archived_at
                             case egress
+                            case egress_policy_id
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -166647,6 +168292,664 @@ public enum Operations {
             }
         }
     }
+    /// Read a sandbox's egress log.
+    ///
+    /// What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
+    public enum getSandboxEgressLog {
+        public static let id: Swift.String = "getSandboxEgressLog"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - sandbox_id:
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                }
+            }
+            public var path: Operations.getSandboxEgressLog.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/query`.
+            public struct Query: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/query/since`.
+                public var since: Foundation.Date?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - since:
+                public init(since: Foundation.Date? = nil) {
+                    self.since = since
+                }
+            }
+            public var query: Operations.getSandboxEgressLog.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxEgressLog.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxEgressLog.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSandboxEgressLog.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.getSandboxEgressLog.Input.Path,
+                query: Operations.getSandboxEgressLog.Input.Query = .init(),
+                headers: Operations.getSandboxEgressLog.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// What a sandbox with an egress policy looked up and connected to.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload`.
+                        public struct recordsPayloadPayload: Codable, Hashable, Sendable {
+                            /// The IPv4 address a connection went to.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/addr`.
+                            public var addr: Swift.String?
+                            /// Lookups, or new connections, at most 20 a second per verdict.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/count`.
+                            public var count: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/first_seen`.
+                            public var first_seen: Foundation.Date
+                            /// The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/host`.
+                            public var host: Swift.String?
+                            /// `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/kind`.
+                            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case dns = "dns"
+                                case connection = "connection"
+                            }
+                            /// `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/kind`.
+                            public var kind: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.kindPayload
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/last_seen`.
+                            public var last_seen: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/port`.
+                            public var port: Swift.Int?
+                            /// `tcp`, `udp` or `icmp`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/protocol`.
+                            public var _protocol: Swift.String?
+                            /// `observed` is traffic the policy refuses that observe mode let through.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/verdict`.
+                            @frozen public enum verdictPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case allowed = "allowed"
+                                case denied = "denied"
+                                case observed = "observed"
+                            }
+                            /// `observed` is traffic the policy refuses that observe mode let through.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/recordsPayload/verdict`.
+                            public var verdict: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.verdictPayload
+                            /// Creates a new `recordsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - addr: The IPv4 address a connection went to.
+                            ///   - count: Lookups, or new connections, at most 20 a second per verdict.
+                            ///   - first_seen:
+                            ///   - host: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+                            ///   - kind: `dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.
+                            ///   - last_seen:
+                            ///   - port:
+                            ///   - _protocol: `tcp`, `udp` or `icmp`.
+                            ///   - verdict: `observed` is traffic the policy refuses that observe mode let through.
+                            public init(
+                                addr: Swift.String? = nil,
+                                count: Swift.Int,
+                                first_seen: Foundation.Date,
+                                host: Swift.String? = nil,
+                                kind: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.kindPayload,
+                                last_seen: Foundation.Date,
+                                port: Swift.Int? = nil,
+                                _protocol: Swift.String? = nil,
+                                verdict: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.verdictPayload
+                            ) {
+                                self.addr = addr
+                                self.count = count
+                                self.first_seen = first_seen
+                                self.host = host
+                                self.kind = kind
+                                self.last_seen = last_seen
+                                self.port = port
+                                self._protocol = _protocol
+                                self.verdict = verdict
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case addr
+                                case count
+                                case first_seen
+                                case host
+                                case kind
+                                case last_seen
+                                case port
+                                case _protocol = "protocol"
+                                case verdict
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.addr = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .addr
+                                )
+                                self.count = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .count
+                                )
+                                self.first_seen = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .first_seen
+                                )
+                                self.host = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .host
+                                )
+                                self.kind = try container.decode(
+                                    Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.kindPayload.self,
+                                    forKey: .kind
+                                )
+                                self.last_seen = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .last_seen
+                                )
+                                self.port = try container.decodeIfPresent(
+                                    Swift.Int.self,
+                                    forKey: .port
+                                )
+                                self._protocol = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: ._protocol
+                                )
+                                self.verdict = try container.decode(
+                                    Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload.verdictPayload.self,
+                                    forKey: .verdict
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "addr",
+                                    "count",
+                                    "first_seen",
+                                    "host",
+                                    "kind",
+                                    "last_seen",
+                                    "port",
+                                    "protocol",
+                                    "verdict"
+                                ])
+                            }
+                        }
+                        /// By destination and verdict: refused first, then the busiest, at most 500.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/records`.
+                        public typealias recordsPayload = [Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayloadPayload]
+                        /// By destination and verdict: refused first, then the busiest, at most 500.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/records`.
+                        public var records: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/since`.
+                        public var since: Foundation.Date
+                        /// The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/suggested_egress`.
+                        public struct suggested_egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/suggested_egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/suggested_egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/suggested_egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/suggested_egress/mode`.
+                            public var mode: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload.modePayload?
+                            /// Creates a new `suggested_egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/json/suggested_egress`.
+                        public var suggested_egress: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - records: By destination and verdict: refused first, then the busiest, at most 500.
+                        ///   - since:
+                        ///   - suggested_egress: The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+                        public init(
+                            records: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayload,
+                            since: Foundation.Date,
+                            suggested_egress: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload? = nil
+                        ) {
+                            self.records = records
+                            self.since = since
+                            self.suggested_egress = suggested_egress
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case records
+                            case since
+                            case suggested_egress
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.records = try container.decode(
+                                Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.recordsPayload.self,
+                                forKey: .records
+                            )
+                            self.since = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .since
+                            )
+                            self.suggested_egress = try container.decodeIfPresent(
+                                Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload.suggested_egressPayload.self,
+                                forKey: .suggested_egress
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "records",
+                                "since",
+                                "suggested_egress"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSandboxEgressLog.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressLog.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressLog.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Egress log
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSandboxEgressLog.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSandboxEgressLog.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressLog.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressLog.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.getSandboxEgressLog.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.getSandboxEgressLog.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressLog.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressLog.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSandboxEgressLog.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSandboxEgressLog.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressLog.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressLog.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getSandboxEgressLog.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getSandboxEgressLog.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSandboxEgressLog.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressLog.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSandboxEgressLog.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSandboxEgressLog.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSandboxEgressLog.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSandboxEgressLog.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List the account's build secrets.
     ///
     /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
@@ -170328,21 +172631,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -170354,9 +172672,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -170364,6 +172687,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress`.
                         public var egress: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/error_message`.
                         public var error_message: Swift.String?
                         /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
@@ -170478,6 +172805,7 @@ public enum Operations {
                         ///   - archive_bytes: Size of the stored archive in bytes.
                         ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
                         ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
                         ///   - error_message:
                         ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
                         ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
@@ -170510,6 +172838,7 @@ public enum Operations {
                             archive_bytes: Swift.Int? = nil,
                             archived_at: Foundation.Date? = nil,
                             egress: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             error_message: Swift.String? = nil,
                             expires_at: Foundation.Date? = nil,
                             guaranteed_vcpus: Swift.Double? = nil,
@@ -170542,6 +172871,7 @@ public enum Operations {
                             self.archive_bytes = archive_bytes
                             self.archived_at = archived_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.error_message = error_message
                             self.expires_at = expires_at
                             self.guaranteed_vcpus = guaranteed_vcpus
@@ -170575,6 +172905,7 @@ public enum Operations {
                             case archive_bytes
                             case archived_at
                             case egress
+                            case egress_policy_id
                             case error_message
                             case expires_at
                             case guaranteed_vcpus
@@ -200999,21 +203330,36 @@ public enum Operations {
                                 ///
                                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress/domains`.
                                 public var domains: [Swift.String]?
+                                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress/mode`.
+                                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                    case enforce = "enforce"
+                                    case observe = "observe"
+                                }
+                                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress/mode`.
+                                public var mode: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload.modePayload?
                                 /// Creates a new `egressPayload`.
                                 ///
                                 /// - Parameters:
                                 ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                                 ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                                 public init(
                                     cidrs: [Swift.String]? = nil,
-                                    domains: [Swift.String]? = nil
+                                    domains: [Swift.String]? = nil,
+                                    mode: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload.modePayload? = nil
                                 ) {
                                     self.cidrs = cidrs
                                     self.domains = domains
+                                    self.mode = mode
                                 }
                                 public enum CodingKeys: String, CodingKey {
                                     case cidrs
                                     case domains
+                                    case mode
                                 }
                                 public init(from decoder: any Decoder) throws {
                                     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -201025,9 +203371,14 @@ public enum Operations {
                                         [Swift.String].self,
                                         forKey: .domains
                                     )
+                                    self.mode = try container.decodeIfPresent(
+                                        Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload.modePayload.self,
+                                        forKey: .mode
+                                    )
                                     try decoder.ensureNoAdditionalProperties(knownKeys: [
                                         "cidrs",
-                                        "domains"
+                                        "domains",
+                                        "mode"
                                     ])
                                 }
                             }
@@ -201035,6 +203386,10 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress`.
                             public var egress: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload?
+                            /// The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/egress_policy_id`.
+                            public var egress_policy_id: Swift.String?
                             /// When it is deleted.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/expires_at`.
@@ -201077,6 +203432,7 @@ public enum Operations {
                             /// - Parameters:
                             ///   - created_at:
                             ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                            ///   - egress_policy_id: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
                             ///   - expires_at: When it is deleted.
                             ///   - id:
                             ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
@@ -201090,6 +203446,7 @@ public enum Operations {
                             public init(
                                 created_at: Foundation.Date,
                                 egress: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload? = nil,
+                                egress_policy_id: Swift.String? = nil,
                                 expires_at: Foundation.Date,
                                 id: Swift.String,
                                 memory: Swift.Bool,
@@ -201103,6 +203460,7 @@ public enum Operations {
                             ) {
                                 self.created_at = created_at
                                 self.egress = egress
+                                self.egress_policy_id = egress_policy_id
                                 self.expires_at = expires_at
                                 self.id = id
                                 self.memory = memory
@@ -201117,6 +203475,7 @@ public enum Operations {
                             public enum CodingKeys: String, CodingKey {
                                 case created_at
                                 case egress
+                                case egress_policy_id
                                 case expires_at
                                 case id
                                 case memory
@@ -201137,6 +203496,10 @@ public enum Operations {
                                 self.egress = try container.decodeIfPresent(
                                     Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.egressPayload.self,
                                     forKey: .egress
+                                )
+                                self.egress_policy_id = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .egress_policy_id
                                 )
                                 self.expires_at = try container.decode(
                                     Foundation.Date.self,
@@ -201181,6 +203544,7 @@ public enum Operations {
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "created_at",
                                     "egress",
+                                    "egress_policy_id",
                                     "expires_at",
                                     "id",
                                     "memory",
@@ -203393,21 +205757,36 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress/domains`.
                             public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
                             /// Creates a new `egressPayload`.
                             ///
                             /// - Parameters:
                             ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
                             ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
                             public init(
                                 cidrs: [Swift.String]? = nil,
-                                domains: [Swift.String]? = nil
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
                             ) {
                                 self.cidrs = cidrs
                                 self.domains = domains
+                                self.mode = mode
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case cidrs
                                 case domains
+                                case mode
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -203419,9 +205798,14 @@ public enum Operations {
                                     [Swift.String].self,
                                     forKey: .domains
                                 )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                                     "cidrs",
-                                    "domains"
+                                    "domains",
+                                    "mode"
                                 ])
                             }
                         }
@@ -203429,6 +205813,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress`.
                         public var egress: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
                         /// When it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/expires_at`.
@@ -203471,6 +205859,7 @@ public enum Operations {
                         /// - Parameters:
                         ///   - created_at:
                         ///   - egress: The egress policy of the sandbox it was taken of, which its sandboxes take; null for open.
+                        ///   - egress_policy_id: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
                         ///   - expires_at: When it is deleted.
                         ///   - id:
                         ///   - memory: Whether it keeps the sandbox's memory: a sandbox created from it on the host that saved it resumes the sandbox's running processes instead of booting its disks.
@@ -203484,6 +205873,7 @@ public enum Operations {
                         public init(
                             created_at: Foundation.Date,
                             egress: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
                             expires_at: Foundation.Date,
                             id: Swift.String,
                             memory: Swift.Bool,
@@ -203497,6 +205887,7 @@ public enum Operations {
                         ) {
                             self.created_at = created_at
                             self.egress = egress
+                            self.egress_policy_id = egress_policy_id
                             self.expires_at = expires_at
                             self.id = id
                             self.memory = memory
@@ -203511,6 +205902,7 @@ public enum Operations {
                         public enum CodingKeys: String, CodingKey {
                             case created_at
                             case egress
+                            case egress_policy_id
                             case expires_at
                             case id
                             case memory
@@ -203531,6 +205923,10 @@ public enum Operations {
                             self.egress = try container.decodeIfPresent(
                                 Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.egressPayload.self,
                                 forKey: .egress
+                            )
+                            self.egress_policy_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .egress_policy_id
                             )
                             self.expires_at = try container.decode(
                                 Foundation.Date.self,
@@ -203575,6 +205971,7 @@ public enum Operations {
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
                                 "created_at",
                                 "egress",
+                                "egress_policy_id",
                                 "expires_at",
                                 "id",
                                 "memory",
@@ -209153,6 +211550,1095 @@ public enum Operations {
             }
         }
     }
+    /// List egress policies.
+    ///
+    /// The account's named egress policies, the default first. Linux sandboxes take one by name (`egress_policy`) and copy its rules. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/egress-policies`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/get(listSandboxEgressPolicies)`.
+    public enum listSandboxEgressPolicies {
+        public static let id: Swift.String = "listSandboxEgressPolicies"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listSandboxEgressPolicies.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSandboxEgressPolicies.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSandboxEgressPolicies.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listSandboxEgressPolicies.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listSandboxEgressPolicies.Input.Path,
+                headers: Operations.listSandboxEgressPolicies.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload`.
+                        public struct egress_policiesPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/created_at`.
+                            public var created_at: Foundation.Date
+                            /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/default`.
+                            public var _default: Swift.Bool
+                            /// Its rules, which sandboxes created with it copy.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/egress`.
+                            public struct egressPayload: Codable, Hashable, Sendable {
+                                /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/egress/cidrs`.
+                                public var cidrs: [Swift.String]?
+                                /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/egress/domains`.
+                                public var domains: [Swift.String]?
+                                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/egress/mode`.
+                                @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                    case enforce = "enforce"
+                                    case observe = "observe"
+                                }
+                                /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/egress/mode`.
+                                public var mode: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload.egressPayload.modePayload?
+                                /// Creates a new `egressPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                                ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                                ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                                public init(
+                                    cidrs: [Swift.String]? = nil,
+                                    domains: [Swift.String]? = nil,
+                                    mode: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload.egressPayload.modePayload? = nil
+                                ) {
+                                    self.cidrs = cidrs
+                                    self.domains = domains
+                                    self.mode = mode
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case cidrs
+                                    case domains
+                                    case mode
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                                    self.cidrs = try container.decodeIfPresent(
+                                        [Swift.String].self,
+                                        forKey: .cidrs
+                                    )
+                                    self.domains = try container.decodeIfPresent(
+                                        [Swift.String].self,
+                                        forKey: .domains
+                                    )
+                                    self.mode = try container.decodeIfPresent(
+                                        Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload.egressPayload.modePayload.self,
+                                        forKey: .mode
+                                    )
+                                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                        "cidrs",
+                                        "domains",
+                                        "mode"
+                                    ])
+                                }
+                            }
+                            /// Its rules, which sandboxes created with it copy.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/egress`.
+                            public var egress: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload.egressPayload
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/id`.
+                            public var id: Swift.String
+                            /// Its name, unique in the account, such as `ci-github`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policiesPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `egress_policiesPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - created_at:
+                            ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                            ///   - egress: Its rules, which sandboxes created with it copy.
+                            ///   - id:
+                            ///   - name: Its name, unique in the account, such as `ci-github`.
+                            ///   - updated_at:
+                            public init(
+                                created_at: Foundation.Date,
+                                _default: Swift.Bool,
+                                egress: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload.egressPayload,
+                                id: Swift.String,
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.created_at = created_at
+                                self._default = _default
+                                self.egress = egress
+                                self.id = id
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case created_at
+                                case _default = "default"
+                                case egress
+                                case id
+                                case name
+                                case updated_at
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.created_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .created_at
+                                )
+                                self._default = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: ._default
+                                )
+                                self.egress = try container.decode(
+                                    Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload.egressPayload.self,
+                                    forKey: .egress
+                                )
+                                self.id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .id
+                                )
+                                self.name = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .name
+                                )
+                                self.updated_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .updated_at
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "created_at",
+                                    "default",
+                                    "egress",
+                                    "id",
+                                    "name",
+                                    "updated_at"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policies`.
+                        public typealias egress_policiesPayload = [Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/json/egress_policies`.
+                        public var egress_policies: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - egress_policies:
+                        public init(egress_policies: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayload) {
+                            self.egress_policies = egress_policies
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case egress_policies
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.egress_policies = try container.decode(
+                                Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload.egress_policiesPayload.self,
+                                forKey: .egress_policies
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "egress_policies"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/200/content/application\/json`.
+                    case json(Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listSandboxEgressPolicies.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxEgressPolicies.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSandboxEgressPolicies.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Egress policies
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/get(listSandboxEgressPolicies)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listSandboxEgressPolicies.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listSandboxEgressPolicies.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxEgressPolicies.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSandboxEgressPolicies.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/get(listSandboxEgressPolicies)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listSandboxEgressPolicies.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listSandboxEgressPolicies.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listSandboxEgressPolicies.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxEgressPolicies.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listSandboxEgressPolicies.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listSandboxEgressPolicies.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/get(listSandboxEgressPolicies)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listSandboxEgressPolicies.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listSandboxEgressPolicies.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Create an egress policy.
+    ///
+    /// Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/egress-policies`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)`.
+    public enum createSandboxEgressPolicy {
+        public static let id: Swift.String = "createSandboxEgressPolicy"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createSandboxEgressPolicy.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createSandboxEgressPolicy.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createSandboxEgressPolicy.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createSandboxEgressPolicy.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/default`.
+                    public var _default: Swift.Bool?
+                    /// Its rules.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/egress`.
+                    public struct egressPayload: Codable, Hashable, Sendable {
+                        /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/egress/cidrs`.
+                        public var cidrs: [Swift.String]?
+                        /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/egress/domains`.
+                        public var domains: [Swift.String]?
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/egress/mode`.
+                        @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case enforce = "enforce"
+                            case observe = "observe"
+                        }
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/egress/mode`.
+                        public var mode: Operations.createSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.modePayload?
+                        /// Creates a new `egressPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        public init(
+                            cidrs: [Swift.String]? = nil,
+                            domains: [Swift.String]? = nil,
+                            mode: Operations.createSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.modePayload? = nil
+                        ) {
+                            self.cidrs = cidrs
+                            self.domains = domains
+                            self.mode = mode
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case cidrs
+                            case domains
+                            case mode
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.cidrs = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .cidrs
+                            )
+                            self.domains = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .domains
+                            )
+                            self.mode = try container.decodeIfPresent(
+                                Operations.createSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.modePayload.self,
+                                forKey: .mode
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "cidrs",
+                                "domains",
+                                "mode"
+                            ])
+                        }
+                    }
+                    /// Its rules.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/egress`.
+                    public var egress: Operations.createSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload
+                    /// Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/json/name`.
+                    public var name: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - _default: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+                    ///   - egress: Its rules.
+                    ///   - name: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+                    public init(
+                        _default: Swift.Bool? = nil,
+                        egress: Operations.createSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload,
+                        name: Swift.String
+                    ) {
+                        self._default = _default
+                        self.egress = egress
+                        self.name = name
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case _default = "default"
+                        case egress
+                        case name
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self._default = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: ._default
+                        )
+                        self.egress = try container.decode(
+                            Operations.createSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.self,
+                            forKey: .egress
+                        )
+                        self.name = try container.decode(
+                            Swift.String.self,
+                            forKey: .name
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "default",
+                            "egress",
+                            "name"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/requestBody/content/application\/json`.
+                case json(Operations.createSandboxEgressPolicy.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createSandboxEgressPolicy.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createSandboxEgressPolicy.Input.Path,
+                headers: Operations.createSandboxEgressPolicy.Input.Headers = .init(),
+                body: Operations.createSandboxEgressPolicy.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/created_at`.
+                        public var created_at: Foundation.Date
+                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/default`.
+                        public var _default: Swift.Bool
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/egress/mode`.
+                            public var mode: Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload.egressPayload.modePayload?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload.egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/egress`.
+                        public var egress: Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload.egressPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/id`.
+                        public var id: Swift.String
+                        /// Its name, unique in the account, such as `ci-github`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - created_at:
+                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - egress: Its rules, which sandboxes created with it copy.
+                        ///   - id:
+                        ///   - name: Its name, unique in the account, such as `ci-github`.
+                        ///   - updated_at:
+                        public init(
+                            created_at: Foundation.Date,
+                            _default: Swift.Bool,
+                            egress: Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload.egressPayload,
+                            id: Swift.String,
+                            name: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.created_at = created_at
+                            self._default = _default
+                            self.egress = egress
+                            self.id = id
+                            self.name = name
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case created_at
+                            case _default = "default"
+                            case egress
+                            case id
+                            case name
+                            case updated_at
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.created_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .created_at
+                            )
+                            self._default = try container.decode(
+                                Swift.Bool.self,
+                                forKey: ._default
+                            )
+                            self.egress = try container.decode(
+                                Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload.egressPayload.self,
+                                forKey: .egress
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.name = try container.decode(
+                                Swift.String.self,
+                                forKey: .name
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "created_at",
+                                "default",
+                                "egress",
+                                "id",
+                                "name",
+                                "updated_at"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/201/content/application\/json`.
+                    case json(Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createSandboxEgressPolicy.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxEgressPolicy.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxEgressPolicy.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Egress policy
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createSandboxEgressPolicy.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createSandboxEgressPolicy.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxEgressPolicy.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxEgressPolicy.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid policy
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createSandboxEgressPolicy.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createSandboxEgressPolicy.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxEgressPolicy.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxEgressPolicy.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createSandboxEgressPolicy.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createSandboxEgressPolicy.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxEgressPolicy.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxEgressPolicy.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The account holds the most policies it may
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createSandboxEgressPolicy.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createSandboxEgressPolicy.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createSandboxEgressPolicy.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxEgressPolicy.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createSandboxEgressPolicy.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createSandboxEgressPolicy.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/post(createSandboxEgressPolicy)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createSandboxEgressPolicy.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createSandboxEgressPolicy.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Updates a member in an organization
     ///
     /// Updates a member in a given organization
@@ -213701,6 +217187,1613 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.listTestSuiteRuns.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get an egress policy.
+    ///
+    /// One of the account's named egress policies, by name or ID. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)`.
+    public enum getSandboxEgressPolicy {
+        public static let id: Swift.String = "getSandboxEgressPolicy"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The egress policy's name or ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/path/policy`.
+                public var policy: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - policy: The egress policy's name or ID.
+                public init(
+                    account_handle: Swift.String,
+                    policy: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.policy = policy
+                }
+            }
+            public var path: Operations.getSandboxEgressPolicy.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxEgressPolicy.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxEgressPolicy.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSandboxEgressPolicy.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getSandboxEgressPolicy.Input.Path,
+                headers: Operations.getSandboxEgressPolicy.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/created_at`.
+                        public var created_at: Foundation.Date
+                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/default`.
+                        public var _default: Swift.Bool
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/egress`.
+                        public var egress: Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// Its name, unique in the account, such as `ci-github`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - created_at:
+                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - egress: Its rules, which sandboxes created with it copy.
+                        ///   - id:
+                        ///   - name: Its name, unique in the account, such as `ci-github`.
+                        ///   - updated_at:
+                        public init(
+                            created_at: Foundation.Date,
+                            _default: Swift.Bool,
+                            egress: Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload,
+                            id: Swift.String,
+                            name: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.created_at = created_at
+                            self._default = _default
+                            self.egress = egress
+                            self.id = id
+                            self.name = name
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case created_at
+                            case _default = "default"
+                            case egress
+                            case id
+                            case name
+                            case updated_at
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.created_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .created_at
+                            )
+                            self._default = try container.decode(
+                                Swift.Bool.self,
+                                forKey: ._default
+                            )
+                            self.egress = try container.decode(
+                                Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.self,
+                                forKey: .egress
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.name = try container.decode(
+                                Swift.String.self,
+                                forKey: .name
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "created_at",
+                                "default",
+                                "egress",
+                                "id",
+                                "name",
+                                "updated_at"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSandboxEgressPolicy.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressPolicy.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressPolicy.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Egress policy
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSandboxEgressPolicy.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSandboxEgressPolicy.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressPolicy.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressPolicy.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSandboxEgressPolicy.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSandboxEgressPolicy.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressPolicy.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxEgressPolicy.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The egress policy was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getSandboxEgressPolicy.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getSandboxEgressPolicy.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSandboxEgressPolicy.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxEgressPolicy.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSandboxEgressPolicy.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSandboxEgressPolicy.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/get(getSandboxEgressPolicy)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSandboxEgressPolicy.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSandboxEgressPolicy.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Update an egress policy.
+    ///
+    /// Changes a named egress policy's name, rules or default flag; only the fields given change. Sandboxes already created keep the rules they copied; only sandboxes created afterwards get the new ones. Requires an account admin.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)`.
+    public enum updateSandboxEgressPolicy {
+        public static let id: Swift.String = "updateSandboxEgressPolicy"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The egress policy's name or ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/path/policy`.
+                public var policy: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - policy: The egress policy's name or ID.
+                public init(
+                    account_handle: Swift.String,
+                    policy: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.policy = policy
+                }
+            }
+            public var path: Operations.updateSandboxEgressPolicy.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSandboxEgressPolicy.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSandboxEgressPolicy.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.updateSandboxEgressPolicy.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Whether it is the default; true replaces the previous default.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/default`.
+                    public var _default: Swift.Bool?
+                    /// Its new rules. Sandboxes already created keep theirs.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/egress`.
+                    public struct egressPayload: Codable, Hashable, Sendable {
+                        /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/egress/cidrs`.
+                        public var cidrs: [Swift.String]?
+                        /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/egress/domains`.
+                        public var domains: [Swift.String]?
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/egress/mode`.
+                        @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case enforce = "enforce"
+                            case observe = "observe"
+                        }
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/egress/mode`.
+                        public var mode: Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.modePayload?
+                        /// Creates a new `egressPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        public init(
+                            cidrs: [Swift.String]? = nil,
+                            domains: [Swift.String]? = nil,
+                            mode: Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.modePayload? = nil
+                        ) {
+                            self.cidrs = cidrs
+                            self.domains = domains
+                            self.mode = mode
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case cidrs
+                            case domains
+                            case mode
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.cidrs = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .cidrs
+                            )
+                            self.domains = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .domains
+                            )
+                            self.mode = try container.decodeIfPresent(
+                                Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.modePayload.self,
+                                forKey: .mode
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "cidrs",
+                                "domains",
+                                "mode"
+                            ])
+                        }
+                    }
+                    /// Its new rules. Sandboxes already created keep theirs.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/egress`.
+                    public var egress: Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload?
+                    /// Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/json/name`.
+                    public var name: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - _default: Whether it is the default; true replaces the previous default.
+                    ///   - egress: Its new rules. Sandboxes already created keep theirs.
+                    ///   - name: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+                    public init(
+                        _default: Swift.Bool? = nil,
+                        egress: Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload? = nil,
+                        name: Swift.String? = nil
+                    ) {
+                        self._default = _default
+                        self.egress = egress
+                        self.name = name
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case _default = "default"
+                        case egress
+                        case name
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self._default = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: ._default
+                        )
+                        self.egress = try container.decodeIfPresent(
+                            Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload.egressPayload.self,
+                            forKey: .egress
+                        )
+                        self.name = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .name
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "default",
+                            "egress",
+                            "name"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/requestBody/content/application\/json`.
+                case json(Operations.updateSandboxEgressPolicy.Input.Body.jsonPayload)
+            }
+            public var body: Operations.updateSandboxEgressPolicy.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.updateSandboxEgressPolicy.Input.Path,
+                headers: Operations.updateSandboxEgressPolicy.Input.Headers = .init(),
+                body: Operations.updateSandboxEgressPolicy.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/created_at`.
+                        public var created_at: Foundation.Date
+                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/default`.
+                        public var _default: Swift.Bool
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/egress`.
+                        public var egress: Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// Its name, unique in the account, such as `ci-github`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - created_at:
+                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - egress: Its rules, which sandboxes created with it copy.
+                        ///   - id:
+                        ///   - name: Its name, unique in the account, such as `ci-github`.
+                        ///   - updated_at:
+                        public init(
+                            created_at: Foundation.Date,
+                            _default: Swift.Bool,
+                            egress: Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload,
+                            id: Swift.String,
+                            name: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.created_at = created_at
+                            self._default = _default
+                            self.egress = egress
+                            self.id = id
+                            self.name = name
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case created_at
+                            case _default = "default"
+                            case egress
+                            case id
+                            case name
+                            case updated_at
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.created_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .created_at
+                            )
+                            self._default = try container.decode(
+                                Swift.Bool.self,
+                                forKey: ._default
+                            )
+                            self.egress = try container.decode(
+                                Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.self,
+                                forKey: .egress
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.name = try container.decode(
+                                Swift.String.self,
+                                forKey: .name
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "created_at",
+                                "default",
+                                "egress",
+                                "id",
+                                "name",
+                                "updated_at"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/200/content/application\/json`.
+                    case json(Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.updateSandboxEgressPolicy.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgressPolicy.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgressPolicy.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Egress policy
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.updateSandboxEgressPolicy.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.updateSandboxEgressPolicy.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgressPolicy.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgressPolicy.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid policy
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.updateSandboxEgressPolicy.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.updateSandboxEgressPolicy.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgressPolicy.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgressPolicy.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.updateSandboxEgressPolicy.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.updateSandboxEgressPolicy.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgressPolicy.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgressPolicy.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The egress policy was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.updateSandboxEgressPolicy.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.updateSandboxEgressPolicy.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.updateSandboxEgressPolicy.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/PATCH/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgressPolicy.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.updateSandboxEgressPolicy.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.updateSandboxEgressPolicy.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/patch(updateSandboxEgressPolicy)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.updateSandboxEgressPolicy.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.updateSandboxEgressPolicy.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete an egress policy.
+    ///
+    /// Deletes a named egress policy. Sandboxes and snapshots created with it keep the rules they copied. Requires an account admin.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)`.
+    public enum deleteSandboxEgressPolicy {
+        public static let id: Swift.String = "deleteSandboxEgressPolicy"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The egress policy's name or ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/path/policy`.
+                public var policy: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - policy: The egress policy's name or ID.
+                public init(
+                    account_handle: Swift.String,
+                    policy: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.policy = policy
+                }
+            }
+            public var path: Operations.deleteSandboxEgressPolicy.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteSandboxEgressPolicy.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteSandboxEgressPolicy.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteSandboxEgressPolicy.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteSandboxEgressPolicy.Input.Path,
+                headers: Operations.deleteSandboxEgressPolicy.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/created_at`.
+                        public var created_at: Foundation.Date
+                        /// Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/default`.
+                        public var _default: Swift.Bool
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// Its rules, which sandboxes created with it copy.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/egress`.
+                        public var egress: Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// Its name, unique in the account, such as `ci-github`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - created_at:
+                        ///   - _default: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                        ///   - egress: Its rules, which sandboxes created with it copy.
+                        ///   - id:
+                        ///   - name: Its name, unique in the account, such as `ci-github`.
+                        ///   - updated_at:
+                        public init(
+                            created_at: Foundation.Date,
+                            _default: Swift.Bool,
+                            egress: Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload,
+                            id: Swift.String,
+                            name: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.created_at = created_at
+                            self._default = _default
+                            self.egress = egress
+                            self.id = id
+                            self.name = name
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case created_at
+                            case _default = "default"
+                            case egress
+                            case id
+                            case name
+                            case updated_at
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.created_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .created_at
+                            )
+                            self._default = try container.decode(
+                                Swift.Bool.self,
+                                forKey: ._default
+                            )
+                            self.egress = try container.decode(
+                                Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload.egressPayload.self,
+                                forKey: .egress
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.name = try container.decode(
+                                Swift.String.self,
+                                forKey: .name
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "created_at",
+                                "default",
+                                "egress",
+                                "id",
+                                "name",
+                                "updated_at"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/200/content/application\/json`.
+                    case json(Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.deleteSandboxEgressPolicy.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxEgressPolicy.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSandboxEgressPolicy.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The deleted egress policy
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.deleteSandboxEgressPolicy.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.deleteSandboxEgressPolicy.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxEgressPolicy.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSandboxEgressPolicy.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteSandboxEgressPolicy.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteSandboxEgressPolicy.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxEgressPolicy.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSandboxEgressPolicy.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The egress policy was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteSandboxEgressPolicy.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteSandboxEgressPolicy.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteSandboxEgressPolicy.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxEgressPolicy.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteSandboxEgressPolicy.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteSandboxEgressPolicy.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/egress-policies/{policy}/delete(deleteSandboxEgressPolicy)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteSandboxEgressPolicy.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteSandboxEgressPolicy.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -218912,6 +224005,1758 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Change a sandbox's egress policy.
+    ///
+    /// Replaces a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`), whose rules it copies, or with rules of its own (`egress`; `null` opens it to the internet). A running sandbox gets the new policy at once and loses its connections to destinations it no longer allows; a paused or archived one gets it when it resumes.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)`.
+    public enum updateSandboxEgress {
+        public static let id: Swift.String = "updateSandboxEgress"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The sandbox identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - sandbox_id: The sandbox identifier.
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                }
+            }
+            public var path: Operations.updateSandboxEgress.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSandboxEgress.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSandboxEgress.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.updateSandboxEgress.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress`.
+                    public struct egressPayload: Codable, Hashable, Sendable {
+                        /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress/cidrs`.
+                        public var cidrs: [Swift.String]?
+                        /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress/domains`.
+                        public var domains: [Swift.String]?
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress/mode`.
+                        @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case enforce = "enforce"
+                            case observe = "observe"
+                        }
+                        /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress/mode`.
+                        public var mode: Operations.updateSandboxEgress.Input.Body.jsonPayload.egressPayload.modePayload?
+                        /// Creates a new `egressPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                        public init(
+                            cidrs: [Swift.String]? = nil,
+                            domains: [Swift.String]? = nil,
+                            mode: Operations.updateSandboxEgress.Input.Body.jsonPayload.egressPayload.modePayload? = nil
+                        ) {
+                            self.cidrs = cidrs
+                            self.domains = domains
+                            self.mode = mode
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case cidrs
+                            case domains
+                            case mode
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.cidrs = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .cidrs
+                            )
+                            self.domains = try container.decodeIfPresent(
+                                [Swift.String].self,
+                                forKey: .domains
+                            )
+                            self.mode = try container.decodeIfPresent(
+                                Operations.updateSandboxEgress.Input.Body.jsonPayload.egressPayload.modePayload.self,
+                                forKey: .mode
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "cidrs",
+                                "domains",
+                                "mode"
+                            ])
+                        }
+                    }
+                    /// The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress`.
+                    public var egress: Operations.updateSandboxEgress.Input.Body.jsonPayload.egressPayload?
+                    /// One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/json/egress_policy`.
+                    public var egress_policy: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - egress: The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+                    ///   - egress_policy: One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`.
+                    public init(
+                        egress: Operations.updateSandboxEgress.Input.Body.jsonPayload.egressPayload? = nil,
+                        egress_policy: Swift.String? = nil
+                    ) {
+                        self.egress = egress
+                        self.egress_policy = egress_policy
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case egress
+                        case egress_policy
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.egress = try container.decodeIfPresent(
+                            Operations.updateSandboxEgress.Input.Body.jsonPayload.egressPayload.self,
+                            forKey: .egress
+                        )
+                        self.egress_policy = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .egress_policy
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "egress",
+                            "egress_policy"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/requestBody/content/application\/json`.
+                case json(Operations.updateSandboxEgress.Input.Body.jsonPayload)
+            }
+            public var body: Operations.updateSandboxEgress.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.updateSandboxEgress.Input.Path,
+                headers: Operations.updateSandboxEgress.Input.Headers = .init(),
+                body: Operations.updateSandboxEgress.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// A persistent Linux or macOS sandbox VM.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/agent_environment_id`.
+                        public var agent_environment_id: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/amp_orb_id`.
+                        public var amp_orb_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/anthropic_session_id`.
+                        public var anthropic_session_id: Swift.String?
+                        /// Size of the stored archive in bytes.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/archive_bytes`.
+                        public var archive_bytes: Swift.Int?
+                        /// When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/archived_at`.
+                        public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress`.
+                        public var egress: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/error_message`.
+                        public var error_message: Swift.String?
+                        /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/expires_at`.
+                        public var expires_at: Foundation.Date?
+                        /// The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/guaranteed_vcpus`.
+                        public var guaranteed_vcpus: Swift.Double?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/hostname`.
+                        public var hostname: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/labels`.
+                        public var labels: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.labelsPayload?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/last_active_at`.
+                        public var last_active_at: Foundation.Date?
+                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/lifetime_seconds`.
+                        public var lifetime_seconds: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/memory_mb`.
+                        public var memory_mb: Swift.Int
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/name`.
+                        public var name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/node_name`.
+                        public var node_name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/paused_at`.
+                        public var paused_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/platform`.
+                        @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case linux = "linux"
+                            case darwin = "darwin"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/platform`.
+                        public var platform: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.platformPayload?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/residency_work_id`.
+                        public var residency_work_id: Swift.String?
+                        /// Whether a macOS sandbox retains its process and capacity.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/resident`.
+                        public var resident: Swift.Bool?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/state`.
+                        @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case creating = "creating"
+                            case running = "running"
+                            case resuming = "resuming"
+                            case paused = "paused"
+                            case archived = "archived"
+                            case error = "error"
+                            case deleted = "deleted"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/state`.
+                        public var state: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.statePayload
+                        /// The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/status`.
+                        public var status: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/template`.
+                        public var template: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/template_tag`.
+                        public var template_tag: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// The vCPUs the VM has. A Linux sandbox has 16 and bursts into them when its node has idle cores; it is guaranteed `guaranteed_vcpus` and billed for the largest of that, the CPU it uses and a quarter vCPU per GiB of its memory. A macOS sandbox holds every vCPU.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/json/workspace_gb`.
+                        public var workspace_gb: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - agent_environment_id:
+                        ///   - amp_orb_id:
+                        ///   - anthropic_session_id:
+                        ///   - archive_bytes: Size of the stored archive in bytes.
+                        ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///   - error_message:
+                        ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
+                        ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
+                        ///   - hostname:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
+                        ///   - last_active_at:
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - memory_mb:
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
+                        ///   - node_name:
+                        ///   - paused_at:
+                        ///   - platform:
+                        ///   - residency_work_id:
+                        ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - state:
+                        ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
+                        ///   - template:
+                        ///   - template_tag:
+                        ///   - updated_at:
+                        ///   - vcpus: The vCPUs the VM has. A Linux sandbox has 16 and bursts into them when its node has idle cores; it is guaranteed `guaranteed_vcpus` and billed for the largest of that, the CPU it uses and a quarter vCPU per GiB of its memory. A macOS sandbox holds every vCPU.
+                        ///   - workspace_gb:
+                        public init(
+                            agent_environment_id: Swift.Int? = nil,
+                            amp_orb_id: Swift.String? = nil,
+                            anthropic_session_id: Swift.String? = nil,
+                            archive_bytes: Swift.Int? = nil,
+                            archived_at: Foundation.Date? = nil,
+                            egress: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
+                            expires_at: Foundation.Date? = nil,
+                            guaranteed_vcpus: Swift.Double? = nil,
+                            hostname: Swift.String? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            labels: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.labelsPayload? = nil,
+                            last_active_at: Foundation.Date? = nil,
+                            lifetime_seconds: Swift.Int? = nil,
+                            memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
+                            node_name: Swift.String? = nil,
+                            paused_at: Foundation.Date? = nil,
+                            platform: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.platformPayload? = nil,
+                            residency_work_id: Swift.String? = nil,
+                            resident: Swift.Bool? = nil,
+                            state: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload.statePayload,
+                            status: Swift.String? = nil,
+                            template: Swift.String,
+                            template_tag: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int,
+                            workspace_gb: Swift.Int
+                        ) {
+                            self.agent_environment_id = agent_environment_id
+                            self.amp_orb_id = amp_orb_id
+                            self.anthropic_session_id = anthropic_session_id
+                            self.archive_bytes = archive_bytes
+                            self.archived_at = archived_at
+                            self.egress = egress
+                            self.egress_policy_id = egress_policy_id
+                            self.error_message = error_message
+                            self.expires_at = expires_at
+                            self.guaranteed_vcpus = guaranteed_vcpus
+                            self.hostname = hostname
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.labels = labels
+                            self.last_active_at = last_active_at
+                            self.lifetime_seconds = lifetime_seconds
+                            self.memory_mb = memory_mb
+                            self.name = name
+                            self.node_name = node_name
+                            self.paused_at = paused_at
+                            self.platform = platform
+                            self.residency_work_id = residency_work_id
+                            self.resident = resident
+                            self.state = state
+                            self.status = status
+                            self.template = template
+                            self.template_tag = template_tag
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                            self.workspace_gb = workspace_gb
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case agent_environment_id
+                            case amp_orb_id
+                            case anthropic_session_id
+                            case archive_bytes
+                            case archived_at
+                            case egress
+                            case egress_policy_id
+                            case error_message
+                            case expires_at
+                            case guaranteed_vcpus
+                            case hostname
+                            case id
+                            case inserted_at
+                            case labels
+                            case last_active_at
+                            case lifetime_seconds
+                            case memory_mb
+                            case name
+                            case node_name
+                            case paused_at
+                            case platform
+                            case residency_work_id
+                            case resident
+                            case state
+                            case status
+                            case template
+                            case template_tag
+                            case updated_at
+                            case vcpus
+                            case workspace_gb
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/200/content/application\/json`.
+                    case json(Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.updateSandboxEgress.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Sandbox
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.updateSandboxEgress.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.updateSandboxEgress.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.updateSandboxEgress.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.updateSandboxEgress.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.updateSandboxEgress.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.updateSandboxEgress.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox or egress policy was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.updateSandboxEgress.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.updateSandboxEgress.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not running, paused or archived
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.updateSandboxEgress.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.updateSandboxEgress.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox runs macOS
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.updateSandboxEgress.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.updateSandboxEgress.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.updateSandboxEgress.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.updateSandboxEgress.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.updateSandboxEgress.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.updateSandboxEgress.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.updateSandboxEgress.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/PUT/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxEgress.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxEgress.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox's host could not take the change
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/put(updateSandboxEgress)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.updateSandboxEgress.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.updateSandboxEgress.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Open a sandbox to the internet.
+    ///
+    /// Removes a Linux sandbox's egress policy, as `PUT .../egress` with `egress: null` does.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)`.
+    public enum openSandboxEgress {
+        public static let id: Swift.String = "openSandboxEgress"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The sandbox identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - sandbox_id: The sandbox identifier.
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                }
+            }
+            public var path: Operations.openSandboxEgress.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.openSandboxEgress.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.openSandboxEgress.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.openSandboxEgress.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.openSandboxEgress.Input.Path,
+                headers: Operations.openSandboxEgress.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// A persistent Linux or macOS sandbox VM.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/agent_environment_id`.
+                        public var agent_environment_id: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/amp_orb_id`.
+                        public var amp_orb_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/anthropic_session_id`.
+                        public var anthropic_session_id: Swift.String?
+                        /// Size of the stored archive in bytes.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/archive_bytes`.
+                        public var archive_bytes: Swift.Int?
+                        /// When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/archived_at`.
+                        public var archived_at: Foundation.Date?
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress`.
+                        public struct egressPayload: Codable, Hashable, Sendable {
+                            /// IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress/cidrs`.
+                            public var cidrs: [Swift.String]?
+                            /// Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress/domains`.
+                            public var domains: [Swift.String]?
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress/mode`.
+                            @frozen public enum modePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case enforce = "enforce"
+                                case observe = "observe"
+                            }
+                            /// `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress/mode`.
+                            public var mode: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload.modePayload?
+                            /// Creates a new `egressPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - cidrs: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                            ///   - domains: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                            ///   - mode: `enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).
+                            public init(
+                                cidrs: [Swift.String]? = nil,
+                                domains: [Swift.String]? = nil,
+                                mode: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload.modePayload? = nil
+                            ) {
+                                self.cidrs = cidrs
+                                self.domains = domains
+                                self.mode = mode
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case cidrs
+                                case domains
+                                case mode
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.cidrs = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .cidrs
+                                )
+                                self.domains = try container.decodeIfPresent(
+                                    [Swift.String].self,
+                                    forKey: .domains
+                                )
+                                self.mode = try container.decodeIfPresent(
+                                    Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload.modePayload.self,
+                                    forKey: .mode
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "cidrs",
+                                    "domains",
+                                    "mode"
+                                ])
+                            }
+                        }
+                        /// What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress`.
+                        public var egress: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload?
+                        /// The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/egress_policy_id`.
+                        public var egress_policy_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/error_message`.
+                        public var error_message: Swift.String?
+                        /// When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/expires_at`.
+                        public var expires_at: Foundation.Date?
+                        /// The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/guaranteed_vcpus`.
+                        public var guaranteed_vcpus: Swift.Double?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/hostname`.
+                        public var hostname: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/labels`.
+                        public var labels: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.labelsPayload?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/last_active_at`.
+                        public var last_active_at: Foundation.Date?
+                        /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/lifetime_seconds`.
+                        public var lifetime_seconds: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/memory_mb`.
+                        public var memory_mb: Swift.Int
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/name`.
+                        public var name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/node_name`.
+                        public var node_name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/paused_at`.
+                        public var paused_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/platform`.
+                        @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case linux = "linux"
+                            case darwin = "darwin"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/platform`.
+                        public var platform: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.platformPayload?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/residency_work_id`.
+                        public var residency_work_id: Swift.String?
+                        /// Whether a macOS sandbox retains its process and capacity.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/resident`.
+                        public var resident: Swift.Bool?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/state`.
+                        @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case creating = "creating"
+                            case running = "running"
+                            case resuming = "resuming"
+                            case paused = "paused"
+                            case archived = "archived"
+                            case error = "error"
+                            case deleted = "deleted"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/state`.
+                        public var state: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.statePayload
+                        /// The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/status`.
+                        public var status: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/template`.
+                        public var template: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/template_tag`.
+                        public var template_tag: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// The vCPUs the VM has. A Linux sandbox has 16 and bursts into them when its node has idle cores; it is guaranteed `guaranteed_vcpus` and billed for the largest of that, the CPU it uses and a quarter vCPU per GiB of its memory. A macOS sandbox holds every vCPU.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/json/workspace_gb`.
+                        public var workspace_gb: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - agent_environment_id:
+                        ///   - amp_orb_id:
+                        ///   - anthropic_session_id:
+                        ///   - archive_bytes: Size of the stored archive in bytes.
+                        ///   - archived_at: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                        ///   - egress: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                        ///   - egress_policy_id: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                        ///   - error_message:
+                        ///   - expires_at: When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it.
+                        ///   - guaranteed_vcpus: The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.
+                        ///   - hostname:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
+                        ///   - last_active_at:
+                        ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                        ///   - memory_mb:
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
+                        ///   - node_name:
+                        ///   - paused_at:
+                        ///   - platform:
+                        ///   - residency_work_id:
+                        ///   - resident: Whether a macOS sandbox retains its process and capacity.
+                        ///   - state:
+                        ///   - status: The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.
+                        ///   - template:
+                        ///   - template_tag:
+                        ///   - updated_at:
+                        ///   - vcpus: The vCPUs the VM has. A Linux sandbox has 16 and bursts into them when its node has idle cores; it is guaranteed `guaranteed_vcpus` and billed for the largest of that, the CPU it uses and a quarter vCPU per GiB of its memory. A macOS sandbox holds every vCPU.
+                        ///   - workspace_gb:
+                        public init(
+                            agent_environment_id: Swift.Int? = nil,
+                            amp_orb_id: Swift.String? = nil,
+                            anthropic_session_id: Swift.String? = nil,
+                            archive_bytes: Swift.Int? = nil,
+                            archived_at: Foundation.Date? = nil,
+                            egress: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.egressPayload? = nil,
+                            egress_policy_id: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
+                            expires_at: Foundation.Date? = nil,
+                            guaranteed_vcpus: Swift.Double? = nil,
+                            hostname: Swift.String? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            labels: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.labelsPayload? = nil,
+                            last_active_at: Foundation.Date? = nil,
+                            lifetime_seconds: Swift.Int? = nil,
+                            memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
+                            node_name: Swift.String? = nil,
+                            paused_at: Foundation.Date? = nil,
+                            platform: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.platformPayload? = nil,
+                            residency_work_id: Swift.String? = nil,
+                            resident: Swift.Bool? = nil,
+                            state: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload.statePayload,
+                            status: Swift.String? = nil,
+                            template: Swift.String,
+                            template_tag: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int,
+                            workspace_gb: Swift.Int
+                        ) {
+                            self.agent_environment_id = agent_environment_id
+                            self.amp_orb_id = amp_orb_id
+                            self.anthropic_session_id = anthropic_session_id
+                            self.archive_bytes = archive_bytes
+                            self.archived_at = archived_at
+                            self.egress = egress
+                            self.egress_policy_id = egress_policy_id
+                            self.error_message = error_message
+                            self.expires_at = expires_at
+                            self.guaranteed_vcpus = guaranteed_vcpus
+                            self.hostname = hostname
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.labels = labels
+                            self.last_active_at = last_active_at
+                            self.lifetime_seconds = lifetime_seconds
+                            self.memory_mb = memory_mb
+                            self.name = name
+                            self.node_name = node_name
+                            self.paused_at = paused_at
+                            self.platform = platform
+                            self.residency_work_id = residency_work_id
+                            self.resident = resident
+                            self.state = state
+                            self.status = status
+                            self.template = template
+                            self.template_tag = template_tag
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                            self.workspace_gb = workspace_gb
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case agent_environment_id
+                            case amp_orb_id
+                            case anthropic_session_id
+                            case archive_bytes
+                            case archived_at
+                            case egress
+                            case egress_policy_id
+                            case error_message
+                            case expires_at
+                            case guaranteed_vcpus
+                            case hostname
+                            case id
+                            case inserted_at
+                            case labels
+                            case last_active_at
+                            case lifetime_seconds
+                            case memory_mb
+                            case name
+                            case node_name
+                            case paused_at
+                            case platform
+                            case residency_work_id
+                            case resident
+                            case state
+                            case status
+                            case template
+                            case template_tag
+                            case updated_at
+                            case vcpus
+                            case workspace_gb
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/200/content/application\/json`.
+                    case json(Operations.openSandboxEgress.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.openSandboxEgress.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxEgress.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Sandbox
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.openSandboxEgress.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.openSandboxEgress.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxEgress.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.openSandboxEgress.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.openSandboxEgress.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxEgress.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.openSandboxEgress.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.openSandboxEgress.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxEgress.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not running, paused or archived
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.openSandboxEgress.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.openSandboxEgress.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxEgress.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox runs macOS
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.openSandboxEgress.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.openSandboxEgress.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.openSandboxEgress.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.openSandboxEgress.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.openSandboxEgress.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.openSandboxEgress.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.openSandboxEgress.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/DELETE/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.openSandboxEgress.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.openSandboxEgress.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox's host could not take the change
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/delete(openSandboxEgress)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.openSandboxEgress.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.openSandboxEgress.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
                             response: self
                         )
                     }

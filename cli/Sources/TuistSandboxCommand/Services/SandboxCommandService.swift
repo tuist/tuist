@@ -283,6 +283,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         name: String? = nil,
         labels: [String: String] = [:],
         egress: ServerSandboxEgress? = nil,
+        egressPolicy: String? = nil,
         snapshotID: String? = nil,
         waitTimeout: TimeInterval? = nil
     ) async throws {
@@ -306,6 +307,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 name: name,
                 labels: labels,
                 egress: egress,
+                egressPolicy: egressPolicy,
                 snapshotID: snapshotID
             )
         }
@@ -380,6 +382,117 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             let expiry = sandbox.expires_at.map { " until \(Formatters.formatDate($0))" } ?? ""
             return "Extended sandbox \(sandbox.id)\(expiry)."
         }
+    }
+
+    func updateEgress(options: SandboxOptions.Values, sandboxID: String, egress: ServerSandboxEgress?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sandbox = try await sandboxesService.updateSandboxEgress(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID,
+            egress: egress
+        )
+        try output(sandbox, options: options) { sandbox in
+            guard let egress = sandbox.egress else { return "Sandbox \(sandbox.id) reaches the internet." }
+            let policy = SandboxEgress.describe(cidrs: egress.cidrs, domains: egress.domains, observing: egress.mode == .observe)
+            return "Sandbox \(sandbox.id) egress: \(policy)."
+        }
+    }
+
+    func applyEgressPolicy(options: SandboxOptions.Values, sandboxID: String, policy: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sandbox = try await sandboxesService.applySandboxEgressPolicy(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID,
+            policy: policy
+        )
+        try output(sandbox, options: options) { sandbox in
+            let rules = sandbox.egress.map {
+                SandboxEgress.describe(cidrs: $0.cidrs, domains: $0.domains, observing: $0.mode == .observe)
+            } ?? "the internet"
+            return "Sandbox \(sandbox.id) follows egress policy \(policy): \(rules)."
+        }
+    }
+
+    func listEgressPolicies(options: SandboxOptions.Values) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let policies = try await sandboxesService.listSandboxEgressPolicies(accountHandle: accountHandle, serverURL: serverURL)
+        try output(policies, options: options) { policies in
+            guard !policies.isEmpty else {
+                return "No egress policies. Create one with `tuist sandbox egress policies create <name> --allow <destination>`."
+            }
+            return policies.map(SandboxEgress.policyLine).joined(separator: "\n")
+        }
+    }
+
+    func showEgressPolicy(options: SandboxOptions.Values, policy: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let found = try await sandboxesService.getSandboxEgressPolicy(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            policy: policy
+        )
+        try output(found, options: options, human: SandboxEgress.policyLine)
+    }
+
+    func createEgressPolicy(
+        options: SandboxOptions.Values,
+        name: String,
+        egress: ServerSandboxEgress,
+        isDefault: Bool
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let created = try await sandboxesService.createSandboxEgressPolicy(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            name: name,
+            egress: egress,
+            isDefault: isDefault
+        )
+        try output(created, options: options) { "Created egress policy \(SandboxEgress.policyLine($0))" }
+    }
+
+    func updateEgressPolicy(
+        options: SandboxOptions.Values,
+        policy: String,
+        name: String?,
+        egress: ServerSandboxEgress?,
+        isDefault: Bool?
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let updated = try await sandboxesService.updateSandboxEgressPolicy(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            policy: policy,
+            name: name,
+            egress: egress,
+            isDefault: isDefault
+        )
+        try output(updated, options: options) {
+            "Updated egress policy \(SandboxEgress.policyLine($0)). Sandboxes that already got it keep their rules."
+        }
+    }
+
+    func deleteEgressPolicy(options: SandboxOptions.Values, policy: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        try await sandboxesService.deleteSandboxEgressPolicy(accountHandle: accountHandle, serverURL: serverURL, policy: policy)
+        if options.json {
+            try Noora.current.json(SandboxDeleted(id: policy, deleted: true))
+        } else {
+            Noora.current.passthrough("Deleted egress policy \(policy). Sandboxes that used it keep their rules.\n")
+        }
+    }
+
+    func egressLog(options: SandboxOptions.Values, sandboxID: String, since: Date?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let log = try await sandboxesService.getSandboxEgressLog(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID,
+            since: since
+        )
+        try output(log, options: options) { SandboxEgress.log($0, sandboxID: sandboxID) }
     }
 
     /// Streams the command's output as it runs, however long that is, and exits with its status, so scripts can rely
@@ -575,6 +688,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                     name: nil,
                     labels: [:],
                     egress: nil,
+                    egressPolicy: nil,
                     snapshotID: snapshotID
                 )
             }

@@ -111,7 +111,15 @@
 - `snapshots` goes through `SandboxSnapshotsService` and mirrors the MCP
   `*_sandbox_snapshot(s)` tools. `create --snapshot` sends no `platform` and
   refuses the flags a snapshot fixes (`platform`, `xcode`, `os`, `repository`,
-  `template`, `workspace-gb`, `egress-allow`, `no-internet`), as the server does.
+  `template`, `workspace-gb` and the egress options), as the server does.
+- `egress set|open|log` (`SandboxEgress`) mirror MCP `update_sandbox_egress` and
+  `get_sandbox_egress_log`; `set --policy` sends `egress_policy`. A create
+  without egress options sends neither `egress` nor `egress_policy`, so the
+  server applies the account's default policy. `open` calls `DELETE .../egress`:
+  the generated client leaves a nil body field out instead of sending `null`, so
+  it can't ask `PUT` to open. `log` prints the `set` command for the server's
+  `suggested_egress`. `egress policies` mirrors the MCP
+  `*_sandbox_egress_polic(y|ies)` tools.
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
   a command starts detached and its ND-JSON log stream resumes from the last
   byte offsets after a drop, a 5xx or a mid-stream `error` line, giving up after

@@ -992,7 +992,22 @@ components:
                     type: array
                     x-struct:
                     x-validate:
+                  mode:
+                    description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                    enum:
+                      - enforce
+                      - observe
+                    type: string
+                    x-struct:
+                    x-validate:
                 type: object
+                x-struct:
+                x-validate:
+              egress_policy_id:
+                description: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                format: uuid
+                nullable: true
+                type: string
                 x-struct:
                 x-validate:
               expires_at:
@@ -1053,6 +1068,7 @@ components:
             required:
               - created_at
               - egress
+              - egress_policy_id
               - expires_at
               - id
               - memory
@@ -5888,6 +5904,91 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Error
       x-validate:
+    SandboxEgressPolicies:
+      additionalProperties: false
+      properties:
+        egress_policies:
+          items:
+            additionalProperties: false
+            properties:
+              created_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              default:
+                description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                type: boolean
+                x-struct:
+                x-validate:
+              egress:
+                additionalProperties: false
+                description: Its rules, which sandboxes created with it copy.
+                properties:
+                  cidrs:
+                    description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  domains:
+                    description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  mode:
+                    description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                    enum:
+                      - enforce
+                      - observe
+                    type: string
+                    x-struct:
+                    x-validate:
+                type: object
+                x-struct:
+                x-validate:
+              id:
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              name:
+                description: Its name, unique in the account, such as `ci-github`.
+                type: string
+                x-struct:
+                x-validate:
+              updated_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - created_at
+              - default
+              - egress
+              - id
+              - name
+              - updated_at
+            title: SandboxEgressPolicy
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - egress_policies
+      title: SandboxEgressPolicies
+      type: object
+      x-struct:
+      x-validate:
     Shard:
       description: A shard with its assigned modules, suites, and download URLs.
       properties:
@@ -7936,6 +8037,60 @@ components:
       type: string
       x-struct:
       x-validate:
+    CreateSandboxEgressPolicy:
+      additionalProperties: false
+      properties:
+        default:
+          description: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+          type: boolean
+          x-struct:
+          x-validate:
+        egress:
+          additionalProperties: false
+          description: Its rules.
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
+        name:
+          description: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+          pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - name
+        - egress
+      title: CreateSandboxEgressPolicy
+      type: object
+      x-struct:
+      x-validate:
     CoverageCommits:
       description: A page of a branch's commits, newest first.
       properties:
@@ -9426,6 +9581,78 @@ components:
       type: integer
       x-struct:
       x-validate:
+    SandboxEgressRecord:
+      additionalProperties: false
+      properties:
+        addr:
+          description: The IPv4 address a connection went to.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        count:
+          description: Lookups, or new connections, at most 20 a second per verdict.
+          type: integer
+          x-struct:
+          x-validate:
+        first_seen:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        host:
+          description: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        kind:
+          description: '`dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.'
+          enum:
+            - dns
+            - connection
+          type: string
+          x-struct:
+          x-validate:
+        last_seen:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        port:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        protocol:
+          description: '`tcp`, `udp` or `icmp`.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        verdict:
+          description: '`observed` is traffic the policy refuses that observe mode let through.'
+          enum:
+            - allowed
+            - denied
+            - observed
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - addr
+        - count
+        - first_seen
+        - host
+        - kind
+        - last_seen
+        - port
+        - protocol
+        - verdict
+      title: SandboxEgressRecord
+      type: object
+      x-struct:
+      x-validate:
     SandboxUpload:
       properties:
         download_url:
@@ -10265,6 +10492,52 @@ components:
       required:
         - endpoint
       title: CacheEndpoint
+      type: object
+      x-struct:
+      x-validate:
+    UpdateSandboxEgress:
+      additionalProperties: false
+      properties:
+        egress:
+          additionalProperties: false
+          description: The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+          nullable: true
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
+        egress_policy:
+          description: One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`.
+          type: string
+          x-struct:
+          x-validate:
+      title: UpdateSandboxEgress
       type: object
       x-struct:
       x-validate:
@@ -13037,6 +13310,78 @@ components:
       title: ArtifactUploadURL
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.ArtifactUploadURL
+      x-validate:
+    SandboxEgressPolicy:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        default:
+          description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+          type: boolean
+          x-struct:
+          x-validate:
+        egress:
+          additionalProperties: false
+          description: Its rules, which sandboxes created with it copy.
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        name:
+          description: Its name, unique in the account, such as `ci-github`.
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - created_at
+        - default
+        - egress
+        - id
+        - name
+        - updated_at
+      title: SandboxEgressPolicy
+      type: object
+      x-struct:
       x-validate:
     SelectiveTestingChangedFilesPageSize:
       default: 20
@@ -18925,6 +19270,134 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxEgressLog:
+      additionalProperties: false
+      description: What a sandbox with an egress policy looked up and connected to.
+      properties:
+        records:
+          description: 'By destination and verdict: refused first, then the busiest, at most 500.'
+          items:
+            additionalProperties: false
+            properties:
+              addr:
+                description: The IPv4 address a connection went to.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              count:
+                description: Lookups, or new connections, at most 20 a second per verdict.
+                type: integer
+                x-struct:
+                x-validate:
+              first_seen:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              host:
+                description: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              kind:
+                description: '`dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.'
+                enum:
+                  - dns
+                  - connection
+                type: string
+                x-struct:
+                x-validate:
+              last_seen:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              port:
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              protocol:
+                description: '`tcp`, `udp` or `icmp`.'
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              verdict:
+                description: '`observed` is traffic the policy refuses that observe mode let through.'
+                enum:
+                  - allowed
+                  - denied
+                  - observed
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - addr
+              - count
+              - first_seen
+              - host
+              - kind
+              - last_seen
+              - port
+              - protocol
+              - verdict
+            title: SandboxEgressRecord
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        since:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        suggested_egress:
+          additionalProperties: false
+          description: The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+          nullable: true
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
+      required:
+        - records
+        - since
+        - suggested_egress
+      title: SandboxEgressLog
+      type: object
+      x-struct:
+      x-validate:
     CoverageTarget:
       properties:
         coverage:
@@ -19919,7 +20392,8 @@ components:
       properties:
         egress:
           additionalProperties: false
-          description: "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it."
+          description: "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it."
+          nullable: true
           properties:
             cidrs:
               description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
@@ -19939,7 +20413,20 @@ components:
               type: array
               x-struct:
               x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
           type: object
+          x-struct:
+          x-validate:
+        egress_policy:
+          description: "Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards."
+          type: string
           x-struct:
           x-validate:
         guaranteed_vcpus:
@@ -20020,7 +20507,7 @@ components:
           x-struct:
           x-validate:
         snapshot_id:
-          description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+          description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
           format: uuid
           type: string
           x-struct:
@@ -22438,7 +22925,22 @@ components:
               type: array
               x-struct:
               x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
           type: object
+          x-struct:
+          x-validate:
+        egress_policy_id:
+          description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+          format: uuid
+          nullable: true
+          type: string
           x-struct:
           x-validate:
         error_message:
@@ -24873,7 +25375,22 @@ components:
                     type: array
                     x-struct:
                     x-validate:
+                  mode:
+                    description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                    enum:
+                      - enforce
+                      - observe
+                    type: string
+                    x-struct:
+                    x-validate:
                 type: object
+                x-struct:
+                x-validate:
+              egress_policy_id:
+                description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                format: uuid
+                nullable: true
+                type: string
                 x-struct:
                 x-validate:
               error_message:
@@ -26633,7 +27150,22 @@ components:
               type: array
               x-struct:
               x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
           type: object
+          x-struct:
+          x-validate:
+        egress_policy_id:
+          description: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+          format: uuid
+          nullable: true
+          type: string
           x-struct:
           x-validate:
         expires_at:
@@ -26694,6 +27226,7 @@ components:
       required:
         - created_at
         - egress
+        - egress_policy_id
         - expires_at
         - id
         - memory
@@ -27958,6 +28491,57 @@ components:
       minimum: 1
       title: BuildFilesIndexPage
       type: integer
+      x-struct:
+      x-validate:
+    UpdateSandboxEgressPolicy:
+      additionalProperties: false
+      properties:
+        default:
+          description: Whether it is the default; true replaces the previous default.
+          type: boolean
+          x-struct:
+          x-validate:
+        egress:
+          additionalProperties: false
+          description: Its new rules. Sandboxes already created keep theirs.
+          properties:
+            cidrs:
+              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            domains:
+              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+              items:
+                type: string
+                x-struct:
+                x-validate:
+              type: array
+              x-struct:
+              x-validate:
+            mode:
+              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+              enum:
+                - enforce
+                - observe
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
+        name:
+          description: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+          pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+          type: string
+          x-struct:
+          x-validate:
+      title: UpdateSandboxEgressPolicy
+      type: object
       x-struct:
       x-validate:
     Prebuilds:
@@ -31208,7 +31792,22 @@ paths:
                               type: array
                               x-struct:
                               x-validate:
+                            mode:
+                              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                              enum:
+                                - enforce
+                                - observe
+                              type: string
+                              x-struct:
+                              x-validate:
                           type: object
+                          x-struct:
+                          x-validate:
+                        egress_policy_id:
+                          description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                          format: uuid
+                          nullable: true
+                          type: string
                           x-struct:
                           x-validate:
                         error_message:
@@ -31436,7 +32035,8 @@ paths:
               properties:
                 egress:
                   additionalProperties: false
-                  description: "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off. At most 500 entries together. Omitted, the sandbox reaches the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. A sandbox's policy can't be changed after create yet, and sandboxes created from its snapshots take it."
+                  description: "Linux only: limits what the sandbox's guest reaches over the network to `cidrs` (IPv4 addresses or CIDRs) and `domains` (exact names, or `*.example.com` for it and its subdomains, resolved through the node's DNS filter, which answers no other name). `{}` turns the internet off, and `mode: observe` only logs what it would refuse. At most 500 entries together. Leave it out to use `egress_policy`, or, without either, the account's default policy (`GET .../sandboxes/egress-policies`), or the internet when it has none; `null` asks for the internet. Whatever the policy, its commands reach the Tuist URL and the account's cache, and port URLs and SSH keep working, since they reach the sandbox through its host. Change it later with `PUT .../egress`; sandboxes created from its snapshots take it."
+                  nullable: true
                   properties:
                     cidrs:
                       description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
@@ -31456,7 +32056,20 @@ paths:
                       type: array
                       x-struct:
                       x-validate:
+                    mode:
+                      description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                      enum:
+                        - enforce
+                        - observe
+                      type: string
+                      x-struct:
+                      x-validate:
                   type: object
+                  x-struct:
+                  x-validate:
+                egress_policy:
+                  description: "Linux only: one of the account's named egress policies (`GET .../sandboxes/egress-policies`), by name or ID, instead of `egress`. The sandbox copies the policy's rules, so editing the policy later changes only sandboxes created afterwards."
+                  type: string
                   x-struct:
                   x-validate:
                 guaranteed_vcpus:
@@ -31537,7 +32150,7 @@ paths:
                   x-struct:
                   x-validate:
                 snapshot_id:
-                  description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository` and `egress`: it also takes the snapshot's egress policy. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+                  description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb`, `repository`, `egress` and `egress_policy`: it also takes the snapshot's egress policy, as the named policy it came from reads now when there is one. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
                   format: uuid
                   type: string
                   x-struct:
@@ -31639,7 +32252,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   error_message:
@@ -38585,7 +39213,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   error_message:
@@ -46618,7 +47261,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   error_message:
@@ -54075,7 +54733,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   error_message:
@@ -59575,7 +60248,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   expires_at:
@@ -59636,6 +60324,7 @@ paths:
                 required:
                   - created_at
                   - egress
+                  - egress_policy_id
                   - expires_at
                   - id
                   - memory
@@ -59803,7 +60492,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   error_message:
@@ -67300,6 +68004,215 @@ paths:
       summary: List the files that changed since a test run's selection baseline.
       tags:
         - Tests
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log:
+    get:
+      callbacks: {}
+      description: 'What a sandbox with an egress policy looked up and connected to since `since` (default the last 24 hours, at most 30 days back), summed by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. Also returns `suggested_egress`, the policy plus what observe mode let through.'
+      operationId: getSandboxEgressLog
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: since
+          required: false
+          schema:
+            description: The oldest traffic to read, at most 30 days back. Omitted, the last 24 hours.
+            format: date-time
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                description: What a sandbox with an egress policy looked up and connected to.
+                properties:
+                  records:
+                    description: 'By destination and verdict: refused first, then the busiest, at most 500.'
+                    items:
+                      additionalProperties: false
+                      properties:
+                        addr:
+                          description: The IPv4 address a connection went to.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        count:
+                          description: Lookups, or new connections, at most 20 a second per verdict.
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        first_seen:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        host:
+                          description: The name looked up, or for a connection the name the sandbox last resolved `addr` from.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        kind:
+                          description: '`dns` counts lookups of `host`; `connection` counts new connections to `addr`:`port`.'
+                          enum:
+                            - dns
+                            - connection
+                          type: string
+                          x-struct:
+                          x-validate:
+                        last_seen:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        port:
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        protocol:
+                          description: '`tcp`, `udp` or `icmp`.'
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        verdict:
+                          description: '`observed` is traffic the policy refuses that observe mode let through.'
+                          enum:
+                            - allowed
+                            - denied
+                            - observed
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - addr
+                        - count
+                        - first_seen
+                        - host
+                        - kind
+                        - last_seen
+                        - port
+                        - protocol
+                        - verdict
+                      title: SandboxEgressRecord
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  since:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  suggested_egress:
+                    additionalProperties: false
+                    description: The sandbox's policy plus the names and addresses observe mode let through, enforcing; null for a sandbox without a policy.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                required:
+                  - records
+                  - since
+                  - suggested_egress
+                title: SandboxEgressLog
+                type: object
+                x-struct:
+                x-validate:
+          description: Egress log
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Read a sandbox's egress log.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/runners/secrets:
     get:
       callbacks: {}
@@ -68329,7 +69242,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   error_message:
@@ -79068,7 +79996,22 @@ paths:
                               type: array
                               x-struct:
                               x-validate:
+                            mode:
+                              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                              enum:
+                                - enforce
+                                - observe
+                              type: string
+                              x-struct:
+                              x-validate:
                           type: object
+                          x-struct:
+                          x-validate:
+                        egress_policy_id:
+                          description: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                          format: uuid
+                          nullable: true
+                          type: string
                           x-struct:
                           x-validate:
                         expires_at:
@@ -79129,6 +80072,7 @@ paths:
                       required:
                         - created_at
                         - egress
+                        - egress_policy_id
                         - expires_at
                         - id
                         - memory
@@ -80047,7 +80991,22 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
                     type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy that sandbox followed. Sandboxes created from the snapshot take that policy's rules as they are then, or `egress` once the policy is deleted.
+                    format: uuid
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   expires_at:
@@ -80108,6 +81067,7 @@ paths:
                 required:
                   - created_at
                   - egress
+                  - egress_policy_id
                   - expires_at
                   - id
                   - memory
@@ -81780,6 +82740,331 @@ paths:
       summary: Get the code coverage of a branch.
       tags:
         - Tests
+  /api/accounts/{account_handle}/sandboxes/egress-policies:
+    get:
+      callbacks: {}
+      description: The account's named egress policies, the default first. Linux sandboxes take one by name (`egress_policy`) and copy its rules. Requires an account member.
+      operationId: listSandboxEgressPolicies
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  egress_policies:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        created_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        default:
+                          description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        egress:
+                          additionalProperties: false
+                          description: Its rules, which sandboxes created with it copy.
+                          properties:
+                            cidrs:
+                              description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                            domains:
+                              description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                            mode:
+                              description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                              enum:
+                                - enforce
+                                - observe
+                              type: string
+                              x-struct:
+                              x-validate:
+                          type: object
+                          x-struct:
+                          x-validate:
+                        id:
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          description: Its name, unique in the account, such as `ci-github`.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - created_at
+                        - default
+                        - egress
+                        - id
+                        - name
+                        - updated_at
+                      title: SandboxEgressPolicy
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - egress_policies
+                title: SandboxEgressPolicies
+                type: object
+                x-struct:
+                x-validate:
+          description: Egress policies
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List egress policies.
+      tags:
+        - Sandboxes
+    post:
+      callbacks: {}
+      description: 'Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.'
+      operationId: createSandboxEgressPolicy
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                default:
+                  description: Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                egress:
+                  additionalProperties: false
+                  description: Its rules.
+                  properties:
+                    cidrs:
+                      description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    domains:
+                      description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    mode:
+                      description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                      enum:
+                        - enforce
+                        - observe
+                      type: string
+                      x-struct:
+                      x-validate:
+                  type: object
+                  x-struct:
+                  x-validate:
+                name:
+                  description: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+                  pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - name
+                - egress
+              title: CreateSandboxEgressPolicy
+              type: object
+              x-struct:
+              x-validate:
+        description: Egress policy
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  created_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  default:
+                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: Its rules, which sandboxes created with it copy.
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: Its name, unique in the account, such as `ci-github`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - created_at
+                  - default
+                  - egress
+                  - id
+                  - name
+                  - updated_at
+                title: SandboxEgressPolicy
+                type: object
+                x-struct:
+                x-validate:
+          description: Egress policy
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid policy
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account holds the most policies it may
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Create an egress policy.
+      tags:
+        - Sandboxes
   /api/organizations/{organization_name}/members/{user_name}:
     delete:
       callbacks: {}
@@ -83329,6 +84614,471 @@ paths:
       summary: List test suite runs for a test run.
       tags:
         - Tests
+  /api/accounts/{account_handle}/sandboxes/egress-policies/{policy}:
+    delete:
+      callbacks: {}
+      description: Deletes a named egress policy. Sandboxes and snapshots created with it keep the rules they copied. Requires an account admin.
+      operationId: deleteSandboxEgressPolicy
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The egress policy's name or ID.
+          in: path
+          name: policy
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  created_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  default:
+                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: Its rules, which sandboxes created with it copy.
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: Its name, unique in the account, such as `ci-github`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - created_at
+                  - default
+                  - egress
+                  - id
+                  - name
+                  - updated_at
+                title: SandboxEgressPolicy
+                type: object
+                x-struct:
+                x-validate:
+          description: The deleted egress policy
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The egress policy was not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete an egress policy.
+      tags:
+        - Sandboxes
+    get:
+      callbacks: {}
+      description: One of the account's named egress policies, by name or ID. Requires an account member.
+      operationId: getSandboxEgressPolicy
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The egress policy's name or ID.
+          in: path
+          name: policy
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  created_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  default:
+                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: Its rules, which sandboxes created with it copy.
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: Its name, unique in the account, such as `ci-github`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - created_at
+                  - default
+                  - egress
+                  - id
+                  - name
+                  - updated_at
+                title: SandboxEgressPolicy
+                type: object
+                x-struct:
+                x-validate:
+          description: Egress policy
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The egress policy was not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get an egress policy.
+      tags:
+        - Sandboxes
+    patch:
+      callbacks: {}
+      description: Changes a named egress policy's name, rules or default flag; only the fields given change. Sandboxes already created keep the rules they copied; only sandboxes created afterwards get the new ones. Requires an account admin.
+      operationId: updateSandboxEgressPolicy
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The egress policy's name or ID.
+          in: path
+          name: policy
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                default:
+                  description: Whether it is the default; true replaces the previous default.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                egress:
+                  additionalProperties: false
+                  description: Its new rules. Sandboxes already created keep theirs.
+                  properties:
+                    cidrs:
+                      description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    domains:
+                      description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    mode:
+                      description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                      enum:
+                        - enforce
+                        - observe
+                      type: string
+                      x-struct:
+                      x-validate:
+                  type: object
+                  x-struct:
+                  x-validate:
+                name:
+                  description: Lowercase letters, digits and dashes, unique in the account, such as `ci-github`.
+                  pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+                  type: string
+                  x-struct:
+                  x-validate:
+              title: UpdateSandboxEgressPolicy
+              type: object
+              x-struct:
+              x-validate:
+        description: Egress policy
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  created_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  default:
+                    description: Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: Its rules, which sandboxes created with it copy.
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: Its name, unique in the account, such as `ci-github`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - created_at
+                  - default
+                  - egress
+                  - id
+                  - name
+                  - updated_at
+                title: SandboxEgressPolicy
+                type: object
+                x-struct:
+                x-validate:
+          description: Egress policy
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid policy
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The egress policy was not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Update an egress policy.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/cache/ac/{hash}:
     get:
       callbacks: {}
@@ -85137,6 +86887,662 @@ paths:
       summary: Get a Bazel invocation by its Bazel invocation identifier.
       tags:
         - Bazel
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress:
+    delete:
+      callbacks: {}
+      description: "Removes a Linux sandbox's egress policy, as `PUT .../egress` with `egress: null` does."
+      operationId: openSandboxEgress
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                description: A persistent Linux or macOS sandbox VM.
+                properties:
+                  agent_environment_id:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  amp_orb_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  anthropic_session_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  archive_bytes:
+                    description: Size of the stored archive in bytes.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  archived_at:
+                    description: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  expires_at:
+                    description: "When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it."
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  guaranteed_vcpus:
+                    description: 'The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.'
+                    type: number
+                    x-struct:
+                    x-validate:
+                  hostname:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
+                  last_active_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  lifetime_seconds:
+                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  memory_mb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  node_name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  paused_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  platform:
+                    default: linux
+                    enum:
+                      - linux
+                      - darwin
+                    type: string
+                    x-struct:
+                    x-validate:
+                  residency_work_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  resident:
+                    description: Whether a macOS sandbox retains its process and capacity.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  state:
+                    enum:
+                      - creating
+                      - running
+                      - resuming
+                      - paused
+                      - archived
+                      - error
+                      - deleted
+                    type: string
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: 'The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template_tag:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    description: The vCPUs the VM has. A Linux sandbox has 16 and bursts into them when its node has idle cores; it is guaranteed `guaranteed_vcpus` and billed for the largest of that, the CPU it uses and a quarter vCPU per GiB of its memory. A macOS sandbox holds every vCPU.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  workspace_gb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - id
+                  - state
+                  - template
+                  - vcpus
+                  - memory_mb
+                  - workspace_gb
+                  - inserted_at
+                  - updated_at
+                title: Sandbox
+                type: object
+                x-struct:
+                x-validate:
+          description: Sandbox
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not running, paused or archived
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox runs macOS
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox's host could not take the change
+      summary: Open a sandbox to the internet.
+      tags:
+        - Sandboxes
+    put:
+      callbacks: {}
+      description: "Replaces a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`), whose rules it copies, or with rules of its own (`egress`; `null` opens it to the internet). A running sandbox gets the new policy at once and loses its connections to destinations it no longer allows; a paused or archived one gets it when it resumes."
+      operationId: updateSandboxEgress
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                egress:
+                  additionalProperties: false
+                  description: The sandbox's whole new egress policy, of its own; null opens it to the internet. Linux only. Pass this or `egress_policy`.
+                  nullable: true
+                  properties:
+                    cidrs:
+                      description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    domains:
+                      description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                      items:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      type: array
+                      x-struct:
+                      x-validate:
+                    mode:
+                      description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                      enum:
+                        - enforce
+                        - observe
+                      type: string
+                      x-struct:
+                      x-validate:
+                  type: object
+                  x-struct:
+                  x-validate:
+                egress_policy:
+                  description: One of the account's named egress policies, by name or ID, whose rules the sandbox copies. Pass this or `egress`.
+                  type: string
+                  x-struct:
+                  x-validate:
+              title: UpdateSandboxEgress
+              type: object
+              x-struct:
+              x-validate:
+        description: Egress params
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                description: A persistent Linux or macOS sandbox VM.
+                properties:
+                  agent_environment_id:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  amp_orb_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  anthropic_session_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  archive_bytes:
+                    description: Size of the stored archive in bytes.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  archived_at:
+                    description: When the paused sandbox's disks were moved to object storage. Set while `state` is `archived`.
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  egress:
+                    additionalProperties: false
+                    description: What its guest may reach besides Tuist; null when it reaches the internet. See `egress` on create.
+                    nullable: true
+                    properties:
+                      cidrs:
+                        description: IPv4 addresses or CIDRs, such as `203.0.113.0/24`.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      domains:
+                        description: Names such as `api.github.com`, or `*.githubusercontent.com` for a domain's subdomains.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      mode:
+                        description: '`enforce` (the default) refuses everything else. `observe` lets everything through and logs what `enforce` would refuse, so you can build the list from what the sandbox really reaches (`GET .../egress/log`).'
+                        enum:
+                          - enforce
+                          - observe
+                        type: string
+                        x-struct:
+                        x-validate:
+                    type: object
+                    x-struct:
+                    x-validate:
+                  egress_policy_id:
+                    description: The named egress policy (`GET .../sandboxes/egress-policies`) its `egress` was copied from; null for a policy of its own, or once that policy is deleted. Editing the policy changes only sandboxes created afterwards.
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  expires_at:
+                    description: "When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it."
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  guaranteed_vcpus:
+                    description: 'The vCPUs the sandbox is guaranteed while it runs: a quarter vCPU per GiB of memory, or what its creator picked if more, for a Linux sandbox; every vCPU for a macOS one.'
+                    type: number
+                    x-struct:
+                    x-validate:
+                  hostname:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
+                  last_active_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  lifetime_seconds:
+                    description: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  memory_mb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  node_name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  paused_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  platform:
+                    default: linux
+                    enum:
+                      - linux
+                      - darwin
+                    type: string
+                    x-struct:
+                    x-validate:
+                  residency_work_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  resident:
+                    description: Whether a macOS sandbox retains its process and capacity.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  state:
+                    enum:
+                      - creating
+                      - running
+                      - resuming
+                      - paused
+                      - archived
+                      - error
+                      - deleted
+                    type: string
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: 'The status the dashboard shows: `active` while a worker or command runs, `idle` when running without one, `starting` while it boots, `failed` for the `error` state, otherwise the state (`resuming`, `paused`, `archived`). More values may be added.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template_tag:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    description: The vCPUs the VM has. A Linux sandbox has 16 and bursts into them when its node has idle cores; it is guaranteed `guaranteed_vcpus` and billed for the largest of that, the CPU it uses and a quarter vCPU per GiB of its memory. A macOS sandbox holds every vCPU.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  workspace_gb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - id
+                  - state
+                  - template
+                  - vcpus
+                  - memory_mb
+                  - workspace_gb
+                  - inserted_at
+                  - updated_at
+                title: Sandbox
+                type: object
+                x-struct:
+                x-validate:
+          description: Sandbox
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox or egress policy was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not running, paused or archived
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox runs macOS
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox's host could not take the change
+      summary: Change a sandbox's egress policy.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}:
     delete:
       callbacks: {}

@@ -87,8 +87,8 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         help: """
         A snapshot ID (`tuist sandbox snapshots list`) to boot from instead of a template: the sandbox runs the \
         snapshot's platform, image, workspace and egress policy with the files it holds, and its processes \
-        start afresh. Leave out --platform, --xcode, --os, --repository, --template, --workspace-gb, --egress-allow \
-        and --no-internet.
+        start afresh. Leave out --platform, --xcode, --os, --repository, --template, --workspace-gb and the egress \
+        flags.
         """
     )
     var snapshot: String?
@@ -98,8 +98,9 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         help: """
         Linux: limits what the sandbox reaches over the network to these destinations: an IPv4 address or CIDR \
         (203.0.113.0/24), a domain (api.github.com) or a domain and its subdomains (*.githubusercontent.com). Repeat it for \
-        several. Tuist, its cache, port URLs and SSH keep working. The policy can't be changed after create yet, and \
-        sandboxes created from its snapshots take it.
+        several. Tuist, its cache, port URLs and SSH keep working. Without an egress option, the sandbox takes the account's \
+        default policy, if it has one. Change it later with `tuist sandbox egress set`; sandboxes created from its \
+        snapshots take it.
         """
     )
     var egressAllow: [String] = []
@@ -109,6 +110,21 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         help: "Linux: the sandbox reaches no internet, only Tuist, its cache and the --egress-allow destinations."
     )
     var noInternet = false
+
+    @Flag(
+        name: .customLong("egress-observe"),
+        help: "Linux: keep the sandbox's internet and only log what the policy would block (`tuist sandbox egress log`)."
+    )
+    var egressObserve = false
+
+    @Option(
+        name: .customLong("egress-policy"),
+        help: """
+        Linux: one of the account's egress policies (`tuist sandbox egress policies list`), by name or ID, whose rules \
+        the sandbox copies instead of --egress-allow.
+        """
+    )
+    var egressPolicy: String?
 
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
@@ -212,24 +228,13 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             ("--platform", platform != nil), ("--xcode", xcode != nil), ("--os", os != nil),
             ("--repository", repository != nil), ("--template", template != nil), ("--workspace-gb", workspaceGb != nil),
             ("--egress-allow", !egressAllow.isEmpty), ("--no-internet", noInternet),
+            ("--egress-observe", egressObserve), ("--egress-policy", egressPolicy != nil),
         ].filter(\.1).map(\.0)
     }
 
-    /// The egress policy to send: none leaves the sandbox open. Addresses and CIDRs go to `cidrs`, names to
-    /// `domains`; the server validates both.
+    /// The egress policy to send: none leaves the sandbox to the account's default policy, or open without one.
     var egress: ServerSandboxEgress? {
-        guard noInternet || !egressAllow.isEmpty else { return nil }
-        let (cidrs, domains) = egressAllow.reduce(into: ([String](), [String]())) { result, entry in
-            if Self.isIPv4OrCIDR(entry) { result.0.append(entry) } else { result.1.append(entry) }
-        }
-        return ServerSandboxEgress(cidrs: cidrs, domains: domains)
-    }
-
-    static func isIPv4OrCIDR(_ entry: String) -> Bool {
-        let parts = entry.split(separator: "/", omittingEmptySubsequences: false)
-        guard (1 ... 2).contains(parts.count) else { return false }
-        let octets = parts[0].split(separator: ".", omittingEmptySubsequences: false)
-        return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil }
+        SandboxEgress.policy(allow: egressAllow, noInternet: noInternet, observe: egressObserve)
     }
 
     public func validate() throws {
@@ -265,8 +270,11 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
                 "Pass --vcpus and --memory-gb together as one of \(offered.joined(separator: ", ")) for \(platform.rawValue)."
             )
         }
-        if egress != nil, platform != .linux {
-            throw ValidationError("--egress-allow and --no-internet are for Linux sandboxes.")
+        if egress != nil || egressPolicy != nil, platform != .linux {
+            throw ValidationError("--egress-allow, --no-internet, --egress-observe and --egress-policy are for Linux sandboxes.")
+        }
+        if egress != nil, egressPolicy != nil {
+            throw ValidationError("Pass --egress-policy or --egress-allow, --no-internet and --egress-observe, not both.")
         }
         if let workspaceGb, !(1 ... 100).contains(workspaceGb) {
             throw ValidationError("Workspace size must be 1–100 GB.")
@@ -319,6 +327,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             name: name,
             labels: try SandboxLabels.parse(labels),
             egress: egress,
+            egressPolicy: egressPolicy,
             snapshotID: snapshot,
             waitTimeout: try waitTimeoutSeconds
         )
