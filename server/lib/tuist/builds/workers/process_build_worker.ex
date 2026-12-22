@@ -10,11 +10,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
 
   ## Uniqueness
 
-  Jobs are unique on `build_id` over `available | scheduled | executing |
-  retryable` with `period: :infinity` to absorb the duplicate enqueues from
-  the race in `get_or_create_build`. A re-enqueue while a previous job is
-  still in-flight (or sitting in retryable) is silently dropped — to manually
-  requeue a stuck job, cancel the existing one first.
+  Jobs are unique on `build_id` over the incomplete states and `completed`,
+  with `period: :infinity`, to absorb the duplicate enqueues from the race in
+  `get_or_create_build`. `completed` covers a duplicate request that arrives
+  while the result is still buffered: processing again would duplicate the
+  build's targets, files and issues. A re-enqueue is silently dropped while
+  such a job exists. To requeue by hand, cancel an in-flight job first, or
+  insert with `unique: false` when the previous one completed and has not been
+  pruned yet.
   """
 
   use Oban.Worker,
@@ -22,7 +25,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
     max_attempts: 5,
     unique: [
       keys: [:build_id],
-      states: :incomplete,
+      states: :successful,
       period: :infinity
     ]
 
@@ -203,9 +206,8 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   # build's own timestamp and the table's partition key, and moving it would
   # both misreport when the build ran and risk landing the replacement in a
   # different monthly partition, where it could never dedup. Ordering the two
-  # rows is `updated_at`'s job, and the version to beat is the one on the row
-  # this write replaces, not this pod's clock — the placeholder is written by a
-  # server pod and this runs on a processor pod.
+  # rows is `updated_at`'s job: a placeholder has the lowest version, and a row
+  # this write can see is beaten by its own version, not by this pod's clock.
   defp base_build_attrs(build_id, project_id, account_id, build_metadata) do
     case Builds.get_build(build_id, project_id: project_id) do
       {:error, :not_found} ->

@@ -9,11 +9,15 @@ defmodule Tuist.Builds.Build do
   to carry the higher one; `inserted_at` stays the build's own timestamp and the
   partition key.
 
-  A first write takes `updated_at` from `inserted_at`. A write that replaces a
-  known row passes that row's version, bumped, as `updated_at`, and
+  A placeholder always takes the lowest version, so it loses to every result
+  whichever lands first. Rows sit in ingestion buffers for seconds before
+  ClickHouse can see them, so neither the worker nor a duplicate create request
+  can rely on reading the row the other wrote.
+
+  Any other first write takes `updated_at` from `inserted_at`. A write that
+  replaces a known row passes that row's version, bumped, as `updated_at`, and
   `to_buffer_map/1` treats it as a floor: the stored version is the later of it
-  and now. Ordering therefore does not depend on the writing pods' clocks
-  agreeing, only on each writer reading the row it replaces.
+  and now.
   """
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
@@ -25,6 +29,7 @@ defmodule Tuist.Builds.Build do
 
   @status_values ["success", "failure", "processing", "failed_processing"]
   @category_values ["clean", "incremental"]
+  @placeholder_version ~N[1970-01-01 00:00:00.000000]
   @ci_provider_values ["github", "gitlab", "bitrise", "circleci", "buildkite", "codemagic"]
 
   @derive {
@@ -217,6 +222,7 @@ defmodule Tuist.Builds.Build do
     end)
     |> then(fn attrs ->
       Map.update(attrs, :updated_at, attrs.inserted_at, fn
+        nil when attrs.status == "processing" -> @placeholder_version
         nil -> attrs.inserted_at
         floor -> Enum.max([NaiveDateTime.utc_now(), floor], NaiveDateTime)
       end)

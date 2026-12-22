@@ -660,6 +660,68 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
     end
   end
 
+  # The buffers hide a row from ClickHouse for seconds, so the worker can write
+  # its result before the placeholder it replaces lands. The placeholders below
+  # land afterwards, stamped three seconds later, as a duplicate create request
+  # does.
+  describe "perform/1 when the placeholder lands after the result" do
+    setup do
+      %{build_id: UUIDv7.generate(), ahead: NaiveDateTime.add(NaiveDateTime.utc_now(), 3, :second)}
+    end
+
+    test "the processed row wins", %{account: account, project: project, build_id: build_id, ahead: ahead} do
+      process_successfully(build_id, account, project)
+
+      {:ok, _} =
+        RunsFixtures.build_fixture(
+          id: build_id,
+          project_id: project.id,
+          user_id: account.id,
+          status: "processing",
+          duration: 0,
+          inserted_at: ahead
+        )
+
+      assert %{status: "success", duration: 1200} = merged_build(build_id, project)
+    end
+
+    test "the failed processing row wins", %{account: account, project: project, build_id: build_id, ahead: ahead} do
+      expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:error, :timeout} end)
+
+      assert {:error, :timeout} =
+               ProcessBuildWorker.perform(oban_job(job_args(build_id, account.id, project.id), 3, 3))
+
+      {:ok, _} =
+        RunsFixtures.build_fixture(
+          id: build_id,
+          project_id: project.id,
+          user_id: account.id,
+          status: "processing",
+          duration: 0,
+          inserted_at: ahead
+        )
+
+      assert %{status: "failed_processing"} = merged_build(build_id, project)
+    end
+
+    defp process_successfully(build_id, account, project) do
+      expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
+
+      expect(BuildProcessor, :process_build, fn _, _, consume ->
+        consume.(Map.put(parsed_data(), "targets", []))
+      end)
+
+      assert :ok = ProcessBuildWorker.perform(oban_job(job_args(build_id, account.id, project.id)))
+    end
+
+    defp merged_build(build_id, project) do
+      Build.Buffer.flush()
+      IngestRepo.query!("OPTIMIZE TABLE build_runs FINAL")
+      {:ok, build} = Builds.get_build(build_id, project_id: project.id)
+      build
+    end
+  end
+
   describe "perform/1 concurrency" do
     test "downloads to a distinct temp path per execution so concurrent jobs for the same build don't clobber each other",
          %{account: account, project: project, build: build} do

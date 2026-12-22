@@ -2,9 +2,14 @@ defmodule TuistWeb.API.BuildsControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Builds
   alias Tuist.Builds.Build
+  alias Tuist.Builds.BuildTarget
   alias Tuist.Builds.Workers.ProcessBuildWorker
+  alias Tuist.ClickHouseRepo
+  alias Tuist.Processor.BuildProcessor
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -754,6 +759,109 @@ defmodule TuistWeb.API.BuildsControllerTest do
           "vcs_comment_params" => %{"git_remote_url_origin" => "https://github.com/tuist/tuist.git"}
         }
       )
+    end
+  end
+
+  # `tuist test` and a scheme's `tuist inspect build` post-action can both upload
+  # and create the same build. The rows are still buffered when the second
+  # request arrives, so its lookup misses them.
+  describe "POST /api/projects/:account_handle/:project_handle/xcode/builds with a duplicate of a buffered build" do
+    setup %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      build_id = UUIDv7.generate()
+
+      buffer_build_rows()
+      stub(Tuist.VCS, :enqueue_vcs_pull_request_comment, fn _ -> :ok end)
+      stub(Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
+
+      create = fn ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/xcode/builds", %{
+          id: build_id,
+          status: "processing",
+          is_ci: false
+        })
+        |> json_response(200)
+      end
+
+      %{build_id: build_id, create: create}
+    end
+
+    test "keeps the result when the duplicate arrives while the job is executing", %{build_id: build_id, create: create} do
+      # The worker streams the steps after it wrote the processed row, so the
+      # duplicate lands between that write and the job's completion.
+      steps = Stream.flat_map([:duplicate], fn _ -> create.() && [] end)
+      stub_processing(steps)
+
+      create.()
+      assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :process_build)
+
+      assert_processed_once(build_id)
+    end
+
+    test "keeps the result and does not process again when the duplicate arrives after the job completed", %{
+      build_id: build_id,
+      create: create
+    } do
+      stub_processing([])
+
+      create.()
+      assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :process_build)
+
+      create.()
+      assert %{success: 0, failure: 0} = Oban.drain_queue(queue: :process_build)
+
+      assert_processed_once(build_id)
+    end
+
+    # Tests write rows straight to ClickHouse by default, which hides this race.
+    # Hold the build rows in the test's mailbox until `flush_build_rows/0`.
+    defp buffer_build_rows do
+      stub(Build.Buffer, :insert, fn row ->
+        send(self(), {:buffered_build, row})
+        {:ok, row}
+      end)
+    end
+
+    defp flush_build_rows do
+      receive do
+        {:buffered_build, row} ->
+          call_original(Build.Buffer, :insert, [row])
+          flush_build_rows()
+      after
+        0 -> :ok
+      end
+    end
+
+    defp stub_processing(build_steps) do
+      stub(BuildProcessor, :process_build, fn _, _, consume ->
+        consume.(%{
+          "duration" => 1200,
+          "status" => "success",
+          "build_steps" => build_steps,
+          "targets" => [
+            %{
+              "name" => "App",
+              "project" => "App",
+              "build_duration" => 800,
+              "compilation_duration" => 700,
+              "status" => "success"
+            }
+          ]
+        })
+      end)
+    end
+
+    defp assert_processed_once(build_id) do
+      flush_build_rows()
+
+      assert [%{status: "success", duration: 1200}] =
+               ClickHouseRepo.all(from(b in Build, hints: ["FINAL"], where: b.id == ^build_id))
+
+      assert [%{name: "App"}] = ClickHouseRepo.all(from(t in BuildTarget, where: t.build_run_id == ^build_id))
     end
   end
 
