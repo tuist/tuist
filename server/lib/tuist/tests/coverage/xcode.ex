@@ -11,6 +11,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
   alias Tuist.ClickHouseRepo
   alias Tuist.CommandEvents.Event
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.TestModuleRun
   alias Tuist.Xcode.XcodeTarget
 
   # Products with no code a test could execute: a resource bundle holds none, and
@@ -140,6 +141,106 @@ defmodule Tuist.Tests.Coverage.Xcode do
       target |> Map.delete(:command_event_id) |> Map.put(:test_run_id, events[target.command_event_id])
     end)
     |> Enum.uniq()
+  end
+
+  @doc """
+  Whether a commit skipped, unchanged, every test target that reaches a file
+  its nearest measured ancestor's runs (`basis_runs`) measured, as a function
+  of the targets that compiled the file. `hits` are the targets selective
+  testing skipped at the commit, as `{scheme, name, hash}`.
+
+  A test target counts as unchanged when each basis run that executed it
+  hashed it as every hit of the run's scheme did. The hash covers the target
+  and everything it depends on, so what it executed, the app that hosts it
+  launching included, is what it would execute again. It reaches the targets
+  it depends on, directly or not, in the basis runs' graph. The answer is no
+  whenever that graph can't tell: an executed or compiling target it doesn't
+  name, a file no executed target reaches, or a client that reports no
+  dependencies.
+  """
+  def skipped_unchanged(project_id, basis_runs, hits) do
+    run_ids = Enum.map(basis_runs, & &1.test_run_id)
+    graph = graph_targets(project_id, run_ids)
+    names = Enum.group_by(graph, &product(&1), & &1.name)
+
+    dependencies =
+      graph |> Enum.group_by(& &1.name, & &1.dependencies) |> Map.new(fn {name, lists} -> {name, Enum.concat(lists)} end)
+
+    hashes =
+      Enum.group_by(Enum.reject(graph, &is_nil(&1.hash)), &{&1.test_run_id, &1.name}, & &1.hash)
+
+    hit_hashes = Enum.group_by(hits, fn {scheme, name, _hash} -> {scheme, name} end, &elem(&1, 2))
+    schemes = Map.new(basis_runs, &{&1.test_run_id, &1.scheme})
+
+    executed = executed_targets(run_ids)
+    known? = Enum.all?(executed, fn {_run_id, name} -> Map.has_key?(dependencies, name) end)
+
+    {unchanged, others} =
+      Enum.split_with(executed, fn {run_id, name} ->
+        ran = Enum.sort(Enum.uniq(Map.get(hashes, {run_id, name}, [])))
+        hit = Enum.sort(Enum.uniq(Map.get(hit_hashes, {schemes[run_id], name}, [])))
+        ran != [] and ran == hit
+      end)
+
+    unchanged = unchanged |> Enum.map(&elem(&1, 1)) |> reachable(dependencies, MapSet.new())
+    others = others |> Enum.map(&elem(&1, 1)) |> reachable(dependencies, MapSet.new())
+
+    fn targets ->
+      compiled = Enum.map(targets, &Map.get(names, compiled_product(&1), []))
+      reached? = fn names, reach -> Enum.any?(names, &MapSet.member?(reach, &1)) end
+
+      known? and [] not in compiled and Enum.any?(compiled, &reached?.(&1, unchanged)) and
+        not Enum.any?(compiled, &reached?.(&1, others))
+    end
+  end
+
+  # A file's targets are named by their product's file (`App.app`,
+  # `Lib.framework`, `libLib.a`).
+  defp compiled_product("lib" <> file) when binary_part(file, byte_size(file), -2) == ".a", do: Path.rootname(file)
+  defp compiled_product(file), do: Path.rootname(file)
+
+  defp product(%{product_name: "", name: name}), do: name
+  defp product(%{product_name: product_name}), do: product_name
+
+  defp reachable([], _dependencies, reached), do: reached
+
+  defp reachable([name | rest], dependencies, reached) do
+    if name in reached,
+      do: reachable(rest, dependencies, reached),
+      else: reachable(Map.get(dependencies, name, []) ++ rest, dependencies, MapSet.put(reached, name))
+  end
+
+  defp executed_targets(run_ids) do
+    run_ids
+    |> Coverage.id_chunks()
+    |> Enum.flat_map(fn ids ->
+      ClickHouseRepo.all(
+        from(m in TestModuleRun, where: m.test_run_id in ^ids, distinct: true, select: {m.test_run_id, m.name})
+      )
+    end)
+  end
+
+  defp graph_targets(project_id, run_ids) do
+    {events, since} = command_events(project_id, run_ids)
+
+    events
+    |> Map.keys()
+    |> Coverage.id_chunks()
+    |> Enum.flat_map(fn ids ->
+      ClickHouseRepo.all(
+        from(t in XcodeTarget,
+          where: t.command_event_id in ^ids and t.inserted_at >= ^since,
+          select: %{
+            command_event_id: t.command_event_id,
+            name: t.name,
+            product_name: t.product_name,
+            hash: t.selective_testing_hash,
+            dependencies: t.dependencies
+          }
+        )
+      )
+    end)
+    |> Enum.map(&Map.put(&1, :test_run_id, events[&1.command_event_id]))
   end
 
   # The runs' command events, by id, and the earliest time their targets can

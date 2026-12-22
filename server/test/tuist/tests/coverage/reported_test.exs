@@ -591,6 +591,135 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
              Reported.compute(project, "head")
   end
 
+  # A base whose two test targets both ran, SnapshotTests in an app whose
+  # launch ran two lines of Launch.swift outside any test, and a head that ran
+  # only AppTests and compiled no Launch.swift.
+  defp launched_app_runs(project, account, opts) do
+    file_targets = Keyword.get(opts, :file_targets, ["Host.app"])
+
+    base =
+      CoverageFixtures.run_with_coverage(
+        project,
+        account,
+        [file("Sources/Math.swift", [1, 1, 0]), file("Sources/Launch.swift", [1, 0, 1, 1, 0], targets: file_targets)],
+        %{
+          git_commit_sha: "base",
+          test_modules: [
+            %{name: "AppTests", status: "success", duration: 1, test_cases: [test_case("testAdd()", "MathTests")]},
+            %{name: "SnapshotTests", status: "success", duration: 1, test_cases: [test_case("testHome()", "HomeTests")]}
+          ],
+          coverage_evidence: %{
+            paths: ["Sources/Math.swift", "Sources/Launch.swift"],
+            scopes: [
+              %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 2]]},
+              %{
+                kind: "test",
+                module: "SnapshotTests",
+                suite: "HomeTests",
+                name: "testHome()",
+                files: [1],
+                lines: [[1, 1]]
+              }
+            ]
+          }
+        }
+      )
+
+    event = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", test_run_id: base.id)
+
+    for {name, product_name, hash, dependencies} <- [
+          {"AppTests", "AppTests", "AppTests-hash", Keyword.get(opts, :app_tests_dependencies, ["App"])},
+          {"SnapshotTests", "SnapshotTests", "SnapshotTests-hash", Keyword.get(opts, :dependencies, ["HostApp"])},
+          {"App", "App", nil, []},
+          # Its product isn't named after it, and the code is a level below.
+          {"HostApp", "Host", nil, ["Core"]},
+          {"Core", "Core", nil, []}
+        ],
+        name not in Keyword.get(opts, :unnamed, []) do
+      XcodeFixtures.xcode_target_fixture(
+        command_event_id: event.id,
+        name: name,
+        product_name: product_name,
+        selective_testing_hash: hash,
+        dependencies: dependencies
+      )
+    end
+
+    if Keyword.get(opts, :listing, true),
+      do: CoverageFixtures.seed_listing(account, "head", ["Sources/Math.swift", "Sources/Launch.swift"])
+
+    head =
+      CoverageFixtures.run_with_coverage(project, account, [file("Sources/Math.swift", [1, 1, 0])], %{
+        git_commit_sha: "head",
+        partial: true,
+        test_modules: modules([test_case("testAdd()", "MathTests")])
+      })
+
+    selective_testing(project, head, [
+      {"AppTests", :miss},
+      {"SnapshotTests", :local, Keyword.get(opts, :hit_hash, "SnapshotTests-hash")}
+    ])
+
+    Commits.recompute(project, "head")
+  end
+
+  for {name, opts} <- [
+        {"an app", []},
+        {"a static library a level below the app", [file_targets: ["libCore.a"]]}
+      ] do
+    test "keeps what #{name} ran outside its tests while their target is skipped under the same hash", %{
+      project: project,
+      account: account
+    } do
+      launched_app_runs(project, account, unquote(opts))
+
+      assert %{kind: "reported", gap_files_count: 0, files: files} = reported = Reported.compute(project, "head")
+      assert reasons(reported) == []
+      assert %{covered_lines: 3, executable_lines: 5} = files["Sources/Launch.swift"]
+      assert {reported.covered_lines, reported.executable_lines} == {5, 8}
+
+      # The file's page shows the lines the total counts.
+      assert %{covered_lines: 3, carried_lines: [1, 3, 4]} =
+               Commits.file_detail(project.id, "head", "Sources/Launch.swift")
+    end
+  end
+
+  for {name, opts} <- [
+        {"its hash differs from the one it ran with", [hit_hash: "other-hash"]},
+        {"a target that ran reaches the file too",
+         [app_tests_dependencies: ["App", "Core"], file_targets: ["Core.framework"]]},
+        {"the graph doesn't name a target that ran", [unnamed: ["AppTests"]]},
+        {"the client reported no dependencies", [dependencies: []]},
+        {"the graph doesn't name one of the file's targets", [file_targets: ["Host.app", "Unknown.framework"]]}
+      ] do
+    test "a file with lines no test carried is a gap when #{name}", %{project: project, account: account} do
+      launched_app_runs(project, account, unquote(opts))
+
+      assert %{kind: "partial", gap_files_count: 1, files: files} = reported = Reported.compute(project, "head")
+      assert reasons(reported) == [:unbuilt_file_uncarried]
+      assert %{covered_lines: 1} = files["Sources/Launch.swift"]
+    end
+  end
+
+  test "a file with lines no test carried is a gap when a tracked file changed", %{project: project, account: account} do
+    track_default_files()
+
+    for {sha, lock} <- [{"base", "one"}, {"head", "two"}] do
+      listing =
+        [%{path: "Package.resolved", git_blob_id: lock, mode: 0o100644}] ++
+          for path <- ["Sources/Math.swift", "Sources/Launch.swift"],
+              do: %{path: path, git_blob_id: "blob-" <> path, mode: 0o100644}
+
+      record_listing(CoverageFixtures.repository_id(account), sha, listing, files_count: 3)
+    end
+
+    launched_app_runs(project, account, listing: false)
+
+    assert %{kind: "partial", files: files} = reported = Reported.compute(project, "head")
+    assert reasons(reported) == [:tracked_file_changed, :unbuilt_file_uncarried]
+    assert %{covered_lines: 0} = files["Sources/Launch.swift"]
+  end
+
   test "inherits nothing for a target that is merely missing from the run", %{project: project, account: account} do
     head = pruned_target_runs(project, account)
     selective_testing(project, head, [{"AppTests", :miss}])

@@ -1817,7 +1817,7 @@ defmodule Tuist.Tests.Coverage.Commits do
 
     case file_rows(project_id, ids, path) do
       [] when is_nil(carried) -> nil
-      [] -> carried.source_run_ids |> unbuilt_rows(project_id, path) |> detail_with_carried(path, carried)
+      [] -> unbuilt_detail(project_id, path, carried)
       rows -> detail_with_carried(rows, path, carried)
     end
   end
@@ -1842,11 +1842,27 @@ defmodule Tuist.Tests.Coverage.Commits do
     end)
   end
 
-  # Nothing at the commit executed a file it did not compile.
-  defp unbuilt_rows(source_run_ids, project_id, path) do
-    project_id
-    |> file_rows(source_run_ids, path)
+  # Nothing at the commit executed a file it did not compile. Only an exact
+  # figure has a carried file, so one short of what the nearest measured
+  # ancestor covered in it was kept whole by its test targets' hashes
+  # (`Reported`'s unbuilt files), and that ancestor's lines count too.
+  defp unbuilt_detail(project_id, path, carried) do
+    rows = file_rows(project_id, carried.source_run_ids, path)
+
+    covered =
+      for row <- rows, {line, count} <- Enum.zip(row.line_numbers, row.execution_counts), count > 0, uniq: true, do: line
+
+    executable = MapSet.new(Enum.flat_map(rows, & &1.line_numbers))
+    carried_count = Enum.count(carried.carried_lines, &MapSet.member?(executable, &1))
+
+    carried =
+      if Map.get(carried, :from_basis, false) and carried_count < length(covered),
+        do: %{carried | carried_lines: Enum.uniq(carried.carried_lines ++ covered)},
+        else: carried
+
+    rows
     |> Enum.map(&%{&1 | execution_counts: Enum.map(&1.execution_counts, fn _ -> 0 end), covered_lines: 0})
+    |> detail_with_carried(path, carried)
   end
 
   defp carried_file(project_id, sha, path, opts) do

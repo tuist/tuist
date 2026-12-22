@@ -31,7 +31,9 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `unbuilt_file_unknown`: what the runs didn't compile is unknown (no
     listing, or no ancestor measured the schemes).
   - `unbuilt_file_uncarried`: a file no run at the commit compiled is
-    unchanged, but tests whose coverage wasn't carried covered some of it.
+    unchanged, but some of what an ancestor covered in it wasn't carried,
+    and not every test target that reaches it was skipped under the hash the
+    ancestor ran it with.
   - `evidence_expired`: ancestor runs collected evidence, but no baseline
     that hasn't expired holds any of them
     (`Tuist.TestImpactAnalysis.Baseline`).
