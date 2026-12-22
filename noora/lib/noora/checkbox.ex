@@ -24,6 +24,7 @@ defmodule Noora.Checkbox do
     default: nil,
     doc: "Help text shown in a tooltip from an icon after the label, instead of a description. Requires `id`."
   )
+
   attr(:indeterminate, :boolean, default: false, doc: "Whether the checkbox is indeterminate.")
   attr(:disabled, :boolean, default: false, doc: "Whether the checkbox is disabled.")
   attr(:id, :string, default: nil, doc: "The id of the checkbox.")
