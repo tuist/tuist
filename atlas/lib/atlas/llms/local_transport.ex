@@ -5,8 +5,8 @@ defmodule Atlas.LLMs.LocalTransport do
   endpoint at `https://atlas.tuist.dev/inference/v1/*`.
 
   ReqLLM's OpenAI provider merges caller-supplied `req_http_options` into
-  `Req.new/1`, and Req supports the `:plug` option to dispatch a request
-  through a Plug instead of the network. `Atlas.LLMs.Runner` uses that
+  `Req.new/1`, and `Atlas.LLMs.PlugAdapter` dispatches the request to a Plug
+  instead of the network, without Req's body parsing. `Atlas.LLMs.Runner` uses that
   seam in local mode so agent workflows go straight from the running
   BEAM to `Atlas.Inference.relay_request/3` without a TLS handshake,
   DNS lookup, or ingress hop.

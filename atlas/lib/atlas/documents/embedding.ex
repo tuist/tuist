@@ -9,6 +9,7 @@ defmodule Atlas.Documents.Embedding do
   """
 
   alias Atlas.LLMs.LocalTransport
+  alias Atlas.LLMs.PlugAdapter
 
   @default_model "text-embedding-3-small"
   @max_input_terms 200
@@ -97,7 +98,7 @@ defmodule Atlas.Documents.Embedding do
            receive_timeout:
              opts[:receive_timeout] ||
                Keyword.get(documents_config, :embedding_receive_timeout, :timer.seconds(60)),
-           req_http_options: opts[:req_http_options] || [plug: {LocalTransport, []}]
+           req_http_options: opts[:req_http_options] || PlugAdapter.http_options({LocalTransport, []})
          }}
 
       api_key = present([opts[:api_key], documents_config[:embedding_api_key], llm_config[:api_key]]) ->

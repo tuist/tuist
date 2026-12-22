@@ -31,6 +31,7 @@ defmodule Atlas.Orbit.ModelFence do
   import Plug.Conn
 
   alias Atlas.Environments.Commands
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.Orbit.Access
   alias Atlas.Orbit.Run
   alias Atlas.Orbit.Thread
@@ -122,7 +123,7 @@ defmodule Atlas.Orbit.ModelFence do
   defp wrap_plug(client_opts, fence_opts) do
     Keyword.update!(client_opts, :llm_request_options, fn request_options ->
       Keyword.update!(request_options, :req_http_options, fn http_options ->
-        Keyword.update!(http_options, :plug, fn inner ->
+        PlugAdapter.update_plug(http_options, fn inner ->
           {__MODULE__, Keyword.put(fence_opts, :inner, inner)}
         end)
       end)

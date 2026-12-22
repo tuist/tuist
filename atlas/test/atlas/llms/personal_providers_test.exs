@@ -5,6 +5,7 @@ defmodule Atlas.LLMs.PersonalProvidersTest do
   import ExUnit.CaptureLog
 
   alias Atlas.LLMs.PersonalProviders
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.Orbit.Compactor
   alias Condukt.AnonymousAgent
   alias Ecto.Adapters.SQL.Sandbox
@@ -385,7 +386,7 @@ defmodule Atlas.LLMs.PersonalProvidersTest do
         base_url: "http://atlas-local",
         system_prompt: "Bounded Orbit instructions",
         load_project_instructions: false,
-        llm_request_options: [req_http_options: [plug: plug]],
+        llm_request_options: [req_http_options: PlugAdapter.http_options(plug)],
         retry: false,
         timeout: 5_000,
         tools: [tool]
