@@ -17,6 +17,7 @@ Linux and macOS sandboxes are available to every Tuist account. You can use them
 - **<.localized_link href="/guides/features/sandboxes/claude">Claude</.localized_link>**: run Claude Managed Agents sessions and Claude Code cloud sessions (claude.ai, the desktop and mobile apps, and `claude --cloud`) on Tuist.
 - **<.localized_link href="/guides/features/sandboxes/devin">Devin</.localized_link>**: connect Devin once and its sessions run on Tuist through Devin Outposts, so Devin builds and tests your apps on a Mac.
 - **<.localized_link href="/guides/features/sandboxes/gemini">Gemini</.localized_link>**: run Google's Gemini Managed Agents self-hosted environments on Tuist, on Linux or macOS.
+- **<.localized_link href="/guides/features/sandboxes/pi-roam">Pi Roam</.localized_link>**: add a Mac or Linux sandbox as a machine, and work in it from any session.
 - **[The Tuist CLI](#cli)**: create sandboxes and run commands in them from your terminal, or from your own tools through the API.
 - **[SSH](#ssh)**: `ssh tuist.run` reaches your sandboxes with the SSH keys on your Tuist profile, no CLI needed.
 
