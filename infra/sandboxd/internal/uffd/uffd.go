@@ -94,6 +94,9 @@ type Server struct {
 	// faultsPending counts the chunks queued for the guest's faults and not
 	// installed yet; yieldWait, the time background reads waited on them.
 	faultsPending, yieldWait atomic.Int64
+	// read sums the time every fetch of a non-zero chunk spent reading it,
+	// whoever fetched it.
+	read atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -335,6 +338,7 @@ func (s *Server) Stats() Stats {
 		FaultRead:    time.Duration(s.faultRead.Load()),
 		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
 		YieldWait:    time.Duration(s.yieldWait.Load()),
+		Read:         time.Duration(s.read.Load()),
 	}
 }
 
@@ -565,6 +569,7 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 		s.zero.Add(1)
 	} else {
 		s.bytes.Add(int64(len(data)))
+		s.read.Add(int64(readEnd.Sub(readStart)))
 	}
 	if s.installed.Add(1) == s.chunks.Load() {
 		s.loaded.Do(func() {

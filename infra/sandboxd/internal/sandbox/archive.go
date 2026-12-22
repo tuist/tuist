@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -591,6 +592,11 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 	if src.URL == "" || src.Bytes <= 0 || src.SHA256 == "" {
 		return res, errors.New("from_archive needs a URL, a size and a checksum")
 	}
+	// The store's host, never the signed URL, tells an in-rack restore
+	// from one of an archive offloaded to account storage.
+	if u, err := url.Parse(src.URL); err == nil {
+		log = log.With("store", u.Hostname())
+	}
 	slot, err := m.slots.Allocate()
 	if err != nil {
 		return res, err
@@ -1100,7 +1106,9 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	touched := server.TouchedCount()
 	log.Info("sandbox resumed from its archived memory", "restore", time.Since(started), "pid", inst.PID(),
 		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled,
-		"prefetch", len(prefetch), "prefetched", stats.Prefetched, "touched", touched, "touched_listed", listed, "touched_unlisted", touched-listed)
+		"prefetch", len(prefetch), "prefetched", stats.Prefetched, "touched", touched, "touched_listed", listed, "touched_unlisted", touched-listed,
+		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
+		"fault_wait_max", stats.FaultWaitMax, "yield_wait", stats.YieldWait, "read", stats.Read, "bytes", stats.Bytes)
 	var configured []int
 	if !configureStarted.IsZero() {
 		configured = server.TouchedSince(configureStarted)
@@ -1151,7 +1159,9 @@ func (m *Manager) memoryLoaded(sb *Sandbox, stats uffd.Stats, elapsed time.Durat
 	id := sb.meta.ID
 	sb.mu.Unlock()
 	m.log.Info("sandbox memory loaded from its archive", "sandbox", id, "elapsed", elapsed,
-		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
+		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released,
+		"fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead, "fault_wait_max", stats.FaultWaitMax,
+		"yield_wait", stats.YieldWait, "read", stats.Read)
 	m.restorePartLoaded(sb, true)
 }
 

@@ -107,4 +107,8 @@ type Stats struct {
 	// YieldWait sums the time prefetch and fill reads waited on the
 	// guest's faults (YieldToFaults).
 	YieldWait time.Duration `json:"yield_wait"`
+	// Read sums the time every fetch of a non-zero chunk spent reading the
+	// source, retries included, so Read over the chunks read is the
+	// source's latency per chunk under the restore's own load.
+	Read time.Duration `json:"read"`
 }

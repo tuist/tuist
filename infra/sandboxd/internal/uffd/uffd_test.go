@@ -277,7 +277,7 @@ func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 		t.Fatalf("stats %+v after %d fetches, expected one faulted chunk", stats, src.calls.Load())
 	}
 	if s := r.srv.Stats(); s.FaultWait <= 0 || s.FaultRead <= 0 || s.FaultQueue < 0 ||
-		s.FaultQueue+s.FaultRead > s.FaultWait || s.FaultWaitMax != s.FaultWait {
+		s.FaultQueue+s.FaultRead > s.FaultWait || s.FaultWaitMax != s.FaultWait || s.Read < s.FaultRead {
 		t.Fatalf("fault timing %+v, expected the one chunk's wait split into queue and read", s)
 	}
 }
