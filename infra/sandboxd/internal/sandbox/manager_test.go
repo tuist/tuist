@@ -1179,6 +1179,22 @@ func TestTemplatesAdvertiseReadyShapes(t *testing.T) {
 	}
 }
 
+func TestRemoteExecutionWorkersReportRootfsSourceWithoutToolsDrive(t *testing.T) {
+	h := newHarness(t)
+	if err := os.WriteFile(filepath.Join(h.tmplDir, "metadata.json"), []byte(`{"name":"default","rootfs_source":"sha-rootfs"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// An agent sandbox daemon without the tools drive keeps it to itself:
+	// its disk snapshots boot their own binaries.
+	if infos := h.m.Templates(); infos[0].RootfsSource != "" {
+		t.Fatalf("rootfs source %q without the tools drive", infos[0].RootfsSource)
+	}
+	h.m.cfg.ReportRootfsSource = true
+	if infos := h.m.Templates(); infos[0].RootfsSource != "sha-rootfs" {
+		t.Fatalf("rootfs source %q, want sha-rootfs", infos[0].RootfsSource)
+	}
+}
+
 func TestMetadataRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	meta := Metadata{ID: "s1", Template: "default", Tag: "t1", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, Hostname: "sbx-s1", State: protocol.StatePaused, Slot: 4, Generation: 3, CreatedAt: time.Now().UTC().Truncate(time.Second)}

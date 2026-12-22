@@ -59,10 +59,14 @@ type Config struct {
 	// (template.Builder.ToolsDrive), so a guest runs the drive's binaries
 	// whatever rootfs it boots, and a cold boot of a disk snapshot may take
 	// the current template's boot files (adoptCurrentBoot).
-	ToolsDrive      bool
-	BootTimeout     time.Duration
-	WorkerPath      string
-	StopWorkerGrace time.Duration
+	ToolsDrive bool
+	// ReportRootfsSource reports every template's rootfs_source, booted
+	// through the tools drive or not. Remote execution workers set it: the
+	// server pins actions to it, and they never boot disk snapshots.
+	ReportRootfsSource bool
+	BootTimeout        time.Duration
+	WorkerPath         string
+	StopWorkerGrace    time.Duration
 	// AllowedShapes, when set, is the only set of shapes Create accepts.
 	// Every new shape costs a template build and a memory image on disk,
 	// so nodes only offer the shapes they are sized for.
@@ -2411,8 +2415,9 @@ func (m *Manager) Templates() []protocol.TemplateInfo {
 		info := protocol.TemplateInfo{Name: t.Name, Tag: t.Tag, Ready: true, Shapes: shapes, RootfsBytes: vm.FileSize(t.Rootfs())}
 		// Only a guest booted through the tools drive runs binaries that do
 		// not come from its rootfs, so only then does the source say which
-		// disk snapshots a create of this template can take.
-		if m.cfg.ToolsDrive && t.HasTools() {
+		// disk snapshots a create of this template can take. A remote
+		// execution worker reports it anyway, for the server to pin actions to.
+		if m.cfg.ReportRootfsSource || m.cfg.ToolsDrive && t.HasTools() {
 			info.RootfsSource = t.RootfsSource()
 		}
 		infos = append(infos, info)
