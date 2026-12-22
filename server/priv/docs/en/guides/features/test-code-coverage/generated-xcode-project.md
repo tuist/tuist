@@ -118,7 +118,7 @@ Carried coverage relies on full runs. They refresh every target's recorded cover
 
 A run's coverage says what the whole run executed, not what each test target executed. When selective testing skips a target, Tuist needs to know what that target executed in an earlier run to carry its coverage forward.
 
-So on every run, Tuist also records which files and lines each test target executed. It reads them from the coverage Xcode writes for each test process, so there's nothing to link or configure. It's recorded on macOS and the iOS simulator, not on devices. UI tests record nothing about the app they drive, because the app's code runs in a process of its own.
+So on every run, Tuist also records which files and lines each test target executed. It reads them from the coverage Xcode writes for each test process, so there's nothing to link or configure. It's recorded on macOS and on simulators, not on devices. The tvOS, watchOS and visionOS simulators need Tuist 4.222.0-rc.1 or later. UI tests record nothing about the app they drive, because the app's code runs in a process of its own.
 
 ## How it works {#how-it-works}
 

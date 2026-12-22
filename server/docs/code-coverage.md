@@ -218,7 +218,7 @@ Limitations that apply to all the attributed scopes:
 
 - A UI test's app evidence relies on Xcode details that aren't a public contract: one `<uuid>-<pid>.profraw` per launch in continuous mode, kept next to `Coverage.profdata` until the next coverage run, and `XCUIApplication`'s private `processID`. Processes the app starts itself, such as extensions, aren't attributed.
 - Images loaded after the first test starts, such as a framework the tests `dlopen`, are missing from the records.
-- Recording works on macOS and the iOS simulator only, not on devices.
+- Recording works on macOS and the iOS, tvOS, watchOS and visionOS simulators only, not on devices, which can't write to the Mac.
 - When tests run in parallel inside one process, coverage counters must be bumped atomically (`OTHER_SWIFT_FLAGS=$(inherited) -Xllvm -instrprof-atomic-counter-update-all`). Plain increments lose counts, which `xccov` reports as negative counts and as lines covered that never ran.
 
 ## Once / Struo
