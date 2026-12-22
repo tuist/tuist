@@ -1189,6 +1189,25 @@ jobs:
           LINES: ${{ needs.production.outputs.macos_line_probes }}
         run: .github/scripts/runner-image-line-probes.sh
 
+  # Checks cloud simulators end to end on what this deploy shipped
+  # (simulators-probe.yml, which alerts by itself). It follows every deploy
+  # rather than `macos_line_probes`: a runner image release pins the runner
+  # lines, so its deploy moves the simulator Macs' template and no line. A
+  # device type the warm pool does not hold boots cold, on the new template.
+  simulators-probe:
+    name: Start the cloud simulators probe
+    needs: [production, production-hotfix]
+    if: ${{ always() && (needs.production.result == 'success' || needs.production-hotfix.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run simulators-probe.yml --repo "${{ github.repository }}" --ref main -f ios_device="iPhone 17 Pro"
+
   # Hotfix fast-path: "(hotfix)" in the commit subject ships production without
   # waiting for canary + acceptance tests. Kept independent of the cascade so a
   # flaky acceptance test can't block an urgent fix. It takes the same

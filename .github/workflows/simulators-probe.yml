@@ -1,0 +1,84 @@
+name: Cloud Simulators Probe
+
+# End-to-end check of cloud simulators in production, the way a customer uses
+# them through the API: for an iOS simulator and an Android emulator it
+# creates the device, installs and launches the project's newest Preview, taps
+# through the device tools, opens the live view and waits for H.264 frames and
+# a touch ack, records a few seconds of video, and deletes the device
+# (.github/scripts/simulators-probe/probe.mjs). Each failure is titled with
+# the platform and step, such as `iOS live view`.
+#
+# It runs hourly, like runners-acceptance.yml, and after every production
+# deploy (server-production-deployment.yml, job `simulators-probe`), which is
+# what moves the simulator Macs to a new runner image. Before that,
+# runner-image-line-probes.yml runs simstream-check.py on the image itself.
+#
+# It stores no Tuist credential: each job trades its GitHub identity token for
+# a Tuist token that lasts an hour. The server grants that token sandbox
+# access only for this file on main (TuistWeb.API.OIDCController), so renaming
+# the file or running it from a branch fails at `create`. Every run creates
+# billed simulators on the `tuist` account.
+#
+# A failed run posts to the Slack incoming webhook in the secret
+# SIMULATORS_PROBE_SLACK_WEBHOOK_URL.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios_device:
+        description: iOS device type. The default may come from the warm pool, whose Macs can predate a deploy by an hour; any other type boots cold
+        type: string
+        default: iPhone 18 Pro
+  schedule:
+    - cron: "41 * * * *"
+
+concurrency:
+  group: simulators-probe
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  probe:
+    name: ${{ matrix.platform == 'ios' && 'iOS' || 'Android' }}
+    if: github.repository == 'tuist/tuist'
+    runs-on: ubuntu-latest
+    # Create retries a full fleet for up to 15 minutes; the other steps take
+    # about a minute.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            project: tuist/tuist
+          - platform: android
+            project: tuist/android
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/simulators-probe
+      - name: Probe
+        env:
+          TUIST_URL: https://tuist.dev
+          ACCOUNT: tuist
+          PLATFORM: ${{ matrix.platform }}
+          PREVIEW_PROJECT: ${{ matrix.project }}
+          DEVICE: ${{ matrix.platform == 'ios' && inputs.ios_device || '' }}
+          CREATE_TIMEOUT_SECONDS: "900"
+        run: node .github/scripts/simulators-probe/probe.mjs
+      - name: Alert
+        # A job that hits its timeout is cancelled, not failed.
+        if: failure() || cancelled()
+        env:
+          WEBHOOK: ${{ secrets.SIMULATORS_PROBE_SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          [ -n "$WEBHOOK" ] || { echo "::warning::SIMULATORS_PROBE_SLACK_WEBHOOK_URL is not set; no alert sent"; exit 0; }
+          jq -n --arg text "Cloud simulators probe failed in production ($PLATFORM): $RUN_URL" '{text: $text}' |
+            curl -sf -o /dev/null -X POST -H 'Content-Type: application/json' --data @- "$WEBHOOK"

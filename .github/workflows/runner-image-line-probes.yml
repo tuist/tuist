@@ -212,6 +212,29 @@ jobs:
             exit 1
           fi
           echo "Every simulator runtime is registered once."
+      # Only the line cloud simulator Macs boot, with the Xcode they select:
+      # both follow @host_shape in Tuist.Sandboxes.Simulators. A release's
+      # probes name the line with its variant (`bundle-27-macos-27.stacked`),
+      # a deploy's without.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: startsWith(matrix.line.line, 'bundle-27-macos-27')
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/simulators-probe
+      - name: Cloud simulator live view and input
+        if: startsWith(matrix.line.line, 'bundle-27-macos-27')
+        env:
+          LINE: ${{ matrix.line.line }}
+        run: |
+          # simstream reaches the simulator through private SimulatorKit and
+          # dtuhidd APIs that a new Xcode can break while the bake's load
+          # check still passes. Boot an iPhone, tap through the resident
+          # helper's engine, stream frames and ack a touch.
+          /opt/tuist/select-xcode.sh select 27.2
+          if ! python3 .github/scripts/simulators-probe/simstream-check.py; then
+            echo "::error title=Line ${LINE}::simstream could not drive or stream a simulator with $(xcode-select -p)"
+            exit 1
+          fi
 
   linux:
     # The watchdog bounds jobs whose name starts with `Linux `.

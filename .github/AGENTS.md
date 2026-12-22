@@ -743,6 +743,22 @@ third-party graph. Mounted cache directories are emptied in place, never
 removed. Keep the registry proxy, the resolve retry and the
 `cli-linux-<arch>-artifacts` names that `publish-cli` merges.
 
+## Cloud simulators probe
+
+`workflows/simulators-probe.yml` drives an iOS simulator and an Android emulator
+end to end in production, hourly and after every production deploy, and posts
+failures to Slack. Its scripts live in `scripts/simulators-probe/`.
+
+- It signs in with its GitHub identity token. The server grants sandbox access
+  only to that file on main (`TuistWeb.API.OIDCController`), so rename the file
+  and the server's pinned ref together, server first. A branch run fails at
+  `create`; to try a change, run `probe.mjs` with a `TUIST_TOKEN`.
+- The post-deploy run asks for an iPhone the warm pool does not hold, since warm
+  Macs can predate the deploy by an hour. Change it if the pool's device changes.
+- `runner-image-line-probes.yml` runs `simstream-check.py` on the simulator Macs'
+  line only, and a failure holds the image rollout. Keep its line and Xcode in
+  step with `@host_shape` in `Tuist.Sandboxes.Simulators`.
+
 ## Runners acceptance
 
 `workflows/runners-acceptance.yml` runs a job on each Tuist Runners fleet of an
