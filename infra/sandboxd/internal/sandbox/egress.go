@@ -51,14 +51,21 @@ func (m *Manager) SetEgress(ctx context.Context, args protocol.SetEgressArgs) (e
 // are dropped.
 func (m *Manager) EgressLog(traffic *egress.Log) *protocol.EgressLog {
 	byNS, dropped := traffic.Drain()
-	if len(byNS) == 0 && dropped == 0 {
+	if len(byNS) == 0 && len(dropped) == 0 {
 		return nil
 	}
-	frame := &protocol.EgressLog{Type: protocol.FrameEgressLog, Dropped: dropped}
+	frame := &protocol.EgressLog{Type: protocol.FrameEgressLog}
+	for _, n := range dropped {
+		frame.Dropped += n
+	}
 	m.mu.Lock()
 	for id := range m.sandboxes {
-		if records, ok := byNS[m.namespace(id)]; ok {
-			frame.Sandboxes = append(frame.Sandboxes, protocol.EgressLogSandbox{SandboxID: id, Records: records})
+		ns := m.namespace(id)
+		if records, lost := byNS[ns], dropped[ns]; len(records) > 0 || lost > 0 {
+			if records == nil {
+				records = []protocol.EgressRecord{} // A list, never null, on the wire.
+			}
+			frame.Sandboxes = append(frame.Sandboxes, protocol.EgressLogSandbox{SandboxID: id, Records: records, Dropped: lost})
 		}
 	}
 	m.mu.Unlock()

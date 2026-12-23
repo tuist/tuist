@@ -2497,4 +2497,12 @@ func TestEgressLogNamesSandboxesByID(t *testing.T) {
 	if frame == nil || frame.Type != protocol.FrameEgressLog || len(frame.Sandboxes) != 1 || frame.Sandboxes[0].SandboxID != testID || frame.Sandboxes[0].Records[0].Host != "example.com" {
 		t.Fatalf("frame %+v", frame)
 	}
+
+	// A sandbox's drops name it and add up to the node's.
+	for i := range egress.MaxSandboxLogRecords + 3 {
+		traffic.Record(network.NamespaceName(testID), protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
+	}
+	if frame = h.m.EgressLog(traffic); frame == nil || frame.Dropped != 3 || len(frame.Sandboxes) != 1 || frame.Sandboxes[0].Dropped != 3 {
+		t.Fatalf("frame %+v", frame)
+	}
 }

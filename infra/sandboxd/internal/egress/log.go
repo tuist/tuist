@@ -12,12 +12,17 @@ import (
 // drains, across its sandboxes; more are counted as dropped.
 const MaxLogRecords = 20000
 
+// MaxSandboxLogRecords bounds one sandbox's share of them, so a guest that
+// looks up endless names loses its own records before its neighbors'.
+const MaxSandboxLogRecords = 1000
+
 // Log sums restricted guests' lookups and new connections by namespace,
 // destination and verdict until Drain takes them.
 type Log struct {
 	mu      sync.Mutex
 	records map[logKey]*protocol.EgressRecord
-	dropped int64
+	held    map[string]int
+	dropped map[string]int64
 	now     func() time.Time
 }
 
@@ -47,16 +52,19 @@ func (l *Log) Record(ns string, r protocol.EgressRecord, addr netip.Addr) {
 	defer l.mu.Unlock()
 	if l.records == nil {
 		l.records = map[logKey]*protocol.EgressRecord{}
+		l.held = map[string]int{}
+		l.dropped = map[string]int64{}
 	}
 	if rec, ok := l.records[key]; ok {
 		rec.Count++
 		rec.LastSeenMs = now.UnixMilli()
 		return
 	}
-	if len(l.records) >= MaxLogRecords {
-		l.dropped++
+	if len(l.records) >= MaxLogRecords || l.held[ns] >= MaxSandboxLogRecords {
+		l.dropped[ns]++
 		return
 	}
+	l.held[ns]++
 	r.Count = 1
 	r.FirstSeenMs = now.UnixMilli()
 	r.LastSeenMs = r.FirstSeenMs
@@ -66,12 +74,12 @@ func (l *Log) Record(ns string, r protocol.EgressRecord, addr netip.Addr) {
 	l.records[key] = &r
 }
 
-// Drain returns the records by namespace and how many were dropped, and
-// starts over.
-func (l *Log) Drain() (map[string][]protocol.EgressRecord, int64) {
+// Drain returns the records and how many were dropped, both by namespace,
+// and starts over.
+func (l *Log) Drain() (map[string][]protocol.EgressRecord, map[string]int64) {
 	l.mu.Lock()
 	records, dropped := l.records, l.dropped
-	l.records, l.dropped = nil, 0
+	l.records, l.held, l.dropped = nil, nil, nil
 	l.mu.Unlock()
 	byNS := map[string][]protocol.EgressRecord{}
 	for key, rec := range records {

@@ -530,6 +530,8 @@ type EgressLog struct {
 type EgressLogSandbox struct {
 	SandboxID string         `json:"sandbox_id"`
 	Records   []EgressRecord `json:"records"`
+	// Dropped is this sandbox's part of the frame's Dropped.
+	Dropped int64 `json:"dropped,omitempty"`
 }
 
 // EgressRecord sums one kind of traffic to one destination with one

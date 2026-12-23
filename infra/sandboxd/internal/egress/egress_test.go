@@ -314,8 +314,8 @@ func TestLogSumsByDestinationAndBoundsItsRecords(t *testing.T) {
 	}
 	l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Port: 80, Protocol: "tcp", Verdict: protocol.EgressDenied}, dst)
 	byNS, dropped := l.Drain()
-	if dropped != 0 || len(byNS["sbx-a"]) != 2 {
-		t.Fatalf("drained %v, dropped %d", byNS, dropped)
+	if len(dropped) != 0 || len(byNS["sbx-a"]) != 2 {
+		t.Fatalf("drained %v, dropped %v", byNS, dropped)
 	}
 	for _, r := range byNS["sbx-a"] {
 		if want := map[int]int64{443: 3, 80: 1}[r.Port]; r.Count != want || r.Addr != "203.0.113.7" {
@@ -325,10 +325,45 @@ func TestLogSumsByDestinationAndBoundsItsRecords(t *testing.T) {
 	if again, _ := l.Drain(); len(again) != 0 {
 		t.Fatalf("a drain starts over, got %v", again)
 	}
-	for i := range MaxLogRecords + 5 {
-		l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
+	lookup := func(ns string, i int) {
+		l.Record(ns, protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
 	}
-	if _, dropped := l.Drain(); dropped != 5 {
-		t.Fatalf("dropped %d, want 5", dropped)
+	// The node's bound, reached by many sandboxes under their own.
+	for i := range MaxLogRecords + 5 {
+		lookup(fmt.Sprintf("sbx-%d", i%(2*MaxLogRecords/MaxSandboxLogRecords)), i)
+	}
+	byNS, dropped = l.Drain()
+	kept, lost := 0, int64(0)
+	for _, records := range byNS {
+		kept += len(records)
+	}
+	for _, n := range dropped {
+		lost += n
+	}
+	if kept != MaxLogRecords || lost != 5 {
+		t.Fatalf("kept %d, dropped %d, want %d and 5", kept, lost, MaxLogRecords)
+	}
+}
+
+func TestAFloodingGuestDropsOnlyItsOwnRecords(t *testing.T) {
+	traffic := &Log{}
+	f := &Filter{Rules: &fakeRules{}, Log: slog.Default(), Traffic: traffic}
+	ctx := context.Background()
+	flooder, neighbor := netip.MustParseAddr("172.31.0.22"), netip.MustParseAddr("172.31.0.26")
+	none, _ := Parse(&protocol.Egress{})
+	f.Register(flooder, "sbx-flooder", none)
+	f.Register(neighbor, "sbx-neighbor", none)
+	for i := range MaxLogRecords {
+		_ = f.answer(ctx, flooder, query(t, fmt.Sprintf("h%d.test.", i)), "udp")
+	}
+	// A name already held still counts past the bound.
+	_ = f.answer(ctx, flooder, query(t, "h0.test."), "udp")
+	_ = f.answer(ctx, neighbor, query(t, "evil.example.com."), "udp")
+	byNS, dropped := traffic.Drain()
+	if len(byNS["sbx-neighbor"]) != 1 || dropped["sbx-neighbor"] != 0 {
+		t.Fatalf("neighbor kept %v, dropped %d", byNS["sbx-neighbor"], dropped["sbx-neighbor"])
+	}
+	if len(byNS["sbx-flooder"]) != MaxSandboxLogRecords || dropped["sbx-flooder"] != MaxLogRecords-MaxSandboxLogRecords {
+		t.Fatalf("flooder kept %d, dropped %d", len(byNS["sbx-flooder"]), dropped["sbx-flooder"])
 	}
 }
