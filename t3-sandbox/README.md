@@ -4,18 +4,27 @@ Runs [T3 Code](https://t3.codes) on Tuist sandboxes and pairs the T3 Code app wi
 
 Requires Node.js 22.19 or later. Sign in with `tuist auth login`, or set `TUIST_TOKEN` to an account token with `account:sandboxes:write`. `TUIST_ACCOUNT_HANDLE` or `--account` picks the account when you belong to several, and `TUIST_URL` points to another Tuist server.
 
-## Use it
+## In the desktop app, over SSH
+
+```sh
+npx --yes @tuist/t3-sandbox ssh --platform all
+```
+
+It creates the sandboxes, adds the hosts `tuist-linux` and `tuist-macos` to `~/.ssh/config` and checks the connection. Then add them in the T3 Code app under Settings > Environments > Add environment > SSH. T3 Code starts its server there and forwards its port over `ssh tuist.run`, so nothing is public; it also stops that server, with its agents, when you quit the app. `--ssh-host` names the SSH host of a Tuist server other than tuist.dev.
+
+## With a link, for browsers, phones and agents that outlive the app
 
 ```sh
 npx --yes @tuist/t3-sandbox open --platform all
 ```
 
-It prints each sandbox's T3 Code URL, a one-time browser pairing link and a `t3code://pair` link, and opens that link so the installed T3 Code app pairs. Run it again to pair another device; it reuses the sandboxes. `--platform` takes `linux` (the default), `macos` or `all`. `--name` picks another sandbox (default `t3-code` and `t3-code-macos`; with `all`, the Mac gets the name plus `-macos`), `--retention-days` deletes the Linux sandbox after that many days asleep, `--restart` restarts a running server, `--no-open` only prints the links, and `--json` prints them as JSON. `npx --yes @tuist/t3-sandbox delete --platform all` deletes the sandboxes and everything in them.
+It prints each sandbox's T3 Code URL, a one-time browser pairing link and a `t3code://pair` link, and opens that link so the installed T3 Code app pairs. Run it again to pair another device; it reuses the sandboxes. `--platform` takes `linux` (the default), `macos` or `all`. `--name` picks another sandbox (default `t3-code` and `t3-code-macos`; with `all`, the Mac gets the name plus `-macos`), `--retention-days` deletes the Linux sandbox after that many days asleep, `--restart` restarts a running server, `--no-open` only prints the links, and `--json` prints them as JSON. `npx --yes @tuist/t3-sandbox delete --platform all` deletes the sandboxes, everything in them and their SSH hosts.
 
 `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), when set, goes to the T3 server as a command variable, which Tuist doesn't store, so Claude needs no sign-in. Codex signs in from T3 Code: T3 runs its own Codex, which drops `OPENAI_API_KEY`.
 
 ## How it works
 
+- `ssh` names the machine (`/etc/machine-info`, or the Mac's ComputerName) "Tuist Linux" or "Tuist macOS", which T3 Code shows for a server it starts itself. It makes the first connection in your terminal, because accepting the host key and adding an SSH key to your Tuist profile need one. When `open`'s server already runs in the sandbox, T3 Code starts a second one on another port.
 - `open` finds the account's sandbox with the name, or creates a persistent Linux one (`persistent: true`) or a Mac with a 6-hour lifetime. It refuses a sandbox of that name of the other kind.
 - It installs T3 Code with the `t3.codes` installer and starts `t3 serve --host 0.0.0.0 --port 3773` with `T3CODE_ENVIRONMENT_LABEL` set to "Tuist Linux" or "Tuist macOS" (plus the sandbox name when it isn't the default), which T3 Code shows as the environment's name. A server already running is reused. The Linux image runs commands as root, so it sets `T3CODE_SERVER_BROWSER_SANDBOX=0`.
 - On Linux the server is a background command (`background: true`): it has no timeout, gets no Tuist credentials, and doesn't keep the sandbox awake, so the sandbox sleeps around it and the server carries on when it wakes. Macs can't be persistent and lose their processes when they sleep, so there it is an ordinary 6-hour command that keeps the Mac awake, with the Mac's lifetime extended to match. Then the Mac pauses and archives with its files, kept 30 days, and the next `open` resumes it and starts the server again. T3 Code keeps its pairings on disk, so paired clients reconnect without a new link.

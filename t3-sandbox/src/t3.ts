@@ -117,21 +117,17 @@ export function pairingURL(baseURL: string, token: string): string {
 /** The link that opens the T3 Code app and pairs it, as `t3 pair` prints it. */
 export const appLink = (pairingUrl: string) => `t3code://pair?${new URLSearchParams([['pairingUrl', pairingUrl]])}`;
 
-/**
- * Finds or creates the sandbox, installs T3 Code, starts `t3 serve` and exposes its port, then
- * mints a pairing link. On Linux the sandbox is persistent, the server a background command and
- * the port wakes it, so it sleeps and wakes around T3 Code. A Mac can't be persistent, so its
- * server runs for `MAC_SESSION_SECONDS` and the next `open` resumes the Mac and starts it again.
- * Running it again reuses the sandbox and a running server and only pairs another client.
- */
-export async function open(options: OpenOptions, log: (message: string) => void): Promise<Opened> {
-  const api = new SandboxAPI(options.server, options.account);
+/** The sandbox with the platform's shape and this name, created the first time. */
+export async function findOrCreate(
+  api: SandboxAPI,
+  options: Pick<OpenOptions, 'name' | 'platform' | 'retentionDays'>,
+  log: (message: string) => void,
+): Promise<{ sandbox: Sandbox; created: boolean }> {
   const macos = options.platform === 'macos';
-  const label = environmentLabel(options.platform, options.name);
   let sandbox = await api.find(options.name);
   const created = !sandbox;
   if (!sandbox) {
-    log(`Creating ${macos ? 'macOS' : 'persistent Linux'} sandbox ${options.name} in ${options.account}...`);
+    log(`Creating ${macos ? 'macOS' : 'persistent Linux'} sandbox ${options.name} in ${api.account}...`);
     sandbox = await api.request<Sandbox>(
       'POST',
       '',
@@ -151,6 +147,21 @@ export async function open(options: OpenOptions, log: (message: string) => void)
         : `Sandbox ${options.name} (${sandbox.id}) is not a persistent Linux sandbox, so it can't sleep and wake for T3 Code. Pick another --name.`,
     );
   }
+  return { sandbox, created };
+}
+
+/**
+ * Finds or creates the sandbox, installs T3 Code, starts `t3 serve` and exposes its port, then
+ * mints a pairing link. On Linux the sandbox is persistent, the server a background command and
+ * the port wakes it, so it sleeps and wakes around T3 Code. A Mac can't be persistent, so its
+ * server runs for `MAC_SESSION_SECONDS` and the next `open` resumes the Mac and starts it again.
+ * Running it again reuses the sandbox and a running server and only pairs another client.
+ */
+export async function open(options: OpenOptions, log: (message: string) => void): Promise<Opened> {
+  const api = new SandboxAPI(options.server, options.account);
+  const macos = options.platform === 'macos';
+  const label = environmentLabel(options.platform, options.name);
+  const { sandbox, created } = await findOrCreate(api, options, log);
 
   // The exec resumes a sleeping sandbox, which on a Mac restores its files but not its processes.
   log(`Installing T3 Code${macos && !created ? ' (resuming the Mac first)' : ''}...`);

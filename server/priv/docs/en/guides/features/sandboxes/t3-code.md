@@ -7,15 +7,35 @@
 ---
 # T3 Code {#t3-code}
 
-Run [T3 Code](https://t3.codes) on Tuist <.localized_link href="/guides/features/sandboxes">sandboxes</.localized_link>, so your agents and their threads live on machines you keep instead of your computer. In T3 Code they show up as **Tuist Linux** and **Tuist macOS**, next to your own computer, and you pick one when you start a thread. The Linux sandbox is <.localized_link href="/guides/features/sandboxes#persistent">persistent</.localized_link>: it sleeps while no T3 Code window is connected and wakes when you open T3 Code again. The Mac runs for 6 hours at a time, for work that needs Xcode.
+Run [T3 Code](https://t3.codes) on Tuist <.localized_link href="/guides/features/sandboxes">sandboxes</.localized_link>, so your agents and their threads live on machines you keep instead of your computer. In T3 Code they show up as **Tuist Linux** and **Tuist macOS**, next to your own computer, and you pick one when you start a thread. The Linux sandbox is <.localized_link href="/guides/features/sandboxes#persistent">persistent</.localized_link>: it sleeps while no T3 Code window is connected and wakes when you open T3 Code again. The Mac is for work that needs Xcode.
 
 ## Requirements {#requirements}
 
 - Node.js 22.19 or later on your computer.
-- The T3 Code app, or any browser.
+- The T3 Code desktop app, or any browser.
 - A Tuist account with sandboxes. Sign in with `tuist auth login`, or set `TUIST_TOKEN` to an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `account:sandboxes:write` scope.
 
-## Open T3 Code in a sandbox {#open}
+## Add sandboxes to the desktop app {#ssh}
+
+The desktop app connects to other machines over SSH, and Tuist sandboxes work as such machines. Run this once:
+
+```bash
+npx --yes @tuist/t3-sandbox ssh --platform all
+```
+
+It creates a persistent Linux sandbox named `t3-code` and a Mac named `t3-code-macos`, adds the hosts `tuist-linux` and `tuist-macos` to your `~/.ssh/config`, and connects to each to check that it works. The first time, `ssh` asks you to accept the host key, and shows a link to add your SSH key if it isn't on your Tuist profile yet; <.localized_link href="/guides/features/sandboxes#ssh">Connect with SSH</.localized_link> has the fingerprint to compare.
+
+Then, in T3 Code, open **Settings > Environments**, choose **Add environment > SSH** and pick `tuist-linux` or `tuist-macos`. T3 Code installs and starts its server in the sandbox and reaches it through the SSH connection, so nothing is public and there is no pairing link.
+
+- **The sandbox stays awake while T3 Code is connected**, and you pay for it. After you disconnect, it pauses when idle.
+- **T3 Code wakes it when it connects**, on both Linux and macOS. A Mac that has been asleep for a while can take a few minutes to restore.
+- **Quitting T3 Code stops its server in the sandbox**, and the agents running there with it. Threads and files stay. To keep agents working after you quit, open T3 Code with a link instead, as below.
+
+`--platform`, `--name`, `--retention-days` and `--account` work as they do for `open`. A sandbox with another name gets a host such as `tuist-linux-my-app`.
+
+## Open T3 Code with a link {#open}
+
+For a browser, a phone, or agents that keep working after you quit T3 Code, run the server in the sandbox and pair with it:
 
 ```bash
 npx --yes @tuist/t3-sandbox open --platform all
@@ -36,9 +56,9 @@ If you belong to more than one Tuist account, add `--account <handle>` or set `T
 
 A new sandbox has no agent signed in, so T3 Code asks you to set one up. Choose **Set up** next to Claude, Codex or another agent in T3 Code's settings, and sign in from there; it works on a sandbox the same as on your computer.
 
-To skip that for Claude, set `ANTHROPIC_API_KEY`, or the `CLAUDE_CODE_OAUTH_TOKEN` that `claude setup-token` prints for a Claude subscription, before you run `open`. Tuist hands it to the T3 Code server it starts and doesn't store it. Add `--restart` to hand it to a server that is already running. T3 Code runs its own copy of Codex, which ignores `OPENAI_API_KEY`, so sign Codex in from T3 Code.
+To skip that for Claude with `open`, set `ANTHROPIC_API_KEY`, or the `CLAUDE_CODE_OAUTH_TOKEN` that `claude setup-token` prints for a Claude subscription, before you run `open`. Tuist hands it to the T3 Code server it starts and doesn't store it. Add `--restart` to hand it to a server that is already running. T3 Code runs its own copy of Codex, which ignores `OPENAI_API_KEY`, so sign Codex in from T3 Code.
 
-## Sleeping and waking {#sleep}
+## Sleeping and waking with a link {#sleep}
 
 On Linux:
 
@@ -54,7 +74,9 @@ On macOS:
 
 ## Security {#security}
 
-Each sandbox's T3 Code URL is public, because the T3 Code app can't sign in to Tuist, and it accepts requests from other origins, because the T3 Code app connects from its own window. Anyone with the Linux URL can wake the sandbox, which you pay for, but T3 Code lets in only clients paired with a one-time link. Keep pairing links private, and remove pairings you no longer use in T3 Code's settings. T3 Code shows every paired client's address as `127.0.0.1`, because Tuist connects to it from inside the sandbox.
+Over [SSH](#ssh), only members who can reach the sandbox connect, and T3 Code has no URL.
+
+With `open`, each sandbox's T3 Code URL is public, because the T3 Code app can't sign in to Tuist, and it accepts requests from other origins, because the T3 Code app connects from its own window. Anyone with the Linux URL can wake the sandbox, which you pay for, but T3 Code lets in only clients paired with a one-time link. Keep pairing links private, and remove pairings you no longer use in T3 Code's settings. T3 Code shows every paired client's address as `127.0.0.1`, because Tuist connects to it from inside the sandbox.
 
 ## Delete the sandbox {#delete}
 
@@ -62,4 +84,4 @@ Each sandbox's T3 Code URL is public, because the T3 Code app can't sign in to T
 npx --yes @tuist/t3-sandbox delete --platform all
 ```
 
-This deletes the sandboxes, with T3 Code's threads and everything you cloned into them. `--platform` and `--name` pick them as they do for `open`.
+This deletes the sandboxes, with T3 Code's threads and everything you cloned into them, and their hosts in `~/.ssh/config`. `--platform` and `--name` pick them as they do for `open`.
