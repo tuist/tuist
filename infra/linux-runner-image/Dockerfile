@@ -95,7 +95,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # package.xml, and current cmdline-tools writes v4 while AGP 8.7 parses
 # only up to v3 — which makes every Gradle invocation warn about the
 # skew. Keep it behind the AGP releases customers are likely to run.
-FROM eclipse-temurin:21-jdk-jammy@sha256:4e61d0b3471137e239397789661f6adeaf8db9adcfae45916b22f628c8a32dc0 AS android-sdk
+FROM eclipse-temurin:21-jdk-jammy@sha256:22f88be5b263ffcbe2e2d70eeea13478a6010736146194f0bfb7f68d91d5bbf1 AS android-sdk
 
 ARG ANDROID_CMDLINE_TOOLS_ARCHIVE=commandlinetools-linux-11076708_latest.zip
 # SHA-256 Google lists for that archive on developer.android.com/studio.
@@ -166,10 +166,10 @@ RUN mkdir -p "${ANDROID_SDK_ROOT}/cmdline-tools" \
 # base sets the value GitHub uses for its release. The image is
 # amd64-only (RUNNER_ARCH=x64); an arm64 build would need GitHub's
 # `ubuntu24-arm64` / `ubuntu22-arm64`.
-FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS base-ubuntu-24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS base-ubuntu-24.04
 ENV ImageOS=ubuntu24
 
-FROM ubuntu:22.04@sha256:e0f80c829509ef4df9e76bd8944eb7b8ec25cbb379b112a7f9448b2c77a77c9b AS base-ubuntu-22.04
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS base-ubuntu-22.04
 ENV ImageOS=ubuntu22
 
 # What the poller, metrics and shell containers execute. They hold the pool's

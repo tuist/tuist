@@ -376,7 +376,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: ubuntu:22.04@sha256:e0f80c829509ef4df9e76bd8944eb7b8ec25cbb379b112a7f9448b2c77a77c9b
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     steps:
       - name: Step and Node runtime mounts
         run: |

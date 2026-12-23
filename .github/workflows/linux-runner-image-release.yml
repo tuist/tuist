@@ -64,7 +64,7 @@ jobs:
     environment: github-automation
     # A release that reused the Android SDK stage but missed the apt and Docker
     # layers took 29 minutes; a fully cold one takes longer.
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
