@@ -449,10 +449,32 @@ instead, which a reviewer approves: `gh workflow run cluster-maintenance.yml -f
 environment=<env> -f action=tls-serve` (or `tls-off`, `tls-clear`). An
 elevation cannot finish it once the write-tier fence denies. With GitHub down,
 run `KUBE_CONTEXT="" mise run k8s:cluster-maintenance <env> tls-serve` with the
-admin kubeconfig in `KUBECONFIG`. A run that fails can be repeated; `off` leaves
-the listener on while a caller may still use it.
+admin kubeconfig in `KUBECONFIG`. A run that fails can be repeated. `off` first
+does all of `serve`, and stops the listener only after it has read every caller
+back on plaintext with no Helm deploy in progress; otherwise it fails and does
+not stop the listener. Checking for a deploy needs cluster-admin:
+on staging, `serve` works without it and only warns, `off` needs the workflow.
 
-`serve` sets `TUIST_INTERNAL_TLS_CAP` in the operator-owned `<release>-server-overrides` ConfigMap (the server's runtime overrides, `server.runtimeOverrides`), points the controller, cache-volumes and the remote-execution gateway at the plaintext URL (`kubectl set env`), rewrites `SERVER_URL` in the sandboxd and remote-execution worker ConfigMaps and restarts those daemons in place, and sets the server Deployment's mode annotation so the step guards see the live state. `off` also restarts the server pods, which read the cap through `envFrom` and skip the TLS listener. The charts read the cap with `lookup` and never render that ConfigMap, so every later deploy renders the capped mode (and remote execution's `serverTLS` off) until `clear`. With `server.internalTLS.kura`, `serve` also restarts the server pods so they read the cap and hand Kura the plaintext URL again. It then waits until no KuraInstance names the TLS URL and every Kura StatefulSet has rolled off the CA. With `server.internalTLS.runnerDispatch`, the controller's new `TUIST_SERVER_INTERNAL_URL` also moves new runner Pods back to plaintext and rolls idle ones; `off` waits until no idle Pod polls the TLS URL before it stops the listener, and Pods running a job lose their metrics and interactive shell until the job ends. Take the step forward again with `clear` and a deploy, from `serve` only. Kura stays on plaintext until that deploy, because running server pods read the cap only at start.
+After `off`, a deploy that fails rolls back to a revision that may name the TLS
+URLs, with no listener behind them. Run `tls-off` again after a failed deploy,
+until one has succeeded under the cap.
+
+`off` also needs every rollout to finish, so a runner host that stays down or a
+listener that itself keeps server pods from becoming ready holds it up. To stop
+the listener regardless, with the admin kubeconfig: callers still on TLS then
+fail until they move.
+
+```sh
+kubectl -n <namespace> patch configmap tuist-tuist-server-overrides --type merge -p '{"data":{"TUIST_INTERNAL_TLS_CAP":"off"}}'
+kubectl -n <namespace> rollout restart deployment tuist-tuist-server
+kubectl -n <namespace> annotate --overwrite deployment tuist-tuist-server tuist.dev/internal-tls-mode=off
+```
+
+Run them in this order: `tls-off` takes a cap and annotation at `off` to mean
+the listener has stopped. Then run `tls-off`, which moves the callers that are
+left; it still fails while a runner host is down.
+
+`serve` sets `TUIST_INTERNAL_TLS_CAP` in the operator-owned `<release>-server-overrides` ConfigMap (the server's runtime overrides, `server.runtimeOverrides`), points the controller, cache-volumes and the remote-execution gateway at the plaintext URL (`kubectl set env`), rewrites `SERVER_URL` in the sandboxd and remote-execution worker ConfigMaps and restarts those daemons in place, and sets the server Deployment's mode annotation so the step guards see the live state. `off` does the same, then sets its own cap and restarts the server pods, which read it through `envFrom` and skip the TLS listener. The charts read the cap with `lookup` and never render that ConfigMap, so every later deploy renders the capped mode (and remote execution's `serverTLS` off) until `clear`. With `server.internalTLS.kura`, `serve` also restarts the server pods so they read the cap and hand Kura the plaintext URL again. It then waits until no KuraInstance names the TLS URL and every Kura StatefulSet has rolled off the CA. With `server.internalTLS.runnerDispatch`, the controller's new `TUIST_SERVER_INTERNAL_URL` also moves new runner Pods back to plaintext and rolls idle ones; `off` waits until no idle Pod polls the TLS URL before it stops the listener, and Pods running a job lose their metrics and interactive shell until the job ends. Take the step forward again with `clear` and a deploy, from `serve` only. Kura stays on plaintext until that deploy, because running server pods read the cap only at start.
 
 The overlay route still works: step back one mode per deploy, with `serverTLS.enabled: false` before the server goes back to `off`.
 

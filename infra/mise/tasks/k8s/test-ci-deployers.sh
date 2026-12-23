@@ -537,10 +537,20 @@ for action in $offered; do
     "$(CHECK_ONLY=1 "$maintenance_script" staging "$action" "$target" 2>&1)"
 done
 
-# The run job waits for an approval and first checks it was for this attempt.
+# Each job's gate, exactly: only main, only after the reviewed environment, and
+# only for the attempt that was approved.
+job() { yq -r ".jobs.$1" "$ROOT/.github/workflows/cluster-maintenance.yml"; }
+main_only="vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'"
+check "maintenance: there are three jobs" "check,approve,run" "$(yq -r '.jobs | keys | join(",")' "$ROOT/.github/workflows/cluster-maintenance.yml")"
+for j in check approve run; do check "maintenance: $j runs from main only" "$main_only" "$(job "$j.if")"; done
+check "maintenance: approve waits for the reviewers" 'ci-deployers-${{ inputs.environment }}' "$(job approve.environment)"
+check "maintenance: run signs in to the chosen cluster" 'server-k8s-${{ inputs.environment }} tuist-${{ inputs.environment }}' \
+  "$(job run.environment) $(job 'run.steps[] | select(.uses == "./.github/actions/kube-oidc") | .with.cluster')"
+check "maintenance: run refuses an outdated script" "Refuse an outdated run" "$(job 'run.steps[2].name')"
+check "maintenance: run waits for approve" approve "$(job run.needs)"
+check "maintenance: only run can sign in" "null,{},write" "$(job check.permissions),$(job approve.permissions),$(job 'run.permissions."id-token"')"
+check "maintenance: run first requires this attempt's approval" "Require this attempt's approval" "$(job 'run.steps[0].name')"
 run_job="$(sed -n '/^  run:/,$p' "$ROOT/.github/workflows/cluster-maintenance.yml")"
-check "maintenance: a run needs its own attempt's approval" "    needs: approve,      - name: Require this attempt's approval" \
-  "$(grep -E '^    needs: |^      - ' <<<"$run_job" | head -2 | paste -sd,)"
 attempt_check="$(sed -n '/APPROVED_ATTEMPT" !=/,/^          fi/p' <<<"$run_job")"
 check "maintenance: an approval of this attempt passes" 0 "$(APPROVED_ATTEMPT=2 GITHUB_RUN_ATTEMPT=2 bash -c "$attempt_check" >/dev/null; echo $?)"
 check "maintenance: an approval of another attempt fails" 1 "$(APPROVED_ATTEMPT=1 GITHUB_RUN_ATTEMPT=2 bash -c "$attempt_check" >/dev/null; echo $?)"
@@ -555,19 +565,22 @@ config use-context c
 mkdir -p "$work/root/.github/scripts" "$work/bin" "$work/hostbin"
 ln -s "$ROOT/infra" "$work/root/infra"
 cat >"$work/root/.github/scripts/sandboxd-upgrade.sh" <<EOF
-echo "\$2" >>"$work/upgrades"
+echo "\$2 \${SANDBOXD_UPGRADE_REPLACE_IDLE_SECONDS:-0}" >>"$work/upgrades"
+cat "$work/upgrade-says" 2>/dev/null || true
 [[ ! -e "$work/upgrade-fails" ]]
 EOF
 # No controller runs here, so a rollout never finishes by itself.
 cat >"$work/bin/kubectl" <<EOF
 #!/usr/bin/env bash
-[[ " \$* " != *" rollout status "* ]] || { [[ ! -e "$work/rollout-hangs" ]]; exit; }
-[[ ! -e "$work/patch-fails" || " \$* " != *" patch configmap tuist-tuist-sandboxd-config "* ]] || exit 1
+echo "\$*" >>"$work/kubectl-calls"
+[[ ! -s "$work/fault" ]] || ! grep -qE -- "\$(cat "$work/fault")" <<<"\$*" || exit 1
+[[ ! -e "$work/on-rollout" || " \$* " != *" rollout status "* ]] || bash "$work/on-rollout" "\$*" || exit 1
+[[ " \$* " != *" rollout status "* ]] || exit 0
 exec "$KUBEBUILDER_ASSETS/kubectl" "\$@"
 EOF
 chmod +x "$work/bin/kubectl"
 maintain() { # maintain <args...>: "ok" or "refused", with the output in $work/out
-  if KUBECONFIG="$MAINTENANCE_KUBECONFIG" KUBE_CONTEXT="" MAINTENANCE_POLL_SECONDS=0.2 PATH="$work/bin:$PATH" ROOT="$work/root" \
+  if KUBECONFIG="$MAINTENANCE_KUBECONFIG" KUBE_CONTEXT="" MAINTENANCE_POLL_SECONDS=0.2 INTERNAL_TLS_TRIES=12 INTERNAL_TLS_POLL_SECONDS=0.2 PATH="$work/bin:$PATH" ROOT="$work/root" \
     "$maintenance_script" "$@" >"$work/out" 2>&1; then echo ok; else echo refused; fi
 }
 # maintain_says <text> <args...>: like maintain, but "refused" only for that reason.
@@ -620,6 +633,7 @@ kubelet() { # kubelet <namespace> <pod>
   mapfile -d '' -t command < <(jq -j '.spec.containers[0].command[] + "\u0000"' <<<"$pod")
   if [[ "$1" == kura ]]; then
     : >"$host/egress/device"
+    [[ ! -e "$work/redeploy" ]] || kc admin -n kura create -f "$work/redeploy" >/dev/null 2>&1 || true
     # shellcheck disable=SC2016 # expanded by the inner shell
     wrap=(unshare -m sh -c 'mount -t tmpfs t /sys/fs/bpf && mkdir -p /sys/fs/bpf/kura-egress-tree/pods/lxc1 && exec "$@"' sh)
   fi
@@ -702,7 +716,9 @@ check "maintenance: no refusal ran anything" "" "$(ran)"
 
 # --- Runner cache, on a real XFS --------------------------------------------------
 size() { stat -c %s "$host/cache.img" 2>/dev/null || echo gone; }
-check "maintenance: grows a host's cache" ok "$(maintain staging runner-cache-grow cache-a)"
+(flock -x 9; sleep 2; touch "$work/unlocked") 9>"$host/cache.img.lock" &
+sleep 0.3
+check "maintenance: grows a host's cache" "ok unlocked" "$(maintain staging runner-cache-grow cache-a) $([[ -e "$work/unlocked" ]] && echo unlocked)"
 check "maintenance: on that host, with the agent's image" "cache-a cache-agent" "$(ran)"
 check "maintenance: to the DaemonSet's size, keeping its contents" "1000000000 kept" "$(size) $(cat "$host/cache/master")"
 check "maintenance: the filesystem uses the new size" yes "$( (( $(df -B1 --output=size "$host/cache" | tail -1) > 800000000 )) && echo yes)"
@@ -713,6 +729,10 @@ cache_daemonset 1
 echo x | sudo tee "$host/cache/state/job.json" >/dev/null
 check "maintenance: refuses to remove unpublished jobs" "refused 1000000000" "$(maintain_says "unpublished jobs" staging runner-cache-remove cache-a) $(size)"
 sudo rm "$host/cache/state/job.json"
+sudo umount "$host/cache"
+sudo mount -t tmpfs t "$host/cache"
+sudo mkdir "$host/cache/state"
+check "maintenance: refuses a mount that is not the backing file" "refused 1000000000" "$(maintain_says "does not match" staging runner-cache-remove cache-a) $(size)"
 sudo umount "$host/cache" # as a removal that stopped halfway leaves it
 check "maintenance: removes a drained host's cache" "ok gone" "$(maintain staging runner-cache-remove cache-a) $(size)"
 check "maintenance: a repeated removal finds nothing to do" ok "$(maintain staging runner-cache-remove cache-a)"
@@ -727,70 +747,198 @@ spec:
   selector: {matchLabels: {app.kubernetes.io/name: egress-tree-agent}}
   template:
     metadata: {labels: {app.kubernetes.io/name: egress-tree-agent}}
-    spec: {containers: [{name: agent, image: egress-agent}]}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: node.cluster.x-k8s.io/pool, operator: In, values: [kura-retired]}]
+      containers: [{name: agent, image: egress-agent}]
 EOF
+node kura-old kura-retired True # a pool the values no longer name
 check "maintenance: egress removal with a node down is incomplete" refused "$(maintain_says "kura-b is not Ready" staging egress-shaping-remove)"
-check "maintenance: it wiped the Ready node only" "kura-a egress-agent" "$(ran)"
+check "maintenance: it wiped the Ready nodes only, in the agent's pools too" "kura-a egress-agent,kura-old egress-agent" "$(ran)"
 check "maintenance: pins and device are gone" "" "$(ls "$host/egress")"
 check "maintenance: and the agent is deleted" "" "$(kc admin -n kura get daemonset -o name)"
 ready kura-b True
+printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"stuck-agent","namespace":"kura","labels":{"app.kubernetes.io/name":"egress-tree-agent"}},"spec":{"nodeName":"kura-b","containers":[{"name":"a","image":"a"}]}}' |
+  kc admin create -f - >/dev/null
+check "maintenance: a node whose agent does not stop is skipped" refused "$(maintain_says "kura-b is not Ready or still runs the agent" staging egress-shaping-remove)"
+check "maintenance: and the others are wiped" "kura-a ghcr.io/tuist/egress-tree-agent:0.6.1" "$(ran)"
+kc admin -n kura delete pod stuck-agent --force --grace-period=0 >/dev/null 2>&1
 check "maintenance: a repeat without the agent wipes every node" ok "$(maintain staging egress-shaping-remove)"
-check "maintenance: with a released image" 2 "$(ran | tr , '\n' | grep -c '^kura-[ab] ghcr.io/tuist/egress-tree-agent:')"
-
-# --- The TLS revert, stopped halfway and repeated -------------------------------------
-kc admin apply -f - >/dev/null <<'EOF'
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: tuist-tuist-server, namespace: tuist-staging, annotations: {tuist.dev/internal-tls-mode: use}}
-spec:
-  selector: {matchLabels: {app: server}}
-  template: {metadata: {labels: {app: server}}, spec: {containers: [{name: server, image: server, env: [{name: TUIST_INTERNAL_TLS_PORT, value: "8443"}]}]}}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: tuist-tuist-runners-controller, namespace: tuist-staging}
-spec:
-  selector: {matchLabels: {app: c}}
-  template: {metadata: {labels: {app: c}}, spec: {containers: [{name: c, image: c, env: [{name: TUIST_SERVER_INTERNAL_URL, value: "https://server:8443"}]}]}}
----
-apiVersion: v1
-kind: ConfigMap
-metadata: {name: tuist-tuist-sandboxd-config, namespace: tuist-sandboxes}
-data: {config.env: "A=b\nSERVER_URL=https://server:8443\n"}
----
-apiVersion: apps/v1
-kind: DaemonSet
-metadata: {name: tuist-tuist-sandboxd, namespace: tuist-sandboxes}
-spec:
-  selector: {matchLabels: {app: d}}
-  template: {metadata: {labels: {app: d}}, spec: {containers: [{name: sandboxd, image: sandboxd}]}}
+cat >"$work/redeploy" <<'EOF'
+{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"tuist-tuist-egress-tree-agent"},"spec":{"selector":{"matchLabels":{"a":"b"}},
+"template":{"metadata":{"labels":{"a":"b"}},"spec":{"containers":[{"name":"agent","image":"egress-agent"}]}}}}
 EOF
-server() { kc admin -n tuist-staging get deployment tuist-tuist-server -o json |
-  jq -r '"\(.metadata.annotations["tuist.dev/internal-tls-mode"]) \(if .spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] then "restarted" else "untouched" end)"'; }
+images="$(ran)"
+check "maintenance: fails when a deploy brings the agent back" refused "$(maintain_says "a deploy re-created" staging egress-shaping-remove)"
+rm "$work/redeploy"; ran >/dev/null
+check "maintenance: with a released image" 2 "$(tr , '\n' <<<"$images" | grep -c '^kura-[ab] ghcr.io/tuist/egress-tree-agent:')"
+
+# --- The TLS revert ---------------------------------------------------------------------
+# The state every environment runs: `use`, with Kura on TLS too. The stand-ins
+# below move Kura as the server's reconciler and kura-controller do: only once
+# the server restarted with a cap.
+tls_url=https://tuist-tuist-server.tuist-staging.svc.cluster.local
+workload() { # workload <kind> <namespace> <name> <env-json> [annotations-json]
+  jq -n --arg kind "$1" --arg ns "$2" --arg name "$3" --argjson env "$4" --argjson annotations "${5:-null}" '{apiVersion: "apps/v1", kind: $kind,
+    metadata: {name: $name, namespace: $ns, annotations: $annotations}, spec: {selector: {matchLabels: {app: $name}},
+    template: {metadata: {labels: {app: $name}}, spec: {containers: [{name: "main", image: "i", env: $env}]}}}}'
+}
+var() { jq -nc --arg name "$1" --arg value "$2" '[{name: $name, value: $value}]'; }
+configuration() { # configuration <name>
+  jq -n --arg name "$1" --arg url "$tls_url" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $name, namespace: "tuist-sandboxes"}, data: {"config.env": "A=b\nSERVER_URL=\($url)\n"}}'
+}
+in_use() { # every caller on TLS, no cap, as a fresh deploy leaves it
+  : >"$work/fault"; rm -f "$work/on-rollout" "$work/upgrade-says" "$work/upgrade-fails"
+  kc admin -n tuist-staging delete deployment,secret,configmap -l '!keep' --ignore-not-found >/dev/null 2>&1
+  kc admin -n tuist-sandboxes delete deployment/remote-execution-gateway daemonset/tuist-tuist-sandboxd daemonset/remote-execution-workers --ignore-not-found >/dev/null
+  {
+    workload Deployment tuist-staging tuist-tuist-server "$(jq -nc --arg url "$tls_url" '[{name: "TUIST_INTERNAL_TLS_PORT", value: "8443"}, {name: "TUIST_KURA_TUIST_TLS_URL", value: $url}]')" '{"tuist.dev/internal-tls-mode": "use"}'
+    workload Deployment tuist-staging tuist-tuist-runners-controller "$(var TUIST_SERVER_INTERNAL_URL "$tls_url")"
+    workload DaemonSet tuist-runners tuist-tuist-runner-cache-volumes "$(var TUIST_SERVER_INTERNAL_URL "$tls_url")"
+    workload Deployment tuist-sandboxes remote-execution-gateway "$(var TUIST_URL "$tls_url")" '{"tuist.dev/server-tls": "true"}'
+    workload DaemonSet tuist-sandboxes tuist-tuist-sandboxd '[]'
+    workload DaemonSet tuist-sandboxes remote-execution-workers '[]'
+    configuration tuist-tuist-sandboxd-config
+    configuration remote-execution-workers-config
+    jq -n --arg url "$tls_url" '{apiVersion: "kura.tuist.dev/v1", kind: "KuraInstance", metadata: {name: "one", namespace: "kura"}, spec: {extraEnv: [{name: "KURA_AUTH_TUIST_URL", value: $url}]}}'
+  } | kc admin apply -f - >/dev/null
+  : >"$work/kubectl-calls"; : >"$work/upgrades"
+}
+kc admin -n tuist-runners delete daemonset tuist-tuist-runner-cache-volumes >/dev/null
+kc admin -n tuist-staging get deployment -o name >/dev/null
+echo "0" >"$work/kura-moves"
+(
+  while sleep 0.2; do
+    [[ -e "$work/kura-stuck" ]] && continue
+    cap="$(kc admin -n tuist-staging get configmap tuist-tuist-server-overrides -o jsonpath='{.data.TUIST_INTERNAL_TLS_CAP}' 2>/dev/null)" || continue
+    restarted="$(kc admin -n tuist-staging get deployment tuist-tuist-server -o jsonpath='{.spec.template.metadata.annotations}' 2>/dev/null)" || continue
+    [[ -z "$cap" || -z "$restarted" ]] ||
+      kc admin -n kura patch kurainstance one --type merge -p '{"spec":{"extraEnv":[{"name":"KURA_AUTH_TUIST_URL","value":"http://server"}]}}' >/dev/null 2>&1 || true
+  done
+) &
+pids+=($!)
+server() { kc admin -n tuist-staging get deployment tuist-tuist-server -o jsonpath='{.metadata.annotations.tuist\.dev/internal-tls-mode}'; }
 cap() { kc admin -n tuist-staging get configmap tuist-tuist-server-overrides -o jsonpath='{.data.TUIST_INTERNAL_TLS_CAP}'; }
-: >"$work/upgrades"
-for fault in patch-fails rollout-hangs; do
-  touch "$work/$fault"
-  check "maintenance: tls-off fails on $fault" refused "$(maintain_says "its listener stays on" staging tls-off)"
-  check "maintenance: $fault leaves the listener on" "use untouched" "$(server)"
-  rm "$work/$fault"
-done
-touch "$work/upgrade-fails"; : >"$work/upgrades"
-check "maintenance: tls-off fails when the daemons do not restart" refused "$(maintain staging tls-off)"
-check "maintenance: and leaves the listener on" "use untouched" "$(server)"
-rm "$work/upgrade-fails"
-check "maintenance: a repeated tls-off finishes" ok "$(maintain staging tls-off)"
-check "maintenance: it restarted the daemons again" "tuist-tuist-sandboxd,tuist-tuist-sandboxd" "$(paste -sd, "$work/upgrades")"
-check "maintenance: then stopped the listener" "off off restarted" "$(cap) $(server)"
-# A tls-serve that stopped right after setting its cap.
-kc admin -n tuist-staging patch configmap tuist-tuist-server-overrides --type merge -p '{"data":{"TUIST_INTERNAL_TLS_CAP":"serve"}}' >/dev/null
-kc admin -n tuist-staging patch deployment tuist-tuist-server --type merge -p '{"spec":{"template":{"metadata":{"annotations":null}}}}' >/dev/null
-check "maintenance: a repeated tls-serve finishes" ok "$(maintain staging tls-serve)"
-check "maintenance: it restarted the server with the listener" "serve serve restarted" "$(cap) $(server)"
-# After a deploy at `off`, the server has no listener to turn back on.
-kc admin -n tuist-staging set env deployment/tuist-tuist-server TUIST_INTERNAL_TLS_PORT- >/dev/null
-check "maintenance: tls-serve without a listener records off" "ok off" "$(maintain staging tls-serve) $(server | cut -d' ' -f1)"
+on_tls() { # how many callers name the TLS URL
+  { kc admin -n tuist-staging get deployment tuist-tuist-runners-controller -o json; kc admin -n tuist-runners get daemonset tuist-tuist-runner-cache-volumes -o json
+    kc admin -n tuist-sandboxes get deployment/remote-execution-gateway configmap/tuist-tuist-sandboxd-config configmap/remote-execution-workers-config -o json | jq '.items[]'
+    kc admin -n kura get kurainstance one -o json; } | jq -s --arg url "$tls_url" '[.[] | select((.spec // .data) | [.. | strings] | any(contains($url)))] | length'
+}
+
+in_use
+check "maintenance: every caller starts on TLS" 6 "$(on_tls)"
+check "maintenance: tls-serve" ok "$(maintain staging tls-serve)"
+check "maintenance: tls-serve moves every caller and keeps the listener" "0 serve serve" "$(on_tls) $(cap) $(server)"
 check "maintenance: tls-clear removes the cap" "ok " "$(maintain staging tls-clear) $(cap)"
+
+in_use
+check "maintenance: tls-off straight from use" ok "$(maintain staging tls-off)"
+check "maintenance: tls-off moves every caller and stops the listener" "0 off off" "$(on_tls) $(cap) $(server)"
+check "maintenance: tls-off restarts the daemons as their deploys do" "tuist-tuist-sandboxd 0,remote-execution-workers 300" "$(paste -sd, "$work/upgrades")"
+# The cap turns off, and the server restarts without the listener, only after
+# the last read of Kura, which follows the look for deploys.
+check "maintenance: tls-off sets its cap after its last look at Kura" yes \
+  "$(awk '/get secrets/ {deploys = NR} /get kurainstances/ {kura = NR} /TLS_CAP":"off"/ {cap = NR} /patch deployment tuist-tuist-server .*mode": "off"/ {stop = NR} /"tuist.dev\/internal-tls-mode": "off"/ {stop = NR} END {print (deploys && kura > deploys && cap > kura && stop > cap) ? "yes" : "no"}' "$work/kubectl-calls")"
+: >"$work/kubectl-calls"
+check "maintenance: a repeated tls-off finishes" "ok off off" "$(maintain staging tls-off) $(cap) $(server)"
+check "maintenance: without starting the listener again" 0 "$(grep -cE 'TLS_CAP":"serve"|patch deployment tuist-tuist-server' "$work/kubectl-calls")"
+kc admin -n tuist-staging set env deployment/tuist-tuist-runners-controller TUIST_SERVER_INTERNAL_URL="$tls_url" >/dev/null
+check "maintenance: tls-off after a rolled back deploy moves its callers" "ok 0 off off" "$(maintain staging tls-off) $(on_tls) $(cap) $(server)"
+
+# Whatever goes wrong, the listener stays on, the cap stays at serve, and a
+# repeat finishes. Each line: what happens | the kubectl call that fails.
+listener_on() { # listener_on <description> <reason>
+  check "maintenance: tls-off fails when $1" refused "$(maintain_says "$2" staging tls-off)"
+  check "maintenance: the listener stays on when $1" "serve" "$(cap)$(server | grep -x off)"
+}
+finishes() { check "maintenance: a repeat finishes after $1" "ok 0 off off" "$(maintain staging tls-off) $(on_tls) $(cap) $(server)"; }
+while IFS='|' read -r what fault; do
+  in_use; echo "$fault" >"$work/fault"
+  listener_on "$what" "may still use internal TLS"
+  : >"$work/fault"; finishes "$what"
+done <<'EOF'
+the controller cannot be read|get deployment/tuist-tuist-runners-controller
+cache-volumes cannot be read|get daemonset/tuist-tuist-runner-cache-volumes
+the gateway cannot be read|get deployment remote-execution-gateway
+the sandboxd ConfigMap cannot be changed|patch configmap tuist-tuist-sandboxd-config
+the workers ConfigMap cannot be read|get configmap remote-execution-workers-config
+the sandboxd DaemonSet cannot be read|get daemonset/tuist-tuist-sandboxd
+a rollout does not finish|rollout status daemonset
+the server does not restart|rollout status deployment/tuist-tuist-server
+Kura cannot be read|get statefulsets
+deploys cannot be read|get secrets
+EOF
+
+in_use
+cat >"$work/on-rollout" <<EOF
+[[ "\$1" != *deployment/tuist-tuist-server* ]] || ! "$KUBEBUILDER_ASSETS/kubectl" --kubeconfig "$MAINTENANCE_KUBECONFIG" -n tuist-staging \
+  get configmap tuist-tuist-server-overrides -o jsonpath='{.data.TUIST_INTERNAL_TLS_CAP}' | grep -qx off
+EOF
+check "maintenance: tls-off fails when the last restart does not finish" "refused off" "$(maintain staging tls-off) $(cap)"
+rm "$work/on-rollout"; finishes "the last restart did not finish"
+
+in_use; echo "get secrets" >"$work/fault"
+check "maintenance: tls-serve without access to Secrets only warns" "ok serve" "$(maintain_says "cannot tell whether a deploy is in progress" staging tls-serve) $(cap)"
+
+in_use; echo fail >"$work/upgrade-fails"
+listener_on "the daemons do not restart" "daemons did not all restart"
+rm "$work/upgrade-fails"; finishes "the daemons did not restart"
+for says in "::warning::Leaving tuist-tuist-sandboxd-x on node-a: the DaemonSet no longer schedules there" \
+    "::warning::tuist-tuist-sandboxd-x does not report the configuration it loaded; leaving it"; do
+  in_use; echo "$says" >"$work/upgrade-says"
+  listener_on "the updater says '${says:0:40}'" "may still run its old configuration"
+done
+
+in_use; touch "$work/kura-stuck"
+listener_on "Kura does not move" "KuraInstances still use the TLS URL"
+rm "$work/kura-stuck"; finishes "Kura did not move"
+
+in_use
+printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"kura-0","namespace":"kura"},"spec":{"containers":[{"name":"k","image":"k"}],"volumes":[{"name":"server-internal-ca","emptyDir":{}}]}}' | kc admin create -f - >/dev/null
+listener_on "a Kura pod still mounts the CA" "still mount the CA"
+kc admin -n kura delete pod kura-0 --force --grace-period=0 >/dev/null 2>&1
+
+in_use
+printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"idle","namespace":"tuist-runners","labels":{"tuist.dev/runner":"true"},"annotations":{"tuist.dev/dispatch-tls-url":"https://x"}},"spec":{"containers":[{"name":"r","image":"r"}]}}' | kc admin create -f - >/dev/null
+listener_on "an idle runner polls over TLS" "idle runner Pods still use"
+kc admin -n tuist-runners label pod idle tuist.dev/runner-pool-owner=job >/dev/null
+finishes "that runner took a job"
+kc admin -n tuist-runners delete pod idle --force --grace-period=0 >/dev/null 2>&1
+
+# A deploy that rendered before the cap: it still runs, or it has just put the
+# controller back on TLS.
+revision() { # revision <namespace> <release> <version> <status>
+  kc admin -n "$1" create secret generic "sh.helm.release.v1.$2.v$3" >/dev/null
+  kc admin -n "$1" label secret "sh.helm.release.v1.$2.v$3" owner=helm "name=$2" "version=$3" "status=$4" >/dev/null
+}
+in_use
+revision tuist-staging tuist 9 pending-upgrade
+revision tuist-staging tuist 10 deployed
+check "maintenance: a recovered deploy's old revision does not block" "ok off" "$(maintain staging tls-off) $(cap)"
+in_use
+revision tuist-staging tuist 9 deployed
+revision tuist-staging tuist 10 pending-upgrade
+listener_on "a deploy is in progress" "a Helm deploy of tuist is in progress in tuist-staging"
+in_use
+revision tuist-sandboxes remote-execution 3 pending-upgrade
+listener_on "remote execution deploys" "a Helm deploy of remote-execution is in progress in tuist-sandboxes"
+kc admin -n tuist-sandboxes delete secret sh.helm.release.v1.remote-execution.v3 >/dev/null
+in_use
+cat >"$work/on-rollout" <<EOF
+KUBECONFIG="$MAINTENANCE_KUBECONFIG" "$KUBEBUILDER_ASSETS/kubectl" -n tuist-staging set env deployment/tuist-tuist-runners-controller TUIST_SERVER_INTERNAL_URL=$tls_url >/dev/null
+EOF
+listener_on "a deploy puts a caller back on TLS" "runners-controller is on the TLS URL"
+rm "$work/on-rollout"; finishes "that deploy"
+
+# After a deploy at `off`, the server has no listener to turn back on.
+in_use
+kc admin -n tuist-staging set env deployment/tuist-tuist-server TUIST_INTERNAL_TLS_PORT- TUIST_KURA_TUIST_TLS_URL- >/dev/null
+kc admin -n tuist-staging annotate deployment tuist-tuist-server tuist.dev/internal-tls-mode=off --overwrite >/dev/null
+kc admin -n kura patch kurainstance one --type merge -p '{"spec":{"extraEnv":[]}}' >/dev/null
+check "maintenance: tls-serve without a listener records off" "ok serve off" "$(maintain staging tls-serve) $(cap) $(server)"
 
 if (( failures > 0 )); then echo "FAIL: $failures check(s)"; exit 1; fi
 echo "PASS: CI deployers and the write tier stay within their scope"
