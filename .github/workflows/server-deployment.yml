@@ -503,8 +503,7 @@ jobs:
           # layer's `apt-get upgrade`, so Debian security fixes reach
           # production within a week while that week's deploys share the layer.
           echo "apt_cache_bust=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - id: buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -530,33 +529,6 @@ jobs:
         if: steps.project-volume.outcome == 'success'
         continue-on-error: true
         run: bash .github/scripts/server-docker-mix-cache.sh prepare
-      # Persist the OG-image render output across builds. The /og-cache
-      # `--mount=type=cache` is local to the BuildKit builder, so it is empty
-      # on every ephemeral runner and Chromium re-renders every OG image
-      # (~6 min, on the critical path that gates `mix release`). cache-dance
-      # round-trips the mount through actions/cache so unchanged images are
-      # skipped via their .cachekey sidecars. The registry cache below only
-      # exports layers, never cache-mount contents.
-      - name: Restore OG image render cache
-        id: og-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            og-cache-marketing
-            og-cache-docs
-          key: server-og-cache-${{ env.DEPLOY_SHA }}
-          restore-keys: |
-            server-og-cache-
-      - name: Seed OG cache mounts into BuildKit
-        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          cache-map: |
-            {
-              "og-cache-marketing": { "target": "/og-cache/marketing", "id": "og-marketing" },
-              "og-cache-docs": { "target": "/og-cache/docs", "id": "og-docs" }
-            }
-          skip-extraction: ${{ steps.og-cache.outputs.cache-hit }}
       # Retried once on failure, like the build-images job explains.
       - id: build-push
         name: Build and push server image
