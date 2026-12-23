@@ -92,7 +92,7 @@ const defaultImageFile = "default-image"
 func (s *Service) prepareDefault(parent context.Context, control *corev1.Pod, runtime *TartRuntime, image string) (string, error) {
 	previous, readErr := os.ReadFile(filepath.Join(s.Root, defaultImageFile))
 	err := s.withPreparingControl(parent, control, func(ctx context.Context) error {
-		return ensureImage(ctx, runtime.Client, s.CIStore, image, string(previous))
+		return ensureImage(ctx, runtime.Client, s.CIStore, s.ImageMirrors, image, string(previous))
 	})
 	if err == nil {
 		return image, atomicFile(filepath.Join(s.Root, defaultImageFile), []byte(image))
@@ -157,7 +157,7 @@ func (s *Service) prepareTemplates(ctx context.Context, control *corev1.Pod, run
 				served, err = s.prepareDefault(ctx, control, runtime, t.Image)
 			} else {
 				err = s.withPreparingControl(ctx, control, func(prepareCtx context.Context) error {
-					return ensureImage(prepareCtx, runtime.Client, s.CIStore, t.Image, previous[t.Template])
+					return ensureImage(prepareCtx, runtime.Client, s.CIStore, s.ImageMirrors, t.Image, previous[t.Template])
 				})
 			}
 			if ctx.Err() != nil {

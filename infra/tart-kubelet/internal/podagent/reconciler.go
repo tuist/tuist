@@ -973,9 +973,9 @@ func (r *Reconciler) recordGolden(ctx context.Context) {
 
 // pullGoldenImage pulls image from the first rack image cache that holds it,
 // by the digest the cache served, and from image's own registry when none
-// does or a cache's pull fails. The golden keeps the name image gives it, so
-// where the bytes came from changes nothing a Pod, a Node label or the GC
-// keys on.
+// does or a cache's pull fails (never, under ImageSources.MirrorOnly). The
+// golden keeps the name image gives it, so where the bytes came from changes
+// nothing a Pod, a Node label or the GC keys on.
 func (r *Reconciler) pullGoldenImage(ctx context.Context, image string, reclaim bool) (imagePull, error) {
 	logger := log.FromContext(ctx)
 	mirrors, err := r.Images.sources(ctx, image)
@@ -990,7 +990,14 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string, reclaim 
 		if IsNoSpaceError(err) {
 			return imagePull{}, err
 		}
+		if !r.Images.upstreamAllowed(image) {
+			logger.Error(err, "pull from the image mirror failed", "image", image, "mirror", pull.mirror)
+			continue
+		}
 		logger.Error(err, "pull from the rack image cache failed; pulling from the upstream", "image", image, "mirror", pull.mirror)
+	}
+	if !r.Images.upstreamAllowed(image) {
+		return imagePull{}, fmt.Errorf("%s: %w", image, errUpstreamRefused)
 	}
 	upstream := imagePull{ref: image}
 	if err := r.pullWithReclaim(ctx, upstream, reclaim); err != nil {

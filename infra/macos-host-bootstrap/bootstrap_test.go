@@ -2061,8 +2061,15 @@ func TestRenderLaunchdPlist_RendersImageMirrorsInOrder(t *testing.T) {
 	if first < 0 || second < 0 || second < first {
 		t.Fatalf("expected both mirrors in order\n%s", out)
 	}
-	if bare := renderLaunchdPlist(Config{NodeName: "n1", SSHUser: "m1"}); strings.Contains(bare, "--image-mirror") {
+	if bare := renderLaunchdPlist(Config{NodeName: "n1", SSHUser: "m1", ImageMirrorOnly: true}); strings.Contains(bare, "--image-mirror") {
 		t.Fatalf("expected no --image-mirror without mirrors\n%s", bare)
+	}
+	if strings.Contains(out, "--image-mirror-only") {
+		t.Fatalf("expected the upstream fallback without ImageMirrorOnly\n%s", out)
+	}
+	only := renderLaunchdPlist(Config{NodeName: "n1", SSHUser: "m1", ImageMirrors: []string{"ghcr.io=http://10.10.0.11:5000"}, ImageMirrorOnly: true})
+	if !strings.Contains(only, "<string>--image-mirror-only</string>") {
+		t.Fatalf("expected --image-mirror-only\n%s", only)
 	}
 }
 

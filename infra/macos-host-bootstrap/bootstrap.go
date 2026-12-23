@@ -273,6 +273,13 @@ type Config struct {
 	// the VM egress firewall. Only the rack fleet sets it.
 	ImageMirrors []string
 
+	// ImageMirrorOnly keeps tart-kubelet from pulling an image from a
+	// registry ImageMirrors serves (`--image-mirror-only`), CI goldens and
+	// macOS sandbox templates alike: that registry's Xcode packages are
+	// private and the host holds no credential for them. A host without
+	// mirrors is unaffected.
+	ImageMirrorOnly bool
+
 	// SSHIngressAllowCIDRs are the source ranges, beyond the tailnet
 	// and loopback, that may reach the host's :22. Everything else is
 	// dropped at the pf edge by installSSHIngressGuard. The operator's
@@ -1246,6 +1253,9 @@ func renderLaunchdPlist(cfg Config) string {
 	imageMirrorArgs := ""
 	for _, mirror := range cfg.ImageMirrors {
 		imageMirrorArgs += fmt.Sprintf("\n    <string>--image-mirror=%s</string>", xmlEscape(mirror))
+	}
+	if cfg.ImageMirrorOnly && len(cfg.ImageMirrors) > 0 {
+		imageMirrorArgs += "\n    <string>--image-mirror-only</string>"
 	}
 	// Run tart-kubelet as the SSH user (m1). Apple's
 	// Virtualization.framework requires the calling process to be the

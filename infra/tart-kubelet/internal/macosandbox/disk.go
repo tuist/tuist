@@ -237,18 +237,23 @@ func hasImage(ctx context.Context, c *tart.Client, image string) (bool, error) {
 // the store holds it stacked, image very likely shares its base, so the pull
 // writes only an overlay (about 7 GB) and the floor is pullFloor's overlay
 // one.
-func ensureImage(ctx context.Context, c *tart.Client, ciStore, image, sibling string) error {
-	cached, overlay, err := stageImage(ctx, c, ciStore, image, sibling)
+func ensureImage(ctx context.Context, c *tart.Client, ciStore string, mirrors ImageMirrors, image, sibling string) error {
+	cached, overlay, err := stageImage(ctx, c, ciStore, mirrors, image, sibling)
 	if err != nil || cached {
 		return err
 	}
-	return pullImage(ctx, c, image, overlay)
+	return pullImage(ctx, c, mirrors, image, overlay)
 }
 
 // stageImage is ensureImage up to the pull, which is quick: whether image is
 // cached (already, or cloned from the CI store), and otherwise whether the
 // pull writes only an overlay. ErrCapacity when a pull would breach the floor.
-func stageImage(ctx context.Context, c *tart.Client, ciStore, image, sibling string) (cached, overlay bool, err error) {
+func stageImage(ctx context.Context, c *tart.Client, ciStore string, mirrors ImageMirrors, image, sibling string) (cached, overlay bool, err error) {
+	// A background pull through a mirror (PrepareRestore) left its record
+	// under the mirror's name.
+	if _, err = mirrors.adoptMirrorPull(c.HomeDir, image); err != nil {
+		return false, false, err
+	}
 	if cached, err = hasImage(ctx, c, image); err != nil || cached {
 		return cached, false, err
 	}
@@ -274,7 +279,7 @@ func stageImage(ctx context.Context, c *tart.Client, ciStore, image, sibling str
 	return false, overlay, nil
 }
 
-func pullImage(ctx context.Context, c *tart.Client, image string, overlay bool) error {
+func pullImage(ctx context.Context, c *tart.Client, mirrors ImageMirrors, image string, overlay bool) error {
 	// A cold Xcode image at background QoS can exceed the CI client's normal
 	// twenty-minute deadline. The store is isolated and eviction runs separately.
 	// A caller that allows longer sets c.PullTimeout (an archived image's
@@ -283,7 +288,7 @@ func pullImage(ctx context.Context, c *tart.Client, image string, overlay bool) 
 	copy.PullTimeout = max(copy.PullTimeout, templatePreparationTimeout)
 	started := time.Now()
 	slog.Info("preparing macOS sandbox template", "image", image)
-	err := copy.Pull(tart.InBackground(ctx), image)
+	err := mirrors.pull(tart.InBackground(ctx), &copy, image)
 	if err == nil {
 		slog.Info("prepared macOS sandbox template", "image", image, "overlay_only", overlay, "duration", time.Since(started))
 	}

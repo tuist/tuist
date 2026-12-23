@@ -62,6 +62,9 @@ type Service struct {
 	// CIStore is the TART_HOME of the kubelet's CI VMs, whose cached template
 	// image preparation clones instead of pulling it again.
 	CIStore string
+	// ImageMirrors are pulled from before (or, with Only, instead of) the
+	// registry a template image names.
+	ImageMirrors ImageMirrors
 	// Checkouts is the runner cache's checkout masters, nil without it.
 	Checkouts Checkouts
 	// Store opens the encrypted store on a Node labelled for it; nil keeps
@@ -469,7 +472,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		cap := &KubeCapacity{Kube: s.Kube, Node: s.Node, NodeUID: string(node.UID), Namespace: Namespace, ControlUID: controlID}
 		// No template is prepared until a control Pod's preparation below.
 		templates := NewTemplates(nil)
-		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, PortRelay: s.PortRelayAdvertised, ArchiveImagesFile: filepath.Join(s.Root, archiveImagesFile), Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Checkouts: s.Checkouts, ArchivePulls: filepath.Join(s.Root, "archive-pulls")}}
+		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, PortRelay: s.PortRelayAdvertised, ArchiveImagesFile: filepath.Join(s.Root, archiveImagesFile), Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Mirrors: s.ImageMirrors, Checkouts: s.Checkouts, ArchivePulls: filepath.Join(s.Root, "archive-pulls")}}
 		if upgrade != nil {
 			go func() {
 				if path, ok := <-upgrade; ok {

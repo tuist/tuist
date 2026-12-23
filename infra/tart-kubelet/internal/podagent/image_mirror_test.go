@@ -337,6 +337,33 @@ func TestEnsureGoldenFallsBackWhenTheMirrorPullFails(t *testing.T) {
 	}
 }
 
+// Under MirrorOnly a failed mirror pull fails the golden rather than pulling
+// the upstream's private package, while a registry with no mirror is still
+// pulled from itself.
+func TestEnsureGoldenMirrorOnlyRefusesTheUpstream(t *testing.T) {
+	srv := fakeMirror(t, servesManifest)
+	mirror := mirrorFor(t, srv)
+	bin, log := fakeTartForGolden(t, true)
+	r := &Reconciler{Tart: &tart.Client{Binary: bin}, Images: &ImageSources{Mirrors: []ImageMirror{mirror}, MirrorOnly: true}}
+
+	if _, _, err := r.ensureGolden(context.Background(), mirroredImage); !errors.Is(err, errUpstreamRefused) {
+		t.Fatalf("err = %v, want errUpstreamRefused", err)
+	}
+	for _, call := range tartCalls(t, log) {
+		if strings.HasPrefix(call, "pull "+mirroredImage) {
+			t.Fatalf("pulled the upstream under MirrorOnly: %q", call)
+		}
+	}
+
+	other := "registry.example.com/tuist/other:1"
+	if !r.Images.upstreamAllowed(other) {
+		t.Fatalf("an image of a registry without a mirror is refused its upstream")
+	}
+	if r.Images.upstreamAllowed(mirroredImage) {
+		t.Fatalf("a mirrored registry's upstream is allowed under MirrorOnly")
+	}
+}
+
 func TestEnsureGoldenRequeuesWhileTheMirrorSyncs(t *testing.T) {
 	srv := fakeMirror(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	bin, log := fakeTartForGolden(t, false)

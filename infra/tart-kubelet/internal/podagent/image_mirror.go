@@ -54,9 +54,14 @@ func (m ImageMirror) insecure() bool { return m.Endpoint.Scheme == "http" }
 // its mirrors that holds the image, else the upstream itself. Never failing to
 // fall back is the point: a mirror that is down, does not answer, holds
 // something else or fails the pull costs a slower pull from the upstream, and
-// never a VM.
+// never a VM. MirrorOnly turns that off.
 type ImageSources struct {
 	Mirrors []ImageMirror
+	// MirrorOnly refuses the upstream of a registry that has a mirror, so a
+	// pull no mirror serves fails and is retried. The upstream's private
+	// packages (Xcode images) are then never pulled, and the host holds no
+	// credential for them.
+	MirrorOnly bool
 	// HTTP is the client mirror probes use. Nil means a client with
 	// mirrorProbeTimeout as its timeout.
 	HTTP *http.Client
@@ -165,6 +170,26 @@ func (s *ImageSources) sources(ctx context.Context, image string) ([]imagePull, 
 		return nil, fmt.Errorf("%s from %s: %w", image, strings.Join(waiting, ", "), errMirrorSyncing)
 	}
 	return nil, nil
+}
+
+// errUpstreamRefused is a pull MirrorOnly kept from the upstream.
+var errUpstreamRefused = errors.New("no image mirror served the image, and pulls from its upstream are off (--image-mirror-only)")
+
+// upstreamAllowed reports whether image may be pulled from its own registry.
+func (s *ImageSources) upstreamAllowed(image string) bool {
+	if s == nil || !s.MirrorOnly {
+		return true
+	}
+	registry, _, _, ok := splitImageRef(image)
+	if !ok {
+		return true
+	}
+	for _, mirror := range s.Mirrors {
+		if mirror.Upstream == registry {
+			return false
+		}
+	}
+	return true
 }
 
 var (

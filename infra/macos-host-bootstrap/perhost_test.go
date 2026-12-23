@@ -51,6 +51,7 @@ var fleetWideConfigFields = map[string]bool{
 	"TailscalePersistentDevice": true,
 	"VMCacheGatewayCIDRs":       true,
 	"ImageMirrors":              true,
+	"ImageMirrorOnly":           true,
 }
 
 // Every Config field is either fleet-wide or per-host, and PerHost is the

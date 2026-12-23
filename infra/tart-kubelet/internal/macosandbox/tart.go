@@ -153,6 +153,8 @@ type TartRuntime struct {
 	// CIStore is the CI VMs' TART_HOME, which an archived image a restore
 	// needs is seeded from before it is pulled (ensureImage).
 	CIStore string
+	// Mirrors are where an image neither store holds is pulled from.
+	Mirrors ImageMirrors
 	// Checkouts gives each VM its checkout share; nil without the runner cache.
 	Checkouts Checkouts
 	// rootfs is the root disk ceiling diskRoom reserves per sandbox, as

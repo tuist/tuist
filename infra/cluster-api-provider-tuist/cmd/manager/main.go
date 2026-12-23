@@ -449,6 +449,11 @@ func main() {
 		"Comma-separated <upstream>=<endpoint> entries a rented (Scaleway) Mac host's tart-kubelet tries in order before the upstream "+
 			"when it pulls a golden base (--image-mirror), such as the env's VM image registry. Scaleway hosts only. "+
 			"Flows from the chart's macosFleet.imageMirrors.")
+	var imageMirrorOnly bool
+	flag.BoolVar(&imageMirrorOnly, "image-mirror-only", false,
+		"Keep every Mac host's tart-kubelet from pulling an image from a registry its image mirrors serve (tart-kubelet --image-mirror-only), "+
+			"so ghcr.io's private Xcode packages are only ever pulled through the rack caches and VM image registries. "+
+			"Hosts without mirrors are unaffected. Flows from the chart's macosFleet.imageMirrorOnly.")
 	var rackHostImageMirrorHostsRaw string
 	flag.StringVar(&rackHostImageMirrorHostsRaw, "rackhost-image-mirror-hosts", "",
 		"Comma-separated RackHost names that get --rackhost-image-mirrors, or * for every rack host. Empty routes none. "+
@@ -798,6 +803,7 @@ func main() {
 		VMClusterDNSIP:            vmClusterDNSIP,
 		VMCachePNCIDR:             vmCachePNCIDR,
 		SSHIngressAllowCIDRs:      parseCommaList(sshIngressAllowRaw),
+		ImageMirrorOnly:           imageMirrorOnly,
 		HostSSHCAPublicKey:        hostSSHCAPublicKey,
 		HostCPU:                   tartKubeletHostCPU,
 		HostMemoryMB:              tartKubeletHostMemory,

@@ -91,6 +91,7 @@ func main() {
 		runnerCacheBudgetGiB int
 		imageMirrors         imageMirrorList
 		imageMirrorSync      time.Duration
+		imageMirrorOnly      bool
 	)
 	flag.StringVar(&nodeName, "node-name", envOr("TART_KUBELET_NODE_NAME", ""), "Node name to register as. Defaults to os.Hostname() when empty.")
 	flag.StringVar(&providerID, "provider-id", envOr("TART_KUBELET_PROVIDER_ID", ""),
@@ -168,6 +169,9 @@ func main() {
 		"<upstream>=<endpoint> (e.g. ghcr.io=http://10.10.0.11:5000): a registry serving the upstream's images under the same "+
 			"repository names, tried in order before the upstream when a golden base is pulled. May be repeated. An http endpoint is "+
 			"pulled with `tart pull --insecure`. A mirror that is down, does not hold the image or fails the pull falls back to the upstream.")
+	flag.BoolVar(&imageMirrorOnly, "image-mirror-only", false,
+		"Never pull an image from a registry that has an --image-mirror: a pull no mirror serves fails and is retried, for CI goldens and macOS sandbox templates alike. "+
+			"For upstreams whose packages are private, such as ghcr.io's Xcode images, so the host needs no registry credential.")
 	flag.DurationVar(&imageMirrorSync, "image-mirror-sync-timeout", 30*time.Minute,
 		"How long a Pod waits for an --image-mirror that is still fetching its image before the host pulls from the upstream instead.")
 	flag.BoolVar(&disableVMGC, "disable-vm-gc", false,
@@ -325,8 +329,8 @@ func main() {
 
 	var images *podagent.ImageSources
 	if len(imageMirrors) > 0 {
-		images = &podagent.ImageSources{Mirrors: imageMirrors, SyncTimeout: imageMirrorSync}
-		setupLog.Info("pulling golden bases through image mirrors", "mirrors", imageMirrors.String())
+		images = &podagent.ImageSources{Mirrors: imageMirrors, MirrorOnly: imageMirrorOnly, SyncTimeout: imageMirrorSync}
+		setupLog.Info("pulling golden bases through image mirrors", "mirrors", imageMirrors.String(), "mirror_only", imageMirrorOnly)
 	}
 
 	resolver := &envresolver.Resolver{K8s: mgr.GetAPIReader()}
@@ -429,6 +433,11 @@ func main() {
 	sandboxRoot := filepath.Join(tartClient.UserDataDir, ".macos-sandboxes")
 	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: sandboxRoot, CIStore: ciStore,
 		Store: &macosandbox.Store{Root: sandboxRoot, Images: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-images"), Runtimes: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-runtimes"), Volumes: macosandbox.NewStoreVolumes(), Key: macosandbox.NodeKey(typedClient)}}
+	sandboxService.ImageMirrors.Only = imageMirrorOnly
+	for _, m := range imageMirrors {
+		sandboxService.ImageMirrors.List = append(sandboxService.ImageMirrors.List,
+			macosandbox.ImageMirror{Upstream: m.Upstream, Host: m.Endpoint.Host, Insecure: m.Endpoint.Scheme == "http"})
+	}
 	if sandboxPortRelayPort > 0 && nodeIP != "" {
 		port := strconv.Itoa(sandboxPortRelayPort)
 		sandboxService.PortRelayAddr = net.JoinHostPort(nodeIP, port)

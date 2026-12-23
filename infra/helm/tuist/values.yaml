@@ -2778,6 +2778,12 @@ macosFleet:
   # env's VM image registry (infra/helm/vm-image-registry). Rack hosts take
   # theirs from rackFleet.imageCache.
   imageMirrors: []
+  # Stops every Mac host (rack and rented) from falling back to the upstream
+  # of a registry its mirrors serve, so ghcr.io's Xcode packages can be
+  # private: a pull no mirror serves fails and is retried. Hosts without
+  # mirrors are unaffected. Turn on only once every host's mirrors hold every
+  # image it pulls.
+  imageMirrorOnly: false
 
   # Orphan-reclaim sweep — a leader-gated periodic sweep that returns
   # Scaleway hosts which were claimed by the controller but whose CR is

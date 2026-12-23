@@ -216,7 +216,8 @@ func (c *Client) backgroundPull(args []string) (string, []string) {
 	return c.BackgroundPull[0], append(append(append([]string{}, c.BackgroundPull[1:]...), c.Binary), args...)
 }
 
-// StartPull starts `tart pull image` as a background pull in a session of
+// StartPull starts `tart pull image` (with `--insecure` when insecure is
+// set, as PullFrom) as a background pull in a session of
 // its own, so it outlives this process as a VM's `tart run` does (Start):
 // tart-kubelet restarts on every host with each release, and a pull it runs
 // as its child dies with it. A shell around the pull appends its output to
@@ -224,8 +225,8 @@ func (c *Client) backgroundPull(args []string) (string, []string) {
 // shell's process ID, returned, is also its process group's. exited closes
 // when the pull exits while this process lives. The pull has no deadline;
 // the caller kills the group when it runs too long.
-func (c *Client) StartPull(image, dir string) (pid int, exited <-chan struct{}, err error) {
-	name, args := c.backgroundPull([]string{"pull", image})
+func (c *Client) StartPull(image string, insecure bool, dir string) (pid int, exited <-chan struct{}, err error) {
+	name, args := c.backgroundPull(withInsecure([]string{"pull"}, insecure, image))
 	const script = `"$@" >>"$0/output" 2>&1; echo $? >"$0/status.tmp" && mv "$0/status.tmp" "$0/status"`
 	cmd := exec.Command("/bin/sh", append([]string{"-c", script, dir, name}, args...)...)
 	cmd.Env = c.environment()

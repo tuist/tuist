@@ -272,7 +272,7 @@ func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) 
 		}
 	}
 
-	cached, overlay, err := stageImage(ctx, t.Client, t.CIStore, image, current)
+	cached, overlay, err := stageImage(ctx, t.Client, t.CIStore, t.Mirrors, image, current)
 	if err != nil || cached {
 		return archivePullError(image, err)
 	}
@@ -298,7 +298,13 @@ func (t *TartRuntime) startArchivePull(image, dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, "image"), []byte(image), 0o600); err != nil {
 		return err
 	}
-	pid, exited, err := t.Client.StartPull(image, dir)
+	// Only the first source is tried: a failed pull answers the next
+	// restore, and the one after pulls again.
+	pulls := t.Mirrors.pulls(image)
+	if len(pulls) == 0 {
+		return fmt.Errorf("%s: %w", image, errUpstreamRefused)
+	}
+	pid, exited, err := t.Client.StartPull(pulls[0].ref, pulls[0].insecure, dir)
 	if err != nil {
 		return err
 	}
@@ -481,7 +487,7 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	// where it usually shares the current one's base, so only its overlay
 	// is pulled. collectImages removes it again once nothing uses it.
 	if image != current {
-		if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
+		if err := ensureImage(ctx, t.Client, t.CIStore, t.Mirrors, image, current); err != nil {
 			return header, "", false, fmt.Errorf("preparing archived image %s: %w", image, err)
 		}
 	}

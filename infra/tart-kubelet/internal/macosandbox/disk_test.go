@@ -125,7 +125,7 @@ func TestSeedImageClonesTheCIStoresCachedStackedImage(t *testing.T) {
 		defer cancel()
 		done := make(chan error, 1)
 		go func() {
-			done <- ensureImage(ctx, &tart.Client{Binary: binary, HomeDir: blockedStore}, ci, image, "")
+			done <- ensureImage(ctx, &tart.Client{Binary: binary, HomeDir: blockedStore}, ci, ImageMirrors{}, image, "")
 		}()
 		select {
 		case err := <-done:
@@ -444,7 +444,7 @@ func TestEnsureImagePullsAnOverlayOverAStackedSiblingAboveTheOverlayFloor(t *tes
 				writeFile(t, filepath.Join(store, "cache", "content", "sha256", base), "base disk")
 			}
 			free = c2.freeGiB * gib
-			err := ensureImage(context.Background(), c, filepath.Join(dir, "ci"), image, c2.sibling)
+			err := ensureImage(context.Background(), c, filepath.Join(dir, "ci"), ImageMirrors{}, image, c2.sibling)
 			if got := pulled(); got != c2.pulls {
 				t.Fatalf("pulled = %t, want %t (error %v)", got, c2.pulls, err)
 			}
