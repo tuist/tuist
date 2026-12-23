@@ -530,20 +530,20 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
     retention_ms = Environment.remote_execution_macos_idle_seconds() * 1000
 
     Enum.reduce(Map.values(state.vms), state, fn vm, state ->
-      cond do
-        vm.state == :ready and vm.busy == 0 and not MapSet.member?(waiting, vm.key) and
-            (now - vm.idle_since >= retention_ms or
-               (now - vm.idle_since >= min(retention_ms, @ci_yield_ms) and
-                  MacosCapacity.ci_reserved?(vm.sandbox.node_name))) ->
-          retire(state, vm)
+      idle? = vm.state == :ready and vm.busy == 0
 
-        vm.state == :ready and vm.busy == 0 and now - vm.started_mono >= @max_age_ms ->
-          retire(state, vm)
-
-        true ->
-          state
-      end
+      if idle? and (idle_past_retention?(vm, waiting, now, retention_ms) or now - vm.started_mono >= @max_age_ms),
+        do: retire(state, vm),
+        else: state
     end)
+  end
+
+  defp idle_past_retention?(vm, waiting, now, retention_ms) do
+    idle_ms = now - vm.idle_since
+
+    not MapSet.member?(waiting, vm.key) and
+      (idle_ms >= retention_ms or
+         (idle_ms >= min(retention_ms, @ci_yield_ms) and MacosCapacity.ci_reserved?(vm.sandbox.node_name)))
   end
 
   # The VM's time, for pricing: how long it lived and how many slot-seconds
