@@ -3,10 +3,12 @@
 package podagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -15,6 +17,10 @@ import (
 
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 )
+
+func hasRoom() error { return nil }
+
+func verifyAnywhere(path string) (int64, error) { return verifyCustomImage(path, hasRoom) }
 
 type apfsSmokeTransfer struct{}
 
@@ -27,7 +33,7 @@ func (apfsSmokeTransfer) Publish(cachevolumes.Slot, string, string, string) (int
 
 func TestCustomAPFSRealColdWarmIsolation(t *testing.T) {
 	root := t.TempDir()
-	backend := &cachevolumes.APFSImages{LocalImages: cachevolumes.LocalImages{Root: root, SizeGB: 20, MinFreeBytes: 40_000_000_000, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Transfer: apfsSmokeTransfer{}}, Create: createCustomImage, Verify: verifyCustomImage}
+	backend := &cachevolumes.APFSImages{LocalImages: cachevolumes.LocalImages{Root: root, SizeGB: 20, MinFreeBytes: 40_000_000_000, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Transfer: apfsSmokeTransfer{}}, Create: createCustomImage, Verify: verifyAnywhere}
 	if err := backend.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +118,7 @@ func TestCustomAPFSRealColdWarmIsolation(t *testing.T) {
 // volume: the next job restored it empty (2026-10-21).
 func TestCustomAPFSRealWithholdsAnImageMissingTheGuestsWrites(t *testing.T) {
 	root := t.TempDir()
-	backend := &cachevolumes.APFSImages{LocalImages: cachevolumes.LocalImages{Root: root, SizeGB: 20, MinFreeBytes: 40_000_000_000, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Transfer: apfsSmokeTransfer{}}, Create: createCustomImage, Verify: verifyCustomImage}
+	backend := &cachevolumes.APFSImages{LocalImages: cachevolumes.LocalImages{Root: root, SizeGB: 20, MinFreeBytes: 40_000_000_000, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Transfer: apfsSmokeTransfer{}}, Create: createCustomImage, Verify: verifyAnywhere}
 	if err := backend.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -163,43 +169,37 @@ func TestCustomAPFSReclaimsInterruptedInspection(t *testing.T) {
 	}
 }
 
-func TestCustomInspectionNeverMountsGuestFilesystem(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		var calls []string
-		held, err := inspectCustomImage("image", func(_ time.Duration, name string, args ...string) (string, error) {
-			call := name + " " + strings.Join(args, " ")
-			calls = append(calls, call)
-			switch name {
-			case "hdiutil":
-				if args[0] == "attach" {
-					if !strings.Contains(call, "-nomount") || !strings.Contains(call, "-noautofsck") || !strings.Contains(call, "-readonly") {
-						t.Fatal(call)
-					}
-					return "/dev/disk42 \tGUID_partition_scheme \t\n/dev/disk42s1 \tEFI \t\n/dev/disk42s2 \tApple_APFS \t\n/dev/disk43 \tEF57347C-0000-11AA-AA11-0030654\t\n/dev/disk43s1 \t41504653-0000-11AA-AA11-0030654\t\n", nil
-				}
-				if strings.Join(args, " ") != "detach /dev/disk42 -quiet" {
-					t.Fatal(call)
-				}
-			case "/sbin/fsck_apfs":
-				if strings.Join(args, " ") != "-n /dev/rdisk42s2" {
-					t.Fatal(call)
-				}
-				if fail {
-					return "", errors.New("corrupt")
-				}
-			case "diskutil":
-				if strings.Join(args, " ") != "apfs list /dev/disk43" {
-					t.Fatal(call)
-				}
-				return "    Size (Capacity Ceiling):      19790245888 B (19.8 GB)\n    Capacity In Use By Volumes:   149708800 B (149.7 MB) (0.8% used)\n", nil
-			default:
-				t.Fatal(call)
-			}
-			return "", nil
-		})
-		if fail && (err == nil || len(calls) != 3) || !fail && (err != nil || held != 149_708_800 || len(calls) != 4) {
-			t.Fatal(calls, held, err)
+// Each image is a real one with a byte of one layer changed.
+func TestCustomVerifyRefusesDamagedImages(t *testing.T) {
+	image := filepath.Join(t.TempDir(), "cache.sparseimage")
+	if err := createCustomImage(context.Background(), image, 1_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+	valid, err := os.ReadFile(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := verifyAnywhere(image); err != nil || held <= 0 {
+		t.Fatal(held, err)
+	}
+	volume := bytes.Index(valid, []byte("APSB"))
+	for name, damage := range map[string]int{
+		"image header":      4,
+		"partition table":   4096 + 512 + 16,
+		"container":         4096 + 40*512,
+		"volume superblock": volume + 64,
+	} {
+		data := bytes.Clone(valid)
+		data[damage] ^= 0xff
+		if err := os.WriteFile(image, data, 0600); err != nil {
+			t.Fatal(err)
 		}
+		if held, err := verifyAnywhere(image); err == nil {
+			t.Errorf("%s: verified a damaged image holding %d bytes", name, held)
+		}
+	}
+	if left, _ := filepath.Glob(image + ".*"); len(left) != 0 {
+		t.Fatal("scratch files were left:", left)
 	}
 }
 
@@ -223,7 +223,7 @@ func TestCustomAPFSReclaimsInterruptedUnmountedInspection(t *testing.T) {
 
 func TestCustomAPFSRealKeepsAnUnchangedBranchAsAnEvictedMaster(t *testing.T) {
 	root := t.TempDir()
-	backend := &cachevolumes.APFSImages{LocalImages: cachevolumes.LocalImages{Root: root, SizeGB: 20, MinFreeBytes: 40_000_000_000, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Transfer: apfsSmokeTransfer{}}, Create: createCustomImage, Verify: verifyCustomImage}
+	backend := &cachevolumes.APFSImages{LocalImages: cachevolumes.LocalImages{Root: root, SizeGB: 20, MinFreeBytes: 40_000_000_000, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Transfer: apfsSmokeTransfer{}}, Create: createCustomImage, Verify: verifyAnywhere}
 	if err := backend.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -307,5 +307,107 @@ func TestCustomAPFSRealKeepsAnUnchangedBranchAsAnEvictedMaster(t *testing.T) {
 	start(next)
 	if data, err := os.ReadFile(filepath.Join(mount, "dependency")); err != nil || string(data) != "published" {
 		t.Fatal(string(data), err)
+	}
+}
+
+func TestCustomVerifyScratchHoldsOnlyWhatIsWritten(t *testing.T) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	const gap, blocks = 1 << 20, 500
+	if err := file.Truncate(gap * blocks); err != nil {
+		t.Fatal(err)
+	}
+	scratch, block := &scratchFile{File: file, room: hasRoom}, bytes.Repeat([]byte{7}, 4096)
+	for n := range int64(blocks) {
+		if _, err := scratch.WriteAt(block, n*gap+gap/2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := file.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(int(file.Fd()), &stat); err != nil {
+		t.Fatal(err)
+	}
+	// APFS may allocate up to 16 MB past the last write.
+	if held := stat.Blocks * 512; held > 2*blocks*4096+16<<20 {
+		t.Errorf("%d bytes written take %d", blocks*4096, held)
+	}
+	got := make([]byte, 4096)
+	for n := range int64(blocks) {
+		if _, err := file.ReadAt(got, n*gap+gap/2); err != nil || !bytes.Equal(got, block) {
+			t.Fatalf("block %d was lost: %v", n, err)
+		}
+	}
+}
+
+func TestCustomVerifyWithholdsAnImageTheHostHasNoRoomToCheck(t *testing.T) {
+	image := filepath.Join(t.TempDir(), "cache.sparseimage")
+	if err := createCustomImage(context.Background(), image, 20_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+	full := func() error { return cachevolumes.ErrPressure }
+	if _, err := verifyCustomImage(image, full); !errors.Is(err, cachevolumes.ErrWithheld) {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(image + ".*"); len(left) != 0 {
+		t.Fatal("scratch files were left:", left)
+	}
+}
+
+func TestCustomVerifyKeepsCheckingForRoom(t *testing.T) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	checks := 0
+	scratch := &scratchFile{File: file, room: func() error {
+		if checks++; checks > 1 {
+			return cachevolumes.ErrPressure
+		}
+		return nil
+	}}
+	chunk := make([]byte, 1<<20)
+	for n := range int64(2 * roomEvery / len(chunk)) {
+		if _, err = scratch.WriteAt(chunk, n*int64(len(chunk))); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, cachevolumes.ErrPressure) || scratch.end != roomEvery {
+		t.Fatalf("wrote %d bytes on a host that filled up: %v", scratch.end, err)
+	}
+}
+
+func TestCustomVerifySandboxReadsOneFileAndWritesNone(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	container, other, created := filepath.Join(dir, "container"), filepath.Join(dir, "other"), filepath.Join(dir, "created")
+	for path, data := range map[string]string{container: "container", other: "other"} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(program string, arguments ...string) (string, error) {
+		out, err := exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", fsckProfile, "-D", "FSCK=" + program, "-D", "CONTAINER=" + container, program}, arguments...)...).Output()
+		return string(out), err
+	}
+	if out, err := run("/bin/cat", container); err != nil || out != "container" {
+		t.Fatalf("the container reads %q: %v", out, err)
+	}
+	if out, err := run("/bin/cat", other); err == nil || out != "" {
+		t.Errorf("another file reads %q: %v", out, err)
+	}
+	if _, err := run("/bin/cp", container, created); err == nil {
+		t.Error("wrote a file")
+	}
+	if _, err := os.Stat(created); !os.IsNotExist(err) {
+		t.Error("a file was written:", err)
 	}
 }

@@ -2,6 +2,7 @@ package cachevolumes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -109,5 +110,25 @@ func TestAPFSSealPoisonsABranchWhoseImageHoldsLessThanTheGuestWrote(t *testing.T
 				t.Fatal("uploads", remote.uploads)
 			}
 		})
+	}
+}
+
+func TestAPFSSealWithholdsABranchTheHostCouldNotCheck(t *testing.T) {
+	b, remote := newAPFS(t)
+	slot := Slot{Identity: identity(first), PodUID: "pod"}
+	path := apfsPath(t, b, slot)
+	if err := b.Attach(context.Background(), slot, path); err != nil {
+		t.Fatal(err)
+	}
+	usage, _ := json.Marshal(map[string]any{"id": slot.ID, "used_bytes": 1_000_000, "capacity_bytes": 19_000_000_000})
+	if err := os.WriteFile(filepath.Join(path, ".usage"), usage, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, ".detached"), []byte(slot.ID), 0644); err != nil {
+		t.Fatal(err)
+	}
+	b.Verify = func(string) (int64, error) { return 0, ErrPressure }
+	if err := b.Seal(slot, path); !errors.Is(err, ErrWithheld) || errors.Is(err, ErrPoisoned) || remote.uploads != 0 {
+		t.Fatal("the branch was not withheld:", err)
 	}
 }

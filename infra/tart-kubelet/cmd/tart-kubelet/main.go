@@ -164,7 +164,7 @@ func main() {
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Runner namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Trusted cache agent service account")
 	flag.IntVar(&customCacheMaxGB, "custom-cache-max-volume-gb", envIntOr("TART_KUBELET_CUSTOM_CACHE_MAX_VOLUME_GB", 100),
-		"Largest custom cache volume this host accepts, in decimal GB. Sent with every authorization; the server never allocates a larger volume to this host. At least 20.")
+		"Largest custom cache volume this host accepts, in decimal GB. Sent with every authorization; the server never allocates a larger volume to this host. From 20 to 135.")
 	flag.Var(&imageMirrors, "image-mirror",
 		"<upstream>=<endpoint> (e.g. ghcr.io=http://10.10.0.11:5000): a registry serving the upstream's images under the same "+
 			"repository names, tried in order before the upstream when a golden base is pulled. May be repeated. An http endpoint is "+
@@ -452,8 +452,9 @@ func main() {
 	var customVolumes *podagent.CustomVolumes
 	var prefetch *podagent.PrefetchPoller
 	if customCacheURL != "" && space.Enabled() {
-		if customCacheMaxGB < 20 {
-			setupLog.Error(fmt.Errorf("--custom-cache-max-volume-gb=%d", customCacheMaxGB), "custom cache volumes need a maximum of at least the default 20 GB")
+		// internal/guestimage cannot grow an ASIF image past 135 GB.
+		if customCacheMaxGB < 20 || customCacheMaxGB > 135 {
+			setupLog.Error(fmt.Errorf("--custom-cache-max-volume-gb=%d", customCacheMaxGB), "custom cache volumes need a maximum between the default 20 GB and 135 GB")
 			os.Exit(1)
 		}
 		checkoutsRoot := filepath.Join(runnerCacheRoot, "custom", "checkouts")

@@ -242,12 +242,37 @@ workflow code runs in the guest. Never expose host credentials or masters.
   open of a hard-linked image was denied after the host's 30-second
   reservation refresh looked the image up by its private name.
 - Publication requires API pod absence, stopped Tart VM, guest clean-detach
-  proof, userspace APFS verification on an unmounted device and server publication eligibility. A webhook
+  proof, APFS verification without attaching the image and server publication eligibility. A webhook
   or terminal pod phase alone never fences writers.
-  `verifyCustomImage` also returns the unmounted container's in-use bytes
-  (`diskutil apfs list`), which `Seal` compares with the guest's measurement:
-  writes the guest made through its share can be lost, and such an image passes
-  fsck (result `incomplete`, see `runner-cache/AGENTS.md`).
+  `verifyCustomImage` also returns the container's in-use bytes, which `Seal`
+  compares with the guest's measurement: writes the guest made through its share
+  can be lost, and such an image passes fsck (result `incomplete`, see
+  `runner-cache/AGENTS.md`).
+- Guest images: never pass an image a guest wrote to `hdiutil`, `diskutil` or
+  anything else that attaches it. On macOS 27 an attach with `-nomount` still
+  makes the kernel's partition and APFS drivers and root's `storagekitd` parse
+  the guest's bytes. `internal/guestimage` reads the image format
+  the host chose, its partition table and its latest APFS checkpoint with bounded
+  file reads, and grows images the same way. `fsck_apfs` runs only on a scratch
+  copy of the container's metadata (`<image>.fsck`), in a sandbox that can read
+  that file and the system's libraries. The copy leaves out every checkpoint but the
+  latest: `fsck_apfs` otherwise falls back to an older one and succeeds when the
+  latest is missing blocks, which is how lost writes would pass. The in-use bytes
+  equal `diskutil apfs list`'s, which subtracts blocks queued to be freed. The
+  reader runs in the agent, so every size and count a guest declares needs a
+  limit before it drives a loop, a read or an allocation (the constants in
+  `image.go` and `apfs.go`). A file can declare exabytes without holding them, so
+  its size is no limit.
+  It copies only blocks the space manager marks allocated: APFS leaves freed
+  metadata in place, and copying that too grew with every session of a busy
+  volume. Write the copy through `scratchFile`: APFS allocates the gaps between
+  scattered writes, 50 times the metadata, unless they are punched out again. A
+  host short of room (`withRoom`) or time withholds the save (`ErrWithheld`)
+  instead of poisoning it or retrying: a failed `Store.Reconcile` also skips the
+  cleanup that would make room. ASIF chunks can be partly written: only
+  sectors their bitmap marks are on the disk. The reader's tests run on Linux
+  with real images in `testdata`; the `test-tart-kubelet-macos` CI job runs the
+  sandboxed `fsck_apfs` and attaches grown images.
   The guest side of the clean detach (`tuist-cache-volume --detach-all`, and
   `dispatch-poll.sh` stopping the Tuist CLI's launch agents first) ships in the
   runner image, not with tart-kubelet, so it rolls out with an image release.
@@ -272,7 +297,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   reserves its volumes at attach, minutes after dispatch. Dispatch affinity and
   macOS Pod placement prefer this host for a job only while its volumes fit.
 - Run `go test -race ./internal/podagent` and shared lifecycle tests. Real APFS
-  checks require macOS/hdiutil; Linux CI covers the injected lifecycle tests.
+  checks require macOS/hdiutil, which the `test-tart-kubelet-macos` CI job has; its
+  `-run` filter names them. Linux CI covers the injected lifecycle tests.
 - Migration, rollout and validation: [custom-cache-volumes.md](custom-cache-volumes.md).
 - Logs: `logger=custom-cache-volumes` carries `cache phase` (one per
   `Observation`, with the volume's subject fields), `cache master evicted`, and
@@ -354,7 +380,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   and one used in the last day queues that successor (`LocalImages.Replace`).
   An unchanged branch of its own base reinstalls that master if admission
   evicted it during the job (see `runner-cache/AGENTS.md`).
-  The host maximum is `--custom-cache-max-volume-gb` (100 GB by default, env
+  The host maximum is `--custom-cache-max-volume-gb` (100 GB by default, 135 at
+  most, env
   `TART_KUBELET_CUSTOM_CACHE_MAX_VOLUME_GB`), sent as `max_volume_bytes` with every
   authorization alongside the guest's valid `requested_volume_bytes`; a 507 is
   reason `capacity`. Reserve what the job is expected to write
@@ -373,7 +400,7 @@ workflow code runs in the guest. Never expose host credentials or masters.
   is unknown), in both the shared-filesystem check (`reserveBytes`/`reserveSpare`)
   and the custom reservation (`customAdmissionBytes`): if they disagree, the
   second rejects what the first admitted. A warm copy smaller than its capacity
-  is grown with `hdiutil resize -imageonly` before exposure; never attach it on
+  is grown as a file (`growCustomImage`) before exposure; never attach it on
   the host to grow it. The guest grows the APFS container. Prefetch downloads
   into `staging/` without the lineage lock, and
   maintenance asks for HEADs before taking it; keep network calls out of that lock.

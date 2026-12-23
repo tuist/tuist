@@ -131,6 +131,24 @@ jobs:
         working-directory: infra/tart-kubelet
         run: go vet ./...
 
+  # The sandboxed fsck_apfs and macOS attaching what guestimage grew exist only
+  # on a Mac.
+  test-tart-kubelet-macos:
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    runs-on: tuist-macos
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: infra/tart-kubelet/go.mod
+          cache-dependency-path: infra/tart-kubelet/go.sum
+      - name: Test cache volume verification and growth
+        working-directory: infra/tart-kubelet
+        run: |
+          sw_vers
+          go test ./internal/guestimage ./internal/podagent -run 'CustomAPFS|CustomVerify|GrowCustom|CopyMetadata|OpenAnd|SparseIndex|GrowMoves|GrowAdds'
+
   test-macos-sandbox-guest:
     if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
     runs-on: tuist-macos
@@ -252,7 +270,7 @@ jobs:
           echo "Generated CAPI artefacts are up to date"
 
   build:
-    needs: [test, test-macos-host-bootstrap, test-macos-log-shipper, test-macos-host-sensors, test-tart-kubelet, test-macos-sandbox-guest, generated]
+    needs: [test, test-macos-host-bootstrap, test-macos-log-shipper, test-macos-host-sensors, test-tart-kubelet, test-tart-kubelet-macos, test-macos-sandbox-guest, generated]
     if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request'
     runs-on: tuist-linux
     permissions:

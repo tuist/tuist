@@ -203,9 +203,9 @@ func (c *CustomVolumes) run(ctx context.Context) error {
 		// Jobs land on hosts the listing leaves out; keep what they used for a day.
 		UnlistedRetention: 24 * time.Hour,
 		Log:               customCacheLog(),
-	}, Reserve: c.reserve, Create: createCustomImage, Verify: verifyCustomImage, Detach: detachCustomInspection, Grow: growCustomImage}
+	}, Reserve: c.reserve, Create: createCustomImage, Verify: c.withRoom(verifyCustomImage), Detach: detachCustomInspection, Grow: growCustomImage}
 	if c.Disks != nil {
-		backend.Disks, backend.CreateDisk, backend.VerifyDisk, backend.GrowDisk = c.Disks, createCustomDisk, verifyCustomDisk, growCustomDisk
+		backend.Disks, backend.CreateDisk, backend.VerifyDisk, backend.GrowDisk = c.Disks, createCustomDisk, c.withRoom(verifyCustomDisk), growCustomDisk
 	}
 	if c.Checkouts != nil {
 		backend.Seed = c.Checkouts.Seed

@@ -16,8 +16,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   guest's next open (`permission denied`). Find a running branch through
   `APFSBranchFile`/`APFSHasBranch`. Masters stay private.
   Require clean guest detach, API absence AND stopped Tart VM before verifying
-  and publishing. Never mount guest-written APFS on the host; use an unmounted read-only device
-  and userspace fsck. Validate lease-bound guest usage separately from admission.
+  and publishing. Never attach a guest-written image on the host, mounted or not:
+  `Verify` and `Grow` read and write it as a plain file (see "Guest images" in
+  `tart-kubelet/AGENTS.md`). Validate lease-bound guest usage separately from admission.
 - `Identity.Format` `asif` (set by the host, never a guest) is a macOS 27
   guest's volume: an ASIF image that keeps its private name and that
   `APFSImages.Disks` hot-plugs into the VM as a USB disk, because those guests
@@ -216,8 +217,8 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   never shrinks; failure leaves it warm at its saved size. Linux truncates the
   clone up before the durable rename and runs `resize2fs` on the loop device
   after mounting when the ext4 superblock is smaller than the image. APFS calls
-  the injected `Grow` on the private copy, which only extends the image
-  (`-imageonly`); the guest grows the container.
+  the injected `Grow` on the private copy, which only extends the image and its
+  partition table; the guest grows the container.
 - Linux attach admission is `MinFreeBytes` plus whatever the expected size
   exceeds `SizeGB` by. APFS prefetch needs `Identity.RestoreBytes`: twice the head's used
   bytes, else twice the capacity.

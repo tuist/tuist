@@ -187,7 +187,7 @@ created at the host default of 20 GB.
 A cold branch is created at its capacity. A warm copy smaller than the capacity
 is grown before the job sees it and never shrunk: Linux extends the cloned image
 and grows ext4 online after mounting it on the host; macOS extends the private
-sparse image with `hdiutil resize -imageonly` and the guest grows the APFS
+image and its partition table and the guest grows the APFS
 container after attaching. A copy that cannot grow attaches warm at its saved size.
 
 The managed `tuist-xcode` (30 GB by default) and `tuist-module` (20 GB) volumes

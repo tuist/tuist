@@ -285,6 +285,26 @@ func (c *CustomVolumes) notePressure(ctx context.Context) {
 	}
 }
 
+// verifyHeadroomBytes stays free above customPressureBytes while a branch is
+// verified, so its scratch file never takes the last space from running jobs.
+const verifyHeadroomBytes = 1 << 30
+
+// withRoom gives a verification the check for room its scratch file needs.
+func (c *CustomVolumes) withRoom(verify func(string, func() error) (int64, error)) func(string) (int64, error) {
+	return func(path string) (int64, error) {
+		return verify(path, func() error {
+			free, err := c.Space.hardFreeBytes()
+			if err != nil {
+				return err
+			}
+			if free < customPressureBytes+verifyHeadroomBytes {
+				return fmt.Errorf("%w: %d bytes free to verify a branch", cachevolumes.ErrPressure, free)
+			}
+			return nil
+		})
+	}
+}
+
 // relieve evicts idle custom masters once running jobs have written past what
 // admission left free, so later jobs are admitted again within the budget.
 func (c *CustomVolumes) relieve(ctx context.Context) {

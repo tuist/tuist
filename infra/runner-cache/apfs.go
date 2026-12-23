@@ -19,8 +19,9 @@ type APFSImages struct {
 	LocalImages
 	Create  func(context.Context, string, int64) error
 	Reserve func(context.Context, Slot) (func(bool), error)
-	// Verify checks a detached branch image on an unmounted read-only device and
-	// returns the bytes its APFS container holds.
+	// Verify checks a detached branch image without attaching it and returns the
+	// bytes its APFS container holds. ErrWithheld means the host could not check
+	// it; any other error poisons it.
 	Verify func(string) (int64, error)
 	Detach func(string) error
 	// Grow extends a private copy's image to the given capacity before the guest
@@ -384,6 +385,9 @@ func (b *APFSImages) verifyHolds(slot Slot, image string, usage GuestUsage) erro
 		verify = b.VerifyDisk
 	}
 	held, err := verify(image)
+	if errors.Is(err, ErrWithheld) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrPoisoned, err)
 	}
@@ -522,7 +526,7 @@ func (b *APFSImages) Delete(slot Slot, path string) error {
 			return err
 		}
 	}
-	for _, suffix := range []string{"", ".sparseimage", ".zst", ".gz", ".checking", ".verified", ".metrics", ".base", ".cold", ".pressure", ".shared", ".shared.tmp"} {
+	for _, suffix := range []string{"", ".fsck", ".sparseimage", ".sparseimage.grow", ".zst", ".gz", ".checking", ".verified", ".metrics", ".base", ".cold", ".pressure", ".shared", ".shared.tmp"} {
 		if err := os.Remove(b.image(slot) + suffix); err != nil && !os.IsNotExist(err) {
 			return err
 		}
