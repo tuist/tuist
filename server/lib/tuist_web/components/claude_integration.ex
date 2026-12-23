@@ -85,7 +85,8 @@ defmodule TuistWeb.Components.ClaudeIntegration do
              vcpus: vcpus,
              memory_mb: memory_mb
            }),
-         {:ok, _agent_environment} <- Sandboxes.connect_managed_agents_environment(account, credential, attrs) do
+         {:ok, _agent_environment} <-
+           Sandboxes.connect_managed_agents_environment(account, credential, attrs, socket.assigns.current_user) do
       {:noreply, socket |> reset() |> load() |> push_event("close-modal", %{id: "connect-claude-modal"})}
     else
       {:field_errors, errors} ->

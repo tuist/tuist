@@ -276,6 +276,7 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_otp_valid(registration),
            :ok <- ensure_claim_user_matches(registration, user),
            :ok <- ensure_claim_mfa_policy_satisfied(user, Map.get(attrs, :user_session)),
+           :ok <- ensure_session_stands(user, Map.get(attrs, :user_session)),
            :ok <- ensure_browser_sso_policy_satisfied(user, Map.get(attrs, :user_session)),
            true <- secure_compare_hash(hash_secret(user_code), registration.otp_hash) do
         now = Time.utc_now()
@@ -1578,6 +1579,17 @@ defmodule Tuist.Accounts.AgentAuth do
       true -> :ok
     end
   end
+
+  # Under the user lock `ensure_claim_mfa_policy_satisfied/2` took: a session
+  # revoked while the claim was under way can't leave a claimed registration.
+  defp ensure_session_stands(%User{id: user_id}, %UserToken{token: token}) do
+    case Accounts.get_user_session(token) do
+      %UserToken{user_id: ^user_id} -> :ok
+      _ -> {:error, :mfa_required}
+    end
+  end
+
+  defp ensure_session_stands(_user, nil), do: :ok
 
   # The claimed credential acts in every account of the user, so beyond the
   # email domain's organization, the session must also satisfy every

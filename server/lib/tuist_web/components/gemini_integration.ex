@@ -71,7 +71,8 @@ defmodule TuistWeb.Components.GeminiIntegration do
       )
 
     with {:ok, mode_attrs} <- mode_attrs(mode, params),
-         {:ok, _agent_environment} <- Sandboxes.create_agent_environment(account, Map.merge(base_attrs, mode_attrs)) do
+         {:ok, _agent_environment} <-
+           Sandboxes.create_agent_environment(account, Map.merge(base_attrs, mode_attrs), socket.assigns.current_user) do
       {:noreply, socket |> reset() |> load() |> push_event("close-modal", %{id: "connect-gemini-modal"})}
     else
       {:field_errors, errors} ->
@@ -90,6 +91,13 @@ defmodule TuistWeb.Components.GeminiIntegration do
          assign(socket,
            field_errors: %{},
            error: dgettext("dashboard_integrations", "Could not create a Gemini environment. Try again.")
+         )}
+
+      {:error, :credentials_revoked} ->
+        {:noreply,
+         assign(socket,
+           field_errors: %{},
+           error: dgettext("dashboard_integrations", "Could not connect the environment.")
          )}
 
       # Never assign the submitted secrets or their changeset to the LiveView.

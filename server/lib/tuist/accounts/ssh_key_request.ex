@@ -18,6 +18,7 @@ defmodule Tuist.Accounts.SSHKeyRequest do
   import Ecto.Query
 
   alias Tuist.Accounts.User
+  alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Repo
@@ -120,6 +121,18 @@ defmodule Tuist.Accounts.SSHKeyRequest do
   key's, and `:not_found` for an unknown or expired request.
   """
   def approve(code, %User{} = user, %UserToken{} = session, name \\ nil) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        # A revocation of the user's credentials either commits first, and the
+        # session is gone, or waits and deletes this approval.
+        UserMFA.lock_user(user.id)
+        approve_locked(code, user, session, name)
+      end)
+
+    result
+  end
+
+  defp approve_locked(code, user, session, name) do
     with :ok <- check_name(name),
          %__MODULE__{} = request <- get(code) || {:error, :not_found},
          :ok <- UserSSHKey.check_sign_in(user, session) do
@@ -175,7 +188,12 @@ defmodule Tuist.Accounts.SSHKeyRequest do
   def confirm(code, public_key, confirmation) when is_binary(confirmation) do
     with {:ok, key, _line, _comment} <- parse(public_key),
          %__MODULE__{approved_at: %DateTime{}} = request <- pending(code, UserSSHKey.fingerprint(key)) do
-      fn -> redeem(request.id, confirmation) end
+      fn ->
+        # The user before the request, in the order an approval and a
+        # revocation of the user's credentials lock them.
+        UserMFA.lock_user(request.user_id)
+        redeem(request.id, confirmation)
+      end
       |> Repo.transaction()
       |> case do
         {:ok, :invalid_confirmation} -> {:error, :invalid_confirmation}

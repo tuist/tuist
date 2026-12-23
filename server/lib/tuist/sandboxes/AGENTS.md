@@ -337,7 +337,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   generates environment keys) and pastes them with an API key (the
   default) or the four federation ids. The `connect_claude_environment` MCP
   tool takes the same inputs, and both go through
-  `Sandboxes.connect_managed_agents_environment/3`, which fetches the
+  `Sandboxes.connect_managed_agents_environment/4`, which fetches the
   environment with that credential (`fetch_anthropic_environment/3`) before
   the row is written,
   so a federated check signs with the setup subject `account:<id>:setup`
@@ -363,7 +363,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   lease every 5 s (`max_new_interactions: 0`), then starts `sbx-worker` with
   only `SBX_GEMINI_INTERACTION_ID` and the short-lived
   `SBX_GEMINI_LEASE_TOKEN` (never the environment key or API key).
-  `create_agent_environment/2` also accepts a one-time `gemini_api_key`
+  `create_agent_environment/3` also accepts a one-time `gemini_api_key`
   (never persisted) to create the `self_hosted` environment via
   `Client.create_environment/1` and starts the poller immediately via
   `Manager.notify_changed/0`.

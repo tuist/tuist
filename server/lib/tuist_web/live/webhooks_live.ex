@@ -89,11 +89,13 @@ defmodule TuistWeb.WebhooksLive do
   end
 
   def handle_event("create_endpoint", _params, %{assigns: assigns} = socket) do
-    case Webhooks.create_endpoint(assigns.selected_account.id, %{
-           "name" => assigns.create_form_name,
-           "url" => assigns.create_form_url,
-           "event_types" => assigns.create_form_event_types
-         }) do
+    attrs = %{
+      "name" => assigns.create_form_name,
+      "url" => assigns.create_form_url,
+      "event_types" => assigns.create_form_event_types
+    }
+
+    case Webhooks.create_endpoint(assigns.selected_account.id, attrs, assigns.current_user) do
       {:ok, endpoint, plaintext_secret} ->
         socket =
           socket
@@ -108,6 +110,9 @@ defmodule TuistWeb.WebhooksLive do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, :create_form_error, humanize_errors(changeset))}
+
+      {:error, :credentials_revoked} ->
+        {:noreply, socket}
     end
   end
 

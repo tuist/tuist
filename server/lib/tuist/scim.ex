@@ -497,6 +497,7 @@ defmodule Tuist.SCIM do
             locked
             |> User.email_changeset(%{email: downcased})
             |> Ecto.Changeset.put_change(:email_verified_at, nil)
+            |> Ecto.Changeset.put_change(:scim_address_unproven, true)
             |> repo.update()
         end
       end)

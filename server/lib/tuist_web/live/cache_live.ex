@@ -58,7 +58,7 @@ defmodule TuistWeb.CacheLive do
   def handle_event(
         "create_self_hosted_client",
         params,
-        %{assigns: %{self_hosted_enabled: true, selected_account: account}} = socket
+        %{assigns: %{self_hosted_enabled: true, selected_account: account, current_user: current_user}} = socket
       ) do
     name = params |> get_in(["self_hosted_client", "name"]) |> to_string() |> String.trim()
 
@@ -73,7 +73,9 @@ defmodule TuistWeb.CacheLive do
 
       {:noreply, assign(socket, :new_self_hosted_client_form, form)}
     else
-      case SelfHostedClients.create_self_hosted_client(account, %{name: name}) do
+      create = fn -> SelfHostedClients.create_self_hosted_client(account, %{name: name}) end
+
+      case Accounts.issue_account_access(current_user, create) do
         {:ok, {client, secret}} ->
           # Keep the modal open and swap its body to the one-time secret
           # disclosure (mirrors the webhook signing-secret flow).
@@ -89,6 +91,9 @@ defmodule TuistWeb.CacheLive do
 
         {:error, %Ecto.Changeset{} = changeset} ->
           {:noreply, assign(socket, :new_self_hosted_client_form, to_form(changeset))}
+
+        {:error, :credentials_revoked} ->
+          {:noreply, socket}
       end
     end
   end

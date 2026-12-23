@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
   """
   import Ecto.Query
 
+  alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
@@ -58,11 +59,16 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
           "devin_org_id" => org_id
         })
 
-      mutate(account_id, user, fn account ->
-        (get(account.id) || %DevinIntegration{account_id: account.id})
-        |> DevinIntegration.changeset(attrs)
-        |> Repo.insert_or_update()
-      end)
+      save = fn ->
+        mutate(account_id, user, fn account ->
+          (get(account.id) || %DevinIntegration{account_id: account.id})
+          |> DevinIntegration.changeset(attrs)
+          |> Repo.insert_or_update()
+        end)
+      end
+
+      # The user's sign-in may have been revoked during the calls to Devin.
+      with {:error, :credentials_revoked} <- Accounts.issue_account_access(user, save), do: {:error, :forbidden}
     end
   end
 
@@ -71,28 +77,34 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
   integration disabled at their next check and delete their sandboxes.
   """
   def disconnect(account_id, user) do
-    mutate(account_id, user, fn account ->
-      case get(account.id) do
-        nil ->
-          {:ok, nil}
+    mutate(account_id, user, fn account -> revoke(account.id) end)
+  end
 
-        integration ->
-          with {:ok, disconnected} <-
-                 integration
-                 |> Ecto.Changeset.change(
-                   enabled: false,
-                   api_token: nil,
-                   token_fingerprint: nil,
-                   linux_outpost_id: nil,
-                   macos_outpost_id: nil,
-                   devin_org_id: nil
-                 )
-                 |> Repo.update(),
-               {:ok, _job} <- Oban.insert(DevinSessionWorker.new_cleanup(integration)) do
-            {:ok, disconnected}
-          end
-      end
-    end)
+  @doc """
+  What `disconnect/2` does, inside the transaction of a caller that holds the
+  account's row.
+  """
+  def revoke(account_id) do
+    case get(account_id) do
+      nil ->
+        {:ok, nil}
+
+      integration ->
+        with {:ok, disconnected} <-
+               integration
+               |> Ecto.Changeset.change(
+                 enabled: false,
+                 api_token: nil,
+                 token_fingerprint: nil,
+                 linux_outpost_id: nil,
+                 macos_outpost_id: nil,
+                 devin_org_id: nil
+               )
+               |> Repo.update(),
+             {:ok, _job} <- Oban.insert(DevinSessionWorker.new_cleanup(integration)) do
+          {:ok, disconnected}
+        end
+    end
   end
 
   @doc """

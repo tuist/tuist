@@ -3,6 +3,7 @@ defmodule TuistWeb.API.ProjectTokensController do
   use TuistWeb, :controller
 
   alias OpenApiSpex.Schema
+  alias Tuist.Accounts
   alias Tuist.Authorization
   alias Tuist.Projects
   alias TuistWeb.API.Schemas.Error
@@ -79,13 +80,17 @@ defmodule TuistWeb.API.ProjectTokensController do
         })
 
       true ->
-        token = Projects.create_project_token(project)
+        case Accounts.issue_account_access(current_user, fn -> {:ok, Projects.create_project_token(project)} end) do
+          {:ok, token} ->
+            conn
+            |> put_status(:ok)
+            |> json(%{token: token})
 
-        conn
-        |> put_status(:ok)
-        |> json(%{
-          token: token
-        })
+          {:error, :credentials_revoked} ->
+            conn
+            |> put_status(:forbidden)
+            |> json(%{message: "The authenticated subject is not authorized to perform this action"})
+        end
     end
   end
 

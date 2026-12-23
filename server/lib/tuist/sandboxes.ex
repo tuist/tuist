@@ -13,6 +13,7 @@ defmodule Tuist.Sandboxes do
   """
   import Ecto.Query
 
+  alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
@@ -156,18 +157,31 @@ defmodule Tuist.Sandboxes do
 
   # ----- Agent environments -----
 
-  def create_agent_environment(%Account{id: account_id}, attrs) when is_map(attrs) do
+  @doc """
+  Creates an agent environment. With a `subject`, returns
+  `{:error, :credentials_revoked}` when its sign-in was revoked by the time the
+  row is written, which can follow a slow call to the provider
+  (`Tuist.Accounts.issue_account_access/2`).
+  """
+  def create_agent_environment(%Account{id: account_id}, attrs, subject \\ nil) when is_map(attrs) do
     {api_key, base_attrs} = Map.pop(attrs, :gemini_api_key)
     base_attrs = base_attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
 
     with :ok <- validate_before_gemini_provision(base_attrs, api_key),
          {:ok, attrs} <- maybe_provision_gemini_environment(base_attrs, api_key),
-         {:ok, agent_environment} <-
-           %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> write_agent_environment(&Repo.insert/1) do
+         {:ok, agent_environment} <- insert_agent_environment(attrs, subject) do
       reconcile_claude_code(agent_environment)
       reconcile_gemini(agent_environment)
       {:ok, agent_environment}
     end
+  end
+
+  defp insert_agent_environment(attrs, nil) do
+    %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> write_agent_environment(&Repo.insert/1)
+  end
+
+  defp insert_agent_environment(attrs, subject) do
+    Accounts.issue_account_access(subject, fn -> insert_agent_environment(attrs, nil) end)
   end
 
   defp needs_gemini_provision?(attrs, api_key) do
@@ -448,12 +462,14 @@ defmodule Tuist.Sandboxes do
   def connect_managed_agents_environment(
         %Account{} = account,
         credential,
-        %{anthropic_environment_id: environment_id} = attrs
+        %{anthropic_environment_id: environment_id} = attrs,
+        subject
       ) do
     with {:ok, environment} <- fetch_anthropic_environment(account, credential, environment_id) do
       create_agent_environment(
         account,
-        Map.merge(attrs, %{kind: :managed_agents, name: String.slice(environment["name"] || environment_id, 0, 100)})
+        Map.merge(attrs, %{kind: :managed_agents, name: String.slice(environment["name"] || environment_id, 0, 100)}),
+        subject
       )
     end
   end

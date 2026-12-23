@@ -208,6 +208,7 @@ defmodule Tuist.MCP.Components.Tools.ConnectClaudeEnvironment do
     output_schema: Tuist.MCP.Components.Tools.ClaudeEnvironmentTools.environment_schema()
 
   alias Tuist.MCP.Components.Tools.ClaudeEnvironmentTools
+  alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Federation
@@ -242,7 +243,9 @@ defmodule Tuist.MCP.Components.Tools.ConnectClaudeEnvironment do
              memory_mb: arguments["memory_mb"],
              account_image_id: arguments["account_image_id"]
            }),
-         {:ok, agent_environment} <- Sandboxes.connect_managed_agents_environment(account, credential, attrs) do
+         subject = MCPTool.authenticated_subject(conn.assigns),
+         {:ok, agent_environment} <-
+           Sandboxes.connect_managed_agents_environment(account, credential, attrs, subject) do
       {:ok, ClaudeEnvironmentTools.serialize(agent_environment)}
     else
       {:error, message} when is_binary(message) -> {:error, message}
@@ -283,6 +286,8 @@ defmodule Tuist.MCP.Components.Tools.ConnectClaudeEnvironment do
 
   defp connect_error(_arguments, {:federation_rejected, %{message: message}}),
     do: "Anthropic rejected the token exchange: #{message}"
+
+  defp connect_error(_arguments, :credentials_revoked), do: "Your sign-in was revoked. Sign in again and retry."
 
   defp connect_error(_arguments, :not_self_hosted),
     do: "This environment is not self-hosted. Connect a self-hosted environment."

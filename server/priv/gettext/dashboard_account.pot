@@ -98,8 +98,8 @@ msgstr ""
 #: lib/tuist_web/live/account_token_live.html.heex:49
 #: lib/tuist_web/live/account_tokens_live.html.heex:250
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1289
-#: lib/tuist_web/live/cache_live.ex:376
-#: lib/tuist_web/live/cache_live.ex:441
+#: lib/tuist_web/live/cache_live.ex:381
+#: lib/tuist_web/live/cache_live.ex:446
 #: lib/tuist_web/live/create_organization_live.ex:84
 #: lib/tuist_web/live/create_organization_live.ex:90
 #: lib/tuist_web/live/images_live.html.heex:249
@@ -503,8 +503,8 @@ msgstr ""
 #: lib/tuist_web/live/account_token_live.html.heex:74
 #: lib/tuist_web/live/account_tokens_live.html.heex:277
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1309
-#: lib/tuist_web/live/cache_live.ex:354
-#: lib/tuist_web/live/cache_live.ex:395
+#: lib/tuist_web/live/cache_live.ex:359
+#: lib/tuist_web/live/cache_live.ex:400
 #: lib/tuist_web/live/create_organization_live.ex:66
 #: lib/tuist_web/live/images_live.ex:602
 #: lib/tuist_web/live/images_live.html.heex:757
@@ -556,7 +556,7 @@ msgstr ""
 msgid "Organization name"
 msgstr ""
 
-#: lib/tuist/accounts/user.ex:132
+#: lib/tuist/accounts/user.ex:144
 #, elixir-autogen, elixir-format
 msgid "Passwords don't match"
 msgstr ""
@@ -621,7 +621,7 @@ msgid "Pro"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.ex:303
-#: lib/tuist_web/live/cache_live.ex:492
+#: lib/tuist_web/live/cache_live.ex:497
 #, elixir-autogen, elixir-format
 msgid "Region"
 msgstr ""
@@ -742,7 +742,7 @@ msgstr ""
 msgid "Standard support: Via Slack and email"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:495
+#: lib/tuist_web/live/cache_live.ex:500
 #: lib/tuist_web/live/images_live.ex:174
 #: lib/tuist_web/live/images_live.ex:603
 #: lib/tuist_web/live/images_live.ex:648
@@ -919,7 +919,7 @@ msgstr ""
 msgid "Via shared Slack channel"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:305
+#: lib/tuist_web/components/workload_identities.ex:307
 #: lib/tuist_web/live/account_settings_live.ex:19
 #: lib/tuist_web/live/account_token_live.ex:19
 #: lib/tuist_web/live/account_tokens_live.ex:27
@@ -1048,15 +1048,15 @@ msgid "No custom cache endpoints configured. Tuist will use the default Tuist-ho
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:873
-#: lib/tuist_web/live/cache_live.ex:308
-#: lib/tuist_web/live/cache_live.ex:398
+#: lib/tuist_web/live/cache_live.ex:313
+#: lib/tuist_web/live/cache_live.ex:403
 #, elixir-autogen, elixir-format
 msgid "Client ID"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:919
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1004
-#: lib/tuist_web/live/cache_live.ex:328
+#: lib/tuist_web/live/cache_live.ex:333
 #, elixir-autogen, elixir-format
 msgid "Client secret"
 msgstr ""
@@ -1275,7 +1275,7 @@ msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:244
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1283
-#: lib/tuist_web/live/cache_live.ex:368
+#: lib/tuist_web/live/cache_live.ex:373
 #: lib/tuist_web/live/members_live.ex:498
 #: lib/tuist_web/live/webhook_live.html.heex:400
 #: lib/tuist_web/live/webhooks_live.html.heex:104
@@ -1285,7 +1285,7 @@ msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:255
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1294
-#: lib/tuist_web/live/cache_live.ex:384
+#: lib/tuist_web/live/cache_live.ex:389
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr ""
@@ -1374,7 +1374,7 @@ msgstr ""
 msgid "Token name"
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:156
+#: lib/tuist_web/live/account_tokens_live.ex:158
 #: lib/tuist_web/live/authentication_settings_live.ex:503
 #, elixir-autogen, elixir-format
 msgid "Token name is required."
@@ -1787,17 +1787,17 @@ msgstr ""
 msgid "Cache"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:297
+#: lib/tuist_web/live/cache_live.ex:302
 #, elixir-autogen, elixir-format
 msgid "Client credentials"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:320
+#: lib/tuist_web/live/cache_live.ex:325
 #, elixir-autogen, elixir-format
 msgid "Copy client ID"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:342
+#: lib/tuist_web/live/cache_live.ex:347
 #, elixir-autogen, elixir-format
 msgid "Copy client secret"
 msgstr ""
@@ -1808,27 +1808,27 @@ msgstr ""
 msgid "Copy invite link"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:300
+#: lib/tuist_web/live/cache_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "Copy the secret now. It will not be shown again after you close this dialog."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:256
+#: lib/tuist_web/live/cache_live.ex:261
 #, elixir-autogen, elixir-format
 msgid "Credentials"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:489
+#: lib/tuist_web/live/cache_live.ex:494
 #, elixir-autogen, elixir-format
 msgid "Endpoint"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:282
+#: lib/tuist_web/live/cache_live.ex:287
 #, elixir-autogen, elixir-format
 msgid "Generate credential"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:466
+#: lib/tuist_web/live/cache_live.ex:471
 #, elixir-autogen, elixir-format
 msgid "Generate one to authorize your self-hosted nodes."
 msgstr ""
@@ -1843,7 +1843,7 @@ msgstr ""
 msgid "Invite"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:502
+#: lib/tuist_web/live/cache_live.ex:507
 #, elixir-autogen, elixir-format
 msgid "Last heartbeat"
 msgstr ""
@@ -1853,37 +1853,37 @@ msgstr ""
 msgid "Manage where build artifacts are cached for this account."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:464
+#: lib/tuist_web/live/cache_live.ex:469
 #, elixir-autogen, elixir-format
 msgid "No credentials yet"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:507
+#: lib/tuist_web/live/cache_live.ex:512
 #, elixir-autogen, elixir-format
 msgid "No registered nodes"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:486
+#: lib/tuist_web/live/cache_live.ex:491
 #, elixir-autogen, elixir-format
 msgid "Node"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:275
+#: lib/tuist_web/live/cache_live.ex:280
 #, elixir-autogen, elixir-format
 msgid "Node credential"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:522
+#: lib/tuist_web/live/cache_live.ex:527
 #, elixir-autogen, elixir-format
 msgid "Not ready"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:355
+#: lib/tuist_web/live/cache_live.ex:360
 #, elixir-autogen, elixir-format
 msgid "Production mesh"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:521
+#: lib/tuist_web/live/cache_live.ex:526
 #: lib/tuist_web/live/images_live.ex:137
 #: lib/tuist_web/live/images_live.ex:150
 #: lib/tuist_web/live/images_live.ex:480
@@ -1892,45 +1892,45 @@ msgstr ""
 msgid "Ready"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:476
+#: lib/tuist_web/live/cache_live.ex:481
 #, elixir-autogen, elixir-format
 msgid "Registered nodes"
 msgstr ""
 
 #: lib/tuist_web/live/account_token_live.html.heex:28
 #: lib/tuist_web/live/account_token_live.html.heex:57
-#: lib/tuist_web/live/cache_live.ex:449
+#: lib/tuist_web/live/cache_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "Revoke"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:431
+#: lib/tuist_web/live/cache_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Revoke %{name}? Self-hosted nodes using it will stop authenticating."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:409
-#: lib/tuist_web/live/cache_live.ex:420
+#: lib/tuist_web/live/cache_live.ex:414
+#: lib/tuist_web/live/cache_live.ex:425
 #, elixir-autogen, elixir-format
 msgid "Revoke credential"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:246
+#: lib/tuist_web/live/cache_live.ex:251
 #, elixir-autogen, elixir-format
 msgid "Run your own cache nodes. Generate a credential they authenticate with, and they register themselves so the CLI can reach them directly."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:401
+#: lib/tuist_web/live/cache_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "Secret"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:509
+#: lib/tuist_web/live/cache_live.ex:514
 #, elixir-autogen, elixir-format
 msgid "Self-hosted nodes appear here once they start sending registration heartbeats."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:478
+#: lib/tuist_web/live/cache_live.ex:483
 #, elixir-autogen, elixir-format
 msgid "Self-hosted nodes reporting in via registration heartbeats. The CLI routes cache traffic to each node's endpoint, and a node drops off this list when it stops heartbeating."
 msgstr ""
@@ -1940,7 +1940,7 @@ msgstr ""
 msgid "Share this link with %{email} so they can join. You'll also find it in the invitations list."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:258
+#: lib/tuist_web/live/cache_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "Tenant-scoped credentials your nodes present to Tuist. A credential only authorizes this account's traffic."
 msgstr ""
@@ -1972,27 +1972,27 @@ msgstr ""
 msgid "This invitation has expired. Please ask the inviter to resend it."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:217
+#: lib/tuist_web/live/cache_live.ex:222
 #, elixir-autogen, elixir-format
 msgid "CI and account tokens only"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:156
+#: lib/tuist_web/live/cache_live.ex:161
 #, elixir-autogen, elixir-format
 msgid "Choose whether members can upload or CI is the trusted cache writer."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:220
+#: lib/tuist_web/live/cache_live.ex:225
 #, elixir-autogen, elixir-format
 msgid "Members can download, but uploads require CI OIDC tokens or account tokens with cache write scopes."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:195
+#: lib/tuist_web/live/cache_live.ex:200
 #, elixir-autogen, elixir-format
 msgid "Members using login sessions, CI OIDC tokens, and account tokens with cache write scopes can upload."
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:140
+#: lib/tuist_web/live/account_tokens_live.ex:142
 #, elixir-autogen, elixir-format
 msgid "%{name} was created."
 msgstr ""
@@ -2018,7 +2018,7 @@ msgstr ""
 msgid "Expiration"
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:182
+#: lib/tuist_web/live/account_tokens_live.ex:184
 #, elixir-autogen, elixir-format
 msgid "Expiration must use a duration like 30d, 6m, or 1y."
 msgstr ""
@@ -2058,7 +2058,7 @@ msgstr ""
 msgid "Scopes"
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:164
+#: lib/tuist_web/live/account_tokens_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Select at least one scope."
 msgstr ""
@@ -2073,7 +2073,7 @@ msgstr ""
 msgid "Use a stable name so you can revoke or rotate this token later."
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:148
+#: lib/tuist_web/live/account_tokens_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to create account tokens."
 msgstr ""
@@ -2376,7 +2376,7 @@ msgstr ""
 msgid "Select all projects"
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:172
+#: lib/tuist_web/live/account_tokens_live.ex:174
 #, elixir-autogen, elixir-format
 msgid "Select at least one project or select all projects."
 msgstr ""
@@ -2391,12 +2391,12 @@ msgstr ""
 msgid "This account does not have projects yet. The token will apply to all projects in this account."
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:360
+#: lib/tuist_web/live/account_tokens_live.ex:362
 #, elixir-autogen, elixir-format
 msgid "Select all account scopes"
 msgstr ""
 
-#: lib/tuist_web/live/account_tokens_live.ex:364
+#: lib/tuist_web/live/account_tokens_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Select all project scopes"
 msgstr ""
@@ -2486,12 +2486,12 @@ msgstr ""
 msgid "Verify a login email domain before enforcing single sign-on for this provider."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:164
+#: lib/tuist_web/live/cache_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "Learn how to authenticate CI"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:192
+#: lib/tuist_web/live/cache_live.ex:197
 #, elixir-autogen, elixir-format
 msgid "Members, CI and account tokens"
 msgstr ""
@@ -2501,13 +2501,13 @@ msgstr ""
 msgid "Enter a name to identify this credential."
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:154
-#: lib/tuist_web/live/cache_live.ex:176
+#: lib/tuist_web/live/cache_live.ex:159
+#: lib/tuist_web/live/cache_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Upload access"
 msgstr ""
 
-#: lib/tuist_web/live/cache_live.ex:243
+#: lib/tuist_web/live/cache_live.ex:248
 #, elixir-autogen, elixir-format
 msgid "Self-hosted servers"
 msgstr ""
@@ -2945,7 +2945,7 @@ msgstr ""
 msgid "Runners write"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:142
+#: lib/tuist_web/components/workload_identities.ex:144
 #, elixir-autogen, elixir-format
 msgid "A JSON object with 1 to 10 claims. Values must be strings, integers, or booleans and match exactly."
 msgstr ""
@@ -2973,24 +2973,24 @@ msgstr ""
 msgid "Audience"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:137
+#: lib/tuist_web/components/workload_identities.ex:139
 #: lib/tuist_web/components/workload_identities.html.heex:135
 #: lib/tuist_web/components/workload_identities.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Claims"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:164
+#: lib/tuist_web/components/workload_identities.ex:166
 #, elixir-autogen, elixir-format
 msgid "Claims must be a JSON object."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:172
+#: lib/tuist_web/components/workload_identities.ex:174
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON of at most 8 KiB."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:167
+#: lib/tuist_web/components/workload_identities.ex:169
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON."
 msgstr ""
@@ -3000,19 +3000,19 @@ msgstr ""
 msgid "Custom provider"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:72
+#: lib/tuist_web/components/workload_identities.ex:74
 #, elixir-autogen, elixir-format
 msgid "Enter a valid Fly.io organization slug and numeric organization and application IDs."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:122
+#: lib/tuist_web/components/workload_identities.ex:124
 #: lib/tuist_web/components/workload_identities.html.heex:127
 #: lib/tuist_web/components/workload_identities.html.heex:223
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:129
+#: lib/tuist_web/components/workload_identities.ex:131
 #: lib/tuist_web/components/workload_identities.html.heex:227
 #, elixir-autogen, elixir-format
 msgid "JWKS URL"
@@ -3039,22 +3039,22 @@ msgstr ""
 msgid "Template"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:96
+#: lib/tuist_web/components/workload_identities.ex:98
 #, elixir-autogen, elixir-format
 msgid "The trust policy could not be added."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:66
+#: lib/tuist_web/components/workload_identities.ex:68
 #, elixir-autogen, elixir-format
 msgid "Trust policy added."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:111
+#: lib/tuist_web/components/workload_identities.ex:113
 #, elixir-autogen, elixir-format
 msgid "Trust policy not found."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:108
+#: lib/tuist_web/components/workload_identities.ex:110
 #, elixir-autogen, elixir-format
 msgid "Trust policy removed."
 msgstr ""

@@ -517,7 +517,7 @@ defmodule TuistWeb.API.SandboxesController do
         _ -> attrs
       end
 
-    case Sandboxes.create_agent_environment(account, attrs) do
+    case Sandboxes.create_agent_environment(account, attrs, TuistWeb.Authentication.authenticated_subject(conn)) do
       {:ok, agent_environment} ->
         log_setup_scripts(conn, agent_environment, attrs)
         conn |> put_status(:created) |> json(serialize_agent_environment(agent_environment))
@@ -535,6 +535,11 @@ defmodule TuistWeb.API.SandboxesController do
         conn
         |> put_status(:bad_gateway)
         |> json(%{message: "Failed to create a Gemini self-hosted environment. Try again."})
+
+      {:error, :credentials_revoked} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
       {:error, %Ecto.Changeset{} = changeset} ->
         sandbox_error(conn, changeset)

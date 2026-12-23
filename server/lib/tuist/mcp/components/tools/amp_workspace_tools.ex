@@ -133,13 +133,19 @@ defmodule Tuist.MCP.Components.Tools.ConnectAmpWorkspace do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- AmpWorkspaceTools.authorize_account(arguments, conn.assigns),
-         {:ok, connection} <-
-           Accounts.create_amp_workspace_connection(account, Map.take(arguments, ["workspace_id", "project_id"])) do
+         {:ok, connection} <- connect(conn.assigns, account, Map.take(arguments, ["workspace_id", "project_id"])) do
       MCPTool.json_response(AmpWorkspaceTools.serialize(connection), __MODULE__)
     else
       {:error, %Ecto.Changeset{} = changeset} -> EMCP.Tool.error(error_message(changeset))
+      {:error, :credentials_revoked} -> EMCP.Tool.error("Your sign-in was revoked. Sign in again and retry.")
       {:error, message} -> EMCP.Tool.error(message)
     end
+  end
+
+  defp connect(assigns, account, attrs) do
+    Accounts.issue_account_access(MCPTool.authenticated_subject(assigns), fn ->
+      Accounts.create_amp_workspace_connection(account, attrs)
+    end)
   end
 
   defp error_message(changeset) do

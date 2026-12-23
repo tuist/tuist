@@ -494,9 +494,10 @@ defmodule Tuist.MCP.Components.Tools.CreateWebhookEndpoint do
          {:ok, account} <- WebhookTools.authorize_account(arguments, conn.assigns) do
       attrs = arguments |> WebhookWriteTools.attrs() |> maybe_put_secret(arguments["signing_secret"])
 
-      case Webhooks.create_endpoint(account.id, attrs) do
+      case Webhooks.create_endpoint(account.id, attrs, MCPTool.authenticated_subject(conn.assigns)) do
         {:ok, endpoint, _plaintext_secret} -> WebhookWriteTools.respond({:ok, endpoint}, __MODULE__)
         {:error, :invalid_signing_secret} -> EMCP.Tool.error("signing_secret must be at least 32 characters.")
+        {:error, :credentials_revoked} -> EMCP.Tool.error("Your sign-in was revoked. Sign in again and retry.")
         {:error, changeset} -> WebhookWriteTools.respond({:error, changeset}, __MODULE__)
       end
     else

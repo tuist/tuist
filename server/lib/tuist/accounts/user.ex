@@ -46,6 +46,11 @@ defmodule Tuist.Accounts.User do
     belongs_to :last_visited_project, Project, foreign_key: :last_visited_project_id
     # The organization whose SCIM provisioning created the account, if any.
     belongs_to :provisioned_by_organization, Organization, foreign_key: :provisioned_by_organization_id
+    # Set when what shows that nobody proved a SCIM-created account's address
+    # goes away: SCIM renamed the account, which may hold a password hash and
+    # identities from its earlier address, or its organization was deleted. See
+    # `Tuist.Accounts.record_mailbox_proof/1`.
+    field :scim_address_unproven, :boolean, default: false
 
     has_one(:account, Account, foreign_key: :user_id, on_delete: :delete_all)
     has_one(:signup_evaluation, SignupEvaluation)
@@ -120,6 +125,13 @@ defmodule Tuist.Accounts.User do
   end
 
   def password_set?(_user), do: false
+
+  @doc """
+  A new hash of the empty password, which no sign-in accepts
+  (`password_set?/1`). Its salt makes it differ from any earlier value, which
+  `Tuist.Accounts.issue_user_credential/2` relies on.
+  """
+  def unset_password_hash, do: Bcrypt.hash_pwd_salt(Tuist.Environment.secret_key_password())
 
   @doc """
   A user changeset for changing the password.

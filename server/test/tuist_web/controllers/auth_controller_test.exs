@@ -11,6 +11,7 @@ defmodule TuistWeb.AuthControllerTest do
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Oauth2Identity
   alias Tuist.Accounts.User
+  alias Tuist.Accounts.UserPasskey
   alias Tuist.Environment
   alias Tuist.OAuth2.SSOClient
   alias Tuist.Repo
@@ -2688,6 +2689,37 @@ defmodule TuistWeb.AuthControllerTest do
 
       sign_in.(user.email)
       assert Accounts.get_user_by_id(user.id).email_verified_at
+    end
+
+    test "a member SCIM renamed keeps their passkey when their own Google account reports the new address", %{conn: conn} do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      domain = "renames-#{System.unique_integer([:positive])}.example"
+      organization = AccountsFixtures.organization_fixture(sso_provider: :google, sso_organization_id: domain)
+      {:ok, user} = Tuist.SCIM.provision_user(organization, %{user_name: "jane@#{domain}"})
+      identity = %{provider: :google, id_in_provider: "jane-#{user.id}", provider_organization_id: domain}
+      {:ok, _} = Accounts.link_oauth_identity_to_user(user, identity)
+      {:ok, renamed} = Tuist.SCIM.replace_user(organization, user.id, %{user_name: "jane.doe@#{domain}"})
+
+      Repo.insert!(%UserPasskey{
+        user_id: user.id,
+        name: "Jane's",
+        credential_id: "jane-#{user.id}",
+        public_key: "k",
+        user_handle: "h"
+      })
+
+      auth = %Ueberauth.Auth{
+        provider: :google,
+        uid: identity.id_in_provider,
+        info: %Info{email: renamed.email},
+        extra: %{raw_info: %{user: %{"hd" => domain, "email_verified" => true}}}
+      }
+
+      conn = conn |> init_test_session(%{}) |> assign(:ueberauth_auth, auth) |> TuistWeb.AuthController.callback(%{})
+
+      assert get_session(conn, :user_token)
+      assert Accounts.get_user_by_id(user.id).email_verified_at
+      assert [%{name: "Jane's"}] = UserPasskey.list(user)
     end
 
     test "redirects to choose-username for new OAuth user without existing email", %{conn: conn} do

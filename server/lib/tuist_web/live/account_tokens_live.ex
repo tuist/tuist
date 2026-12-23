@@ -116,15 +116,17 @@ defmodule TuistWeb.AccountTokensLive do
          {:ok, scopes} <- token_scopes(socket),
          {:ok, project_access} <- token_project_access(socket),
          {:ok, {token_record, plaintext}} <-
-           Accounts.create_account_token(%{
-             account: socket.assigns.selected_account,
-             scopes: scopes,
-             created_by_account: socket.assigns.current_user.account,
-             name: name,
-             expires_at: expires_at,
-             all_projects: project_access.all_projects,
-             project_ids: project_access.project_ids
-           }) do
+           Accounts.issue_account_access(socket.assigns.current_user, fn ->
+             Accounts.create_account_token(%{
+               account: socket.assigns.selected_account,
+               scopes: scopes,
+               created_by_account: socket.assigns.current_user.account,
+               name: name,
+               expires_at: expires_at,
+               all_projects: project_access.all_projects,
+               project_ids: project_access.project_ids
+             })
+           end) do
       account_tokens = list_account_tokens(socket.assigns.selected_account)
 
       {:noreply,
@@ -140,7 +142,7 @@ defmodule TuistWeb.AccountTokensLive do
          dgettext("dashboard_account", "%{name} was created.", name: token_record.name)
        )}
     else
-      {:error, :forbidden} ->
+      {:error, reason} when reason in [:forbidden, :credentials_revoked] ->
         {:noreply,
          assign(
            socket,

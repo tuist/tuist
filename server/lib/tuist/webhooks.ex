@@ -10,6 +10,7 @@ defmodule Tuist.Webhooks do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
   alias Tuist.ClickHouseFlop
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
@@ -128,6 +129,22 @@ defmodule Tuist.Webhooks do
       nil -> insert_endpoint(account_id, attrs, Signature.generate_secret())
       secret when is_binary(secret) and byte_size(secret) >= 32 -> insert_endpoint(account_id, attrs, secret)
       _ -> {:error, :invalid_signing_secret}
+    end
+  end
+
+  @doc """
+  Creates an endpoint for `subject`, or returns `{:error, :credentials_revoked}`
+  when its sign-in was revoked since the request authenticated
+  (`Tuist.Accounts.issue_account_access/2`).
+  """
+  def create_endpoint(account_id, attrs, subject) do
+    create = fn ->
+      with {:ok, endpoint, plaintext_secret} <- create_endpoint(account_id, attrs),
+           do: {:ok, {endpoint, plaintext_secret}}
+    end
+
+    with {:ok, {endpoint, plaintext_secret}} <- Accounts.issue_account_access(subject, create) do
+      {:ok, endpoint, plaintext_secret}
     end
   end
 

@@ -11,15 +11,21 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AccountTokenProject
   alias Tuist.Accounts.AgentAuth
+  alias Tuist.Accounts.AgentRegistration
+  alias Tuist.Accounts.AmpWorkspaceConnection
   alias Tuist.Accounts.AmpWorkspaceConnections
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.CredentialRevocation
   alias Tuist.Accounts.DeviceCode
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Oauth2Identity
   alias Tuist.Accounts.OIDCTrustPolicies
+  alias Tuist.Accounts.OIDCTrustPolicy
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.OrganizationRole
   alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
+  alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.SSOLoginDomainRecheck
   alias Tuist.Accounts.SSOLoginDomainTrust
   alias Tuist.Accounts.SSOLoginDomainVerification
@@ -27,6 +33,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.UserGitHubConnection
   alias Tuist.Accounts.UserNotifier
   alias Tuist.Accounts.UserRole
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
@@ -47,6 +54,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Kura.Identity
   alias Tuist.Kura.Origins
   alias Tuist.Kura.Registrations
+  alias Tuist.Kura.SelfHostedClient
   alias Tuist.Kura.StableEndpoint
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
   alias Tuist.Marketing.Attribution
@@ -57,9 +65,15 @@ defmodule Tuist.Accounts do
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.Profiles, as: RunnerProfiles
   alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.AmpIntegrations
   alias Tuist.Sandboxes.Archives, as: SandboxArchives
+  alias Tuist.Sandboxes.DevinIntegrations
+  alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.ThreatIndicators
+  alias Tuist.VCS.GitHubAppInstallation
+  alias Tuist.Webhooks.WebhookEndpoint
 
   require Logger
 
@@ -1025,11 +1039,39 @@ defmodule Tuist.Accounts do
       Multi.new()
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
       |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
+      |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
       |> Multi.delete(:delete_organization, organization)
       |> Repo.transaction()
 
     purge_account_storage(account)
     deleted
+  end
+
+  # Deleting the organization clears `provisioned_by_organization_id` on the
+  # accounts its SCIM created, but not what it could set up on them, so the
+  # unclaimed ones are marked until their address is proved
+  # (`unclaimed_scim_account?/1`). Members on its trusted login domain keep
+  # their access, as while it existed. The row lock makes a concurrent SCIM
+  # create finish first or fail.
+  defp mark_provisioned_users(%Organization{id: organization_id}) do
+    organization = Repo.one(from(o in Organization, where: o.id == ^organization_id, lock: "FOR UPDATE"))
+
+    unproven =
+      from(u in User, where: u.provisioned_by_organization_id == ^organization_id and is_nil(u.email_verified_at))
+
+    untrusted =
+      if organization && SSOLoginDomainTrust.trusted?(organization) do
+        domain = organization.sso_login_domain
+        # A rename may have marked one, which only the organization's trust offset.
+        trusted = from(u in unproven, where: fragment("split_part(?, '@', 2)", u.email) == ^domain)
+        Repo.update_all(trusted, set: [scim_address_unproven: false])
+        from(u in unproven, where: fragment("split_part(?, '@', 2)", u.email) != ^domain)
+      else
+        unproven
+      end
+
+    claimed = from(i in Oauth2Identity, where: i.provider in [:github, :google, :apple], select: i.user_id)
+    Repo.update_all(from(u in untrusted, where: u.id not in subquery(claimed)), set: [scim_address_unproven: true])
   end
 
   def find_or_create_user_from_oauth2(
@@ -3015,22 +3057,59 @@ defmodule Tuist.Accounts do
   credential commits first and the revocation, which waits for the lock,
   revokes it.
   """
-  def issue_user_credential(%User{id: user_id, encrypted_password: encrypted_password}, fun) do
+  def issue_user_credential(%User{} = user, fun) do
     {:ok, result} =
       Repo.transaction(fn ->
-        locked =
-          Repo.one(
-            from(u in User,
-              where: u.id == ^user_id and u.encrypted_password == ^encrypted_password,
-              select: u.id,
-              lock: "FOR SHARE"
-            )
-          )
-
-        if locked, do: fun.(), else: {:error, :credentials_revoked}
+        if hold_user_credentials(user), do: fun.(), else: {:error, :credentials_revoked}
       end)
 
     result
+  end
+
+  @doc """
+  Runs `fun`, which gives something other than the user standing access to an
+  account, such as an account token or a trust policy, for `subject`, as
+  `issue_user_credential/2` does. An error `fun` returns also rolls back, so
+  `fun` may write in transactions of its own and fail on a constraint.
+  """
+  def issue_account_access(%AuthenticatedAccount{issued_by: %User{} = user}, fun), do: issue_account_access(user, fun)
+
+  # An account token, such as one an agent registration was given. Revoking it
+  # deletes its row, which waits for this lock.
+  def issue_account_access(%AuthenticatedAccount{token_id: token_id}, fun) when not is_nil(token_id) do
+    token = from(t in AccountToken, where: t.id == ^token_id, select: t.id, lock: "FOR SHARE")
+    issue_while_held(fn -> not is_nil(Repo.one(token)) end, fun)
+  end
+
+  # A short-lived credential without a user or a row of its own.
+  def issue_account_access(%AuthenticatedAccount{}, fun), do: fun.()
+
+  def issue_account_access(%User{} = user, fun), do: issue_while_held(fn -> hold_user_credentials(user) end, fun)
+
+  defp issue_while_held(hold, fun) do
+    Repo.transaction(fn ->
+      with {:held, true} <- {:held, hold.()},
+           {:ok, result} <- fun.() do
+        result
+      else
+        {:held, false} -> Repo.rollback(:credentials_revoked)
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  # Share-locks the account's row while it still has the password `user` was
+  # read with.
+  defp hold_user_credentials(%User{id: user_id, encrypted_password: encrypted_password}) do
+    not is_nil(
+      Repo.one(
+        from(u in User,
+          where: u.id == ^user_id and u.encrypted_password == ^encrypted_password,
+          select: u.id,
+          lock: "FOR SHARE"
+        )
+      )
+    )
   end
 
   @doc """
@@ -3193,36 +3272,50 @@ defmodule Tuist.Accounts do
   provider or entering a one-time code, and confirms the account.
 
   The first proof clears a password nobody proved the mailbox for, and ends the
-  sessions, CLI credentials and passkeys set up with it: on an unconfirmed
-  account, or, on a self-hosted instance, on an account in the operator domain
-  without proof, since such an instance may have confirmed sign-ups
-  automatically. Those came from whoever registered the address, who may not
-  own it.
+  sessions, CLI credentials, passkeys and other access set up before it: on an
+  unconfirmed account, on an account an organization's SCIM created for an
+  address outside its trusted login domain, or, on a self-hosted instance, on
+  an account in the operator domain without proof, since such an instance may
+  have confirmed sign-ups automatically. Those came from whoever registered
+  the address, who may not own it.
 
   The proof applies only while the account still has the address it proved;
   if the address changed meanwhile, nothing is recorded.
   """
   def record_mailbox_proof(%User{} = user), do: prove_mailbox(user, records_mailbox_proof?(user))
 
+  @doc """
+  Records a mailbox proof (`record_mailbox_proof/1`) made by a sign-in through
+  an identity the account already had. Someone SCIM renamed, whose provider now
+  reports the new address, is still the person who set the account up, so they
+  keep what they set up.
+  """
+  def record_returning_mailbox_proof(%User{} = user), do: record_mailbox_proof(%{user | scim_address_unproven: false})
+
   # Confirms `user` on a proof of its address, ending the credentials nobody
   # proved it for, and records the proof when `record?`.
   defp prove_mailbox(%User{confirmed_at: confirmed_at, email_verified_at: verified_at} = user, record?)
        when is_nil(confirmed_at) or is_nil(verified_at) do
+    unclaimed? = unclaimed_scim_account?(user)
+
     proof =
-      [confirmed_at: confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)] ++
-        if(record?,
+      [
+        confirmed_at: confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second),
+        scim_address_unproven: false
+      ] ++
+        if(record? or unclaimed?,
           do: [email_verified_at: verified_at || DateTime.truncate(DateTime.utc_now(), :second)],
           else: []
         )
 
     query = from(u in User, where: u.id == ^user.id and u.email == ^user.email)
 
-    if unproven_password?(user) do
+    if unclaimed? or unproven_password?(user) do
       # A reset that proved the address meanwhile set a password worth keeping.
       write_mailbox_proof(
         user,
         from(u in query, where: is_nil(u.email_verified_at)),
-        proof ++ [encrypted_password: ""],
+        proof ++ [encrypted_password: User.unset_password_hash()],
         fn ->
           live_socket_ids = revoke_unproven_credentials(user)
           # Revocation covers whole seconds, and the owner's credentials are
@@ -3255,6 +3348,43 @@ defmodule Tuist.Accounts do
 
   defp unproven_password?(_user), do: false
 
+  # SCIM creates accounts confirmed, for any address the organization names,
+  # and lets the organization's provider sign in to them. Until someone proves
+  # the address, whatever the account holds may be the organization's rather
+  # than the owner's. An organization trusted for the address's domain already
+  # speaks for it, so its members keep what they set up.
+  #
+  # A password (only a reset sets one) or an identity at an instance provider
+  # (linked only by the address) shows that the owner claimed the account
+  # before proofs were recorded, so what it holds since may be the owner's.
+  # An identity shows nothing once SCIM renamed the account, since it was
+  # linked by the earlier address. SCIM can't rename one with a password.
+  #
+  # Where this holds, the proof is recorded on self-hosted instances too, or
+  # every later proof would end the owner's own credentials again. That keeps
+  # to the rule of `records_mailbox_proof?/1`: this proof ends the credentials
+  # set up before it.
+  defp unclaimed_scim_account?(%User{email_verified_at: nil} = user) do
+    (not is_nil(user.provisioned_by_organization_id) or user.scim_address_unproven) and
+      not provisioned_by_trusted_organization?(user) and
+      not User.password_set?(user) and
+      (user.scim_address_unproven or
+         not Repo.exists?(
+           from(i in Oauth2Identity, where: i.user_id == ^user.id and i.provider in [:github, :google, :apple])
+         ))
+  end
+
+  defp unclaimed_scim_account?(_user), do: false
+
+  defp provisioned_by_trusted_organization?(%User{provisioned_by_organization_id: nil}), do: false
+
+  defp provisioned_by_trusted_organization?(%User{provisioned_by_organization_id: organization_id, email: email}) do
+    case Repo.get(Organization, organization_id) do
+      %Organization{} = organization -> SSOLoginDomainTrust.trusted_for_email?(organization, email)
+      nil -> false
+    end
+  end
+
   # On a self-hosted instance the proof is recorded only for an address in the
   # operator domain, where it grants operator access, so the proof that grants
   # it is always the one that ends the credentials set up before it. Recorded
@@ -3264,8 +3394,12 @@ defmodule Tuist.Accounts do
     do: Environment.tuist_hosted?() or (Environment.operator_email_domain_configured?() and operator_domain_email?(email))
 
   # Browser sessions, API credentials (see `revoke_user_api_credentials/1`),
-  # passkeys and organization sign-in identities set up while the password
-  # was unproven are as unproven as the password, so they end with it.
+  # passkeys, SSH keys, organization sign-in identities and access granted to
+  # the personal account while the password was unproven are as unproven as
+  # the password, so they end with it. What issues a credential for a
+  # signed-in user does it under the user row lock, checking the sign-in again
+  # (`issue_user_credential/2`, `issue_account_access/2`,
+  # `Tuist.Accounts.UserMFA.lock_user/1`), so a request already under way can't add one afterwards.
   # Returns the live socket ids of the ended browser sessions to disconnect.
   defp revoke_unproven_credentials(%User{id: user_id} = user) do
     session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
@@ -3276,11 +3410,78 @@ defmodule Tuist.Accounts do
     Repo.delete_all(from(p in Tuist.Accounts.UserPasskey, where: p.user_id == ^user_id))
     # So does an identity at an organization's own provider, which a signed-in
     # user can link without the provider asserting this address. Identities at
-    # instance providers are linked only by the address, so they are the owner's.
-    Repo.delete_all(from(i in Oauth2Identity, where: i.user_id == ^user_id and i.provider in [:okta, :oauth2]))
+    # instance providers are linked only by the address, so they are the owner's,
+    # unless SCIM changed the address since.
+    identities = from(i in Oauth2Identity, where: i.user_id == ^user_id)
+
+    Repo.delete_all(
+      if(user.scim_address_unproven, do: identities, else: from(i in identities, where: i.provider in [:okta, :oauth2]))
+    )
+
     # A GitHub connection made meanwhile is as unproven as the session that made it.
     Repo.delete_all(from(c in UserGitHubConnection, where: c.user_id == ^user_id))
+    # An SSH key signs in to `ssh tuist.run`, and an approved request adds one.
+    Repo.delete_all(from(r in SSHKeyRequest, where: r.user_id == ^user_id))
+    Repo.delete_all(from(k in UserSSHKey, where: k.user_id == ^user_id))
+    # A claimed agent registration keeps minting tokens for the account.
+    Repo.update_all(from(r in AgentRegistration, where: r.claimed_by_user_id == ^user_id and r.status == :claimed),
+      set: [status: :revoked, revoked_at: DateTime.truncate(DateTime.utc_now(), :second)]
+    )
+
+    revoke_personal_account_access(user_id)
     Enum.map(session_tokens, &UserToken.live_socket_id/1)
+  end
+
+  defp revoke_personal_account_access(user_id) do
+    if account = Repo.get_by(Account, user_id: user_id) do
+      # The second before, for the reason `prove_mailbox/2` gives: an agent
+      # claim issues the owner's account token right after the proof.
+      revoked_at = DateTime.add(DateTime.truncate(DateTime.utc_now(), :second), -1)
+      CredentialRevocation.revoke_account_credentials(account.id, revoked_at)
+
+      # A repository linked through one of the installations exchanges its CI
+      # identity for account tokens, and the runner connections run its jobs
+      # here. A cache endpoint serves the owner's builds artifacts.
+      for schema <- [
+            OIDCTrustPolicy,
+            AmpWorkspaceConnection,
+            SelfHostedClient,
+            WebhookEndpoint,
+            AccountCacheEndpoint,
+            GitHubAppInstallation,
+            Tuist.Origin.Installation,
+            Tuist.Entire.Installation,
+            Tuist.Runners.Buildkite.Installation,
+            Tuist.Runners.Bitrise.Connection
+          ] do
+        Repo.delete_all(from(row in schema, where: row.account_id == ^account.id))
+      end
+
+      # The poller hands back the jobs waiting on a disabled connection, then
+      # deletes it. Connecting the same instance before that reuses the row, and
+      # keeps an API token the form leaves blank.
+      Repo.update_all(from(c in Tuist.Runners.GitLab.Connection, where: c.account_id == ^account.id),
+        set: [enabled: false, api_token: nil]
+      )
+
+      # Sessions of these exchange their provider's identity for account access.
+      # Sandboxes refer to them, so they are disabled rather than deleted; the
+      # owner can connect their own. A repository setup holds no credential.
+      {:ok, _} = DevinIntegrations.revoke(account.id)
+      {:ok, _} = AmpIntegrations.revoke(account.id)
+
+      Repo.update_all(
+        from(e in AgentEnvironment, where: e.account_id == ^account.id and e.kind != :repository_setup),
+        set: [enabled: false]
+      )
+
+      # A sandbox port's access token is bound to its viewer, who stays the
+      # same user, so only a new generation ends it.
+      Repo.update_all(
+        from(p in ExposedPort, join: s in assoc(p, :sandbox), where: s.account_id == ^account.id),
+        inc: [token_generation: 1]
+      )
+    end
   end
 
   defp write_mailbox_proof(user, query, changes, on_write) do
@@ -3441,30 +3642,19 @@ defmodule Tuist.Accounts do
       # Rebuild the expiry query after waiting for the lock. A token may have
       # expired, been replaced or consumed while this request was waiting.
       user = get_user_by_reset_password_token(token) || Repo.rollback(:invalid_token)
-      unproven_password? = unproven_password?(user)
+      unclaimed? = unclaimed_scim_account?(user)
+      unproven? = unclaimed? or unproven_password?(user)
 
-      # The link proves the mailbox, so it confirms the account too.
-      changeset =
-        user
-        |> User.password_changeset(attrs)
-        |> Changeset.put_change(
-          :confirmed_at,
-          user.confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
-        )
+      changeset = reset_password_changeset(user, attrs, unclaimed? or records_mailbox_proof?(user))
 
-      changeset =
-        if records_mailbox_proof?(user),
-          do: Changeset.put_change(changeset, :email_verified_at, DateTime.truncate(DateTime.utc_now(), :second)),
-          else: changeset
-
-      user =
+      updated_user =
         case Repo.update(changeset) do
           {:ok, user} -> user
           {:error, changeset} -> Repo.rollback(changeset)
         end
 
       revoked_session_live_socket_ids =
-        if unproven_password? do
+        if unproven? do
           revoke_unproven_credentials(user)
         else
           session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
@@ -3473,8 +3663,24 @@ defmodule Tuist.Accounts do
           Enum.map(session_tokens, &UserToken.live_socket_id/1)
         end
 
-      %{user: user, revoked_session_live_socket_ids: revoked_session_live_socket_ids}
+      %{user: updated_user, revoked_session_live_socket_ids: revoked_session_live_socket_ids}
     end)
+  end
+
+  # The link proves the mailbox, so it confirms the account too.
+  defp reset_password_changeset(user, attrs, record_proof?) do
+    changeset =
+      user
+      |> User.password_changeset(attrs)
+      |> Changeset.put_change(
+        :confirmed_at,
+        user.confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+      )
+      |> Changeset.put_change(:scim_address_unproven, false)
+
+    if record_proof?,
+      do: Changeset.put_change(changeset, :email_verified_at, DateTime.truncate(DateTime.utc_now(), :second)),
+      else: changeset
   end
 
   @doc """

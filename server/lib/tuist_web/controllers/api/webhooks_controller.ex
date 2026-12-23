@@ -8,6 +8,7 @@ defmodule TuistWeb.API.WebhooksController do
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.PaginationMetadata
+  alias TuistWeb.Authentication
 
   plug(TuistWeb.Plugs.LoaderPlug)
 
@@ -183,7 +184,7 @@ defmodule TuistWeb.API.WebhooksController do
     attrs = body_params |> RequestParams.normalize() |> Map.take(["name", "url", "event_types", "signing_secret"])
     supplied_secret? = Map.has_key?(attrs, "signing_secret")
 
-    case Webhooks.create_endpoint(account.id, attrs) do
+    case Webhooks.create_endpoint(account.id, attrs, Authentication.authenticated_subject(conn)) do
       {:ok, endpoint, plaintext} ->
         conn
         |> put_status(:created)
@@ -191,6 +192,11 @@ defmodule TuistWeb.API.WebhooksController do
 
       {:error, :invalid_signing_secret} ->
         unprocessable(conn, "signing_secret must be at least 32 characters.")
+
+      {:error, :credentials_revoked} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
       {:error, changeset} ->
         unprocessable(conn, RequestParams.format_errors(changeset))

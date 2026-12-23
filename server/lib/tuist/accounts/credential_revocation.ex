@@ -69,26 +69,32 @@ defmodule Tuist.Accounts.CredentialRevocation do
   end
 
   defp revoke_account(%Account{id: account_id}, users) do
-    now = now()
-    project_ids = from(p in "projects", where: p.account_id == ^account_id, select: p.id)
-
     {:ok, {counts, session_tokens}} =
       Repo.transaction(fn ->
-        Repo.update_all(from(a in Account, where: a.id == ^account_id), set: [credentials_revoked_at: now])
-
+        # Users before the account, the order `Tuist.Accounts` locks them in.
         session_tokens = Enum.flat_map(users, &revoke_user/1)
+        counts = revoke_account_credentials(account_id, now())
 
-        counts = %{
-          users: length(users),
-          account_tokens: count(Repo.delete_all(from(t in AccountToken, where: t.account_id == ^account_id))),
-          project_tokens: count(Repo.delete_all(from(t in ProjectToken, where: t.project_id in subquery(project_ids))))
-        }
-
-        {counts, session_tokens}
+        {Map.put(counts, :users, length(users)), session_tokens}
       end)
 
     disconnect(session_tokens)
     {:ok, counts}
+  end
+
+  @doc """
+  Deletes the account's account and project tokens and rejects its account JWTs
+  issued at or before `revoked_at`, leaving user credentials alone. Returns how
+  many tokens of each kind it deleted. Callers run it in a transaction.
+  """
+  def revoke_account_credentials(account_id, revoked_at) do
+    project_ids = from(p in "projects", where: p.account_id == ^account_id, select: p.id)
+    Repo.update_all(from(a in Account, where: a.id == ^account_id), set: [credentials_revoked_at: revoked_at])
+
+    %{
+      account_tokens: count(Repo.delete_all(from(t in AccountToken, where: t.account_id == ^account_id))),
+      project_tokens: count(Repo.delete_all(from(t in ProjectToken, where: t.project_id in subquery(project_ids))))
+    }
   end
 
   # The same revocation a password reset performs, under the user row lock

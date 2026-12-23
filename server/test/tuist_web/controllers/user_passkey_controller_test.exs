@@ -9,7 +9,10 @@ defmodule TuistWeb.UserPasskeyControllerTest do
   alias Tuist.Accounts
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
+  alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
+  alias Tuist.Environment
+  alias Tuist.OAuth2.SSOClient
   alias Tuist.Repo
   alias Tuist.Time
   alias TuistWeb.RateLimit.Auth
@@ -357,7 +360,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
 
     assert Floki.find(document, "#sso-link #user-security-settings #passkey-registration") != []
     assert Floki.find(document, ".layout__content") == []
-    stub(Tuist.Environment, :email_auth_enabled?, fn -> false end)
+    stub(Environment, :email_auth_enabled?, fn -> false end)
 
     refute build_conn() |> get(~p"/users/log_in") |> html_response(200) =~ "passkey-login"
 
@@ -370,12 +373,12 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     assert signed_in |> recycle() |> get(~p"/users/settings/passkeys") |> response(404)
     assert signed_in |> recycle() |> post(~p"/users/settings/passkeys/options") |> response(404)
 
-    stub(Tuist.Environment, :email_auth_enabled?, fn -> true end)
+    stub(Environment, :email_auth_enabled?, fn -> true end)
     enable_mfa(user, now)
     pending = login(user)
     assert redirected_to(pending) == ~p"/users/mfa"
     {_conn, mfa_options} = authentication_options(pending, ~p"/users/mfa/passkey/options")
-    stub(Tuist.Environment, :email_auth_enabled?, fn -> false end)
+    stub(Environment, :email_auth_enabled?, fn -> false end)
 
     assert pending |> recycle() |> post(~p"/users/mfa/passkey/options") |> response(404)
 
@@ -548,6 +551,112 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     assert user |> login() |> get_session(:user_token)
   end
 
+  describe "an account an organization's SCIM created" do
+    setup do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      stub(Environment, :skip_email_confirmation?, fn -> false end)
+      stub(Environment, :sso_require_login_domain_verification?, fn -> true end)
+      :ok
+    end
+
+    for claim <- [:google, :password_reset] do
+      test "stops accepting the organization's passkey once the owner claims it through #{claim}" do
+        %{user: user, organization: organization} = provisioned = provisioned_user()
+        planted = authenticator()
+        organization_browser = sso_sign_in(provisioned)
+        planted_browser = register(organization_browser, planted, "Planted")
+        assert [%UserPasskey{name: "Planted"}] = UserPasskey.list(user)
+        planted_handle = user_handle(user)
+        {:ok, _} = Tuist.SCIM.deactivate_user(organization, user.id)
+
+        # Until someone claims it, the account is the organization's to use.
+        assert user.id == passkey_session(planted, planted_handle).user_id
+
+        owner_browser = claim(unquote(claim), user)
+        assert get_session(owner_browser, :user_token)
+
+        refute passkey_session(planted, planted_handle)
+        refute Accounts.get_user_session(get_session(planted_browser, :user_token))
+
+        # The owner's own passkey is theirs to keep, through later proofs too.
+        own = authenticator()
+        register(owner_browser, own, "Own")
+        claim(unquote(claim), user)
+        assert [%UserPasskey{name: "Own"}] = UserPasskey.list(user)
+        session = passkey_session(own, user_handle(user))
+        assert session.user_id == user.id
+        assert session.mfa_verified_at
+      end
+    end
+  end
+
+  defp provisioned_user do
+    unique = System.unique_integer([:positive])
+    issuer = "https://login.passkey-vendor-#{unique}.example"
+
+    organization =
+      organization_fixture(
+        sso_provider: :oauth2,
+        sso_organization_id: issuer,
+        oauth2_client_id: UUIDv7.generate(),
+        oauth2_client_secret: UUIDv7.generate(),
+        oauth2_authorize_url: issuer <> "/authorize",
+        oauth2_token_url: issuer <> "/token",
+        oauth2_user_info_url: issuer <> "/userinfo"
+      )
+
+    {:ok, user} = Tuist.SCIM.provision_user(organization, %{user_name: "victim-#{unique}@corp.example"})
+    %{user: user, organization: organization}
+  end
+
+  defp sso_sign_in(%{user: user, organization: organization}) do
+    expect(SSOClient, :exchange_token, fn _, "auth-code", _, _, _ -> {:ok, %{"access_token" => "access-token"}} end)
+    expect(SSOClient, :fetch_userinfo, fn _, "access-token" -> {:ok, %{"sub" => "x", "email" => user.email}} end)
+
+    build_conn()
+    |> init_test_session(%{
+      sso_organization_id: organization.id,
+      sso_state: "expected-state",
+      sso_route_provider: :oauth2
+    })
+    |> get("/users/auth/oauth2/callback?code=auth-code&state=expected-state")
+  end
+
+  defp claim(:google, user) do
+    auth = %Ueberauth.Auth{
+      provider: :google,
+      uid: "google-#{user.id}",
+      info: %Ueberauth.Auth.Info{email: user.email},
+      extra: %{raw_info: %{user: %{"hd" => nil, "email_verified" => true}}}
+    }
+
+    build_conn()
+    |> Map.put(:secret_key_base, TuistWeb.Endpoint.config(:secret_key_base))
+    |> init_test_session(%{})
+    |> assign(:ueberauth_auth, auth)
+    |> TuistWeb.AuthController.callback(%{})
+  end
+
+  defp claim(:password_reset, user) do
+    password = "Owner StrongP@ss #{System.unique_integer([:positive])}"
+    {token, user_token} = UserToken.build_email_token(Accounts.get_user_by_id(user.id), "reset_password")
+    Repo.insert!(user_token)
+    {:ok, _} = Accounts.reset_user_password(token, %{"password" => password})
+    post(build_conn(), ~p"/users/log_in", %{"user" => %{"email" => user.email, "password" => password}})
+  end
+
+  # Signs in with a passkey on a new browser; nil when the sign-in is refused.
+  defp passkey_session(authenticator, user_handle) do
+    {conn, options} = authentication_options(build_conn(), ~p"/users/log_in/passkey/options")
+    # Each passkey answers a challenge only once per second.
+    Repo.update_all(UserPasskey, set: [last_challenge_issued_at: nil])
+
+    signed_in =
+      conn |> recycle() |> post(~p"/users/log_in/passkey", sign_assertion(authenticator, options, user_handle))
+
+    if token = get_session(signed_in, :user_token), do: Accounts.get_user_session(token)
+  end
+
   defp login(user) do
     post(build_conn(), ~p"/users/log_in", %{"user" => %{"email" => user.email, "password" => valid_user_password()}})
   end
@@ -665,7 +774,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
   end
 
   defp origin do
-    uri = URI.parse(Tuist.Environment.app_url(route_type: :app))
+    uri = URI.parse(Environment.app_url(route_type: :app))
     URI.to_string(%URI{scheme: uri.scheme, host: uri.host, port: uri.port})
   end
 

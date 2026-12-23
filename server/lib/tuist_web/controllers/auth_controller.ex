@@ -315,7 +315,7 @@ defmodule TuistWeb.AuthController do
   defp record_returning_mailbox_proof(user, auth) do
     if Accounts.instance_email_provider?(auth.provider) and provider_email_verified?(auth) and
          is_binary(auth.info.email) and String.downcase(auth.info.email) == user.email do
-      {:ok, user} = Accounts.record_mailbox_proof(user)
+      {:ok, user} = Accounts.record_returning_mailbox_proof(user)
       user
     else
       user

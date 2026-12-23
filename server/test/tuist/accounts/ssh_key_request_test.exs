@@ -57,6 +57,13 @@ defmodule Tuist.Accounts.SSHKeyRequestTest do
     assert {:error, :not_found} = SSHKeyRequest.approve(code, user, session)
   end
 
+  test "a sign-in revoked before the approval approves nothing", %{user: user, session: session} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+    UserMFA.revoke_sessions(user)
+    assert {:error, :reauthentication_required} = SSHKeyRequest.approve(code, user, session)
+    assert SSHKeyRequest.status(code, @line) == :pending
+  end
+
   test "a new request replaces the key's earlier code", %{user: user, session: session} do
     {:ok, first, _} = SSHKeyRequest.start(@line, nil)
     {:ok, second, _} = SSHKeyRequest.start(@line, nil)

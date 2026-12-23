@@ -28,17 +28,23 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
   def connect(_, _, _), do: {:error, :invalid_token}
 
   def disconnect(account_id, user) do
-    mutate(account_id, user, fn account ->
-      case get(account.id) do
-        nil ->
-          {:ok, nil}
+    mutate(account_id, user, fn account -> revoke(account.id) end)
+  end
 
-        integration ->
-          integration
-          |> Ecto.Changeset.change(enabled: false, status: :disconnecting, provider_token: nil, token_fingerprint: nil)
-          |> Repo.update()
-      end
-    end)
+  @doc """
+  Forgets the token and disables the integration, inside the transaction of a
+  caller that holds the account's row. `AmpReconciler` then removes its workload.
+  """
+  def revoke(account_id) do
+    case get(account_id) do
+      nil ->
+        {:ok, nil}
+
+      integration ->
+        integration
+        |> Ecto.Changeset.change(enabled: false, status: :disconnecting, provider_token: nil, token_fingerprint: nil)
+        |> Repo.update()
+    end
   end
 
   # Lifecycle writes must commit before commands reach the node: a transaction

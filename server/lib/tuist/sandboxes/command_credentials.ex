@@ -320,9 +320,12 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       from s in Sandbox,
         join: c in SandboxCommand,
         on: c.sandbox_id == s.id,
+        join: a in assoc(s, :account),
         where:
           s.id == ^sandbox_id and s.account_id == ^account_id and c.id == ^command_id and c.account_id == ^account_id and
             c.status == :running,
+        # Revoking the account's credentials ends those of commands already running.
+        where: is_nil(a.credentials_revoked_at) or c.inserted_at > a.credentials_revoked_at,
         preload: [:account]
 
     with %Sandbox{account: account} = sandbox <- Repo.one(query),

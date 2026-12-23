@@ -41,8 +41,11 @@ defmodule TuistWeb.Components.AmpWorkspaces do
     socket = load(socket)
     attrs = Map.new(["workspace_id", "project_id"], &{&1, params |> Map.get(&1, "") |> String.trim()})
 
-    case Accounts.create_amp_workspace_connection(socket.assigns.account, attrs) do
+    connect = fn -> Accounts.create_amp_workspace_connection(socket.assigns.account, attrs) end
+
+    case Accounts.issue_account_access(socket.assigns.current_user, connect) do
       {:ok, _connection} -> {:noreply, socket |> load() |> close_modal()}
+      {:error, :credentials_revoked} -> {:noreply, close_modal(socket)}
       {:error, changeset} -> {:noreply, assign(socket, error: connect_error(changeset))}
     end
   end

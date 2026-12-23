@@ -95,6 +95,43 @@ defmodule TuistWeb.AgentAuthControllerTest do
                Repo.get!(AgentRegistration, String.replace_prefix(response["registration_id"], "reg_", ""))
     end
 
+    for type <- ["api_key", "access_token"] do
+      test "claiming an account SCIM created by code ends its earlier access and issues a working #{type}", %{conn: conn} do
+        email = AccountsFixtures.unique_user_email()
+        {:ok, user} = Tuist.SCIM.provision_user(AccountsFixtures.organization_fixture(), %{user_name: email})
+        earlier = Accounts.generate_user_session_token(user)
+
+        response =
+          conn
+          |> post("/agent/auth", %{
+            "type" => "identity_assertion",
+            "assertion_type" => "verified_email",
+            "assertion" => email,
+            "requested_credential_type" => unquote(type)
+          })
+          |> json_response(200)
+
+        assert_delivered_email_matches(%{to: [{_, ^email}], html_body: html_body})
+
+        otp =
+          build_conn()
+          |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
+          |> html_response(200)
+          |> extract_otp()
+
+        claimed =
+          build_conn()
+          |> post("/agent/auth/claim/complete", %{"claim_token" => response["claim_token"], "otp" => otp})
+          |> json_response(200)
+
+        refute Accounts.get_user_by_session_token(earlier)
+        account_id = user.account.id
+
+        assert %AuthenticatedAccount{account: %{id: ^account_id}} =
+                 Authentication.authenticated_subject(claimed["credential"])
+      end
+    end
+
     test "claiming an unconfirmed account by code drops the password set before confirmation", %{conn: conn} do
       email = AccountsFixtures.unique_user_email()
       password = "StrongP@ssword!2036"

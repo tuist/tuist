@@ -20,11 +20,11 @@ msgstr ""
 
 #: lib/tuist_web/components/amp_integration.ex:228
 #: lib/tuist_web/components/amp_integration.ex:269
-#: lib/tuist_web/components/amp_workspaces.ex:214
-#: lib/tuist_web/components/claude_integration.ex:615
+#: lib/tuist_web/components/amp_workspaces.ex:217
+#: lib/tuist_web/components/claude_integration.ex:616
 #: lib/tuist_web/components/devin_integration.ex:203
 #: lib/tuist_web/components/devin_integration.ex:236
-#: lib/tuist_web/components/gemini_integration.ex:421
+#: lib/tuist_web/components/gemini_integration.ex:429
 #: lib/tuist_web/live/integrations_live.html.heex:193
 #: lib/tuist_web/live/integrations_live.html.heex:308
 #: lib/tuist_web/live/integrations_live.html.heex:377
@@ -202,13 +202,13 @@ msgstr ""
 
 #: lib/tuist_web/components/amp_integration.ex:124
 #: lib/tuist_web/components/amp_integration.ex:235
-#: lib/tuist_web/components/amp_workspaces.ex:221
-#: lib/tuist_web/components/claude_integration.ex:361
-#: lib/tuist_web/components/claude_integration.ex:622
+#: lib/tuist_web/components/amp_workspaces.ex:224
+#: lib/tuist_web/components/claude_integration.ex:362
+#: lib/tuist_web/components/claude_integration.ex:623
 #: lib/tuist_web/components/devin_integration.ex:130
 #: lib/tuist_web/components/devin_integration.ex:210
-#: lib/tuist_web/components/gemini_integration.ex:251
-#: lib/tuist_web/components/gemini_integration.ex:428
+#: lib/tuist_web/components/gemini_integration.ex:259
+#: lib/tuist_web/components/gemini_integration.ex:436
 #: lib/tuist_web/live/integrations_live.html.heex:815
 #: lib/tuist_web/live/integrations_live.html.heex:867
 #: lib/tuist_web/live/integrations_live.html.heex:1038
@@ -232,10 +232,10 @@ msgstr ""
 #: lib/tuist_web/components/amp_integration.ex:116
 #: lib/tuist_web/components/amp_integration.ex:244
 #: lib/tuist_web/components/amp_integration.ex:276
-#: lib/tuist_web/components/amp_workspaces.ex:133
+#: lib/tuist_web/components/amp_workspaces.ex:136
 #: lib/tuist_web/components/devin_integration.ex:121
 #: lib/tuist_web/components/devin_integration.ex:243
-#: lib/tuist_web/components/gemini_integration.ex:289
+#: lib/tuist_web/components/gemini_integration.ex:297
 #: lib/tuist_web/live/integrations_live.html.heex:793
 #: lib/tuist_web/live/integrations_live.html.heex:967
 #: lib/tuist_web/live/integrations_live.html.heex:1286
@@ -692,32 +692,32 @@ msgstr ""
 msgid "Your access to repositories depends on your Entire and Tuist integration setup."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:143
+#: lib/tuist_web/components/amp_workspaces.ex:146
 #, elixir-autogen, elixir-format
 msgid "Connect an Amp workspace"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:104
+#: lib/tuist_web/components/amp_workspaces.ex:107
 #, elixir-autogen, elixir-format
 msgid "Connect workspace"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:126
+#: lib/tuist_web/components/amp_workspaces.ex:129
 #, elixir-autogen, elixir-format
 msgid "Connected %{time}"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:174
+#: lib/tuist_web/components/amp_workspaces.ex:177
 #, elixir-autogen, elixir-format
 msgid "Copy command"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:59
+#: lib/tuist_web/components/amp_workspaces.ex:62
 #, elixir-autogen, elixir-format
 msgid "This Amp workspace is already connected."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:118
+#: lib/tuist_web/components/amp_workspaces.ex:121
 #, elixir-autogen, elixir-format
 msgid "Workspace %{id}"
 msgstr ""
@@ -727,7 +727,7 @@ msgstr ""
 msgid "Connect your Amp workspaces to Tuist."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:95
+#: lib/tuist_web/components/amp_workspaces.ex:98
 #, elixir-autogen, elixir-format
 msgid "Let Orbs in your Amp workspaces sign in to Tuist without a stored token. They get CI access, including cache uploads, to every project in this account."
 msgstr ""
@@ -737,271 +737,272 @@ msgstr ""
 msgid "Orb provider"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:93
+#: lib/tuist_web/components/amp_workspaces.ex:96
 #, elixir-autogen, elixir-format
 msgid "Workspace sign-in"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:62
+#: lib/tuist_web/components/amp_workspaces.ex:65
 #, elixir-autogen, elixir-format
 msgid "Enter the workspace ID, a UUID such as 123e4567-e89b-12d3-a456-426614174000."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:191
-#: lib/tuist_web/components/claude_integration.ex:519
+#: lib/tuist_web/components/amp_workspaces.ex:194
+#: lib/tuist_web/components/claude_integration.ex:520
 #, elixir-autogen, elixir-format
 msgid "Workspace ID"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:124
+#: lib/tuist_web/components/amp_workspaces.ex:127
 #, elixir-autogen, elixir-format
 msgid "All projects"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:65
+#: lib/tuist_web/components/amp_workspaces.ex:68
 #, elixir-autogen, elixir-format
 msgid "Enter the project ID as a UUID, or leave it empty for the whole workspace."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:160
+#: lib/tuist_web/components/amp_workspaces.ex:163
 #, elixir-autogen, elixir-format
 msgid "In a thread of the workspace that runs in an Orb, print its workspace and project IDs:"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:203
+#: lib/tuist_web/components/amp_workspaces.ex:206
 #, elixir-autogen, elixir-format
 msgid "Optional. Leave empty for every project in the workspace."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:181
+#: lib/tuist_web/components/amp_workspaces.ex:184
 #, elixir-autogen, elixir-format
 msgid "Paste the workspace ID below. Add the project ID to limit access to that Amp project's Orbs. Those Orbs get CI access, including cache uploads, to every project in this account."
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:122
+#: lib/tuist_web/components/amp_workspaces.ex:125
 #, elixir-autogen, elixir-format
 msgid "Project %{id}"
 msgstr ""
 
-#: lib/tuist_web/components/amp_workspaces.ex:201
+#: lib/tuist_web/components/amp_workspaces.ex:204
 #, elixir-autogen, elixir-format
 msgid "Project ID"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:268
-#: lib/tuist_web/components/claude_integration.ex:406
+#: lib/tuist_web/components/claude_integration.ex:269
+#: lib/tuist_web/components/claude_integration.ex:407
 #, elixir-autogen, elixir-format
 msgid "API key"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:233
+#: lib/tuist_web/components/claude_integration.ex:234
 #, elixir-autogen, elixir-format
 msgid "Anthropic answered %{status}: %{message}"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:197
+#: lib/tuist_web/components/claude_integration.ex:198
 #, elixir-autogen, elixir-format
 msgid "Anthropic rejected the request: %{message}"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:491
+#: lib/tuist_web/components/claude_integration.ex:492
 #, elixir-autogen, elixir-format
 msgid "Audience"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:396
+#: lib/tuist_web/components/claude_integration.ex:397
 #, elixir-autogen, elixir-format
 msgid "Connect Claude Managed Agents"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:362
-#: lib/tuist_web/components/gemini_integration.ex:252
+#: lib/tuist_web/components/claude_integration.ex:363
+#: lib/tuist_web/components/gemini_integration.ex:260
 #, elixir-autogen, elixir-format
 msgid "Connect environment"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:623
-#: lib/tuist_web/components/gemini_integration.ex:429
+#: lib/tuist_web/components/claude_integration.ex:624
+#: lib/tuist_web/components/gemini_integration.ex:437
 #, elixir-autogen, elixir-format
 msgid "Connecting…"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:319
+#: lib/tuist_web/components/claude_integration.ex:320
 #, elixir-autogen, elixir-format
 msgid "Copy %{label}"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:98
+#: lib/tuist_web/components/claude_integration.ex:99
 #, elixir-autogen, elixir-format
 msgid "Could not connect the environment. It may already be connected."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:237
+#: lib/tuist_web/components/claude_integration.ex:238
 #, elixir-autogen, elixir-format
 msgid "Could not reach Anthropic. Try again."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:580
-#: lib/tuist_web/components/gemini_integration.ex:376
+#: lib/tuist_web/components/claude_integration.ex:581
+#: lib/tuist_web/components/gemini_integration.ex:384
 #, elixir-autogen, elixir-format
 msgid "Environment ID"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:590
-#: lib/tuist_web/components/gemini_integration.ex:386
+#: lib/tuist_web/components/claude_integration.ex:591
+#: lib/tuist_web/components/gemini_integration.ex:394
 #, elixir-autogen, elixir-format
 msgid "Environment key"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:547
+#: lib/tuist_web/components/claude_integration.ex:548
 #, elixir-autogen, elixir-format
 msgid "Federation rule ID"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:481
+#: lib/tuist_web/components/claude_integration.ex:482
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:269
+#: lib/tuist_web/components/claude_integration.ex:270
 #, elixir-autogen, elixir-format
 msgid "No credentials"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:441
+#: lib/tuist_web/components/claude_integration.ex:442
 #, elixir-autogen, elixir-format
 msgid "Open the authentication history"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:505
+#: lib/tuist_web/components/claude_integration.ex:506
 #, elixir-autogen, elixir-format
 msgid "Organization ID"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:598
-#: lib/tuist_web/components/claude_integration.ex:603
-#: lib/tuist_web/components/gemini_integration.ex:404
-#: lib/tuist_web/components/gemini_integration.ex:409
+#: lib/tuist_web/components/claude_integration.ex:599
+#: lib/tuist_web/components/claude_integration.ex:604
+#: lib/tuist_web/components/gemini_integration.ex:412
+#: lib/tuist_web/components/gemini_integration.ex:417
 #, elixir-autogen, elixir-format
 msgid "Sandbox shape"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:496
+#: lib/tuist_web/components/claude_integration.ex:497
 #, elixir-autogen, elixir-format
 msgid "Scope"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:533
+#: lib/tuist_web/components/claude_integration.ex:534
 #, elixir-autogen, elixir-format
 msgid "Service account ID"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:486
+#: lib/tuist_web/components/claude_integration.ex:487
 #, elixir-autogen, elixir-format
 msgid "Subject prefix"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:452
+#: lib/tuist_web/components/claude_integration.ex:453
 #, elixir-autogen, elixir-format
 msgid "Anthropic API key"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:208
+#: lib/tuist_web/components/claude_integration.ex:209
 #, elixir-autogen, elixir-format
 msgid "Anthropic rejected the API key. Check that you copied all of it."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:348
+#: lib/tuist_web/components/claude_integration.ex:349
 #, elixir-autogen, elixir-format
 msgid "Run Claude Managed Agents sessions on Tuist sandboxes."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:413
+#: lib/tuist_web/components/claude_integration.ex:414
 #, elixir-autogen, elixir-format
 msgid "Federated identity"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:226
+#: lib/tuist_web/components/claude_integration.ex:227
 #, elixir-autogen, elixir-format
 msgid "Anthropic has no environment with this ID in the credential's workspace. Check the ID, and that the credential belongs to the environment's workspace."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:219
+#: lib/tuist_web/components/claude_integration.ex:220
 #, elixir-autogen, elixir-format
 msgid "Anthropic refused the federated token. Set the federation rule's scope to workspace:developer."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:190
+#: lib/tuist_web/components/claude_integration.ex:191
 #, elixir-autogen, elixir-format
 msgid "Anthropic rejected the token. Check that the rule uses the issuer URL and subject prefix above and names this service account. The authentication history in the Claude Console shows the reason."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:99
-#: lib/tuist_web/components/gemini_integration.ex:104
+#: lib/tuist_web/components/claude_integration.ex:100
+#: lib/tuist_web/components/gemini_integration.ex:100
+#: lib/tuist_web/components/gemini_integration.ex:112
 #, elixir-autogen, elixir-format
 msgid "Could not connect the environment."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:458
+#: lib/tuist_web/components/claude_integration.ex:459
 #, elixir-autogen, elixir-format
 msgid "Needs the developer role in the environment's workspace. Stored encrypted. Use a federated identity for environments you rely on."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:562
+#: lib/tuist_web/components/claude_integration.ex:563
 #, elixir-autogen, elixir-format
 msgid "Self-hosted environment"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:212
+#: lib/tuist_web/components/claude_integration.ex:213
 #, elixir-autogen, elixir-format
 msgid "This API key cannot read the environment. Use a key with the developer role in the environment's workspace."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:201
+#: lib/tuist_web/components/claude_integration.ex:202
 #, elixir-autogen, elixir-format
 msgid "This environment is not self-hosted. Create a self-hosted environment in the Claude Console."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:119
-#: lib/tuist_web/components/claude_integration.ex:131
-#: lib/tuist_web/components/gemini_integration.ex:133
+#: lib/tuist_web/components/claude_integration.ex:120
+#: lib/tuist_web/components/claude_integration.ex:132
 #: lib/tuist_web/components/gemini_integration.ex:141
+#: lib/tuist_web/components/gemini_integration.ex:149
 #, elixir-autogen, elixir-format
 msgid "can't be blank"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:573
+#: lib/tuist_web/components/claude_integration.ex:574
 #, elixir-autogen, elixir-format
 msgid "Claude Console"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:566
+#: lib/tuist_web/components/claude_integration.ex:567
 #, elixir-autogen, elixir-format
 msgid "Create one in the %{link}, open it and click Generate environment key."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:469
+#: lib/tuist_web/components/claude_integration.ex:470
 #, elixir-autogen, elixir-format
 msgid "In %{link}, connect a Custom OIDC workload with these values and add its service account to the environment's workspace."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:476
+#: lib/tuist_web/components/claude_integration.ex:477
 #, elixir-autogen, elixir-format
 msgid "Workload identity"
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:507
+#: lib/tuist_web/components/claude_integration.ex:508
 #, elixir-autogen, elixir-format
 msgid "Settings → Organization in the Claude Console."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:521
+#: lib/tuist_web/components/claude_integration.ex:522
 #, elixir-autogen, elixir-format
 msgid "Settings → Workspaces in the Claude Console. Use the workspace that runs the environment."
 msgstr ""
 
-#: lib/tuist_web/components/claude_integration.ex:535
-#: lib/tuist_web/components/claude_integration.ex:549
+#: lib/tuist_web/components/claude_integration.ex:536
+#: lib/tuist_web/components/claude_integration.ex:550
 #, elixir-autogen, elixir-format
 msgid "Shown when Connect workload finishes, and on the federation rule's page in Workload identity."
 msgstr ""
@@ -1012,67 +1013,67 @@ msgstr ""
 msgid "Lets merge request pipelines save cache volumes (read_api scope), and sandbox prebuilds read and clone your projects (read_api and read_repository scopes)."
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:302
+#: lib/tuist_web/components/gemini_integration.ex:310
 #, elixir-autogen, elixir-format
 msgid "Connect Gemini Managed Agents"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:272
+#: lib/tuist_web/components/gemini_integration.ex:280
 #, elixir-autogen, elixir-format
 msgid "Copy environment ID"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:100
+#: lib/tuist_web/components/gemini_integration.ex:108
 #, elixir-autogen, elixir-format
 msgid "Could not connect the environment. Check the ID or whether it is already connected."
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:92
+#: lib/tuist_web/components/gemini_integration.ex:93
 #, elixir-autogen, elixir-format
 msgid "Could not create a Gemini environment. Try again."
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:312
+#: lib/tuist_web/components/gemini_integration.ex:320
 #, elixir-autogen, elixir-format
 msgid "Create with API key"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:319
+#: lib/tuist_web/components/gemini_integration.ex:327
 #, elixir-autogen, elixir-format
 msgid "Existing environment"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:362
+#: lib/tuist_web/components/gemini_integration.ex:370
 #, elixir-autogen, elixir-format
 msgid "Gemini API key"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:401
+#: lib/tuist_web/components/gemini_integration.ex:409
 #, elixir-autogen, elixir-format
 msgid "Gemini Linux"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:352
+#: lib/tuist_web/components/gemini_integration.ex:360
 #, elixir-autogen, elixir-format
 msgid "Google AI Studio"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:85
+#: lib/tuist_web/components/gemini_integration.ex:86
 #, elixir-autogen, elixir-format
 msgid "Google rejected the Gemini API key. Check that you copied all of it."
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:400
+#: lib/tuist_web/components/gemini_integration.ex:408
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:238
+#: lib/tuist_web/components/gemini_integration.ex:246
 #, elixir-autogen, elixir-format
 msgid "Run Google Gemini Managed Agents on Tuist sandboxes."
 msgstr ""
 
-#: lib/tuist_web/components/gemini_integration.ex:344
+#: lib/tuist_web/components/gemini_integration.ex:352
 #, elixir-autogen, elixir-format
 msgid "Tuist uses your Gemini API key once to create a self-hosted environment on Google's API, stores only the returned environment key encrypted, and never persists your API key."
 msgstr ""

@@ -57,7 +57,9 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     with :ok <- validate_template(socket),
          {:ok, claims} <- decode_claims(claims_input, socket.assigns.oidc_template),
          {:ok, _policy} <-
-           Accounts.create_oidc_trust_policy(account, attrs |> Map.put("claims", claims) |> put_grant_profile(socket)) do
+           Accounts.issue_account_access(socket.assigns.current_user, fn ->
+             Accounts.create_oidc_trust_policy(account, attrs |> Map.put("claims", claims) |> put_grant_profile(socket))
+           end) do
       {:noreply,
        socket
        |> assign(oidc_trust_policies: Accounts.list_oidc_trust_policies(account))

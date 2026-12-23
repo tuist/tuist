@@ -506,6 +506,33 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     assert is_binary(kid)
   end
 
+  test "a browser claim is refused once its session was revoked" do
+    user = AccountsFixtures.user_fixture()
+    registration = build_conn() |> post("/agent/identity", %{"type" => "anonymous"}) |> json_response(200)
+
+    claim =
+      build_conn()
+      |> post("/agent/identity/claim", %{"claim_token" => registration["claim_token"], "email" => user.email})
+      |> json_response(200)
+
+    params = claim["claim_attempt"]["verification_uri"] |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+
+    session =
+      user |> Tuist.Accounts.generate_user_session_token(%{auth_method: :password}) |> Tuist.Accounts.get_user_session()
+
+    attrs = %{
+      claim_view_token: params["claim_attempt_token"],
+      user_code: claim["claim_attempt"]["user_code"],
+      user: user,
+      user_session: session
+    }
+
+    UserMFA.revoke_sessions(user)
+    assert {:error, :mfa_required} = Tuist.Accounts.confirm_protocol_agent_claim(attrs)
+    stored = Repo.get!(AgentRegistration, String.replace_prefix(registration["registration_id"], "reg_", ""))
+    assert stored.status == :pending
+  end
+
   @tag :agent_claim_mfa
   test "browser claims require authoritative MFA proof but accept a verified session" do
     user = AccountsFixtures.user_fixture()
