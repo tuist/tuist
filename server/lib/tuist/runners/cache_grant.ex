@@ -48,12 +48,9 @@ defmodule Tuist.Runners.CacheGrant do
           "platform" => platform(Keyword.get(opts, :platform))
         }
 
-        payload = JSON.encode!(claims)
-        header = Map.merge(header(jwk), mldsa65_header(payload))
-
         {_, token} =
           jwk
-          |> JOSE.JWS.sign(payload, header)
+          |> JOSE.JWT.sign(header(jwk), claims)
           |> JOSE.JWS.compact()
 
         token
@@ -72,50 +69,7 @@ defmodule Tuist.Runners.CacheGrant do
   # `kid` lets a CLI that pins several keys pick the one that signed. It is
   # the key's RFC 7638 thumbprint, which the CLI computes from its pinned key
   # the same way. Released CLIs ignore it.
-  defp header(jwk), do: %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk), "typ" => "JWT"}
-
-  @mldsa65_context "tuist-cache-grant"
-
-  @doc """
-  The FIPS 204 context string of the grant's ML-DSA-65 signature.
-  """
-  def mldsa65_context, do: @mldsa65_context
-
-  # The post-quantum half of a hybrid grant, off until
-  # TUIST_CACHE_GRANT_MLDSA65_SEED is set (server overrides Secret, so turning
-  # it on or off takes a restart, not a deploy). `mldsa65_sig` is an ML-DSA-65
-  # signature, with the context above, over the base64url payload segment
-  # exactly as the token carries it; `mldsa65_kid` names its key (see
-  # mldsa65_key_id/1). Both sit in the Ed25519-signed protected header, which
-  # released CLIs read only for `alg`, so they keep accepting the grant. A
-  # CLI that pins the ML-DSA key verifies both signatures. A broken seed or
-  # an unloaded NIF drops only this half, never the grant.
-  defp mldsa65_header(payload) do
-    with seed when is_binary(seed) <- Environment.cache_grant_mldsa65_seed(),
-         {:ok, seed} <- Base.decode64(seed),
-         {:ok, public_key} <- MLDSA.public_key(seed),
-         {:ok, signature} <-
-           MLDSA.sign(Base.url_encode64(payload, padding: false), seed, @mldsa65_context) do
-      %{"mldsa65_kid" => mldsa65_key_id(public_key), "mldsa65_sig" => Base.url_encode64(signature, padding: false)}
-    else
-      nil ->
-        %{}
-
-      error ->
-        Logger.warning("runners: cache grant minted without its ML-DSA-65 signature: #{inspect(error)}")
-        %{}
-    end
-  end
-
-  @doc """
-  The RFC 7638 thumbprint of an ML-DSA-65 public key as an `AKP` JWK
-  (draft-ietf-cose-dilithium: required members `alg`, `kty` and `pub`).
-  """
-  def mldsa65_key_id(public_key) do
-    ~s({"alg":"ML-DSA-65","kty":"AKP","pub":"#{Base.url_encode64(public_key, padding: false)}"})
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.url_encode64(padding: false)
-  end
+  defp header(jwk), do: %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk)}
 
   # A grant without `kid` predates the header; one with it must name this key.
   defp key_id_matches?(jwk, token) do

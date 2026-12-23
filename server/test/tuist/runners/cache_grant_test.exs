@@ -74,47 +74,6 @@ defmodule Tuist.Runners.CacheGrantTest do
     assert {:error, :invalid_runner_grant} = CacheGrant.runner_site(resign.(%{"alg" => "EdDSA", "kid" => "other"}), 42)
   end
 
-  test "adds an ML-DSA-65 signature over the payload once a seed is configured" do
-    {private_pem, _} = keypair()
-    stub(Environment, :cache_grant_private_key, fn -> private_pem end)
-    jwk = JOSE.JWK.from_pem(private_pem)
-    seed = MLDSA.generate_seed()
-    {:ok, mldsa_public} = MLDSA.public_key(seed)
-
-    stub(Environment, :cache_grant_mldsa65_seed, fn -> nil end)
-    classical = CacheGrant.mint(42, platform: :linux, site: "gra")
-    refute classical |> JOSE.JWS.peek_protected() |> JSON.decode!() |> Map.has_key?("mldsa65_sig")
-
-    stub(Environment, :cache_grant_mldsa65_seed, fn -> Base.encode64(seed) end)
-    # The CLI sends the grant as a request header and the runner paths cap it at 8 KiB.
-    long_site = String.duplicate("s", 200)
-    token = CacheGrant.mint(42, platform: :macos, site: long_site)
-    assert byte_size(token) <= 8192
-
-    # Released CLIs and runner routing verify the Ed25519 half as before.
-    assert {true, %JOSE.JWT{fields: %{"scope" => "account-42"}}, _} = JOSE.JWT.verify_strict(jwk, ["EdDSA"], token)
-    assert {:ok, :macos, ^long_site} = CacheGrant.runner_site(token, 42)
-
-    [_header, payload, _signature] = String.split(token, ".")
-    header = token |> JOSE.JWS.peek_protected() |> JSON.decode!()
-    {:ok, mldsa_sig} = Base.url_decode64(header["mldsa65_sig"], padding: false)
-
-    assert header["mldsa65_kid"] == CacheGrant.mldsa65_key_id(mldsa_public)
-    assert MLDSA.verify(payload, mldsa_sig, mldsa_public, "tuist-cache-grant")
-    refute MLDSA.verify(payload, mldsa_sig, mldsa_public)
-
-    [_, other_payload, _] = 43 |> CacheGrant.mint(platform: :macos, site: long_site) |> String.split(".")
-    refute MLDSA.verify(other_payload, mldsa_sig, mldsa_public, "tuist-cache-grant")
-
-    # A broken seed costs the post-quantum half, never the grant.
-    for broken <- ["not base64!", Base.encode64("short")] do
-      stub(Environment, :cache_grant_mldsa65_seed, fn -> broken end)
-      fallback = CacheGrant.mint(42, platform: :linux, site: "gra")
-      assert {:ok, :linux, "gra"} = CacheGrant.runner_site(fallback, 42)
-      refute fallback |> JOSE.JWS.peek_protected() |> JSON.decode!() |> Map.has_key?("mldsa65_sig")
-    end
-  end
-
   test "mint/1 returns nil for a non-integer account id" do
     assert CacheGrant.mint("42") == nil
     assert CacheGrant.mint(nil) == nil

@@ -1203,19 +1203,6 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The Base64 32-byte ML-DSA-65 seed that adds a post-quantum signature to
-  cache-signing grants (`Tuist.Runners.CacheGrant`). Unset mints Ed25519-only
-  grants. Managed environments set it in the server overrides Secret, never
-  in Helm values; see `docs/signature-algorithms.md`.
-  """
-  def cache_grant_mldsa65_seed(secrets \\ secrets()) do
-    case System.get_env("TUIST_CACHE_GRANT_MLDSA65_SEED") || get([:cache_grant, :mldsa65_seed], secrets) do
-      "" -> nil
-      seed -> seed
-    end
-  end
-
-  @doc """
   The `aud` claim stamped on cache-signing grants, pinned per environment
   so a grant minted for one env can't be replayed in another. Must match
   the audience the EE CLI enforces.

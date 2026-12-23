@@ -58,74 +58,22 @@ code's default or the chart, delete it from the overrides objects, and drop
 - Released CLIs (before this change) check only `alg == "EdDSA"` and the
   signature, so they accept grants with or without `kid`.
 
-### Hybrid ML-DSA-65 grants
+### No ML-DSA for grants
 
-A grant stays one compact EdDSA JWS, so every runner path that carries it
-(dispatch, the cache-volume agents, the Linux and macOS job hooks) and every
-released CLI keeps working. With `TUIST_CACHE_GRANT_MLDSA65_SEED` set, the
-server adds two members to the protected header:
-
-- `mldsa65_sig`: an ML-DSA-65 (FIPS 204) signature, base64url without
-  padding, over the token's payload segment (the base64url ASCII exactly as
-  the token carries it), with the context string `tuist-cache-grant`.
-- `mldsa65_kid`: the RFC 7638 thumbprint of the ML-DSA key as an `AKP` JWK
-  (draft-ietf-cose-dilithium): SHA-256 of
-  `{"alg":"ML-DSA-65","kty":"AKP","pub":"<base64url public key>"}`,
-  base64url.
-
-The Ed25519 signature covers the header, and so the ML-DSA members; the
-ML-DSA signature covers the claims. Released CLIs ignore the new members:
-both verifiers TuistCacheEE has shipped (50d448a, and 370c5a9 from
-2026-12-04) read only `alg`, `kid` and `crit` from the header, and the server
-never sets `crit`. The proposed CLI verifier
-change, for Marek Fort and Eduardo Nunes to review before any TuistCacheEE
-branch changes:
-
-1. Pin one ML-DSA-65 public key next to the Ed25519 one, verified with
-   CryptoKit's `MLDSA65.PublicKey.isValidSignature(_:for:context:)`. That
-   needs macOS 26, so it sits behind `#available(macOS 26, *)` while the CLI
-   deploys to macOS 15. swift-crypto does not help: on Apple platforms it
-   re-exports CryptoKit, and the repository pins 3.15.1, which predates its
-   ML-DSA (4.0). Runner VMs run macOS 26 (Tahoe) or later, which is where
-   grants are used.
-2. After the Ed25519 check passes, if `mldsa65_sig` is present, require
-   `mldsa65_kid` to name the pinned ML-DSA key and the signature to verify;
-   otherwise reject the grant (fall back to the MAC). If it is absent, accept
-   on Ed25519 alone, as it does on macOS before 26, which cannot check
-   ML-DSA. That release is safe to ship before the server signs.
-3. A later release requires `mldsa65_sig`, and on macOS before 26 rejects
-   every grant (the MAC default, as on a developer machine). Only then does
-   forging Ed25519 stop being enough, as with licenses. It ships once the
-   server has signed every grant for longer than the oldest CLI runner jobs
-   use.
-
-Size: the members add about 4.5 KB. A grant is about 6.4 KB, under the 8 KiB
-that `tuist-cache-volume`, the CLI (`ServerClientRunnerHeadersMiddleware`,
-which sends it as `x-tuist-runner-grant` on every server request) and
-`runner_site/2` accept, and under ingress-nginx's 8 KiB header line and
-Bandit's 10,000-byte header limit. The margin is about 1.7 KB, so the claims
-must stay small.
-
-Switch: `TUIST_CACHE_GRANT_MLDSA65_SEED` (Base64 32-byte seed) in the
-`tuist-tuist-server-overrides` Secret, so it turns on and off with a restart
-and no deploy. Unset means Ed25519-only grants. A malformed seed or an
-unloaded NIF drops only the ML-DSA members, with a warning, and never the
-grant. Pedro generates the seed on a trusted machine and stores it in each
-environment's 1Password vault; the public key goes into TuistCacheEE.
+Grants stay Ed25519. A forged grant only lets an account's runners treat
+artifacts from that account's own cache as local hits, and an attacker would
+still need to get artifacts into that cache, so a hybrid signature isn't
+worth a 6.4 KB grant and a macOS 26-only verifier (decided 2026-12-23). A
+hybrid design that kept the grant one compact EdDSA JWS, with `mldsa65_sig`
+and `mldsa65_kid` in the protected header, shipped dark in bf993129f9 and
+was removed unused; released CLIs ignore unknown header members, so it can
+come back without a flag day.
 
 ### Rollout
 
-1. Done: the server and a CLI release with the new verifier shipped, and
-   every grant carries `kid` (on everywhere since 2026-12-05; the switch was
-   removed on 2026-12-19). Released CLIs ignore the header.
-2. Done, dark: the server adds `mldsa65_sig` and `mldsa65_kid` when the seed
-   is set. No environment sets it.
-3. A CLI release with verifier step 2 above and the pinned ML-DSA key.
-4. Set the seed in staging, check a runner job's grant verifies with a new
-   CLI and still gives cache hits with an old one, then canary and
-   production (each a canary or production elevation). Revert: delete the
-   key from the Secret and restart.
-5. A CLI release requires the ML-DSA signature (verifier step 3).
+Done: the server and a CLI release with the new verifier shipped, and every
+grant carries `kid` (on everywhere since 2026-12-05; the switch was removed
+on 2026-12-19). Released CLIs ignore the header.
 
 ### Revert
 
