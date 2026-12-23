@@ -36,4 +36,23 @@ struct CASMetadataReaderTests {
             withExtendedLifetime(writer) {}
         }
     }
+
+    @Test
+    func readsLegacyOutputMetadataOnlyInsideItsDirectory() async throws {
+        try await FileSystem().runInTemporaryDirectory(prefix: "cas-metadata") { directory in
+            let metadata = directory.appending(component: "cas_metadata")
+            let outputs = metadata.appending(component: "cas")
+            try FileManager.default.createDirectory(atPath: outputs.pathString, withIntermediateDirectories: true)
+            let json = Data(#"{"size": 100, "duration": 3.5, "compressedSize": 40}"#.utf8)
+            try json.write(to: URL(fileURLWithPath: outputs.appending(component: "CHECKSUM.json").pathString))
+            try json.write(to: URL(fileURLWithPath: directory.appending(component: "outside.json").pathString))
+            let reader = CASMetadataReader(
+                databasePath: directory.appending(component: "missing.db"),
+                legacyCASMetadataPath: metadata
+            )
+
+            #expect(await reader.readOutputMetadata(checksum: "CHECKSUM")?.size == 100)
+            #expect(await reader.readOutputMetadata(checksum: "../../outside") == nil)
+        }
+    }
 }
