@@ -171,5 +171,92 @@
       "description": "Customer cloud simulator creates found no host: for iOS every simulator Mac under TUIST_SIMULATORS_MAC_CAP is taken (each account needs its own Mac, so the cap is how many accounts can run iOS simulators at once), or the rack had no Mac slot; for Android no Linux node had room. The fleet stays at 8 simulator Macs until the GA density soak reports (decision B, 2026-12-22).\n\nCheck: the Simulator packing panel on the Cloud simulators dashboard (accounts holding Macs with one simulator each), SELECT account_id, count() FROM simulator_creates WHERE error_code IN ('fleet_busy', 'no_node') AND inserted_at > now() - INTERVAL 1 DAY GROUP BY account_id; whether warm Macs hold the cap.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulator-creates-refused-fleet_busy"
     }
+  },
+  {
+    "uid": "sandboxes-simulator-time-to-ready",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "Cloud simulators ready within 10 s for under 90% of creates",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "table",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "cg1vnyjs65blsc",
+        "model": {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "cg1vnyjs65blsc"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT platform, countIf(outcome = 'ready' AND duration_ms <= 10000) / count() AS value FROM tuist.simulator_creates WHERE inserted_at > now() - INTERVAL 24 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "table",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "cg1vnyjs65blsc",
+        "model": {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "cg1vnyjs65blsc"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT platform, count() AS value FROM tuist.simulator_creates WHERE inserted_at > now() - INTERVAL 24 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A < 0.9 && $B >= 10",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Only {{ $values.A.Value | humanizePercentage }} of the last day's {{ $values.B.Value | printf \"%.0f\" }} {{ $labels.platform }} cloud simulator creates were ready within 10 s",
+      "description": "The p90 time to a ready simulator is over the 10 s target on this platform: fewer than 90% of the last 24 hours' creates (at least 10) got a ready simulator within 10 s of the create call. A failed create and a fleet_busy or no_node refusal count as a miss, since someone waited and got no simulator. Left out: refusals for the account's own limits and allowance, warm pool and spare boots, and Tuist's simulators probe (simulator_creates.probe), whose post-deploy run boots cold on purpose.\n\nCheck which path is slow: SELECT boot_source, outcome, error_code, count(), quantileExact(0.5)(duration_ms), quantileExact(0.9)(duration_ms) FROM simulator_creates WHERE inserted_at > now() - INTERVAL 1 DAY AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND platform = '{{ $labels.platform }}' GROUP BY ALL. Warm and spare claims take milliseconds; packed (a new device on the account's Mac) and cold (a new host) boots take 20 s to over a minute, so the share follows how often creates miss the warm pool and spares.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulators-ready-within-10-s-for-under-90-of-creates"
+    }
   }
 ]

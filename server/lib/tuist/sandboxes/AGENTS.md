@@ -2018,7 +2018,16 @@ socket, the poller and the caller share a replica:
   placing, and creates `reap/0` finds stuck, recorded as `internal_error`
   `:create_lost`). `duration_ms` runs from the create call to ready or
   failure, also for one answered `creating`; `host_simulators` is how many
-  ready simulators its host held then. Web pods poll `packing/0` into
+  ready simulators its host held then; `probe` marks a create of the
+  simulators probe workflow, whose token resolves to `connection:
+  :simulators_probe` (`API.OIDCController`). Time to ready has a target, per
+  platform: 90% of creates ready within 10 s (p90 under 10 s), counting a
+  failure or a `fleet_busy`/`no_node` refusal as a miss and leaving out the
+  account's own refusals, refills and account 0, and the probe. The
+  dashboard's time-to-ready stats and the
+  `sandboxes-simulator-time-to-ready` rule read `simulator_creates`, since a
+  PromEx counter series misses its first create on each pod, which at this
+  volume is most creates. Web pods poll `packing/0` into
   `tuist_sandboxes_simulators_hosts` and `_ready{platform, pool}` for
   decision C (an iOS Mac breaks even at about 2.5 simulators). The Grafana
   dashboard `tuist-cloud-simulators` (`infra/grafana-dashboards`) and the

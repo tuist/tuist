@@ -7,7 +7,7 @@
   "spec": {
     "title": "Cloud simulators",
     "uid": "tuist-cloud-simulators",
-    "description": "Cloud simulator create outcomes, time to ready and host packing (Tuist.Sandboxes.Simulators). Server PromEx metrics in Pulse; ClickHouse simulator_creates keeps every outcome for 730 days with its error message.",
+    "description": "Cloud simulator create outcomes, time to ready and host packing (Tuist.Sandboxes.Simulators). Server PromEx metrics in Pulse; ClickHouse simulator_creates keeps every outcome for 730 days with its error message. The time-to-ready stats and the 10 s target read simulator_creates in production ClickHouse, since a PromEx counter series misses its first create on each pod.",
     "schemaVersion": 39,
     "refresh": "1m",
     "tags": [
@@ -143,8 +143,11 @@
         }
       },
       {
-        "datasource": "$datasource",
-        "description": "Median time from a create call to its simulator being ready, by platform, over the dashboard's time range. Counts warm claims, creates packed onto the account's running Mac and cold boots of a new host together; the panel below splits them.",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "cg1vnyjs65blsc"
+        },
+        "description": "Median time from a create call to its simulator being ready, by platform. People's creates in production (ClickHouse simulator_creates) over the dashboard's time range: Tuist's simulators probe, warm pool and spare boots, and refusals for the account's own limits and allowance are left out. A failed create and a fleet_busy or no_node refusal count as never ready.",
         "gridPos": {
           "h": 5,
           "w": 5,
@@ -156,19 +159,49 @@
         "type": "stat",
         "targets": [
           {
-            "datasource": "$datasource",
-            "editorMode": "code",
-            "expr": "histogram_quantile(0.5, sum by (le, platform) (increase(tuist_sandboxes_simulators_create_duration_milliseconds_bucket{env=\"$env\", boot_source!=\"refill\"}[$__range])))",
-            "refId": "A",
-            "instant": true,
-            "range": false,
-            "legendFormat": "{{platform}}"
+            "datasource": {
+              "type": "grafana-clickhouse-datasource",
+              "uid": "cg1vnyjs65blsc"
+            },
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "rawSql": "SELECT platform, quantileExact(0.5)(if(outcome = 'ready', duration_ms, 4294967295)) AS value FROM tuist.simulator_creates WHERE $__timeFilter(inserted_at) AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform ORDER BY platform",
+            "refId": "A"
           }
         ],
         "fieldConfig": {
           "defaults": {
             "unit": "ms",
-            "decimals": 1
+            "decimals": 1,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "green",
+                  "value": null
+                },
+                {
+                  "color": "red",
+                  "value": 10000
+                }
+              ]
+            },
+            "mappings": [
+              {
+                "type": "range",
+                "options": {
+                  "from": 4294967295,
+                  "to": null,
+                  "result": {
+                    "text": "no simulator"
+                  }
+                }
+              }
+            ]
           },
           "overrides": []
         },
@@ -177,19 +210,22 @@
           "graphMode": "none",
           "justifyMode": "center",
           "orientation": "auto",
-          "textMode": "auto",
+          "textMode": "value_and_name",
           "reduceOptions": {
             "calcs": [
               "lastNotNull"
             ],
-            "fields": "",
-            "values": false
+            "fields": "/^value$/",
+            "values": true
           }
         }
       },
       {
-        "datasource": "$datasource",
-        "description": "95th percentile time from a create call to its simulator being ready, by platform, over the dashboard's time range. Bucket-interpolated: ClickHouse simulator_creates has the exact value.",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "cg1vnyjs65blsc"
+        },
+        "description": "95th percentile time from a create call to its simulator being ready, by platform. People's creates in production (ClickHouse simulator_creates) over the dashboard's time range: Tuist's simulators probe, warm pool and spare boots, and refusals for the account's own limits and allowance are left out. A failed create and a fleet_busy or no_node refusal count as never ready.",
         "gridPos": {
           "h": 5,
           "w": 5,
@@ -201,19 +237,49 @@
         "type": "stat",
         "targets": [
           {
-            "datasource": "$datasource",
-            "editorMode": "code",
-            "expr": "histogram_quantile(0.95, sum by (le, platform) (increase(tuist_sandboxes_simulators_create_duration_milliseconds_bucket{env=\"$env\", boot_source!=\"refill\"}[$__range])))",
-            "refId": "A",
-            "instant": true,
-            "range": false,
-            "legendFormat": "{{platform}}"
+            "datasource": {
+              "type": "grafana-clickhouse-datasource",
+              "uid": "cg1vnyjs65blsc"
+            },
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "rawSql": "SELECT platform, quantileExact(0.95)(if(outcome = 'ready', duration_ms, 4294967295)) AS value FROM tuist.simulator_creates WHERE $__timeFilter(inserted_at) AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform ORDER BY platform",
+            "refId": "A"
           }
         ],
         "fieldConfig": {
           "defaults": {
             "unit": "ms",
-            "decimals": 1
+            "decimals": 1,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "green",
+                  "value": null
+                },
+                {
+                  "color": "red",
+                  "value": 10000
+                }
+              ]
+            },
+            "mappings": [
+              {
+                "type": "range",
+                "options": {
+                  "from": 4294967295,
+                  "to": null,
+                  "result": {
+                    "text": "no simulator"
+                  }
+                }
+              }
+            ]
           },
           "overrides": []
         },
@@ -222,13 +288,13 @@
           "graphMode": "none",
           "justifyMode": "center",
           "orientation": "auto",
-          "textMode": "auto",
+          "textMode": "value_and_name",
           "reduceOptions": {
             "calcs": [
               "lastNotNull"
             ],
-            "fields": "",
-            "values": false
+            "fields": "/^value$/",
+            "values": true
           }
         }
       },
@@ -359,13 +425,241 @@
         }
       },
       {
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "cg1vnyjs65blsc"
+        },
+        "description": "Share of creates ready within 10 s of the create call, by platform: the p90 target is met when it is at least 90%. People's creates in production (ClickHouse simulator_creates) over the dashboard's time range: Tuist's simulators probe, warm pool and spare boots, and refusals for the account's own limits and allowance are left out. A failed create and a fleet_busy or no_node refusal count as never ready. The alert 'Cloud simulators ready within 10 s for under 90% of creates' reads the same over the last 24 hours, from at least 10 creates.",
+        "gridPos": {
+          "h": 7,
+          "w": 6,
+          "x": 0,
+          "y": 5
+        },
+        "id": 10,
+        "title": "Ready within 10 s (target 90%)",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": {
+              "type": "grafana-clickhouse-datasource",
+              "uid": "cg1vnyjs65blsc"
+            },
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "rawSql": "SELECT platform, countIf(outcome = 'ready' AND duration_ms <= 10000) / count() AS value FROM tuist.simulator_creates WHERE $__timeFilter(inserted_at) AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform ORDER BY platform",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "decimals": 0,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "red",
+                  "value": null
+                },
+                {
+                  "color": "green",
+                  "value": 0.9
+                }
+              ]
+            },
+            "mappings": []
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "value_and_name",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "/^value$/",
+            "values": true
+          }
+        }
+      },
+      {
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "cg1vnyjs65blsc"
+        },
+        "description": "90th percentile time from a create call to its simulator being ready, by platform. People's creates in production (ClickHouse simulator_creates) over the dashboard's time range: Tuist's simulators probe, warm pool and spare boots, and refusals for the account's own limits and allowance are left out. A failed create and a fleet_busy or no_node refusal count as never ready. 'no simulator' means more than 10% of creates got none.",
+        "gridPos": {
+          "h": 7,
+          "w": 6,
+          "x": 6,
+          "y": 5
+        },
+        "id": 11,
+        "title": "Time to ready p90 (target 10 s)",
+        "type": "stat",
+        "targets": [
+          {
+            "datasource": {
+              "type": "grafana-clickhouse-datasource",
+              "uid": "cg1vnyjs65blsc"
+            },
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "rawSql": "SELECT platform, quantileExact(0.9)(if(outcome = 'ready', duration_ms, 4294967295)) AS value FROM tuist.simulator_creates WHERE $__timeFilter(inserted_at) AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform ORDER BY platform",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "ms",
+            "decimals": 1,
+            "color": {
+              "mode": "thresholds"
+            },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "green",
+                  "value": null
+                },
+                {
+                  "color": "red",
+                  "value": 10000
+                }
+              ]
+            },
+            "mappings": [
+              {
+                "type": "range",
+                "options": {
+                  "from": 4294967295,
+                  "to": null,
+                  "result": {
+                    "text": "no simulator"
+                  }
+                }
+              }
+            ]
+          },
+          "overrides": []
+        },
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "center",
+          "orientation": "auto",
+          "textMode": "value_and_name",
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "/^value$/",
+            "values": true
+          }
+        }
+      },
+      {
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "cg1vnyjs65blsc"
+        },
+        "description": "Where the time goes, by platform and how each create got its slot: warm (claimed from the warm pool), spare (claimed on the account's Mac), packed (a new device on the account's running host), cold (a new host), or empty (refused before placing). People's creates in production (ClickHouse simulator_creates) over the dashboard's time range: Tuist's simulators probe, warm pool and spare boots, and refusals for the account's own limits and allowance are left out. A failed create and a fleet_busy or no_node refusal count as never ready.",
+        "gridPos": {
+          "h": 7,
+          "w": 12,
+          "x": 12,
+          "y": 5
+        },
+        "id": 12,
+        "title": "Time to ready by boot source, exact",
+        "type": "table",
+        "targets": [
+          {
+            "datasource": {
+              "type": "grafana-clickhouse-datasource",
+              "uid": "cg1vnyjs65blsc"
+            },
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "rawSql": "SELECT platform, boot_source, count() AS creates, countIf(outcome != 'ready') AS misses, countIf(outcome = 'ready' AND duration_ms <= 10000) / count() AS within_10_s, quantileExact(0.5)(if(outcome = 'ready', duration_ms, 4294967295)) AS p50, quantileExact(0.9)(if(outcome = 'ready', duration_ms, 4294967295)) AS p90 FROM tuist.simulator_creates WHERE $__timeFilter(inserted_at) AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited') GROUP BY platform, boot_source ORDER BY platform, creates DESC",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "mappings": [
+              {
+                "type": "range",
+                "options": {
+                  "from": 4294967295,
+                  "to": null,
+                  "result": {
+                    "text": "no simulator"
+                  }
+                }
+              }
+            ]
+          },
+          "overrides": [
+            {
+              "matcher": {
+                "id": "byName",
+                "options": "within_10_s"
+              },
+              "properties": [
+                {
+                  "id": "unit",
+                  "value": "percentunit"
+                },
+                {
+                  "id": "decimals",
+                  "value": 0
+                }
+              ]
+            },
+            {
+              "matcher": {
+                "id": "byRegexp",
+                "options": "^p(50|90)$"
+              },
+              "properties": [
+                {
+                  "id": "unit",
+                  "value": "ms"
+                },
+                {
+                  "id": "decimals",
+                  "value": 1
+                }
+              ]
+            }
+          ]
+        },
+        "options": {
+          "showHeader": true,
+          "cellHeight": "sm"
+        }
+      },
+      {
         "datasource": "$datasource",
         "description": "Customer creates per interval by platform and outcome: ready, failed (the device did not boot, the host errored, or the create was lost) or refused (no room, or the account's allowance or limits).",
         "gridPos": {
           "h": 8,
           "w": 12,
           "x": 0,
-          "y": 5
+          "y": 12
         },
         "id": 6,
         "title": "Creates by outcome",
@@ -414,7 +708,7 @@
           "h": 8,
           "w": 12,
           "x": 12,
-          "y": 5
+          "y": 12
         },
         "id": 7,
         "title": "Failures and refusals by code",
@@ -463,7 +757,7 @@
           "h": 8,
           "w": 12,
           "x": 0,
-          "y": 13
+          "y": 20
         },
         "id": 8,
         "title": "Time to ready by boot source (p50, p95 over 1 hour)",
@@ -517,7 +811,7 @@
           "h": 8,
           "w": 12,
           "x": 12,
-          "y": 13
+          "y": 20
         },
         "id": 9,
         "title": "Simulator packing",

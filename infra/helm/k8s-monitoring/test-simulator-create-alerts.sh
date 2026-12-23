@@ -6,13 +6,20 @@ temporary="$(mktemp -d)"
 trap 'rm -rf "${temporary}"' EXIT
 source="${directory}/simulator-create-alert-rules.json"
 
-jq -e 'length == 2 and all(.[]; .condition == "C" and .labels.severity == "warning" and
+jq -e 'length == 3 and all(.[]; .condition == "C" and .labels.severity == "warning" and
   .noDataState == "OK" and .execErrState == "Error") and
   (.[0] | .uid == "sandboxes-simulator-creates-failing" and .for == "10m" and
     (.data[] | select(.refId == "C") | .model | .type == "math" and .expression == "$A > 0.1 && $B >= 5")) and
   (.[1] | .uid == "sandboxes-simulator-creates-fleet-busy" and .for == "0s" and
     (.data[] | select(.refId == "C") | .model | .expression == "A" and .type == "threshold" and
-      .conditions[0].evaluator == {params: [0], type: "gt"}))' "${source}" >/dev/null
+      .conditions[0].evaluator == {params: [0], type: "gt"})) and
+  # The time-to-ready rule reads ClickHouse rows, which promtool cannot run:
+  # its A and B share one population, the last day of people creating.
+  (.[2] | .uid == "sandboxes-simulator-time-to-ready" and .for == "30m" and
+    (.data[] | select(.refId == "C") | .model | .type == "math" and .expression == "$A < 0.9 && $B >= 10") and
+    ([.data[] | select(.refId == "A" or .refId == "B") | .datasourceUid] == ["cg1vnyjs65blsc", "cg1vnyjs65blsc"]) and
+    ([.data[] | select(.refId == "A" or .refId == "B") | .model.rawSql | sub("SELECT platform, .* AS value FROM"; "FROM")] | unique | length == 1) and
+    (.data[] | select(.refId == "A") | .model.rawSql | test("NOT probe") and test("simulator_limit") and test("boot_source != .refill.") and test("account_id != 0")))' "${source}" >/dev/null
 
 # Grafana's math condition joins A and B on their labels; `and` does in PromQL.
 jq '{groups: [{name: "Sandboxes", interval: "1m", rules: [

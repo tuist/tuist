@@ -3733,6 +3733,60 @@ When it fires:
 3. Whether warm Macs (`sandboxes.simulatorsIosWarm`) hold slots customers
    need.
 
+### Cloud simulators ready within 10 s for under 90% of creates
+
+The p90 time to a ready simulator is over its 10 s target on one platform:
+fewer than 90% of the last 24 hours' creates, out of at least 10, had a ready
+simulator within 10 s of the create call. Rule
+`sandboxes-simulator-time-to-ready`, folder `Alerts`, group `Sandboxes`, in
+the same file and created the same way. It reads ClickHouse
+`simulator_creates` through the Tuist Production ClickHouse datasource
+(`cg1vnyjs65blsc`), not PromEx: a counter series misses its first create on
+each pod, and over the 24 hours to 2026-12-23 08:40 UTC Prometheus counted
+13 of the 95 creates people and the probe made, none of the 27 cold, packed
+or spare ones.
+
+```sql
+SELECT platform, countIf(outcome = 'ready' AND duration_ms <= 10000) / count() AS value
+FROM tuist.simulator_creates
+WHERE inserted_at > now() - INTERVAL 24 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe
+  AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited')
+GROUP BY platform
+```
+
+B is `count()` over the same rows; the math condition is
+`$A < 0.9 && $B >= 10`.
+
+- Pending period 30 minutes; severity warning; `noDataState` OK.
+- iOS and Android each have their own target.
+- A failed create and a `fleet_busy` or `no_node` refusal count as misses:
+  someone waited and got no simulator. A ready-only p90 would look better
+  the more creates fail.
+- Left out: refusals for the account's own limits and allowance, warm pool
+  and spare boots (`refill`, account 0, including a lost one), and Tuist's
+  simulators probe (`probe`, set from the probe workflow's token). The
+  probe made 80 of the 95 creates on 2026-12-22/23, and its post-deploy run
+  asks for an iPhone the warm pool does not hold, so it boots cold on
+  purpose. Rows from before `probe` was recorded read false.
+- 24 hours and 10 creates: people made about 11 iOS and 4 Android creates a
+  day before GA, so a shorter window rarely has enough to judge, and at 10
+  one slow create is 10%.
+- Restoring a paused simulator is not a create and is left out; give it a
+  target of its own.
+- The Cloud simulators dashboard shows the same share, the exact p50, p90
+  and p95, and a table by boot source.
+
+When it fires:
+
+1. The dashboard's Time to ready by boot source, exact table, with the range set
+   to 24 hours: warm and spare claims take milliseconds; `packed` (a new
+   device on the account's Mac, about 20 s) and `cold` (a new host, 30 s to
+   over a minute) miss the target.
+2. Whether the warm pool ran out (`sandboxes.simulatorsIosWarm`,
+   `sandboxes.simulatorsAndroidWarm`) or creates asked for a device or
+   runtime the pool and spares do not hold.
+3. Misses: the failure and `fleet_busy` sections above.
+
 ### Linux sandboxes stranded on a node without its daemon
 
 Linux agent sandboxes have sat for 30 minutes on a node whose sandboxd is
