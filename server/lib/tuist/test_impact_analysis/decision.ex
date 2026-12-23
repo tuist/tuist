@@ -38,6 +38,13 @@ defmodule Tuist.TestImpactAnalysis.Decision do
 
   @settings [max_threads: 4]
   @zero_uuid "00000000-0000-0000-0000-000000000000"
+  # Every reason a stored decision can hold. Decisions outlive the rules that
+  # made them, so a reason stays here once no rule gives it anymore
+  # (`owned_without_evidence`, last given by rules version 3).
+  @stored_reasons Map.new(
+                    ~w(test_file_changed failed_last_run no_evidence impacted unaffected undecided owned_without_evidence)a,
+                    &{to_string(&1), &1}
+                  )
 
   @doc """
   The first changed file, in path order, that is one of the project's
@@ -254,7 +261,7 @@ defmodule Tuist.TestImpactAnalysis.Decision do
         for {reason, path, positions} <- :erlang.binary_to_term(decision, [:safe]),
             position <- positions(positions),
             into: %{},
-            do: {elem(universe, position), {String.to_existing_atom(reason), if(path != "", do: path)}}
+            do: {elem(universe, position), {Map.fetch!(@stored_reasons, reason), if(path != "", do: path)}}
 
       {:ok, selected}
     else

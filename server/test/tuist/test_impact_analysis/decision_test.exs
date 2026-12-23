@@ -147,6 +147,23 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     assert Decision.decode(encoded, [UUIDv7.generate() | tl(ids)]) == :error
   end
 
+  test "a stored decision reads back when a rule that made it no longer exists" do
+    [owned, undecided, skipped] = ids = Enum.sort(Enum.map(1..3, fn _ -> UUIDv7.generate() end))
+
+    # Split, so the test doesn't create the atom the code has to know.
+    retired = "owned_without" <> "_evidence"
+
+    {:ok, stored} =
+      Decision.encode_stored(%{owned => {retired, "Resources/a.json"}, undecided => {"undecided", ""}}, ids)
+
+    assert {:ok, decoded} = Decision.decode(stored, ids)
+
+    assert Map.new(decoded, fn {id, {reason, path}} -> {id, {to_string(reason), path}} end) ==
+             %{owned => {retired, "Resources/a.json"}, undecided => {"undecided", nil}}
+
+    refute Map.has_key?(decoded, skipped)
+  end
+
   test "a full run's evidence decides each test with its reason", %{project: project} do
     {_run, result} = decide(project, "c2", [changed("Sources/Math.swift", "m2"), changed("Sources/Zeta.swift", "z2", [])])
 
