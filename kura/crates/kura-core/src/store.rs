@@ -218,8 +218,9 @@ pub struct Store {
     /// after the clean-shutdown stamp.
     segment_reclamation_quiesced: AtomicBool,
     disk_pressure_reclamation: Mutex<PressureReclamation>,
-    /// Read-held by each reverse-reference backfill step while it writes;
-    /// shutdown takes it for writing to wait for the steps in flight.
+    /// Read-held by each reverse-reference backfill step and backfill index
+    /// build chunk while it writes; shutdown takes it for writing to wait for
+    /// the ones in flight.
     background_batches: RwLock<()>,
     deferred_capacity_retirements: StdMutex<VecDeque<PressureRetirement>>,
     segment_pins: StdMutex<HashMap<String, Arc<SegmentPin>>>,
@@ -5039,10 +5040,10 @@ impl Store {
     }
 
     /// Stops segment eviction and background batches for shutdown and waits,
-    /// up to `budget`, for the eviction chunk and reverse-reference backfill
-    /// steps in flight to commit, so the clean-shutdown stamp stays the
-    /// store's last write: a write after it reads as an index-unaware binary
-    /// at the next boot and rebuilds the backfill index.
+    /// up to `budget`, for the eviction chunk, reverse-reference backfill
+    /// steps and index build chunk in flight to commit, so the clean-shutdown
+    /// stamp stays the store's last write: a write after it reads as an
+    /// index-unaware binary at the next boot and rebuilds the backfill index.
     ///
     /// Retired segments still queued are evicted first, within half the
     /// budget, so the next boot (possibly an older binary after a rollback,
@@ -10738,7 +10739,9 @@ impl Store {
 
     /// One-off background build of the backfill index over a pre-existing
     /// dataset, run at startup when `backfill/meta/build_complete` is absent.
-    /// Returns whether a build ran.
+    /// Returns whether a build completed: `false` when the index was already
+    /// built, or when shutdown stopped the build between chunks. A stopped
+    /// build leaves `build_complete` absent, so the next boot starts it over.
     ///
     /// Always starts from a range-delete over `backfill/idx/`: a rebuild
     /// triggered by rollback-window staleness must also drop rows for entries
@@ -10753,17 +10756,25 @@ impl Store {
             return Ok(false);
         }
         let started = std::time::Instant::now();
-        self.db
-            .delete_range_cf(
-                self.cf(ROCKSDB_CF_KEY_VALUE),
-                BACKFILL_IDX_PREFIX.as_bytes(),
-                &backfill_index_prefix_upper_bound(),
-            )
-            .map_err(|error| format!("failed to clear backfill index keyspace: {error}"))?;
+        {
+            let Some(_admitted) = self.begin_background_batch() else {
+                return Ok(false);
+            };
+            self.db
+                .delete_range_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    BACKFILL_IDX_PREFIX.as_bytes(),
+                    &backfill_index_prefix_upper_bound(),
+                )
+                .map_err(|error| format!("failed to clear backfill index keyspace: {error}"))?;
+        }
 
         let mut indexed = 0_usize;
         let mut cursor: Option<Vec<u8>> = None;
         loop {
+            let Some(_admitted) = self.begin_background_batch() else {
+                return Ok(false);
+            };
             let (rows, next) = self.backfill_build_manifests_chunk(cursor.as_deref())?;
             indexed += rows;
             match next {
@@ -10773,6 +10784,9 @@ impl Store {
         }
         let mut cursor: Option<Vec<u8>> = None;
         loop {
+            let Some(_admitted) = self.begin_background_batch() else {
+                return Ok(false);
+            };
             let (rows, next) = self.backfill_build_tombstones_chunk(cursor.as_deref())?;
             indexed += rows;
             match next {
@@ -10781,6 +10795,9 @@ impl Store {
             }
         }
 
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(false);
+        };
         // Stamp completion and a fresh maintenance sequence together, so a
         // crash immediately after the build still has a stamp to check the
         // next boot's sequence gap against. A full build also resets the
@@ -23640,6 +23657,56 @@ mod tests {
             live_rows,
             "the re-run leaves no duplicate or missing rows"
         );
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_the_index_build_and_the_next_boot_rebuilds_it() {
+        let (_temp_dir, config, store) = temp_store();
+        populate_mixed_dataset(&store).await;
+        let live_rows = backfill_rows(&store);
+        let store = Arc::new(store);
+        let reached = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        store.failpoints().set_once(
+            FailpointName::AfterBackfillIndexBuildChunk,
+            FailpointAction::Pause {
+                reached: reached.clone(),
+                resume: resume.clone(),
+            },
+        );
+        let build = {
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || store.run_backfill_index_build())
+        };
+        reached.notified().await;
+
+        // Shutdown waits for the chunk in flight, and only for that chunk.
+        let stopped_mid_chunk = store
+            .quiesce_segment_reclamation(Duration::from_millis(50))
+            .await;
+        resume.notify_one();
+        assert!(!stopped_mid_chunk);
+        assert!(
+            store
+                .quiesce_segment_reclamation(Duration::from_secs(5))
+                .await
+        );
+        store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .expect("stamp");
+        let stamped = store.db.latest_sequence_number();
+        assert!(!build.await.expect("join").expect("build should stop"));
+        assert_eq!(store.db.latest_sequence_number(), stamped);
+        drop(store);
+
+        let store = reopen_store(&config);
+        assert!(!store.backfill_index_built());
+        assert!(
+            store
+                .run_backfill_index_build()
+                .expect("rebuild should succeed")
+        );
+        assert_eq!(backfill_rows(&store), live_rows);
     }
 
     #[tokio::test]

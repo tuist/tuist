@@ -1203,7 +1203,11 @@ async fn backfill_index_task_loop(state: SharedState) {
         match tokio::task::spawn_blocking(move || build_state.store.run_backfill_index_build())
             .await
         {
-            Ok(Ok(_)) => break,
+            Ok(Ok(_)) if state.store.backfill_index_built() => break,
+            Ok(Ok(_)) => {
+                info!("backfill index build stopped for shutdown; the next boot rebuilds it");
+                return;
+            }
             Ok(Err(error)) => warn!("backfill index build failed: {error}"),
             Err(error) => warn!("backfill index build task panicked: {error}"),
         }
