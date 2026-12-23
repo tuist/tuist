@@ -558,13 +558,19 @@ server:
   # 1500m stalled deploys on "Insufficient cpu" with 11 md-0 nodes
   # (2026-12-03); md-0 grew to 15 for it. Change this only together with
   # md-0 capacity.
+  #
+  # The memory limit leaves room for one of the largest test reports
+  # (`IngestTestReportWorker` decoding a ~54,000-case run adds 1.5–2 GiB within
+  # seconds) on a replica already holding 2–2.6 GiB: at 4Gi those killed four
+  # replicas on 2026-12-22. md-0 nodes use 5–9 of their 15 GiB, so the request
+  # stays at 2Gi.
   resources:
     requests:
       cpu: "1500m"
       memory: "2Gi"
     limits:
       cpu: "3000m"
-      memory: "4Gi"
+      memory: "6Gi"
 
   # Never run two replicas of the same revision on one worker: replicas
   # sharing a node starved each other's CPU. matchLabelKeys scopes the rule
