@@ -1231,7 +1231,7 @@ jobs:
       - name: Dispatch the probe
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run simulators-probe.yml --repo "${{ github.repository }}" --ref main -f ios_device="iPhone 17 Pro"
+        run: gh workflow run simulators-probe.yml --repo "${{ github.repository }}" --ref main -f ios_device="iPhone Air"
 
   # Hotfix fast-path: "(hotfix)" in the commit subject ships production without
   # waiting for canary + acceptance tests. Kept independent of the cascade so a

@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       ios_device:
-        description: iOS device type. The default may come from the warm pool, whose Macs can predate a deploy by an hour; any other type boots cold
+        description: iOS device type. The devices the warm pool holds (iPhone 18 Pro, iPhone 17 and iPhone 17 Pro) may come from it, on Macs that can predate a deploy by an hour; any other type boots cold
         type: string
         default: iPhone 18 Pro
   schedule:
