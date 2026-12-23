@@ -208,6 +208,14 @@ spec:
           podSelector:
             matchLabels: {tuist.dev/sandboxd: "true"}
       ports: [{protocol: TCP, port: {{ $ssh.ptyPort }}}]
+    {{- if and .Values.sandboxes.enabled .Values.sandboxes.portRelay.enabled }}
+    # Linux: sandboxd's port relay, for `ssh -L`.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {tuist.dev/sandboxd: "true"}
+      ports: [{protocol: TCP, port: {{ .Values.sandboxes.portRelay.port }}}]
+    {{- end }}
     # macOS: the host relay to the guest's sshd, as sandboxPorts reaches it.
     - to:
         - namespaceSelector:

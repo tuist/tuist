@@ -11,6 +11,7 @@ ssh <name>@tuist.run          # the sandbox with that name, such as brisk-otter
 ssh <id prefix>@tuist.run     # that sandbox (at least 4 hex characters)
 ssh abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
 ssh tuist.run new --repository tuist/app   # a Mac with the repository cloned and prebuilt
+ssh -L 3000:localhost:3000 abcd@tuist.run  # forward a port of the sandbox
 ssh -A abcd@tuist.run         # macOS: forward the member's SSH agent into the session
 ssh tuist.run ssh-key rm <fingerprint or name>
 ```
@@ -71,7 +72,11 @@ confirmations and key additions and removals.
   sandboxd's direct endpoint with it, and sbx-agent runs a login shell or the
   command on a guest terminal as `user`. SSH `pty-req`, `window-change`,
   `signal`, data and EOF become PTY frames; the exit frame becomes
-  `exit-status`.
+  `exit-status`. A command from a client without a terminal (`ssh -T`,
+  scripts, tools such as T3 Code) runs on plain pipes instead, as under
+  sshd: `X-Tuist-Pty-Pipes: true` keeps stdout and stderr apart and
+  byte-exact. A node or guest agent older than that ignores the header and
+  uses a terminal, and a sandbox keeps the agent it booted with.
 - **macOS:** the server resumes the sandbox, authorizes an Ed25519 key the
   gateway made for this session in the guest's `~/.ssh/authorized_keys` with
   a ten-minute `expiry-time` (via exec; later sessions prune expired ones),
@@ -79,6 +84,17 @@ confirmations and key additions and removals.
   to the guest's own sshd with that key as the user the server names (the
   user sandbox commands run as; `admin` from servers that name none). The
   guest image must have Remote Login on.
+
+`ssh -L` works on both: for each forwarded connection the gateway asks the
+server (`forward`) to check the key and the member's access, resume the
+sandbox and admit a relay connection to that port, and rechecks access every
+two minutes while it is open. Only the sandbox's own `localhost`,
+`127.0.0.1` and `::1` can be named, so a sandbox is no way into the network
+around it. Linux relay connections end after an hour. `ssh -R`, `ssh -D` to
+other hosts, `scp` and `sftp` are refused.
+
+Without a terminal, the gateway's own messages go to stderr, so a program
+reading stdout only sees what its command printed.
 
 `ssh -A` forwards the member's agent on macOS only: the gateway asks the
 guest's sshd for agent forwarding and carries each `auth-agent@openssh.com`
@@ -122,6 +138,11 @@ The tests run the gateway against a fake control endpoint and a fake
 `/v1/pty`, with an in-process SSH client.
 
 ## Rolling out
+
+Deploy the server before a gateway that calls a new operation: `forward`
+needs a server that knows it, and an older one refuses each `ssh -L`
+connection. Its network policies (gateway to sandboxd's port relay) ship in
+the chart.
 
 Deploy the gateway before a server that changes the link protocol. A gateway
 that predates `approved` and `link_confirm` keeps polling an approved request

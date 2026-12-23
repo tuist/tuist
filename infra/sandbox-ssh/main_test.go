@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -148,6 +149,13 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if body["target"] != "abcd" {
 			answers["resolve"] = map[string]any{"result": "lobby"}
 		}
+	case "forward":
+		if body["target"] != "abcd" {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": "Sandbox not found."})
+			return
+		}
+		answers["forward"] = connection{RelayHost: host, RelayPort: portNumber, Ticket: "port-" + body["port"], Sandbox: linux}
 	case "keepalive":
 		f.keepalive++
 		if f.keepalive > 1 {
@@ -187,6 +195,9 @@ func fakePTY(t *testing.T, hold bool) string {
 				_, _ = conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tuist-pty\r\n\r\n"))
 				command, _ := base64.RawURLEncoding.DecodeString(req.Header.Get("X-Tuist-Pty-Command"))
 				_ = writeFrame(conn, ptyData, []byte("term="+req.Header.Get("X-Tuist-Pty-Term")+" size="+req.Header.Get("X-Tuist-Pty-Size")+" cmd="+string(command)+"\n"))
+				if req.Header.Get("X-Tuist-Pty-Pipes") == "true" {
+					_ = writeFrame(conn, ptyStderr, []byte("piped\n"))
+				}
 				if hold {
 					// Stay open until the gateway hangs up.
 					for {
@@ -955,5 +966,151 @@ func TestShutdownLetsOpenSessionsFinish(t *testing.T) {
 	client.Close()
 	if !g.drain(5 * time.Second) {
 		t.Fatal("drain did not finish after the last connection closed")
+	}
+}
+
+func TestCommandWithoutATerminalKeepsStderrApart(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}
+	client := dial(t, startGateway(t, control, time.Minute), "abcd", member)
+
+	for _, terminal := range []bool{false, true} {
+		session, err := client.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if terminal {
+			if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var stdout, stderr bytes.Buffer
+		session.Stdin, session.Stdout, session.Stderr = strings.NewReader("in"), &stdout, &stderr
+		if err := session.Run("exit 0"); err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]string{false: "piped\n", true: ""}[terminal]
+		if stderr.String() != want || strings.Contains(stdout.String(), "piped") {
+			t.Fatalf("terminal %v: stdout %q, stderr %q", terminal, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestFailureWithoutATerminalStaysOffStdout(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: "127.0.0.1:1"}
+	session, err := dial(t, startGateway(t, control, time.Minute), "abcd", member).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	session.Stdout, session.Stderr = &stdout, &stderr
+	if err := session.Run("cat report.json"); err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "ended:") {
+		t.Fatalf("%v: stdout %q, stderr %q", err, stdout.String(), stderr.String())
+	}
+}
+
+// fakePortRelay plays a node's port relay in front of an echo server that
+// says goodbye once its caller half-closes, and reports each closed one.
+func fakePortRelay(t *testing.T, ticket string) (string, chan struct{}) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	closed := make(chan struct{}, 8)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { conn.Close(); closed <- struct{}{} }()
+				reader := bufio.NewReader(conn)
+				if line, err := reader.ReadString('\n'); err != nil || line != "tuist-port-ticket "+ticket+"\n" {
+					return
+				}
+				_, _ = io.Copy(conn, reader)
+				_, _ = io.WriteString(conn, "bye")
+			}()
+		}
+	}()
+	return listener.Addr().String(), closed
+}
+
+func TestForwardReachesTheSandboxPort(t *testing.T) {
+	member := newSigner(t)
+	relay, _ := fakePortRelay(t, "port-3773")
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: relay}
+	client := dial(t, startGateway(t, control, time.Minute), "abcd", member)
+
+	conn, err := client.Dial("tcp", "127.0.0.1:3773")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(conn, "hello ")
+	_ = conn.(interface{ CloseWrite() error }).CloseWrite()
+	got, err := io.ReadAll(conn)
+	if err != nil || string(got) != "hello bye" {
+		t.Fatalf("read %q, %v", got, err)
+	}
+}
+
+func TestForwardRefusesOtherHostsAndSandboxesOutOfReach(t *testing.T) {
+	member := newSigner(t)
+	relay, _ := fakePortRelay(t, "port-80")
+	calls := make(chan map[string]string, 16)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: relay, calls: calls}
+	addr := startGateway(t, control, time.Minute)
+
+	client := dial(t, addr, "abcd", member)
+	for _, host := range []string{"169.254.169.254:80", "10.0.0.9:80", "tuist-server:80"} {
+		var refused *ssh.OpenChannelError
+		if _, err := client.Dial("tcp", host); !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
+			t.Fatalf("%s: %v", host, err)
+		}
+	}
+	if _, err := dial(t, addr, "elsewhere", member).Dial("tcp", "localhost:80"); err == nil || !strings.Contains(err.Error(), "Sandbox not found.") {
+		t.Fatalf("a sandbox out of reach: %v", err)
+	}
+	// A key no profile holds gets the link flow, and no port.
+	if _, err := dial(t, addr, "abcd", newSigner(t)).Dial("tcp", "localhost:80"); err == nil {
+		t.Fatal("an unknown key reached a port")
+	}
+	close(calls)
+	for call := range calls {
+		if call["operation"] == "forward" && call["target"] != "elsewhere" {
+			t.Fatalf("asked the server for %v", call)
+		}
+	}
+}
+
+func TestForwardEndsWithItsClientOrTheMembersAccess(t *testing.T) {
+	member := newSigner(t)
+	for name, end := range map[string]struct {
+		keepalive time.Duration
+		hangUp    bool
+	}{"client gone": {time.Minute, true}, "access lost": {50 * time.Millisecond, false}} {
+		relay, closed := fakePortRelay(t, "port-3773")
+		control := &fakeControl{known: keyLine(member.PublicKey()), relay: relay}
+		client := dial(t, startGateway(t, control, end.keepalive), "abcd", member)
+		conn, err := client.Dial("tcp", "localhost:3773")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(conn, "x")
+		if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if end.hangUp {
+			client.Close()
+		}
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the connection to the sandbox stayed open", name)
+		}
 	}
 }

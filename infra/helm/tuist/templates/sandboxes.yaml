@@ -1160,7 +1160,7 @@ spec:
           port: {{ .Values.sandboxSsh.ptyPort }}
     {{- end }}
     {{- if .Values.sandboxes.portRelay.enabled }}
-    # Port forwards: the server and the HTTPS ports gateway, to the relay only.
+    # Port forwards: the server, the HTTPS ports gateway and the SSH gateway, to the relay only.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -1175,6 +1175,14 @@ spec:
           podSelector:
             matchLabels:
               {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") | nindent 14 }}
+        {{- end }}
+        {{- if .Values.sandboxSsh.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
         {{- end }}
       ports:
         - protocol: TCP

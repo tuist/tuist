@@ -9,6 +9,7 @@
 // sandbox's name or an id prefix to that sandbox. Linux sandboxes run a terminal over sandboxd's
 // direct endpoint (GET /v1/pty); macOS sandboxes reach the guest's own sshd
 // through the port relay, with a key this gateway makes for the session.
+// `ssh -L` reaches the sandbox's own loopback ports through that relay too.
 package main
 
 import (
@@ -48,6 +49,7 @@ const (
 	ptyEOF    byte = 2
 	ptySignal byte = 3
 	ptyExit   byte = 4
+	ptyStderr byte = 5
 	maxFrame       = 1 << 20
 )
 
@@ -103,7 +105,7 @@ type connection struct {
 
 func main() {
 	g := &gateway{controlURL: os.Getenv("CONTROL_URL"), tokenFile: os.Getenv("SERVICE_ACCOUNT_TOKEN_FILE"), appURL: strings.TrimRight(os.Getenv("APP_URL"), "/"),
-		client: &http.Client{Timeout: 2 * time.Minute}, keepalive: keepaliveInterval, linkPoll: 2 * time.Second,
+		client: &http.Client{}, keepalive: keepaliveInterval, linkPoll: 2 * time.Second,
 		proxyProtocol: os.Getenv("PROXY_PROTOCOL") == "true"}
 	if _, err := url.Parse(g.controlURL); err != nil || g.controlURL == "" || g.tokenFile == "" {
 		log.Fatal("CONTROL_URL and SERVICE_ACCOUNT_TOKEN_FILE are required")
@@ -258,9 +260,16 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 			}()
 			defer conn.Close()
 			go ssh.DiscardRequests(requests)
+			// Ends the forwards of a client that went away.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			for next := range channels {
+				if next.ChannelType() == "direct-tcpip" {
+					go g.forward(ctx, conn, next)
+					continue
+				}
 				if next.ChannelType() != "session" {
-					_ = next.Reject(ssh.UnknownChannelType, "only sessions")
+					_ = next.Reject(ssh.UnknownChannelType, "only sessions and local port forwards (-L)")
 					continue
 				}
 				channel, reqs, err := next.Accept()
@@ -350,6 +359,13 @@ func keyLine(key ssh.PublicKey) string {
 	return key.Type() + " " + base64.StdEncoding.EncodeToString(key.Marshal())
 }
 
+// A control call waits controlTimeout, or wakeTimeout when it may resume the
+// sandbox first: an archived Mac often takes over two minutes to restore.
+const (
+	controlTimeout = 2 * time.Minute
+	wakeTimeout    = 10 * time.Minute
+)
+
 // control posts one operation for the member behind publicKey.
 func (g *gateway) control(ctx context.Context, operation, publicKey string, values map[string]string, out any) error {
 	token, err := os.ReadFile(g.tokenFile) // Projected tokens rotate in place.
@@ -361,6 +377,12 @@ func (g *gateway) control(ctx context.Context, operation, publicKey string, valu
 		body[k] = v
 	}
 	data, _ := json.Marshal(body)
+	timeout := controlTimeout
+	if operation == "connect" || operation == "forward" {
+		timeout = wakeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", g.controlURL, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -459,17 +481,23 @@ func (g *gateway) session(conn *ssh.ServerConn, channel ssh.Channel, reqs <-chan
 
 func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) int {
 	out := &lineWriter{w: channel, crlf: req.pty}
+	// Without a terminal, stdout may be read by a program, so it carries only
+	// what the command printed.
+	notes := out
+	if !req.pty {
+		notes = &lineWriter{w: channel.Stderr()}
+	}
 	if unknown, ok := conn.Permissions.Extensions["unknown_key"]; ok {
 		switch unknown {
 		case unavailable:
-			fmt.Fprintf(out, "Tuist could not check your SSH key right now. Try again in a moment.\n")
+			fmt.Fprintf(notes, "Tuist could not check your SSH key right now. Try again in a moment.\n")
 			return 1
 		case "":
-			fmt.Fprintf(out, "Your SSH client offered no key. Create one with ssh-keygen -t ed25519, then run ssh %s again.\n", hostName)
+			fmt.Fprintf(notes, "Your SSH client offered no key. Create one with ssh-keygen -t ed25519, then run ssh %s again.\n", hostName)
 			return 1
 		}
-		fmt.Fprintf(out, "Welcome to Tuist sandboxes. This SSH key is not on a Tuist profile yet.\n")
-		if !g.waitForLink(conn, channel, req, out, unknown) {
+		fmt.Fprintf(notes, "Welcome to Tuist sandboxes. This SSH key is not on a Tuist profile yet.\n")
+		if !g.waitForLink(conn, channel, req, notes, unknown) {
 			return 1
 		}
 		parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(unknown))
@@ -478,7 +506,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		}
 		perms, reason := g.authenticate(parsed)
 		if reason != "" {
-			fmt.Fprintf(out, "Tuist could not check your SSH key right now. Run ssh %s again.\n", hostName)
+			fmt.Fprintf(notes, "Tuist could not check your SSH key right now. Run ssh %s again.\n", hostName)
 			return 1
 		}
 		conn.Permissions.Extensions = perms.Extensions
@@ -493,15 +521,15 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		Account string  `json:"account"`
 	}
 	if err := g.control(ctx, "resolve", key, map[string]string{"target": targetOf(conn.User())}, &resolved); err != nil {
-		fmt.Fprintf(out, "%v\n", err)
+		fmt.Fprintf(notes, "%v\n", err)
 		return 1
 	}
 	switch resolved.Result {
 	case "sandbox":
-		return g.attach(ctx, key, resolved.Sandbox.ID, targetOf(conn.User()), channel, req, out)
+		return g.attach(ctx, key, resolved.Sandbox.ID, targetOf(conn.User()), channel, req, notes)
 	case "none":
 		if !req.pty {
-			fmt.Fprintf(out, "%s has no running or paused sandbox. Create one with: ssh tuist.run new --account %s\n", resolved.Account, resolved.Account)
+			fmt.Fprintf(notes, "%s has no running or paused sandbox. Create one with: ssh tuist.run new --account %s\n", resolved.Account, resolved.Account)
 			return 1
 		}
 		t := term.NewTerminal(channel, "")
@@ -510,11 +538,11 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		if platform == "" {
 			return 1
 		}
-		created, err := g.create(ctx, key, resolved.Account, platform, "", "", out)
+		created, err := g.create(ctx, key, resolved.Account, platform, "", "", notes)
 		if err != nil {
 			return 1
 		}
-		return g.attach(ctx, key, created.ID, targetOf(conn.User()), channel, req, out)
+		return g.attach(ctx, key, created.ID, targetOf(conn.User()), channel, req, notes)
 	}
 	return g.lobby(ctx, conn, key, channel, req, out)
 }
@@ -1131,7 +1159,7 @@ func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.C
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go g.keepAlive(ctx, cancel, key, id, channel)
+	go g.keepAlive(ctx, cancel, key, id, channel.Stderr())
 	var code int
 	var err error
 	switch target.Kind {
@@ -1158,7 +1186,7 @@ func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.C
 // keepAlive rechecks access every few minutes, so removing the key or
 // leaving the account ends open sessions, and keeps the sandbox from the
 // idle pause.
-func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key, id string, channel ssh.Channel) {
+func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key, id string, out io.Writer) {
 	ticker := time.NewTicker(g.keepalive)
 	defer ticker.Stop()
 	for {
@@ -1168,7 +1196,7 @@ func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key,
 		case <-ticker.C:
 			var refusal *controlError
 			if err := g.control(ctx, "keepalive", key, map[string]string{"id": id}, nil); errors.As(err, &refusal) && refusal.Status < 500 {
-				fmt.Fprintf(channel.Stderr(), "\r\nAccess to this sandbox ended: %v\r\n", err)
+				fmt.Fprintf(out, "\r\nAccess to this sandbox ended: %v\r\n", err)
 				cancel()
 				return
 			}
@@ -1177,8 +1205,10 @@ func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key,
 }
 
 // attachPTY carries the session over sandboxd's direct endpoint as PTY
-// frames. Without a client terminal the command still runs on a guest
-// terminal, so its stdout and stderr arrive together.
+// frames. A command from a client without a terminal runs on plain pipes, as
+// under sshd, so its stdout and stderr stay apart and its stdin is not
+// echoed; nodes and guests that predate X-Tuist-Pty-Pipes ignore it and run
+// the command on a terminal.
 func attachPTY(ctx context.Context, target connection, channel ssh.Channel, req *request) (int, error) {
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(target.RelayHost, strconv.Itoa(target.RelayPort)))
 	if err != nil {
@@ -1195,6 +1225,9 @@ func attachPTY(ctx context.Context, target connection, channel ssh.Channel, req 
 	}
 	if req.command != "" {
 		headers += "X-Tuist-Pty-Command: " + base64.RawURLEncoding.EncodeToString([]byte(req.command)) + "\r\n"
+		if !req.pty {
+			headers += "X-Tuist-Pty-Pipes: true\r\n"
+		}
 	}
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := io.WriteString(conn, headers+"\r\n"); err != nil {
@@ -1255,6 +1288,10 @@ func attachPTY(ctx context.Context, target connection, channel ssh.Channel, req 
 		switch typ {
 		case ptyData:
 			if _, err := channel.Write(payload); err != nil {
+				return 0, nil
+			}
+		case ptyStderr:
+			if _, err := channel.Stderr().Write(payload); err != nil {
 				return 0, nil
 			}
 		case ptyExit:
@@ -1367,6 +1404,70 @@ func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channe
 		return exit.ExitStatus(), nil
 	}
 	return 0, err
+}
+
+// forward carries one `ssh -L` connection to a port on the sandbox's own
+// loopback, resuming the sandbox first. The server checks the key and the
+// member's access for each one, and keepAlive while it is open. It never
+// dials another host, so a sandbox is no way into the network around it.
+func (g *gateway) forward(ctx context.Context, conn *ssh.ServerConn, next ssh.NewChannel) {
+	var to struct {
+		Host       string
+		Port       uint32
+		OriginHost string
+		OriginPort uint32
+	}
+	if err := ssh.Unmarshal(next.ExtraData(), &to); err != nil {
+		_ = next.Reject(ssh.ConnectionFailed, "malformed forward")
+		return
+	}
+	if to.Host != "localhost" && to.Host != "127.0.0.1" && to.Host != "::1" {
+		_ = next.Reject(ssh.Prohibited, "only the sandbox's own ports can be forwarded, such as -L 8080:localhost:8080")
+		return
+	}
+	key := conn.Permissions.Extensions["public_key"]
+	if key == "" {
+		_ = next.Reject(ssh.Prohibited, "add this key to your Tuist profile first: ssh "+hostName)
+		return
+	}
+	var target connection
+	values := map[string]string{"target": targetOf(conn.User()), "port": strconv.Itoa(int(to.Port)), "client_ip": remoteIP(conn)}
+	if err := g.control(ctx, "forward", key, values, &target); err != nil {
+		_ = next.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(target.RelayHost, strconv.Itoa(target.RelayPort)))
+	if err != nil {
+		_ = next.Reject(ssh.ConnectionFailed, "the sandbox's port relay is unavailable")
+		return
+	}
+	defer raw.Close()
+	if _, err := fmt.Fprintf(raw, "tuist-port-ticket %s\n", target.Ticket); err != nil {
+		_ = next.Reject(ssh.ConnectionFailed, "the sandbox's port relay is unavailable")
+		return
+	}
+	channel, reqs, err := next.Accept()
+	if err != nil {
+		return
+	}
+	defer channel.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { <-ctx.Done(); raw.Close() }()
+	// The requests end when the client closes the channel, which its reads
+	// cannot tell from a half-close.
+	go func() { ssh.DiscardRequests(reqs); cancel() }()
+	go g.keepAlive(ctx, cancel, key, target.Sandbox.ID, io.Discard)
+	go func() {
+		_, _ = io.Copy(raw, channel)
+		if half, ok := raw.(interface{ CloseWrite() error }); ok {
+			_ = half.CloseWrite()
+		}
+	}()
+	// The port closing its end ends the connection: a Linux guest's relay
+	// closes both directions then.
+	_, _ = io.Copy(channel, raw)
+	_ = channel.CloseWrite()
 }
 
 // forwardAgent carries each agent channel the guest's sshd opens, one per

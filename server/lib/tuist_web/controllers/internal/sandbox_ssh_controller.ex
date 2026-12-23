@@ -125,6 +125,22 @@ defmodule TuistWeb.Internal.SandboxSSHController do
     end
   end
 
+  defp run(conn, "forward", key, %{"target" => target, "port" => port}) when is_binary(target) and is_binary(port) do
+    with {port, ""} <- Integer.parse(port),
+         {:ok, relay} <- SSH.forward(key, target, port, client_ip: client_ip(conn.body_params["client_ip"])) do
+      json(conn, %{relay | sandbox: SSH.serialize(relay.sandbox)})
+    else
+      {:error, :ambiguous} ->
+        refuse(conn, :conflict, "ambiguous", "Several sandboxes or accounts match that; type more of the id.")
+
+      {:error, reason} ->
+        sandbox_error(conn, reason)
+
+      _not_a_number ->
+        send_resp(conn, :bad_request, "")
+    end
+  end
+
   defp run(conn, "keepalive", key, %{"id" => id}) when is_binary(id) do
     case SSH.keepalive(key, id) do
       :ok -> json(conn, %{})

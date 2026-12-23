@@ -217,6 +217,35 @@ defmodule Tuist.Sandboxes.SSH do
   end
 
   @doc """
+  Admits one `ssh -L` connection to `port` on the loopback of the sandbox
+  `target` names (as `resolve/2` reads it), resuming the sandbox first. A
+  target that names none is `{:error, :not_found}`.
+  """
+  def forward(%UserSSHKey{} = key, target, port, audit \\ []) do
+    with {:ok, %Sandbox{id: id}} <- forward_target(key, target),
+         {:ok, sandbox} <- authorized(key, id),
+         {:ok, relay} <- Sandboxes.open_port(sandbox, port) do
+      UserSSHKey.touch(key)
+
+      Sandboxes.log_guest_action(
+        sandbox,
+        "ssh port #{port} forward with key #{key.fingerprint} as #{inspect(target)} from #{audit[:client_ip] || "unknown"}",
+        key.user
+      )
+
+      {:ok, relay |> Map.take([:relay_host, :relay_port, :ticket]) |> Map.put(:sandbox, sandbox)}
+    end
+  end
+
+  defp forward_target(key, target) do
+    case resolve(key, target) do
+      {:ok, sandbox} -> {:ok, sandbox}
+      {:error, reason} -> {:error, reason}
+      _lobby_or_none -> {:error, :not_found}
+    end
+  end
+
+  @doc """
   Rechecks the member's access to an open session's sandbox and keeps it
   from the idle pause. The gateway calls it every few minutes and closes
   the session on an error.

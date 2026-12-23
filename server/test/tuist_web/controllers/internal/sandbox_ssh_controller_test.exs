@@ -73,6 +73,29 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
              conn |> recycle() |> call(%{operation: "resolve", public_key: @line, target: "ffff9"}) |> json_response(404)
   end
 
+  test "admits a port forward to a sandbox the member reaches, and to no other", %{conn: conn, user: user} do
+    %{id: id} =
+      SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux, state: :paused, name: "my-app")
+
+    theirs = SandboxesFixtures.sandbox_fixture(account: AccountsFixtures.user_fixture(preload: [:account]).account)
+
+    expect(Sandboxes, :open_port, 1, fn %{id: ^id}, 3773 ->
+      {:ok, %{relay_host: "10.0.0.9", relay_port: 5910, ticket: "t", expires_at: nil, session: nil}}
+    end)
+
+    forward = %{operation: "forward", public_key: @line, target: "my-app", port: "3773"}
+
+    assert %{"relay_host" => "10.0.0.9", "relay_port" => 5910, "ticket" => "t", "sandbox" => %{"id" => ^id}} =
+             conn |> call(forward) |> json_response(200)
+
+    for target <- [theirs.id, "nobody", ""] do
+      assert %{"code" => "not_found"} =
+               conn |> recycle() |> call(%{forward | target: target}) |> json_response(404)
+    end
+
+    assert conn |> recycle() |> call(%{forward | port: "ssh"}) |> response(400)
+  end
+
   test "an unknown key gets a link and the session learns when it's added", %{conn: conn} do
     new_line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINFEsnJya0txcg1SZkOfrSdOPrEn7tRoYodGuu10BWr+"
 

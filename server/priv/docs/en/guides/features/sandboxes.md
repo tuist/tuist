@@ -160,7 +160,15 @@ ssh my-app@tuist.run make test        # one command; ssh exits with its status
 ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
 ```
 
-On Linux you sign in as `user` in `/workspace`; on macOS, as the user sandbox commands run as. A sandbox stays awake while you're connected. Access follows the same rules as the CLI: you need permission to run commands in the sandbox, and removing your key, leaving the organization or a change to your organization's SSO or two-factor requirements closes open sessions within two minutes. Sessions carry a shell or a command; `scp`, `sftp` and port forwarding aren't supported yet.
+On Linux you sign in as `user` in `/workspace`; on macOS, as the user sandbox commands run as. A sandbox stays awake while you're connected. Access follows the same rules as the CLI: you need permission to run commands in the sandbox, and removing your key, leaving the organization or a change to your organization's SSO or two-factor requirements closes open sessions within two minutes. `scp` and `sftp` aren't supported yet.
+
+To open a port of the sandbox on your computer, such as a dev server's, forward it with `-L`:
+
+```bash
+ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+```
+
+Only the sandbox's own ports can be forwarded. On Linux, a forwarded connection ends after an hour, and your client opens another.
 
 To clone private repositories with your own SSH key on a Mac, connect with `ssh -A`. The sandbox then uses your laptop's SSH agent for as long as you're connected, without the key leaving your laptop, so `git clone git@github.com:owner/repo.git` works. Anyone who can run commands in that sandbox can also use your agent while you're connected, so forward it only to sandboxes you trust. Linux sandboxes don't support agent forwarding yet. To copy a file, pipe it through a command, such as `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
 
