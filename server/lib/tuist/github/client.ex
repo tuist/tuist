@@ -261,7 +261,10 @@ defmodule Tuist.GitHub.Client do
       url: "#{api_url}/repos/#{repository_full_handle}/pulls/#{pull_request_number}/artifacts/#{artifact}",
       installation: installation,
       api_url: api_url,
-      json: %{type: "embedded_html", body: html}
+      json: %{type: "embedded_html", body: html},
+      # Finch fails HTTP/2 requests whose body is larger than the connection's
+      # flow-control window (64 KB on github.com), and a report is over 200 KB.
+      connect_options: [protocols: [:http1]]
     )
   end
 
@@ -333,12 +336,26 @@ defmodule Tuist.GitHub.Client do
           {"Accept", "application/vnd.github.v3+json"},
           {"Authorization", "token #{token}"}
         ])
-        |> Keyword.merge(ssrf_opts)
+        |> put_transport_options(ssrf_opts)
         |> Keyword.merge(Retry.retry_options())
         |> Keyword.delete(:installation)
         |> Keyword.delete(:api_url)
 
       attrs_with_headers |> method.() |> handle_github_response(method, attrs)
+    end
+  end
+
+  # A request with its own connect options can't use the shared pool: Req
+  # refuses `:finch` and `:connect_options` together.
+  defp put_transport_options(attrs, ssrf_opts) do
+    case Keyword.get(attrs, :connect_options) do
+      nil ->
+        Keyword.merge(attrs, ssrf_opts)
+
+      connect_options ->
+        attrs
+        |> Keyword.merge(Keyword.delete(ssrf_opts, :finch))
+        |> Keyword.put(:connect_options, connect_options ++ Keyword.get(ssrf_opts, :connect_options, []))
     end
   end
 

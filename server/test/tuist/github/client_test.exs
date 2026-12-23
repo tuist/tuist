@@ -562,6 +562,9 @@ defmodule Tuist.GitHub.ClientTest do
         assert opts[:headers] == @default_headers
         # GitHub reads an omitted type as Markdown and refuses to change it later.
         assert opts[:json] == %{type: "embedded_html", body: "<p>Report</p>"}
+        # Over HTTP/2, Finch fails bodies larger than the flow-control window.
+        assert opts[:connect_options] == [protocols: [:http1]]
+        refute Keyword.has_key?(opts, :finch)
 
         assert opts[:url] ==
                  "https://api.github.com/repos/tuist/tuist/pulls/7/artifacts/Tuist%20run%20report%20-%20tuist.ios"
