@@ -13,7 +13,7 @@ defmodule Atlas.MCP.Tools.SyncAcquisitionDataTest do
   alias Atlas.TuistServer
 
   test "discovery and direct calls enforce admin write, including workflow declarations" do
-    reader = mcp_conn(insert_user!())
+    reader = mcp_conn(insert_user!(%{scopes: ["gtm:read"]}))
     writer = mcp_conn(insert_user!(%{scopes: ["admin:write"]}))
     stub(Proxy, :list_hoisted_tools, fn _ -> [] end)
 

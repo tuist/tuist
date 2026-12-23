@@ -10,6 +10,7 @@ defmodule AtlasWeb.LayoutLive do
   alias Atlas.Demo
   alias Atlas.Users
   alias AtlasWeb.DemoLiveGuard
+  alias AtlasWeb.EventScopes
 
   @search_palette_result_limit 10
 
@@ -49,7 +50,7 @@ defmodule AtlasWeb.LayoutLive do
 
   defp finish_mount(socket, user) do
     socket = socket |> assign_user(user) |> assign_search_palette() |> AtlasWeb.PresenceLive.attach()
-    if Demo.enabled?(), do: DemoLiveGuard.attach(socket), else: {:cont, socket}
+    if Demo.enabled?(), do: DemoLiveGuard.attach(socket), else: {:cont, EventScopes.attach(socket)}
   end
 
   defp assign_user(socket, user) do

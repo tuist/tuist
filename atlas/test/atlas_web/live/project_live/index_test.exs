@@ -6,7 +6,7 @@ defmodule AtlasWeb.ProjectLive.IndexTest do
   alias Atlas.Engineering.Projects
 
   setup %{conn: conn} do
-    {conn, user} = log_in_user(conn)
+    {conn, user} = log_in_user(conn, %{role: :member})
     {:ok, conn: conn, user: user}
   end
 

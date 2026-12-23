@@ -249,13 +249,13 @@ defmodule Atlas.Slack.ConversationAgentTest do
       :company
       |> ConversationAgent.slack_session_options(channel, mcp_user_email: mcp_user_email)
 
-    refute Enum.any?(Keyword.fetch!(options, :tools), &(Tool.name(&1) == "list_accounts"))
+    refute Enum.any?(Keyword.fetch!(options, :tools), &(Tool.name(&1) == "list_tasks"))
 
     subagents = Keyword.fetch!(options, :subagents)
     systems_investigator = Keyword.fetch!(subagents, :systems_investigator)
 
     systems_tools = Keyword.fetch!(systems_investigator, :tools)
-    assert Enum.any?(systems_tools, &(Tool.name(&1) == "list_accounts"))
+    assert Enum.any?(systems_tools, &(Tool.name(&1) == "list_tasks"))
   end
 
   test "does not expose finance or document tools directly on the Slack conversation agent" do
@@ -524,6 +524,10 @@ defmodule Atlas.Slack.ConversationAgentTest do
     mcp_user = user!.("slack-agent-#{suffix}@example.com", [all_scopes])
     roleless = user!.("roleless-#{suffix}@example.com", [])
     data_reader = user!.("data-#{suffix}@example.com", [data])
+
+    {:ok, member} =
+      Roles.create_role(%{name: "Member #{suffix}", slug: "member-#{suffix}", scopes: Roles.member_scopes()})
+
     channel = %Channel{slack_app: :company, channel_id: "C_INTERNAL", channel_name: "eng"}
 
     systems_tool_names = fn opts ->
@@ -537,10 +541,17 @@ defmodule Atlas.Slack.ConversationAgentTest do
 
     for opts <- [[], [requester_atlas_user: roleless]] do
       names = systems_tool_names.(opts)
-      assert "list_accounts" in names
+      assert "list_tasks" in names
+      refute "list_accounts" in names
       refute "query_tuist_postgres" in names
       refute "create_mcp_server" in names
     end
+
+    names = systems_tool_names.(requester_atlas_user: user!.("member-#{suffix}@example.com", [member]))
+    assert "list_accounts" in names
+    assert "update_account" in names
+    assert "list_assets" in names
+    refute "query_tuist_postgres" in names
 
     names = systems_tool_names.(requester_atlas_user: data_reader)
     assert "query_tuist_postgres" in names
@@ -563,15 +574,19 @@ defmodule Atlas.Slack.ConversationAgentTest do
     mcp_user_email = "slack-agent-mcp-tool@example.com"
     insert_account!(%{account_key: "account:target", name: "Target", segment: :customer})
 
-    %User{}
-    |> User.changeset(%{email: mcp_user_email, name: "Slack Agent"})
-    |> Repo.insert!()
+    user =
+      %User{}
+      |> User.changeset(%{email: mcp_user_email, name: "Slack Agent"})
+      |> Repo.insert!()
+
+    {:ok, role} = Roles.create_role(%{name: "Accounts", slug: "accounts-#{user.id}", scopes: ["accounts:read"]})
+    Roles.set_user_roles(user, [role.id])
 
     channel = %Channel{slack_app: :company, channel_id: "C_INTERNAL", channel_name: "eng"}
 
     list_accounts =
       :company
-      |> ConversationAgent.slack_session_options(channel, mcp_user_email: mcp_user_email)
+      |> ConversationAgent.slack_session_options(channel, mcp_user_email: mcp_user_email, requester_atlas_user: user)
       |> Keyword.fetch!(:subagents)
       |> Keyword.fetch!(:systems_investigator)
       |> Keyword.fetch!(:tools)

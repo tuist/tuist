@@ -60,7 +60,7 @@ defmodule Atlas.MCP.Transport.StatelessTest do
                if(protocol == "2025-03-26", do: "2025-03-26", else: @version)
 
       assert Client.server_info(client)["serverInfo"]["name"] == "atlas"
-      assert Enum.any?(Client.tools(client), &(&1["name"] == "list_accounts"))
+      assert Enum.any?(Client.tools(client), &(&1["name"] == "list_tasks"))
       Client.stop(client)
     end
   end
@@ -120,10 +120,8 @@ defmodule Atlas.MCP.Transport.StatelessTest do
              "resultType" => "complete",
              "ttlMs" => 0,
              "cacheScope" => "private",
-             "prompts" => prompts
+             "prompts" => []
            } = decode_body(conn)["result"]
-
-    assert Enum.any?(prompts, &(&1["name"] == "generate_enterprise_contract"))
   end
 
   test "dispatches tools/call with plain and base64-encoded Mcp-Name and sets audit_interface" do

@@ -10,7 +10,7 @@ defmodule AtlasWeb.SupportLiveTest do
   alias Atlas.Support.Workers.DeliverReply
 
   test "renders the support queue and the selected navigation item", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     thread = support_thread!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support")
@@ -23,7 +23,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "searches conversations without losing the current queue state", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     thread = support_thread!(subject: "Cache upload stalls")
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support")
@@ -37,7 +37,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "uses the standard table empty state when a queue is empty", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support")
 
@@ -46,7 +46,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "replaces the empty table body when a conversation enters the selected queue", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     thread = support_thread!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support?status=waiting")
@@ -60,7 +60,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "filters conversations assigned to the current user", %{conn: conn} do
-    {conn, user} = log_in_user(conn)
+    {conn, user} = log_in_user(conn, %{role: :member})
     assigned_thread = support_thread!()
     unassigned_thread = support_thread!()
 
@@ -75,7 +75,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "adds the owner filter with a default comparison", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support")
 
@@ -87,7 +87,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "shows where agent feedback came from", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
 
     {:ok, %{thread: thread}} =
       Support.receive_agent_feedback(%{
@@ -111,7 +111,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "lets a teammate assign, resolve, and respond to a conversation", %{conn: conn} do
-    {conn, user} = log_in_user(conn, %{name: "Support Teammate"})
+    {conn, user} = log_in_user(conn, %{role: :member, name: "Support Teammate"})
     thread = support_thread!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support/#{thread.id}")
@@ -137,7 +137,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "sends an agent reply through an unverified chat", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
 
     assert {:ok, %{thread: thread}} =
              Support.receive_chat(%{
@@ -166,7 +166,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "assigns a conversation from the select component payload", %{conn: conn} do
-    {conn, assignee} = log_in_user(conn, %{name: "Pedro Piñera Buendía"})
+    {conn, assignee} = log_in_user(conn, %{role: :member, name: "Pedro Piñera Buendía"})
     thread = support_thread!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support/#{thread.id}")
@@ -180,7 +180,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "lets a teammate switch the composer to a private note", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     thread = support_thread!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support/#{thread.id}")
@@ -199,7 +199,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "shows uploaded files in the reply composer", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     thread = support_thread!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/support/#{thread.id}")
@@ -225,7 +225,7 @@ defmodule AtlasWeb.SupportLiveTest do
   end
 
   test "renders inbound email in a sandboxed original-email preview", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
 
     thread =
       support_thread!(

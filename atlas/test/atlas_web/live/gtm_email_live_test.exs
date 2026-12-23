@@ -6,7 +6,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   alias Atlas.GTM
 
   test "renders audiences and subscribers with the email navigation entry", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, audience} = GTM.create_email_audience(%{name: "Digest", description: "Product news"})
     {:ok, subscriber} = GTM.create_email_subscriber(%{email: "reader@example.com", source: "website"})
     {:ok, _membership} = GTM.add_email_audience_subscriber(audience, subscriber)
@@ -23,7 +23,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "searches audiences by name", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _matching} = GTM.create_email_audience(%{name: "Product digest", description: "Weekly"})
     {:ok, _other} = GTM.create_email_audience(%{name: "Marketing list", description: "Promotions"})
 
@@ -41,7 +41,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "filters subscribers by status via URL params", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_subscriber(%{email: "subscribed@example.com", source: "website", status: "subscribed"})
     {:ok, _} = GTM.create_email_subscriber(%{email: "pending@example.com", source: "website", status: "pending"})
 
@@ -54,7 +54,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "filters subscribers by status through the filter dropdown", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_subscriber(%{email: "subscribed@example.com", source: "website", status: "subscribed"})
     {:ok, _} = GTM.create_email_subscriber(%{email: "pending@example.com", source: "website", status: "pending"})
 
@@ -73,7 +73,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "keeps the subscribers search query when a filter is added", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_subscriber(%{email: "pending-reader@example.com", source: "website", status: "pending"})
     {:ok, _} = GTM.create_email_subscriber(%{email: "pending-writer@example.com", source: "website", status: "pending"})
 
@@ -96,7 +96,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "filters audiences by source through the filter dropdown", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_audience(%{name: "Loops digest", source_id: "loops"})
     {:ok, _} = GTM.create_email_audience(%{name: "Atlas digest", source_id: "atlas"})
 
@@ -115,7 +115,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "offers the audience presence filters even when no audience has a source", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_audience(%{name: "Digest"})
 
     {:ok, view, _html} = live(conn, ~p"/outbound/email")
@@ -131,7 +131,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "filters audiences by whether they have subscribers", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, populated} = GTM.create_email_audience(%{name: "Populated digest"})
     {:ok, _empty} = GTM.create_email_audience(%{name: "Empty digest"})
     {:ok, subscriber} = GTM.create_email_subscriber(%{email: "reader@example.com", source: "website"})
@@ -157,7 +157,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "filters audiences by whether they have broadcasts", %{conn: conn} do
-    {conn, user} = log_in_user(conn, %{email: "email-sender@tuist.dev"})
+    {conn, user} = log_in_user(conn, %{role: :member, email: "email-sender@tuist.dev"})
     {:ok, broadcast_audience} = GTM.create_email_audience(%{name: "Broadcast digest"})
     {:ok, _quiet} = GTM.create_email_audience(%{name: "Quiet digest"})
     {:ok, subscriber} = GTM.create_email_subscriber(%{email: "reader@example.com", source: "website"})
@@ -186,7 +186,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "applies the is-not operator to option filters", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_subscriber(%{email: "pending@example.com", source: "website", status: "pending"})
     {:ok, _} = GTM.create_email_subscriber(%{email: "subscribed@example.com", source: "website", status: "subscribed"})
 
@@ -201,7 +201,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "scopes each section's source filter to its own table", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, _} = GTM.create_email_audience(%{name: "Loops digest", source_id: "loops"})
     {:ok, _} = GTM.create_email_audience(%{name: "Atlas digest", source_id: "atlas"})
     {:ok, _} = GTM.create_email_subscriber(%{email: "from-website@example.com", source: "website"})
@@ -223,7 +223,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "paginates subscribers and resets to page 1 when a filter is added", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
 
     for i <- 1..30 do
       {:ok, _} = GTM.create_email_subscriber(%{email: "reader-#{i}@example.com", source: "website"})
@@ -240,7 +240,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "creates a subscriber from the modal form", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "email-editor@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "email-editor@tuist.dev"})
     {:ok, view, _html} = live(conn, ~p"/outbound/email")
 
     render_submit(view, "create_subscriber", %{
@@ -258,7 +258,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "creates a dynamic customer audience from the modal form", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "email-editor@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "email-editor@tuist.dev"})
     {:ok, view, _html} = live(conn, ~p"/outbound/email")
     name = "Enterprise accounts #{System.unique_integer([:positive])}"
 
@@ -286,7 +286,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "deletes an unused manual audience from its detail page", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, audience} = GTM.create_email_audience(%{name: "Disposable #{System.unique_integer([:positive])}"})
     {:ok, index_view, _html} = live(conn, ~p"/outbound/email")
 
@@ -303,7 +303,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
   end
 
   test "adds a member and queues a broadcast from the audience page", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "email-sender@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "email-sender@tuist.dev"})
     {:ok, audience} = GTM.create_email_audience(%{name: "Digest"})
     {:ok, subscriber} = GTM.create_email_subscriber(%{email: "recipient@example.com", source: "dashboard"})
 
@@ -329,7 +329,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
 
   describe "audience page" do
     setup %{conn: conn} do
-      {conn, user} = log_in_user(conn, %{email: "email-sender@tuist.dev"})
+      {conn, user} = log_in_user(conn, %{role: :member, email: "email-sender@tuist.dev"})
       {:ok, audience} = GTM.create_email_audience(%{name: "Digest", slug: "digest"})
       %{conn: conn, user: user, audience: audience}
     end

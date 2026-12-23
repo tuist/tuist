@@ -125,6 +125,16 @@ defmodule Atlas.Authorization.Roles do
     end
   end
 
+  @doc "The scopes the seeded `member` role carries."
+  def member_scopes do
+    Enum.reject(Authorization.all_scopes(), fn scope ->
+      case Authorization.parse(scope) do
+        {:ok, area, _action} -> area in @member_excluded_areas
+        :error -> true
+      end
+    end)
+  end
+
   @doc """
   Ensure the seeded `member` role exists. It carries every scope except those
   in `@member_excluded_areas`: finance, documents, administration, and holiday
@@ -132,14 +142,7 @@ defmodule Atlas.Authorization.Roles do
   explicit delegation or the operator-run Executive seed/bootstrap.
   """
   def ensure_member_role! do
-    scopes =
-      Authorization.all_scopes()
-      |> Enum.reject(fn scope ->
-        case Authorization.parse(scope) do
-          {:ok, area, _action} -> area in @member_excluded_areas
-          :error -> true
-        end
-      end)
+    scopes = member_scopes()
 
     case get_role_by_slug(@member_slug) do
       nil ->

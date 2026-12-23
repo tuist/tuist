@@ -18,7 +18,10 @@ defmodule Atlas.MCP.ServerTest do
   setup :verify_on_exit!
 
   test "hoists upstream tools into tools/list" do
-    expect(Proxy, :list_hoisted_tools, fn nil ->
+    conn = %{assigns: %{current_user: %User{}}}
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
+
+    expect(Proxy, :list_hoisted_tools, fn ^conn ->
       [
         %{
           "name" => "grafana__search_dashboards",
@@ -33,7 +36,7 @@ defmodule Atlas.MCP.ServerTest do
     end)
 
     response =
-      Server.handle_message(nil, %{
+      Server.handle_message(conn, %{
         "jsonrpc" => "2.0",
         "id" => 1,
         "method" => "tools/list"
@@ -209,7 +212,8 @@ defmodule Atlas.MCP.ServerTest do
   end
 
   test "filters finance tools from restricted MCP sessions without finance access" do
-    conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => []}}}
+    conn = %{assigns: %{current_user: %User{}, mcp_claims: %{"mcp_tool_groups" => []}}}
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
 
     expect(Proxy, :list_hoisted_tools, fn ^conn -> [] end)
 
@@ -234,7 +238,8 @@ defmodule Atlas.MCP.ServerTest do
     # Slack agent sessions are restricted (they carry mcp_tool_groups). Contract
     # term CRUD lives in the default group so it reaches those sessions like the
     # sibling account write tools (create_contact, update_account, ...).
-    conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => []}}}
+    conn = %{assigns: %{current_user: %User{}, mcp_claims: %{"mcp_tool_groups" => []}}}
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
 
     expect(Proxy, :list_hoisted_tools, fn ^conn -> [] end)
 
@@ -254,7 +259,8 @@ defmodule Atlas.MCP.ServerTest do
   end
 
   test "rejects finance tool calls from restricted MCP sessions without finance access" do
-    conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => []}}}
+    conn = %{assigns: %{current_user: %User{}, mcp_claims: %{"mcp_tool_groups" => []}}}
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
 
     response =
       Server.handle_message(conn, %{
@@ -271,7 +277,8 @@ defmodule Atlas.MCP.ServerTest do
   end
 
   test "keeps finance tools available when restricted MCP session includes finance access" do
-    conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => ["finance"]}}}
+    conn = %{assigns: %{current_user: %User{}, mcp_claims: %{"mcp_tool_groups" => ["finance"]}}}
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
 
     expect(Proxy, :list_hoisted_tools, fn ^conn -> [] end)
 
@@ -327,8 +334,7 @@ defmodule Atlas.MCP.ServerTest do
     conn = %{assigns: %{current_user: %User{}}}
 
     stub(Users, :has_scope?, fn
-      %User{}, "admin:read" -> true
-      %User{}, _scope -> false
+      %User{}, scope -> scope in ~w(admin:read audit:read licenses:read licenses:write letters:read letters:write)
     end)
 
     expect(Proxy, :list_hoisted_tools, fn ^conn -> [] end)

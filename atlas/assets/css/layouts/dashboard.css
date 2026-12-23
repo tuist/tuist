@@ -49,6 +49,18 @@
   position: relative;
 }
 
+/* Above an open modal, where the refused action usually was. */
+.layout [data-part="refusal"] {
+  position: fixed;
+  top: var(--noora-spacing-9);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--noora-z-index-12) + 1);
+  max-width: calc(100vw - 2 * var(--noora-spacing-5));
+  /* An open modal turns pointer events off for the rest of the page. */
+  pointer-events: auto;
+}
+
 .headerbar {
   display: flex;
   flex-shrink: 0;

@@ -11,9 +11,13 @@ defmodule AtlasWeb.GTMLiveTest do
   alias Atlas.Users.User
 
   defp insert_user!(email) do
-    %User{}
-    |> User.changeset(%{email: email, name: "Atlas User"})
-    |> Repo.insert!()
+    user =
+      %User{}
+      |> User.changeset(%{email: email, name: "Atlas User"})
+      |> Repo.insert!()
+
+    assign_role_or_scopes(user, :member, nil)
+    user
   end
 
   test "renders the content list with the GTM sidebar entry", %{conn: conn} do

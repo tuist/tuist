@@ -398,6 +398,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.UpdateTuistRunnerConcurrencyLimits
   alias Atlas.MCP.Tools.UpdateTuistRunnerTrial
   alias Atlas.MCP.Tools.UploadPostalLetter
+  alias Atlas.MCP.ToolScopes
   alias Atlas.Users.BusinessProfile
 
   @name "atlas"
@@ -596,17 +597,6 @@ defmodule Atlas.MCP.Server do
     ReturnFinancing,
     TerminateFinancing
   ]
-  @admin_write_tools [
-    SyncAcquisitionData,
-    CreateMCPServer,
-    DeleteMCPServer,
-    CreateTimeOffLocation,
-    AssignTimeOffLocation,
-    AddPublicHoliday,
-    RemovePublicHoliday,
-    ImportPublicHolidays,
-    SyncPublicHolidays
-  ]
   @admin_tools [
     SyncAcquisitionData,
     CreateTimeOffLocation,
@@ -636,25 +626,6 @@ defmodule Atlas.MCP.Server do
     ConfirmTaxCertificateDelivery,
     ListAccountLetters,
     CheckLetterDelivery
-  ]
-  # Reads of production Tuist data through Atlas's service identity, which the
-  # Tuist server cannot attribute to a person. Raw SQL rows can include
-  # credentials, so these need their own scope, which the Member role leaves
-  # out, even on a personal MCP connection, where no tool group applies.
-  @tuist_database_tools [
-    QueryTuistPostgres,
-    ListTuistPostgresTables,
-    DescribeTuistPostgresTable,
-    QueryTuistClickhouse,
-    ListTuistClickhouseTables,
-    DescribeTuistClickhouseTable,
-    GetTuistKuraRollout,
-    GetTuistRunnerImageRollout,
-    GetTuistAcquisitionFunnel,
-    GetTuistActivationTimeline,
-    GetTuistMCPAnalytics,
-    GetWebTraffic,
-    GetWebJourneys
   ]
   @tuist_server_tools [
     QueryTuistPostgres,
@@ -687,17 +658,15 @@ defmodule Atlas.MCP.Server do
     GetWebTraffic,
     GetWebJourneys
   ]
-  # Tuist account tools (runner limits, plans) share the flag tools' scopes and Slack/interface rules.
-  @feature_flag_read_tools [
+  # Tuist account tools (runner limits, plans) share the flag tools' Slack/interface rules.
+  @feature_flag_tools [
     ListTuistFeatureFlags,
     GetTuistFeatureFlag,
     EvaluateTuistFeatureFlags,
     GetTuistAccount,
     GetTuistRunnerConcurrencyLimits,
     GetTuistAccountPlan,
-    GetTuistRunnerBilling
-  ]
-  @feature_flag_write_tools [
+    GetTuistRunnerBilling,
     UpdateTuistFeatureFlag,
     UpdateTuistRunnerConcurrencyLimits,
     UpdateTuistAccountPlan,
@@ -1106,16 +1075,8 @@ defmodule Atlas.MCP.Server do
   def static_tools, do: @static_tools
 
   def workflow_tool_scopes(module) do
-    cond do
-      module in @admin_write_tools -> ["admin:write"]
-      module in @admin_tools -> ["admin:read"]
-      module in @feature_flag_write_tools -> ["feature_flags:write"]
-      module in @feature_flag_read_tools -> ["feature_flags:read"]
-      module in [GetErrorEventContexts | @error_alert_read_tools] -> ["engineering:read"]
-      module in @error_alert_write_tools -> ["engineering:write"]
-      module in @tuist_database_tools -> ["tuist_data:read"]
-      true -> []
-    end
+    {:ok, scopes} = ToolScopes.fetch(module.name())
+    scopes
   end
 
   def workflow_tool_allowed?(actor, name) when is_binary(name) do
@@ -1169,9 +1130,12 @@ defmodule Atlas.MCP.Server do
   end
 
   def handle_message(conn, %{"jsonrpc" => "2.0", "method" => "tools/list", "id" => id}) do
+    # Each check queries the caller's roles, and hundreds of tools share a few scopes.
+    held = ToolScopes.all() |> Map.values() |> Enum.concat() |> Enum.uniq() |> Enum.filter(&Tool.has_scope?(conn, &1))
+
     static_tools =
       @static_tools
-      |> Enum.filter(&tool_allowed?(conn, &1))
+      |> Enum.filter(&(missing_scopes(&1, fn scope -> scope in held end) == [] and context_allowed?(conn, &1)))
       |> Enum.map(&Tool.descriptor/1)
       |> Enum.sort_by(& &1["name"])
 
@@ -1211,10 +1175,27 @@ defmodule Atlas.MCP.Server do
       ) do
     arguments = params["arguments"] || %{}
 
-    if static_tool_allowed_by_name?(conn, name) do
-      dispatch_tool_call(conn, request, id, name, arguments)
-    else
-      error_response(id, -32_603, "Tool #{name} is not available for this MCP session")
+    case authorize_static_tool(conn, name) do
+      :ok ->
+        dispatch_tool_call(conn, request, id, name, arguments)
+
+      {:error, reason} ->
+        error_response(id, -32_603, "Tool #{name} is not available for this MCP session#{reason}")
+    end
+  end
+
+  # A prompt can carry the same data as its tool, so it follows that tool's rules.
+  def handle_message(conn, %{"method" => "prompts/get", "id" => id, "params" => %{"name" => name}} = request)
+      when is_binary(name) do
+    case authorize_prompt(conn, name) do
+      :ok -> EMCP.Server.handle_message(server(), conn, request)
+      {:error, reason} -> error_response(id, -32_603, "Prompt #{name} is not available#{reason}")
+    end
+  end
+
+  def handle_message(conn, %{"method" => "prompts/list"} = request) do
+    with %{"result" => %{"prompts" => prompts}} = response <- EMCP.Server.handle_message(server(), conn, request) do
+      put_in(response, ["result", "prompts"], Enum.filter(prompts, &(authorize_prompt(conn, &1["name"]) == :ok)))
     end
   end
 
@@ -1249,9 +1230,21 @@ defmodule Atlas.MCP.Server do
   end
 
   defp tool_allowed?(conn, tool_module) do
-    admin_tool_allowed?(conn, tool_module) and automation_tool_allowed?(conn, tool_module) and
-      approval_tool_allowed?(conn, tool_module) and feature_flag_tool_allowed?(conn, tool_module) and
-      scoped_read_tool_allowed?(conn, tool_module) and error_alert_tool_allowed?(conn, tool_module) and
+    missing_scopes(tool_module, &Tool.has_scope?(conn, &1)) == [] and context_allowed?(conn, tool_module)
+  end
+
+  # The scopes of `ToolScopes` the caller lacks, or `:unclassified` for a tool missing there.
+  defp missing_scopes(tool_module, held?) do
+    case ToolScopes.fetch(tool_module.name()) do
+      {:ok, scopes} -> Enum.reject(scopes, held?)
+      :error -> :unclassified
+    end
+  end
+
+  # Rules about where a call comes from. They narrow what the scopes allow.
+  defp context_allowed?(conn, tool_module) do
+    automation_tool_allowed?(conn, tool_module) and approval_tool_allowed?(conn, tool_module) and
+      feature_flag_tool_allowed?(conn, tool_module) and error_alert_tool_allowed?(conn, tool_module) and
       personal_connection_tool_allowed?(conn, tool_module) and
       (not restricted_mcp_session?(conn) or tool_group(tool_module) in allowed_tool_groups(conn))
   end
@@ -1307,15 +1300,24 @@ defmodule Atlas.MCP.Server do
   defp personal_connection_tool_allowed?(_conn, _tool_module), do: true
 
   # TimeOff checks self-approval against the actor, which in Slack is the shared operator.
-  defp approval_tool_allowed?(conn, ReviewHoliday),
-    do: not Tool.shared_slack_session?(conn) and Tool.has_scope?(conn, "time_off_approvals:write")
+  defp approval_tool_allowed?(conn, ReviewHoliday), do: not Tool.shared_slack_session?(conn)
 
   defp approval_tool_allowed?(_conn, _module), do: true
 
-  defp static_tool_allowed_by_name?(conn, name) do
-    case Enum.find(@static_tools, &(tool_name(&1) == name)) do
-      nil -> true
-      tool_module -> tool_allowed?(conn, tool_module)
+  defp authorize_prompt(conn, name) do
+    if Enum.any?(@static_tools, &(tool_name(&1) == name)), do: authorize_static_tool(conn, name), else: {:error, ""}
+  end
+
+  # A name Atlas does not define may be a proxied upstream tool, which `Proxy` authorizes.
+  defp authorize_static_tool(conn, name) do
+    with tool_module when not is_nil(tool_module) <- Enum.find(@static_tools, &(tool_name(&1) == name)),
+         {:scopes, []} <- {:scopes, missing_scopes(tool_module, &Tool.has_scope?(conn, &1))},
+         true <- context_allowed?(conn, tool_module) do
+      :ok
+    else
+      nil -> :ok
+      {:scopes, [_ | _] = scopes} -> {:error, ": it requires #{Enum.join(scopes, " and ")}"}
+      _refused -> {:error, ""}
     end
   end
 
@@ -1325,7 +1327,6 @@ defmodule Atlas.MCP.Server do
   defp tool_group(tool_module) when tool_module in @admin_tools, do: "admin"
   defp tool_group(tool_module) when tool_module in @hardware_tools, do: "hardware"
   # Tuist's internal API tools share the "Production systems" identity toggle.
-  # Feature flag tools additionally require their dedicated role scopes.
   defp tool_group(tool_module) when tool_module in @tuist_server_tools, do: "observability"
 
   defp tool_group(tool_module) when tool_module in @error_alert_read_tools or tool_module in @error_alert_write_tools,
@@ -1349,52 +1350,19 @@ defmodule Atlas.MCP.Server do
   defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
-  defp scoped_read_tool_allowed?(conn, GetErrorEventContexts), do: Tool.has_scope?(conn, "engineering:read")
-
-  defp scoped_read_tool_allowed?(conn, tool_module) when tool_module in @tuist_database_tools,
-    do: Tool.has_scope?(conn, "tuist_data:read")
-
-  defp scoped_read_tool_allowed?(_conn, _tool_module), do: true
-
-  defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_read_tools,
-    do: Tool.has_scope?(conn, "engineering:read")
-
-  defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_write_tools do
-    ErrorAlertRules.write_context_allowed?(conn) and
-      Tool.has_scope?(conn, "engineering:write")
-  end
+  defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_write_tools,
+    do: ErrorAlertRules.write_context_allowed?(conn)
 
   defp error_alert_tool_allowed?(_conn, _tool_module), do: true
 
-  defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_read_tools do
-    Atlas.TuistFeatureFlags.allowed_context?(conn) and
-      Tool.has_scope?(conn, "feature_flags:read")
-  end
-
-  defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_write_tools do
-    Atlas.TuistFeatureFlags.allowed_context?(conn) and
-      Tool.has_scope?(conn, "feature_flags:write")
-  end
+  defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_tools,
+    do: Atlas.TuistFeatureFlags.allowed_context?(conn)
 
   defp feature_flag_tool_allowed?(_conn, _tool_module), do: true
 
-  defp admin_tool_allowed?(conn, tool_module) when tool_module in @admin_write_tools do
-    Tool.has_scope?(conn, "admin:write")
-  end
-
-  defp admin_tool_allowed?(conn, tool_module) when tool_module in @admin_tools do
-    Tool.has_scope?(conn, "admin:read")
-  end
-
-  defp admin_tool_allowed?(_conn, _tool_module), do: true
-
-  defp automation_tool_allowed?(conn, tool_module) when tool_module in @automation_read_tools do
-    Automation.allowed_context?(conn, nil) and Tool.has_scope?(conn, "automation:read")
-  end
-
-  defp automation_tool_allowed?(conn, tool_module) when tool_module in @automation_write_tools do
-    Automation.allowed_context?(conn, nil) and Tool.has_scope?(conn, "automation:write")
-  end
+  defp automation_tool_allowed?(conn, tool_module)
+       when tool_module in @automation_read_tools or tool_module in @automation_write_tools,
+       do: Automation.allowed_context?(conn, nil)
 
   defp automation_tool_allowed?(_conn, _tool_module), do: true
 

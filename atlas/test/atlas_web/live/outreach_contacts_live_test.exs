@@ -16,7 +16,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   alias AtlasWeb.Utilities.Avatar
 
   test "renders empty outreach states inside their tables", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-empty@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-empty@tuist.dev"})
 
     {:ok, view, _html} = live(conn, ~p"/commercial/gtm/outreach")
 
@@ -32,7 +32,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "lists outreach contacts and opens their detail history", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-list@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-list@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, _event, contact} =
@@ -84,7 +84,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "renders history bodies as sanitized Markdown", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-markdown@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-markdown@tuist.dev"})
     contact = insert_contact!()
 
     %Event{account_id: contact.account_id, contact_id: contact.id}
@@ -122,7 +122,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "keeps preparing the next step after the page is refreshed", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-refresh@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-refresh@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/gtm/outreach/#{contact.id}")
@@ -148,7 +148,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "reports a failed generation as an error rather than missing evidence", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-failed-generation@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-failed-generation@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/gtm/outreach/#{contact.id}")
@@ -171,7 +171,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "keeps polling after a completed step queues the follow-up suggestion", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-completion-poll@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-completion-poll@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, event, contact} =
@@ -196,7 +196,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "leaves the contact page when the contact disappears mid-generation", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-deleted-contact@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-deleted-contact@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/gtm/outreach/#{contact.id}")
@@ -213,7 +213,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "records connection progress and messages from the contact page", %{conn: conn} do
-    {conn, user} = log_in_user(conn, %{email: "outreach-events@tuist.dev"})
+    {conn, user} = log_in_user(conn, %{role: :member, email: "outreach-events@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/gtm/outreach/#{contact.id}")
@@ -244,7 +244,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "automatically records contact context from a pasted screenshot", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-screenshot@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-screenshot@tuist.dev"})
     contact = insert_contact!()
 
     ScreenshotNoteAgent.put_response(
@@ -283,7 +283,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "shows and completes the agent's guided next step", %{conn: conn} do
-    {conn, user} = log_in_user(conn, %{email: "outreach-guidance@tuist.dev"})
+    {conn, user} = log_in_user(conn, %{role: :member, email: "outreach-guidance@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, evidence, contact} =
@@ -339,7 +339,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "shows and records the suggested connection request message in history", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-connection-note@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-connection-note@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, evidence, contact} =
@@ -399,7 +399,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "shows and records the visible InMail subject", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-inmail@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-inmail@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, evidence, contact} =
@@ -459,7 +459,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "opens every account contact history from the account page", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-account-link@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-account-link@tuist.dev"})
     contact = insert_contact!()
 
     {:ok, view, _html} = live(conn, ~p"/commercial/sales/accounts/#{contact.account_id}")
@@ -471,7 +471,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "reviews Atlas-owned candidates before adding them to outreach", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-review@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-review@tuist.dev"})
     enroll_candidate = insert_candidate!("enroll")
     reject_candidate = insert_candidate!("reject")
 
@@ -502,7 +502,7 @@ defmodule AtlasWeb.OutreachContactsLiveTest do
   end
 
   test "paginates outreach candidates", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "outreach-pagination@tuist.dev"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "outreach-pagination@tuist.dev"})
 
     candidates =
       Enum.map(1..21, fn rank ->

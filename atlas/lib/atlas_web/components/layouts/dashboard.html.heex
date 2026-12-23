@@ -433,6 +433,7 @@
       </.sidebar_group>
     </.sidebar>
     <div class="layout__content">
+      <.refusal flash={@flash} />
       <div
         :if={!Atlas.Demo.enabled?()}
         id="presence-visibility"

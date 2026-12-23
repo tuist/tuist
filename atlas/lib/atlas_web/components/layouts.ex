@@ -25,6 +25,30 @@ defmodule AtlasWeb.Layouts do
     """
   end
 
+  attr :flash, :map, required: true
+
+  @doc """
+  Says why `AtlasWeb.EventScopes` refused an action. It has its own flash key because
+  dashboard pages choose where to show their `:info` and `:error` flashes, and some
+  show none.
+  """
+  def refusal(assigns) do
+    ~H"""
+    <div :if={message = Phoenix.Flash.get(@flash, :refused)} data-part="refusal" role="alert">
+      <%!-- Clears the flash on the server. `dismissible` only hides the element, which would hide the next refusal too. --%>
+      <.alert id="flash-refused" type="secondary" status="error" size="small" title={message}>
+        <:action>
+          <.dismiss_icon
+            size="small"
+            data-part="dismiss-refusal"
+            phx-click={JS.push("lv:clear-flash", value: %{key: "refused"})}
+          />
+        </:action>
+      </.alert>
+    </div>
+    """
+  end
+
   attr :flash, :map, required: true, doc: "the map of flash messages"
   attr :id, :string, default: "flash-group", doc: "the optional id of flash container"
 

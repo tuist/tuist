@@ -51,8 +51,9 @@ defmodule AtlasWeb.ConnCase do
   end
 
   @doc """
-  Inserts a user (with a `tuist.dev` email and `employee` role by default) and
-  stores their id in the test session, mimicking a successful Google sign-in.
+  Inserts a user (with a `tuist.dev` email) and stores their id in the test
+  session, mimicking a successful Google sign-in. The user holds no role unless
+  `role: :member`, `role: :executive` or `scopes:` is given.
 
   The default email is unique per call. `users.email` is unique across the
   table, so a shared default would make every concurrent test that logs in
@@ -113,6 +114,8 @@ defmodule AtlasWeb.ConnCase do
     # Updating the shared builtin role can deadlock concurrent sandbox transactions.
     assign_role_or_scopes(user, nil, Authorization.executive_scopes())
   end
+
+  def assign_role_or_scopes(user, :member, _scopes), do: assign_role_or_scopes(user, nil, Roles.member_scopes())
 
   def assign_role_or_scopes(user, _role, scopes) when is_list(scopes) do
     scope_strings = scopes |> Enum.map(&to_string/1) |> Authorization.expand()
