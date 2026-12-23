@@ -285,7 +285,10 @@ struct LinkGenerator: LinkGenerating { // swiftlint:disable:this type_body_lengt
         )
 
         var frameworkReferences: [GraphDependencyReference] = []
-        let productRefs = pbxproj.buildFiles.compactMap(\.product)
+        // Collecting them walks every build file of the project, which grows with each generated target, so it only
+        // happens for a target that embeds a package product.
+        let productRefs = embeddableFrameworks.contains { if case .packageProduct = $0 { true } else { false } }
+            ? pbxproj.buildFiles.compactMap(\.product) : []
 
         for dependency in embeddableFrameworks {
             switch dependency {

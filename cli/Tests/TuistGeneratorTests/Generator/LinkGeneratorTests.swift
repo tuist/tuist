@@ -173,6 +173,34 @@ final class LinkGeneratorTests: XCTestCase {
         XCTAssertEqual(LinkGeneratorError.missingConfigurationList(targetName: "target").type, .bug)
     }
 
+    func test_generateEmbedPhase_embedsPackageProductsThroughTheirExistingProductReference() throws {
+        // Given
+        let pbxproj = PBXProj()
+        let (pbxTarget, target) = createTargets(product: .app)
+        let productReference = XCSwiftPackageProductDependency(productName: "Pkg")
+        pbxproj.add(object: productReference)
+        pbxproj.add(object: PBXBuildFile(product: productReference))
+        let graphTraverser = MockGraphTraversing()
+        given(graphTraverser)
+            .embeddableFrameworks(path: .any, name: .any)
+            .willReturn([.packageProduct(product: "Pkg", condition: nil)])
+
+        // When
+        try subject.generateEmbedPhase(
+            target: target,
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj,
+            fileElements: ProjectFileElements(),
+            sourceRootPath: try AbsolutePath(validating: "/"),
+            path: try AbsolutePath(validating: "/path/"),
+            graphTraverser: graphTraverser
+        )
+
+        // Then
+        let embedBuildPhase = try XCTUnwrap(pbxTarget.embedFrameworksBuildPhases().first)
+        XCTAssertEqual(embedBuildPhase.files?.map(\.product), [productReference])
+    }
+
     func test_generateEmbedPhase() throws {
         // Given
         var dependencies: Set<GraphDependencyReference> = []
