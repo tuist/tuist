@@ -12,7 +12,7 @@ kotlin = "2.4.10"
 # jobs, and the 1Password CLI with install-cli-action instead of from here.
 "1password-cli" = "2.43.0"
 # update-tuist-cli.yml keeps tuist in sync with the root mise.toml, which this workspace ignores.
-tuist = "4.221.0-canary.110"
+tuist = "4.222.0-canary.33"
 
 # Desktop tool installation must not run the monorepo's CLI bootstrap hook.
 [hooks]
