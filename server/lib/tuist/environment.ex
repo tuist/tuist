@@ -2319,7 +2319,10 @@ defmodule Tuist.Environment do
   others. Runs from `config/runtime.exs`, so a failing check also fails the
   pre-upgrade migration job and stops the rollout before any pod restarts.
   """
-  def validate_secret_keys!(secrets \\ secrets(), hosted_production? \\ secret_keys_guarded?(tuist_hosted?(), env()))
+  def validate_secret_keys!(
+        secrets \\ secrets(),
+        hosted_production? \\ secret_keys_guarded?(tuist_hosted?(), env(), mode())
+      )
 
   def validate_secret_keys!(_secrets, false), do: :ok
 
@@ -2343,8 +2346,13 @@ defmodule Tuist.Environment do
     :ok
   end
 
-  @doc "Whether `validate_secret_keys!/2` applies: hosted production and canary."
-  def secret_keys_guarded?(hosted?, env), do: hosted? and env in [:prod, :can]
+  @doc """
+  Whether `validate_secret_keys!/2` applies: hosted production and canary,
+  except the xcresult processor. It parses uploaded bundles and neither signs
+  nor verifies credentials, so it is not given these keys.
+  """
+  def secret_keys_guarded?(_hosted?, _env, :xcresult_processor), do: false
+  def secret_keys_guarded?(hosted?, env, _mode), do: hosted? and env in [:prod, :can]
 
   @doc """
   The key `Tuist.Guardian` verified tokens with before the current
