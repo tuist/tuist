@@ -2,7 +2,7 @@ import Foundation
 import TestCoverageAttribution
 import Testing
 
-@testable import TuistKit
+@testable import TuistLogging
 
 /// Keep the cases in sync with the server's `command_line_test.exs`.
 @Suite(.coverageAttribution)
@@ -142,6 +142,13 @@ struct CommandLineRedactorTests {
     }
 
     @Test
+    func keeps_the_end_of_a_long_log_message() {
+        let warnings = String(repeating: "warning: API_TOKEN=S3CRET\n", count: 5000)
+        let message = CommandLineRedactor(["install"]).redact(logMessage: warnings + "error: the cause")
+        #expect(message == warnings.replacingOccurrences(of: "S3CRET", with: "[REDACTED]") + "error: the cause")
+    }
+
+    @Test
     func hides_an_environment_variables_value_that_a_tool_printed_alone() {
         let subject = CommandLineRedactor(["sandbox", "exec", "id", "--env", "A=S3CRET", "--env", "B=true"])
         #expect(subject.redact(errorMessage: "bad S3CRET, true") == "bad [REDACTED], true")
@@ -164,6 +171,11 @@ struct CommandLineRedactorTests {
                 errorMessage: "The command 'xcodebuild it's API_KEY=S3CRET one' terminated with the code 65:\nbad S3CRET one"
             ) == "The command 'xcodebuild [REDACTED]' terminated with the code 65:\nbad [REDACTED]"
         )
+        #expect(
+            CommandLineRedactor(["xcodebuild", "API_URL=https://bob:S3CRET@tuist.dev/a?token=S3CRET", "KEY=S3CRET=="])
+                .redact(errorMessage: #"No https://bob:S3CRET@tuist.dev/a?token=S3CRET, export KEY\=S3CRET\=\="#) ==
+                #"No [REDACTED], export KEY\=[REDACTED]"#
+        )
         let failedInstall = "The command 'swift package resolve' terminated with the code 1"
         #expect(subject.redact(errorMessage: failedInstall) == failedInstall)
         #expect(subject.redact(errorMessage: "Scheme App not found") == "Scheme App not found")
@@ -175,5 +187,43 @@ struct CommandLineRedactorTests {
                     "The command '/tmp/MyCLI [REDACTED]' terminated with the code 1:\n[REDACTED]"
             )
         }
+    }
+
+    @Test
+    func hides_build_settings_xcodebuild_prints() {
+        let subject = CommandLineRedactor([
+            "xcodebuild", "build", "-scheme", "App", "API_KEY=S3CRET one", #"QUOTED=S3CRET "two" \three"#,
+            "TOKEN[sdk=iphoneos*]=S3CRET", "SYMROOT=/tmp/App", "KEY=S3$CRET ==", "CODE_SIGNING_ALLOWED=NO",
+        ])
+
+        let output = subject.redact(buildOutput: #"""
+        Command line invocation:
+            /usr/bin/xcodebuild build -scheme App "API_KEY=S3CRET one" "QUOTED=S3CRET \"two\" \\three" "TOKEN[sdk=iphoneos*]=S3CRET" SYMROOT=/tmp/App CODE_SIGNING_ALLOWED=NO
+
+        Build settings from command line:
+            API_KEY = S3CRET one
+            CODE_SIGNING_ALLOWED = NO
+            QUOTED = S3CRET "two" \three
+            TOKEN = iphoneos*]=S3CRET
+            export SYMROOT\=/tmp/App
+            export KEY\=S3\$CRET\ \=\=
+            export KEY="S3$CRET =="
+        CompileC /tmp/App/main.o
+        """#)
+
+        #expect(output == #"""
+        Command line invocation:
+            /usr/bin/xcodebuild build -scheme App "API_KEY=[REDACTED]" "QUOTED=[REDACTED]" "TOKEN[sdk=iphoneos*]=[REDACTED]" SYMROOT=[REDACTED] CODE_SIGNING_ALLOWED=NO
+
+        Build settings from command line:
+            API_KEY = [REDACTED]
+            CODE_SIGNING_ALLOWED = NO
+            QUOTED = [REDACTED]
+            TOKEN = [REDACTED]
+            export SYMROOT\=[REDACTED]
+            export KEY\=[REDACTED]
+            export KEY="[REDACTED]"
+        CompileC /tmp/App/main.o
+        """#)
     }
 }

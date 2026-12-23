@@ -337,9 +337,11 @@ public struct XcodeBuildController: XcodeBuildControlling {
 
     public func run(arguments: [String]) async throws {
         let logger = Logger.current
+        // The session log records these messages, and build settings can be secrets. xcodebuild prints them too.
+        let redactor = CommandLineRedactor(["xcodebuild"] + arguments)
         
         func format(_ bytes: [UInt8]) -> String {
-            let string = String(decoding: bytes, as: Unicode.UTF8.self)
+            let string = redactor.redact(buildOutput: String(decoding: bytes, as: Unicode.UTF8.self))
             if Environment.current.isVerbose == true {
                 return string
             } else {
@@ -359,8 +361,9 @@ public struct XcodeBuildController: XcodeBuildControlling {
         }
         
         let command = try xcodebuildCommand + arguments
-        
-        logger.debug("Running xcodebuild command: \(command.joined(separator: " "))")
+        let loggedCommand = try xcodebuildCommand + redactor.arguments.dropFirst()
+
+        logger.debug("Running xcodebuild command: \(loggedCommand.joined(separator: " "))")
 
         // With parallel testing enabled, xcodebuild checks isatty(stdout) and buffers all of its
         // output until the process exits when stdout is a pipe, which makes CI runners hit their
@@ -368,12 +371,26 @@ public struct XcodeBuildController: XcodeBuildControlling {
         var environment = Environment.current.variables
         environment["NSUnbufferedIO"] = "YES"
         environment.merge(XcodeBuildEnvironment.additionalVariables) { _, new in new }
+
+        // The output arrives in chunks that can end inside a line, and so inside a value to redact.
+        var incompleteOutput: [UInt8] = []
+        var incompleteError: [UInt8] = []
+        func logLines(_ bytes: [UInt8], incomplete: inout [UInt8], isError: Bool = false) {
+            incomplete += bytes
+            guard let end = incomplete.lastIndex(of: UInt8(ascii: "\n")) else { return }
+            log(Array(incomplete[...end]), isError: isError)
+            incomplete.removeSubrange(...end)
+        }
+        defer {
+            log(incompleteOutput)
+            log(incompleteError, isError: true)
+        }
         for try await event in commandRunner.run(arguments: command, environment: environment) {
             switch event {
             case let .standardOutput(bytes):
-                log(bytes)
+                logLines(bytes, incomplete: &incompleteOutput)
             case let .standardError(bytes):
-                log(bytes, isError: true)
+                logLines(bytes, incomplete: &incompleteError, isError: true)
             }
         }
     }

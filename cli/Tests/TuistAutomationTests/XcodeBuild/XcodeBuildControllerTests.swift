@@ -6,6 +6,8 @@ import Testing
 import TSCBasic
 import TuistCore
 import TuistEnvironment
+import TuistLoggerTesting
+import TuistLogging
 import TuistProcess
 import TuistSupport
 
@@ -75,6 +77,32 @@ struct XcodeBuildControllerTests {
         #expect(settings["App"] != nil)
         let version = try await controller.version()
         #expect(version?.description == "16.0.0")
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedLogger())
+    func run_logs_no_build_setting_values() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let path = directory.appending(component: "xcodebuild")
+        let script = """
+        #!/bin/sh
+        printf 'one\\n    API_KEY = S3C'
+        sleep 0.5
+        printf 'RET\\ntwo'
+        exit 1
+        """
+        try script.write(toFile: path.pathString, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.pathString)
+        let subject = XcodeBuildController(formatter: formatter, commandRunner: CommandRunner(), xcodebuildPath: path)
+        Logger.testingLogHandler.logLevel = .debug
+
+        await #expect(throws: (any Error).self) {
+            try await subject.run(arguments: ["build", "API_KEY=S3CRET"])
+        }
+
+        let output = Logger.testingLogHandler.collected[.debug, <=]
+        #expect(output.contains("xcodebuild build API_KEY=[REDACTED]"))
+        #expect(output.contains("one\n    API_KEY = [REDACTED]\ntwo"))
+        #expect(!output.contains("S3C"))
     }
 
     @Test(.withMockedEnvironment())
