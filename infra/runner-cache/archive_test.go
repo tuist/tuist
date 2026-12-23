@@ -396,34 +396,44 @@ func TestWriteImageStreamsToReceiveImage(t *testing.T) {
 		t.Fatal("CompressImage no longer stores the stream WriteImage writes")
 	}
 
-	dst := filepath.Join(dir, "received")
-	if err := ReceiveImage(context.Background(), bytes.NewReader(stream.Bytes()), dst, size); err != nil {
+	var uncompressed bytes.Buffer
+	if err := WriteUncompressedImage(&uncompressed, in); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := os.ReadFile(src)
-	got, _ := os.ReadFile(dst)
-	if !bytes.Equal(got, want) {
-		t.Fatal("the received image differs from the master")
-	}
-	var stat unix.Stat_t
-	// ext4 may preallocate past the written runs, as the restore test allows.
-	if err := unix.Stat(dst, &stat); err != nil || stat.Blocks*512 > 2*int64(len(payload))+(8<<20) {
-		t.Fatalf("the received image allocates %d bytes", stat.Blocks*512)
-	}
+	for format, archive := range map[string][]byte{"zstd": stream.Bytes(), "uncompressed": uncompressed.Bytes()} {
+		t.Run(format, func(t *testing.T) {
+			dir := t.TempDir()
+			dst := filepath.Join(dir, "received")
+			if err := ReceiveImage(context.Background(), bytes.NewReader(archive), dst, size); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(dst)
+			if !bytes.Equal(got, want) {
+				t.Fatal("the received image differs from the master")
+			}
+			var stat unix.Stat_t
+			// ext4 may preallocate past the written runs, as the restore test allows.
+			if err := unix.Stat(dst, &stat); err != nil || stat.Blocks*512 > 2*int64(len(payload))+(8<<20) {
+				t.Fatalf("the received image allocates %d bytes", stat.Blocks*512)
+			}
 
-	for name, body := range map[string][]byte{
-		"cut":      stream.Bytes()[:stream.Len()/2],
-		"trailing": append(append([]byte{}, stream.Bytes()...), 0),
-	} {
-		refused := filepath.Join(dir, name)
-		if err := ReceiveImage(context.Background(), bytes.NewReader(body), refused, size); err == nil {
-			t.Fatalf("%s stream accepted", name)
-		}
-		if _, err := os.Stat(refused); !os.IsNotExist(err) {
-			t.Fatalf("%s stream left %s behind", name, refused)
-		}
-	}
-	if err := ReceiveImage(context.Background(), bytes.NewReader(stream.Bytes()), filepath.Join(dir, "small"), size/2); err == nil {
-		t.Fatal("an image above the limit was accepted")
+			for name, body := range map[string][]byte{
+				"cut":          archive[:len(archive)/2],
+				"unterminated": archive[:len(archive)-16],
+				"trailing":     append(append([]byte{}, archive...), 0),
+			} {
+				refused := filepath.Join(dir, name)
+				if err := ReceiveImage(context.Background(), bytes.NewReader(body), refused, size); err == nil {
+					t.Fatalf("%s stream accepted", name)
+				}
+				if _, err := os.Stat(refused); !os.IsNotExist(err) {
+					t.Fatalf("%s stream left %s behind", name, refused)
+				}
+			}
+			if err := ReceiveImage(context.Background(), bytes.NewReader(archive), filepath.Join(dir, "small"), size/2); err == nil {
+				t.Fatal("an image above the limit was accepted")
+			}
+		})
 	}
 }

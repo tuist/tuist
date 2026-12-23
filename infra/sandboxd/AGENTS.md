@@ -782,12 +782,14 @@ runner-cache volume. The daemon names copies by lineage and generation,
 `rc-<sha256 of the scope>-<generation>` in `CACHE_IMAGE_DIR`. It uses the
 grant's generation when it has it, and otherwise asks the node's runner-cache
 agent with `POST /sandbox-cache/image` (`{"pod_name": POD_NAME, "grant": ...,
-"held": [generations it has of the lineage]}`, authorized like the checkout
-routes). The agent lends the head's master, or the newest older master of the
-lineage when that is all the node keeps (prefetch holds a refreshed master
+"held": [generations it has of the lineage], "uncompressed": true}`, authorized
+like the checkout routes). The agent lends the head's master, or the newest
+older master of the lineage when that is all the node keeps (prefetch holds a refreshed master
 rather than download every head, so this is common), and names it in the
 `Tuist-Cache-Generation` header: `204` when that generation is in `held`, else
-`200` with the reflinked clone streamed in runner-cache's sparse zstd format.
+`200` with the reflinked clone streamed in runner-cache's sparse format,
+without zstd because the bytes stay on the node. An agent that does not know
+`uncompressed` sends zstd, and the daemon reads either.
 It marks the master used and never fetches one the node lacks: with no master
 of the lineage it answers `404 cold`, which fails the create, so the server
 picks nodes whose labels advertise the lineage. The create answers

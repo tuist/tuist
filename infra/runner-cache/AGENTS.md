@@ -347,8 +347,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `/sandbox-cache/image`), or the newest older master of its scope as
   `cloneLocal` would, and returns the generation it chose; it clones nothing
   when the caller already holds that generation. A reflink under the scope lock
-  eviction takes, streamed with `WriteImage` in the `CompressImage` format and
-  received with `ReceiveImage`. It never fetches, records no use and writes
+  eviction takes, streamed with `WriteUncompressedImage`, or with `WriteImage`
+  in the `CompressImage` format to a sandboxd that does not ask for the former,
+  and received with `ReceiveImage`. It never fetches, records no use and writes
   nothing back.
 - A restore downloads into `restore-<generation>-<content digest>` beside the
   master, because the transfer resumes a partial it finds at the same path: a
