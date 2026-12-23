@@ -4,11 +4,7 @@
 # losetup, mount and mkfs.xfs, and noble ships the same cryptsetup and
 # xfsprogs generation as the hosts, so LUKS2 headers and XFS feature flags
 # written from the container match what the host tooling expects.
-ARG GO_VERSION=1.26.12
-ARG ALPINE_VERSION=3.24
-ARG UBUNTU_VERSION=24.04
-
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS builder
 
 WORKDIR /src
 COPY infra/kura-volumes-csi/go.mod infra/kura-volumes-csi/go.sum ./
@@ -25,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
     go build -trimpath -tags "${GO_TAGS}" -ldflags="-s -w -X main.version=${VERSION}" -o /out/kura-volumes-csi ./cmd/kura-volumes-csi
 
-FROM ubuntu:${UBUNTU_VERSION}
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 # ca-certificates: the key fetch verifies the server's public TLS certificate.
 # lvm2: volumes live in the node's volume group when it has one.

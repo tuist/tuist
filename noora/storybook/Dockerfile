@@ -11,15 +11,12 @@
 #   - https://pkgs.org/ - resource for finding needed packages
 #   - Ex: hexpm/elixir:1.19.7-erlang-28.5.0.10-debian-bookworm-20261123-slim
 #
-ARG ELIXIR_VERSION=1.19.7
-ARG OTP_VERSION=28.5.0.10
-ARG DEBIAN_VERSION=bookworm-20261123-slim
-
-ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
-ARG RUNNER_IMAGE="debian:${DEBIAN_VERSION}"
+# Tag and digest change in the same edit: Docker pulls by the digest alone.
+ARG BUILDER_IMAGE=hexpm/elixir:1.19.7-erlang-28.5.0.10-debian-bookworm-20261123-slim@sha256:e38de83b4a135e49c512773282c941e4dc39e8001a1c82ff2210defc1ee57471
+ARG RUNNER_IMAGE=debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # Keep Aube 1.6.2's esbuild behavior, but rebuild its embedded TLS verifier/roots.
-FROM rust:1.94-bookworm AS aube-builder
+FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS aube-builder
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
     && update-ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -32,7 +29,7 @@ RUN git init . && git remote add origin https://github.com/endevco/aube.git \
     && cargo update -p webpki-roots --precise 1.0.10 \
     && cargo build --release --locked --bin aube
 
-FROM node:24-slim AS npm-deps
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS npm-deps
 ENV CI=1
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \

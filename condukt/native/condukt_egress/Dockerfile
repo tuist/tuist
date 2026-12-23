@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
 # Multi-arch image for `condukt-egress`. Used as both the init container
 # (in `netfilter-setup` mode) and the sidecar (in `proxy` mode) for
@@ -24,7 +24,7 @@
 # skip the real rebuild, shipping a do-nothing binary. cargo-chef never
 # builds the bin in the cook step, so there is no stale fingerprint.
 # The `cargo install` layer is keyed on the base image alone.
-FROM rust:1.94-bookworm AS chef
+FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS chef
 RUN cargo install cargo-chef --locked
 WORKDIR /src
 
@@ -45,7 +45,7 @@ RUN cargo build --release --frozen \
 
 # ----------------------------------------------------------------------------
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 # `iptables-nft` is the default backend on modern Debian and what we
 # rely on at runtime. `ca-certificates` is needed for the

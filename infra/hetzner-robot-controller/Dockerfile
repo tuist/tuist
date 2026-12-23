@@ -5,7 +5,7 @@
 # flow doesn't stall on empty rootDeviceHints). Runs on the mgmt
 # cluster as a small Deployment with leader election.
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS builder
 
 WORKDIR /src
 COPY infra/hetzner-robot-controller/go.mod infra/hetzner-robot-controller/go.sum ./
