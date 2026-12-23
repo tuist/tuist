@@ -533,7 +533,8 @@ VM can take a sibling's. `internal/guestnet` pins each port with
   one closes. Do not drop one without rerunning the takeover tests on a Mac.
 - Whether an address is pinned is read from `ifconfig` and `arp` every time, so
   a reused port name or a restart cannot leave a stale answer. Which port a VM
-  booted on is kept in memory, and only decides who gets a new address.
+  booted on is kept in memory, and only decides who gets a new address. A
+  runner VM started again first gets a new MAC, which no sibling can have learned.
 - An address is pinned once and never moved: the lease file it comes from can
   be influenced by a guest. A VM whose address changes loses its IPv4 network
   (`address_changed`), so alert on it.
@@ -544,7 +545,10 @@ VM can take a sibling's. `internal/guestnet` pins each port with
 - `off` and `observe` first delete the ARP entries an enforcing run left, which
   would otherwise cut off a later VM. That is their only change to the host.
 - Before moving a host from `observe` to `enforce`, check that
-  `tuist_vm_network_guard_ports` counts every VM as `ready`. Enforcing, a booted
+  `tuist_vm_network_guard_ports` counts every VM as `ready`. That means only that
+  the guard knows whose port it is and that the port is private. It does not show
+  that macOS accepts the settings or that the VM would get its address: an adopted
+  VM, one sharing its MAC, and one beside a silent port do not. Enforcing, a booted
   runner VM reads `pinned` and a sandbox `mac_only`. An `unattributed` port
   keeps VMs started before it appeared from getting an address, and their jobs
   on GitHub's cache. Alert when one lasts over two minutes.

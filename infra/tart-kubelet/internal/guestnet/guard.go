@@ -96,8 +96,9 @@ type Guard struct {
 
 	// Only Start's loop uses these. last is each port's state, for logging
 	// changes. seen is when each port was first read. owner is the first port
-	// each MAC was on: a runner VM keeps its port for life, so its MAC on any
-	// other is an impostor's.
+	// each MAC was on: a running VM keeps its port, and a runner VM started
+	// again gets a new MAC (RegenerateMAC), so a runner's MAC on any other port
+	// is an impostor's. A resumed sandbox keeps its MAC but never gets an address.
 	last  map[string]string
 	seen  map[string]time.Time
 	owner map[string]portInstance
@@ -246,24 +247,25 @@ type portInstance struct {
 	seen time.Time
 }
 
-// track records when each port appeared.
+// track records when each port appeared. A port missing from one read keeps its
+// time, so a read that came back empty does not make every port look new.
 func (g *Guard) track(s *state) {
+	if g.seen == nil {
+		g.seen = map[string]time.Time{}
+	}
 	now := time.Now()
-	seen := map[string]time.Time{}
 	for name, p := range s.ports {
-		at, known := g.seen[name]
 		// The guard turned flooding off on every port it saw, so one that
 		// still floods is new, whatever its name.
-		if !known || p.discover {
-			at = now
+		if _, known := g.seen[name]; !known || p.discover {
+			g.seen[name] = now
 		}
-		seen[name] = at
 	}
-	g.seen = seen
 }
 
 // own reports whether the port is the one guest booted on: the first its MAC
-// was seen on, and not there before the VM.
+// was seen on, and not there before the VM. A runner VM started again has a new
+// MAC, so its port never has to take over from an older one.
 func (g *Guard) own(name, mac string, guest Guest) bool {
 	if g.owner == nil {
 		g.owner = map[string]portInstance{}
@@ -462,12 +464,14 @@ func gatewayInterface() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var unread error
 	for _, i := range interfaces {
 		if !strings.HasPrefix(i.Name, "bridge") {
 			continue
 		}
 		addrs, err := i.Addrs()
 		if err != nil {
+			unread = fmt.Errorf("addresses of %s: %w", i.Name, err)
 			continue
 		}
 		for _, a := range addrs {
@@ -476,7 +480,8 @@ func gatewayInterface() (string, error) {
 			}
 		}
 	}
-	return "", nil
+	// It may have been the one, so this is not "no VM runs".
+	return "", unread
 }
 
 type state struct {

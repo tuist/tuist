@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -734,9 +736,11 @@ func fakeTartVM(t *testing.T, failRun bool) (bin, boot, halt string) {
 		run = `echo 'Failed to create new HostKey' >&2; exit 1`
 	}
 	script := "#!/bin/sh\n" +
+		"echo \"$1 $3\" >> '" + dir + "/calls'\n" +
 		"case \"$1\" in\n" +
 		"get) if [ -f '" + dir + "/vm-'\"$2\" ]; then echo '{}'; exit 0; fi; echo 'the specified VM \"x\" does not exist' >&2; exit 1;;\n" +
 		"clone) eval last=\\${$#}; touch '" + dir + "/vm-'\"$last\";;\n" +
+		"set) [ ! -f '" + dir + "/refuse-set' ] || exit 1;;\n" +
 		"run) " + run + ";;\n" +
 		"ip) while [ ! -f '" + boot + "' ] && [ -d '" + dir + "' ]; do sleep 0.05; done; echo 192.168.64.7;;\n" +
 		"esac\n" +
@@ -833,6 +837,96 @@ func TestImmediateTartRunExitRetriesTheStart(t *testing.T) {
 	}
 	if r.Store.Get(pod.Namespace, pod.Name) != nil {
 		t.Fatal("the failed start kept its Store entry, so the retry would not start the VM again")
+	}
+
+	// A sibling may know the MAC of the failed start, so the retry needs another.
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	awaitPodEvent(t, events, pod.Name)
+	if starts, want := vmStarts(t, bin), []string{"run", "new MAC", "run"}; !slices.Equal(starts, want) {
+		t.Fatalf("starts = %v, want %v", starts, want)
+	}
+}
+
+// vmStarts lists what a fakeTartVM was asked to run and give a new MAC.
+func vmStarts(t *testing.T, bin string) []string {
+	t.Helper()
+	calls, err := os.ReadFile(filepath.Join(filepath.Dir(bin), "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var starts []string
+	for line := range strings.Lines(string(calls)) {
+		if strings.HasPrefix(line, "run ") {
+			starts = append(starts, "run")
+		} else if strings.TrimSpace(line) == "set --random-mac" {
+			starts = append(starts, "new MAC")
+		}
+	}
+	return starts
+}
+
+// `tart set` rewrites a running VM's MAC without complaint, which would leave
+// the host looking for the wrong one.
+func TestRunningVMIsAdoptedWithItsMAC(t *testing.T) {
+	ctx := context.Background()
+	bin, boot, halt := fakeTartVM(t, false)
+	pod := runnerPod("runner-unbound")
+	key := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}
+	r := vmTestReconciler(t, bin, newPodTestClient(t, pod), make(chan event.GenericEvent, 8))
+
+	vmName := VMNameForPod(pod)
+	for _, file := range []string{boot, filepath.Join(filepath.Dir(bin), "vm-"+vmName)} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := exec.Command(bin, "run", vmName)
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(halt, nil, 0o600); _ = run.Wait() })
+	// The fake records its own run; wait for it, so it is not mistaken for another.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(bin), "calls")); err == nil {
+			break
+		}
+	}
+
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if r.Store.Get(pod.Namespace, pod.Name) == nil {
+		t.Fatal("the running VM was not adopted")
+	}
+	if starts, want := vmStarts(t, bin), []string{"run"}; !slices.Equal(starts, want) {
+		t.Fatalf("starts = %v, want %v", starts, want)
+	}
+}
+
+func TestVMDoesNotStartAgainWithItsOldMAC(t *testing.T) {
+	ctx := context.Background()
+	bin, _, _ := fakeTartVM(t, false)
+	pod := runnerPod("runner-old-mac")
+	key := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}
+	kubeClient := newPodTestClient(t, pod)
+	r := vmTestReconciler(t, bin, kubeClient, make(chan event.GenericEvent, 8))
+	for _, name := range []string{"vm-" + VMNameForPod(pod), "refuse-set"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(bin), name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if got := getPod(t, ctx, kubeClient, key); got.Status.Phase != corev1.PodPending || result.RequeueAfter <= 0 {
+		t.Fatalf("phase = %q requeue = %v, want a Pending retry", got.Status.Phase, result.RequeueAfter)
+	}
+	if r.Store.Get(pod.Namespace, pod.Name) != nil {
+		t.Fatal("the VM was started with the MAC it had")
 	}
 }
 

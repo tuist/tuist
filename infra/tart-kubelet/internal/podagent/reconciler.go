@@ -641,7 +641,8 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	// Register a Store entry with no RunHandle; podStatus then tracks
 	// liveness via IsRunning, exactly like recoverState's recovered
 	// entries. BootObserved is set because we didn't witness this boot.
-	if running, _ := r.Tart.IsRunning(ctx, vmName); running {
+	running, runningErr := r.Tart.IsRunning(ctx, vmName)
+	if running {
 		entry := &Entry{
 			PodName:      pod.Name,
 			PodUID:       string(pod.UID),
@@ -652,6 +653,16 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 		}
 		r.Store.Put(pod.Namespace, pod.Name, entry)
 		return nil
+	}
+	if existingClone != nil {
+		// It may have run before, so it starts with a MAC no other guest knows:
+		// the network guard trusts the first port a MAC is on.
+		if runningErr != nil {
+			return fmt.Errorf("check for a running VM: %w", runningErr)
+		}
+		if err := r.Tart.RegenerateMAC(ctx, vmName); err != nil {
+			return fmt.Errorf("regenerate VM MAC: %w", err)
+		}
 	}
 
 	// Resize the cloned VM to match the Pod's resource requests.

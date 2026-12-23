@@ -354,6 +354,15 @@ func (c *Client) RegenerateIdentity(ctx context.Context, name string) error {
 	return err
 }
 
+// RegenerateMAC gives a stopped VM a new MAC. Guests on the host's bridge may
+// have learned the one it ran with, and its DHCP lease outlives the run.
+func (c *Client) RegenerateMAC(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, setTimeout)
+	defer cancel()
+	_, err := c.run(ctx, c.Binary, "set", name, "--random-mac")
+	return err
+}
+
 // RunHandle exposes the lifecycle of a backgrounded `tart run`
 // process. The reconciler stashes one in its Store entry alongside
 // the VM name so it can detect the process exiting without depending

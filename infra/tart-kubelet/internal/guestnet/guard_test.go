@@ -557,3 +557,57 @@ func TestGuardNoticesAReusedPortName(t *testing.T) {
 		t.Fatalf("the impostor has %q, %v", impostor.filterIP, err)
 	}
 }
+
+// A runner waits without an address while one read of the bridge comes back
+// empty. Its port is still the one it booted on.
+func TestGuardSurvivesAnEmptyRead(t *testing.T) {
+	k := &kernel{ports: []*port{booted("vmenet0", victimMAC)}}
+	guests := &[]Guest{{Name: "victim", MAC: victimMAC, Started: time.Now()}}
+	g := newGuard(k, guests)
+	if err := g.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ports := k.ports
+	k.ports = nil
+	if err := g.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	k.ports = ports
+	(*guests)[0].IP = victimIP
+	if err := g.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if mac, err := g.Pinned(victimIP); err != nil || mac != victimMAC {
+		t.Fatalf("pinned to %q, %v", mac, err)
+	}
+}
+
+// Until flooding is off, the port can learn a sibling's MAC, so it must not be
+// trusted with anything.
+func TestGuardPinsNothingWhileAPortStillFloods(t *testing.T) {
+	k := &kernel{ports: []*port{booted("vmenet0", victimMAC), booted("vmenet1", attackerMAC)}, fail: "-discover vmenet0"}
+	g := newGuard(k, bothGuests())
+	if err := g.reconcile(context.Background()); err == nil {
+		t.Fatal("the failure was not reported")
+	}
+	if p := k.ports[0]; p.filterMAC != "" || p.filterIP != "" || g.last["vmenet0"] != "failed" {
+		t.Fatalf("port = %+v, state %q", p, g.last["vmenet0"])
+	}
+	if _, err := g.Pinned(attackerIP); err != nil {
+		t.Fatalf("the other guest is not pinned: %v", err)
+	}
+}
+
+// sudo's child keeps the output open after sudo is killed. Waiting for it would
+// stop the loop, and with it every pin.
+func TestCommandDoesNotWaitForAnOrphan(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if _, err := (&Guard{}).command(ctx, false, "/bin/sh", "-c", "sleep 8 & wait"); err == nil {
+		t.Fatal("a command cut short succeeded")
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("waited %s", took)
+	}
+}
