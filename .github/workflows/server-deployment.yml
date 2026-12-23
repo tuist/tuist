@@ -2770,7 +2770,7 @@ jobs:
                 if jq -e --argjson g "$rolled" '.metadata.generation > $g
                   and .metadata.generation == .status.observedGeneration' <<< "$ds" >/dev/null; then
                   touch "$sandboxd_updater_started"
-                  bash .github/scripts/sandboxd-upgrade.sh "$sandbox_namespace" "$sandbox_name"
+                  bash .kube-oidc/.github/scripts/sandboxd-upgrade.sh "$sandbox_namespace" "$sandbox_name"
                   rolled=$(jq -r '.metadata.generation' <<< "$ds")
                 fi
                 sleep 10
@@ -3040,7 +3040,7 @@ jobs:
       - name: sandboxd in-place upgrade
         if: env.SANDBOXD_IN_PLACE == 'true'
         continue-on-error: ${{ inputs.environment != 'canary' }}
-        run: bash .github/scripts/sandboxd-upgrade.sh "$SANDBOXD_NAMESPACE" "$SANDBOXD_DAEMONSET"
+        run: bash .kube-oidc/.github/scripts/sandboxd-upgrade.sh "$SANDBOXD_NAMESPACE" "$SANDBOXD_DAEMONSET"
       - name: Runner node DaemonSets rollout
         # Reports, never fails: the runner-nodes release is not waited on, so
         # a DaemonSet short of Pods (a dark or full runner box) is a warning

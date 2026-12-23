@@ -1301,8 +1301,8 @@ daemon's `handover armed` log with that nonce and the new ConfigMap's hash,
 and patches the container's image; the kubelet restarts only that
 container. A Pod already on the current revision whose
 `sandboxd_config_info` differs from the ConfigMap's hash restarts the same
-way, with a patch that toggles its image between `<tag>` and
-`<tag>@<digest it runs>`. Keep it a spec change: a daemon that exits on its
+way, with a patch that names the same image another way (`<tag>`,
+`<tag>@<digest>` or `<repository>@<digest>`). Keep it a spec change: a daemon that exits on its
 own (a SIGTERM) is restarted under the kubelet's crash back-off, and on
 staging the second such restart in a minute left the node without a daemon
 for 48 s. Any other difference replaces the Pod, after the same wait for
@@ -1316,7 +1316,12 @@ second), is served only until it is all on the node: the daemon then
 unregisters it from the userfaultfd (`uffd.Options.Release`) and the kernel
 zero-fills the pages the balloon drops, as the daemon did.
 `vmm.image.tag` pins vmm (and Firecracker) separately; the deploy keeps the
-live one unless the values set it.
+live one unless the values set it. The updater compares vmm by the digest the
+Pod runs, so adding or dropping that digest after the tag only moves the Pod
+to the new revision; another digest replaces it. Deploys run the updater of
+the workflow's own commit, also for an older `commit_sha`. Do not revert that
+updater while the DaemonSets pin a vmm digest: the one before it replaces
+every Pod.
 
 Remote execution workers (`infra/helm/remote-execution`,
 `workers.vmm.{enabled,inPlaceUpgrades,tag}`) use the same layout and

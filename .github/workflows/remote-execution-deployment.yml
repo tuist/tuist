@@ -244,7 +244,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .kube-oidc
-          sparse-checkout: .github/actions/kube-oidc
+          sparse-checkout: |
+            .github/actions/kube-oidc
+            .github/scripts
           persist-credentials: false
       - name: Authenticate to the cluster with GitHub OIDC
         # No stored credential: see infra/k8s/ci-deployers.md.
@@ -303,6 +305,8 @@ jobs:
       # place; an action executing at that moment fails and Bazel retries it,
       # the worker's other VMs survive. Any other difference replaces the
       # worker once it has held no VM for three reads, or after five minutes.
+      # The updater is this workflow's own: an older ref's replaces every
+      # worker over a digest it does not understand.
       - name: Roll workers
         if: env.WORKERS_IN_PLACE == 'true'
         env:
@@ -314,7 +318,7 @@ jobs:
           set -euo pipefail
           # A minute early, in case the runner's clock runs ahead of the nodes'.
           rolled_since=$(date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ)
-          bash .github/scripts/sandboxd-upgrade.sh "$NAMESPACE" "$HELM_RELEASE_NAME-workers"
+          bash .kube-oidc/.github/scripts/sandboxd-upgrade.sh "$NAMESPACE" "$HELM_RELEASE_NAME-workers"
           # Replaced workers build the template; an upgraded daemon lists the
           # shapes it finds ready at startup. Only daemons this step started:
           # the check reads those lines from the container's log, and a busy

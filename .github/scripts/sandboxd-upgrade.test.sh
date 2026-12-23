@@ -35,7 +35,10 @@ template() {
 # array) gives the Pod's node those taints; without it the node is unreadable.
 # WANT_IMAGE overrides the DaemonSet's daemon image (its Pod is then on the old
 # revision unless POD_HASH says new), POD_IMAGE
-# the Pod's daemon image, IMAGE_ID the image it runs (default
+# the Pod's daemon image, WANT_VMM the DaemonSet's vmm image, HAVE_VMM the
+# Pod's, VMM_ID the vmm image it runs VMM_CONTAINER its
+# container ID and VMM_WAITING and INIT_WAITING why it and
+# the init container wait, IMAGE_ID the image it runs (default
 # $repo@$digest), LAZY how many restores the daemon reports streaming disks
 # (one fewer on each read), BUSY how many sandboxes it holds (one fewer on
 # each read) and IDLE_WAIT the replacement's wait for none.
@@ -47,18 +50,23 @@ scenario() {
   want=$(template sha-new sha-vmm "${WANT_INIT:-}")
   [ -z "${WANT_TOLERATIONS:-}" ] || want=$(jq -c --argjson t "$WANT_TOLERATIONS" '.spec.tolerations = $t' <<< "$want")
   have=$(template "$1" "$2" "${HAVE_INIT:-}")
+  [ -z "${HAVE_VMM:-}" ] || have=$(jq -c --arg i "$HAVE_VMM" '.spec.containers[1].image = $i' <<< "$have")
+  [ -z "${WANT_VMM:-}" ] || want=$(jq -c --arg i "$WANT_VMM" '.spec.containers[1].image = $i' <<< "$want")
   [ -z "${WANT_IMAGE:-}" ] || want=$(jq -c --arg i "$WANT_IMAGE" '.spec.containers[0].image = $i' <<< "$want")
   jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
   jq -n --argjson old "$have" --argjson new "$want" '{items: [
     {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: ($old + {"$patch": "replace"})}}},
     {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: ($new + {"$patch": "replace"})}}}]}' > "$state/revisions.json"
+  # The controller has not created the new template's revision yet.
+  [ -z "${STALE_REVISION:-}" ] || { jq '.items |= .[:1]' "$state/revisions.json" > "$state/r" && mv "$state/r" "$state/revisions.json"; }
   local hash=old
   [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && [ -z "${WANT_TOLERATIONS:-}" ] && hash=new
-  [ -z "${WANT_IMAGE:-}" ] || hash=${POD_HASH:-old}
+  [ -z "${WANT_IMAGE:-}${WANT_VMM:-}" ] || hash=${POD_HASH:-old}
   [ -n "${POD_IMAGE:-}" ] && have=$(jq -c --arg i "$POD_IMAGE" '.spec.containers[0].image = $i' <<< "$have")
-  jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" '{items: [
+  jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" --arg vid "${VMM_ID:-}" --arg vcid "${VMM_CONTAINER-containerd://vmm}" --arg vwait "${VMM_WAITING:-}" --arg iwait "${INIT_WAITING:-}" '{items: [
     {metadata: {name: "sandboxd-x", labels: {"controller-revision-hash": $h}}, spec: ($t.spec + {nodeName: "node-1"}),
-     status: {containerStatuses: [{name: "sandboxd", containerID: $id, ready: true, image: $t.spec.containers[0].image, imageID: $iid}]}}]}' > "$state/pods.json"
+     status: {initContainerStatuses: [{name: "cache-image-dir", state: {waiting: {reason: $iwait}}}], containerStatuses: [{name: "sandboxd", containerID: $id, ready: true, image: $t.spec.containers[0].image, imageID: $iid},
+       {name: "vmm", containerID: $vcid, ready: true, image: $t.spec.containers[1].image, imageID: $vid, state: {waiting: {reason: $vwait}}}]}}]}' > "$state/pods.json"
   echo "${LAZY:-0}" > "$state/lazy"
   echo "${LOADING:-0}" > "$state/loading"
   echo "${BUSY:-0}" > "$state/busy"
@@ -231,6 +239,56 @@ check "a pinned Pod running its image without the tag is current" \
 
 POD_IMAGE=$pinned scenario sha-old sha-vmm yes
 check "going back to a DaemonSet without a digest keeps a Pod that runs the same tag" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+# The DaemonSet pins vmm's digest (WANT_VMM), which the Pod runs by tag.
+vmm_pinned=$repo:sha-vmm@$digest
+WANT_VMM=$vmm_pinned VMM_ID=$repo@$digest scenario sha-new sha-vmm yes
+check "pinning the vmm digest a Pod already runs only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_VMM=$vmm_pinned VMM_ID=$repo@$digest scenario sha-old sha-vmm yes
+check "pinning vmm's digest with a daemon upgrade still upgrades in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_VMM=$vmm_pinned VMM_ID=$repo@$other scenario sha-new sha-vmm yes
+check "a Pod that runs another vmm digest than the pinned one is replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod that does not report vmm's digest is not replaced over the pin" \
+  '! grep -q "^delete" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+HAVE_VMM=$repo:sha-vmm@$other VMM_CONTAINER="" VMM_WAITING=ImagePullBackOff WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod whose vmm never started on a wrong digest is replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+VMM_CONTAINER="" VMM_WAITING=PodInitializing INIT_WAITING=ErrImagePull HAVE_VMM=$repo:sha-vmm@$other WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod whose init container cannot pull the vmm image is replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+INIT_WAITING=ErrImagePull WANT_VMM=$vmm_pinned VMM_ID=$repo@$digest scenario sha-new sha-vmm yes
+check "a Pod whose vmm runs is kept whatever its init containers report" \
+  '! grep -q "^delete" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+VMM_CONTAINER="" VMM_WAITING=ContainerCreating WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod whose vmm is still starting is kept" \
+  '! grep -q "^delete" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+HAVE_VMM=$vmm_pinned WANT_VMM=$vmm_pinned VMM_ID=$repo@$other scenario sha-old sha-vmm yes
+check "a Pod already on the pinned digest is kept when the kubelet reports a sibling digest" \
+  '! grep -q "^delete" "$state/calls" && [ -e "$state/patched" ]'
+
+STALE_REVISION=1 scenario sha-old sha-oldvmm yes
+check "a changed vmm replaces the Pod before the DaemonSet's new revision exists" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && [ ! -e "$state/patched" ]'
+
+WANT_VMM=$repo:sha-vmm2@$digest VMM_ID=$repo@$other scenario sha-new sha-vmm yes
+check "a new pinned vmm tag still replaces the Pod" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+HAVE_VMM=$vmm_pinned VMM_ID=$repo@$digest WANT_VMM=$repo:sha-vmm scenario sha-new sha-vmm yes
+check "going back to vmm's tag alone keeps the Pod" \
   '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
 
 IMAGE_ID="" scenario sha-new sha-vmm yes "$stale"
