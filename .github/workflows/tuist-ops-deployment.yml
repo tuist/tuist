@@ -88,8 +88,8 @@ jobs:
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          cache-from: type=gha,scope=tuist-ops
-          cache-to: type=gha,mode=max,scope=tuist-ops
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-ops:buildcache
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-ops:buildcache,mode=max,ignore-error=true' || '' }}
 
   deploy:
     name: Deploy to production

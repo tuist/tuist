@@ -1,7 +1,8 @@
 name: Action pins
 
-# Fails when a deploy or release workflow, a composite action, or a reusable
-# workflow they call runs a third-party action by tag instead of commit SHA.
+# Fails when a deploy or release workflow, a workflow that can write packages,
+# a composite action, or a reusable workflow they call runs a third-party
+# action by tag instead of commit SHA.
 # See .github/scripts/action-pins-check.py.
 on:
   push:

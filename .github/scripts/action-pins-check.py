@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails when a deploy or release path runs a third-party action by tag.
+"""Fails when a deploy, release or publish path runs a third-party action by tag.
 
 renovate.json lists, as the github-actions rule with pinDigests, the
 workflows and composite actions whose third-party actions must be referenced
@@ -11,6 +11,11 @@ publishes the sandbox images every tenant runs. A moved tag on any action in
 them would decide what those jobs do, so this check follows every
 `uses: ./.github/workflows/...` call from the listed files and holds the
 called workflows to the same rule. tuist/* actions stay on their major tags.
+
+It also holds every workflow with a job that can write packages to it. A
+registry token is not limited to one image: any such job can replace the images
+and the BuildKit layer caches that every other workflow of the repository
+publishes, deploys or imports.
 
 Every 1password/install-cli-action step in .github must also install the
 1password-cli version the root mise.toml pins, in `with: version:`. Without
@@ -94,12 +99,24 @@ def called_workflows(path):
             yield match.group(1)
 
 
+def writes_packages(path):
+    workflow = yaml.safe_load(path.read_text()) or {}
+    for job in (workflow.get("jobs") or {}).values():
+        permissions = job.get("permissions", workflow.get("permissions"))
+        if permissions == "write-all" or (isinstance(permissions, dict) and permissions.get("packages") == "write"):
+            return True
+    return False
+
+
 def check(root):
     patterns = pin_patterns(root)
     files = [p.relative_to(root).as_posix() for p in sorted((root / ".github").rglob("*.y*ml"))]
     roots = [f for f in files if any(fnmatch.fnmatch(f, pattern) for pattern in patterns)]
     reason = {f: "matches renovate.json pinDigests" for f in roots}
-    queue = list(roots)
+    for name in files:
+        if name not in reason and name.startswith(".github/workflows/") and writes_packages(root / name):
+            reason[name] = "a job can write packages"
+    queue = list(reason)
     while queue:
         caller = queue.pop()
         if not caller.startswith(".github/workflows/"):
@@ -132,7 +149,7 @@ def main():
         print(f"::error::{error}")
     if errors:
         return 1
-    print("Deploy and release paths run third-party actions by commit SHA, and every 1Password CLI install names its version and uses install-cli-action v4.1.0.")
+    print("Deploy, release and publish paths run third-party actions by commit SHA, and every 1Password CLI install names its version and uses install-cli-action v4.1.0.")
     return 0
 
 

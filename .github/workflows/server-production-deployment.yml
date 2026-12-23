@@ -637,7 +637,7 @@ jobs:
           # server-deployment.yml reads and writes the same ref. `mode=max`
           # caches every stage (deps.compile, builder, og-images).
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -666,7 +666,7 @@ jobs:
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
@@ -779,7 +779,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
       - name: Wait before retrying build and push ${{ matrix.name }} image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -794,7 +794,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
 
   # The CAPI operator image a release of it would ship, built by commit
   # outside the release-lane lock. The release stage gives it its version
@@ -841,7 +841,7 @@ jobs:
           push: true
           tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
           cache-from: type=registry,ref=${{ env.CACHE }}
-          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0},mode=max,ignore-error=true', env.CACHE) || '' }}
       - name: Wait before retrying build and push CAPI operator image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -855,7 +855,7 @@ jobs:
           push: true
           tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
           cache-from: type=registry,ref=${{ env.CACHE }}
-          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0},mode=max,ignore-error=true', env.CACHE) || '' }}
 
   # Builds this commit's xcresult processor Tart image as sha-<12> before the
   # release lock, like build-capi-operator: the Packer build and the push

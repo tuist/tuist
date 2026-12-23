@@ -247,5 +247,5 @@ jobs:
             org.opencontainers.image.revision=${{ needs.plan.outputs.source-sha }}
             org.opencontainers.image.version=${{ needs.plan.outputs.version }}
             org.opencontainers.image.licenses=MIT
-          cache-from: type=gha,scope=condukt-egress
-          cache-to: type=gha,scope=condukt-egress,mode=max
+          cache-from: type=registry,ref=ghcr.io/tuist/condukt-egress:buildcache
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/condukt-egress:buildcache,mode=max,ignore-error=true' || '' }}

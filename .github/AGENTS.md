@@ -150,7 +150,26 @@ bumps SHA and comment together. `tuist/*` actions stay on major tags. Reusable
 workflows they call, such as `sandbox-image.yml`, follow the same rule:
 `scripts/action-pins-check.py` (`action-pins.yml`) takes the file patterns from
 `renovate.json`, follows every `uses: ./.github/workflows/...` call, and fails on
-a tag reference. Pin new references in called workflows by hand.
+a tag reference. Pin new references in called workflows by hand. The same rule
+covers every workflow with a job that has `packages: write`, whatever its name:
+that token can replace any image or layer cache this repository publishes.
+
+BuildKit copies an imported cache layer into the image without rebuilding or
+checking it, so whoever writes a layer cache decides what the image contains.
+Any job of a main run can write any `type=gha` scope, whatever its
+`permissions:`; the scope is only a key prefix. Jobs with `packages: write`
+therefore import `type=registry` caches or none, usually the image's own
+`:buildcache` tag, and never a persistent builder. Only a build of main's own
+head writes one:
+`cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=...' || '' }}`,
+plus `<ref> == github.sha` when the job checks out another ref. Those jobs never
+run for a pull request, whose branch chooses their actions; a workflow that
+also builds pull requests gives them a `-pr` job that reuses the steps through a
+YAML alias. `scripts/main-only-secrets-check.py` checks these rules on the
+inputs of workflow steps. It cannot see registry caches that a `run:` script or
+a bake `set:` names, nor a `type=local` cache restored through `actions/cache`,
+so review those by hand. A same-repository branch that edits a workflow can
+still write packages.
 
 Every `1password/install-cli-action` step sets `with: version:` to the
 `1password-cli` version in the root `mise.toml`, and the same check fails on

@@ -179,7 +179,7 @@ jobs:
             APT_CACHE_BUST=${{ inputs.ref }}
             DEBIAN_SUITE=trixie
           cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-server-arm64
-          cache-to: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-server-arm64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && inputs.ref == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-server-arm64,mode=max' || '' }}
 
   release-server-manifest:
     name: Publish multi-arch manifest

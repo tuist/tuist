@@ -127,7 +127,7 @@ jobs:
       populate-cache: ${{ steps.route.outputs.populate-cache }}
       base-tags: ${{ steps.route.outputs.base-tags }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked jq oras"
@@ -217,7 +217,7 @@ jobs:
       tag: ${{ needs.route.outputs.tag }}
       channel_tag: ${{ needs.route.outputs.channel_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Resolve the guest macOS
         id: guest
@@ -509,7 +509,7 @@ jobs:
     runs-on: tuist-linux
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Tag the base in tuist-runner
         env:
           BASE_IMAGE: ${{ needs.build.outputs.repository }}:${{ needs.route.outputs.tag }}
@@ -540,7 +540,7 @@ jobs:
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Dispatch Runner Image Release for active profiles on this base
         env:
           GH_TOKEN: ${{ github.token }}

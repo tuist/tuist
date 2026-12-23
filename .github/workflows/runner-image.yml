@@ -50,7 +50,7 @@ jobs:
     runs-on: ${{ inputs.stacked && fromJSON('["self-hosted", "macos", "bare-metal", "macos-27"]') || fromJSON('["self-hosted", "macos", "bare-metal", "vm-image-builder"]') }}
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Log in BEFORE Packer build so Tart's clone of the
       # macos-tahoe-xcode base authenticates. The registry is

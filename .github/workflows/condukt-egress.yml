@@ -116,5 +116,7 @@ jobs:
           file: condukt/native/condukt_egress/Dockerfile
           platforms: linux/amd64
           push: false
-          cache-from: type=gha,scope=condukt-egress
+          cache-from: |
+            type=registry,ref=ghcr.io/tuist/condukt-egress:buildcache
+            type=gha,scope=condukt-egress
           cache-to: type=gha,scope=condukt-egress,mode=max

@@ -33,11 +33,16 @@ name: Rack Fleet Controller Deployment
 # THE IMAGES. rack-switch-controller-image.yml and rack-edge-image.yml build
 # `sha-<12 sha>` only for a push that changes their image's inputs, so the image
 # to deploy is the one of the newest commit at or before DEPLOY_SHA that
-# touched them. A merge that changes both an image and its chart starts this
-# workflow and the image build together, so the deploy waits for that tag to
-# appear in the registry before installing it. A workflow_run trigger on an
-# image build would cover only merges that build an image, and a chart or CRD
-# change alone would never deploy.
+# touched its source. An edit to one of those workflows alone, such as an
+# action pin bump, builds an image but deploys nothing: rolling the rack edges
+# touches a site's WAN, and the source is unchanged. So when a source commit's
+# image build fails because of its workflow, the commit that fixes the workflow
+# must touch the source too, or this waits for a tag nothing builds. A merge that
+# changes both an image and its chart starts this workflow and the image build
+# together, so the deploy waits for that tag to appear in the registry before
+# installing it.
+# A workflow_run trigger on an image build would cover only merges that build an
+# image, and a chart or CRD change alone would never deploy.
 
 on:
   push:
@@ -53,8 +58,6 @@ on:
       - infra/rack-switch-fleet/sites/**
       - infra/rack-switch-fleet/lib/config.sh
       - .github/workflows/omada-deployment.yml
-      - .github/workflows/rack-switch-controller-image.yml
-      - .github/workflows/rack-edge-image.yml
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -244,8 +247,8 @@ jobs:
             echo "${name}_commit=$commit" >> "$GITHUB_OUTPUT"
             echo "${name}_tag=sha-${commit::12}" >> "$GITHUB_OUTPUT"
           }
-          resolve controller infra/rack-switch-controller .github/workflows/rack-switch-controller-image.yml
-          resolve edge infra/rack-switch-fleet/edge .github/workflows/rack-edge-image.yml
+          resolve controller infra/rack-switch-controller
+          resolve edge infra/rack-switch-fleet/edge
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: needs.resolve.outputs.rack == 'true'
         with:

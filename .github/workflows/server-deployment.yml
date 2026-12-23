@@ -576,7 +576,7 @@ jobs:
           # build in server-production-deployment.yml. `mode=max` exports
           # cache for every stage (deps.compile, builder, og-images).
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -605,7 +605,7 @@ jobs:
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
@@ -704,7 +704,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
       - name: Wait before retrying build and push ${{ matrix.name }} image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -719,7 +719,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
 
   # The macOS server release the xcresult processor boots, built alongside a
   # server image this workflow builds itself. A pre-built image already has
@@ -838,8 +838,6 @@ jobs:
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.KURA_RUNTIME_IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
-          cache-from: type=gha,scope=kura-runtime
-          cache-to: type=gha,mode=max,scope=kura-runtime
       - name: Wait before retrying build and push Kura runtime image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -854,8 +852,6 @@ jobs:
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.KURA_RUNTIME_IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
-          cache-from: type=gha,scope=kura-runtime
-          cache-to: type=gha,mode=max,scope=kura-runtime
   observability-install:
     # Installs / upgrades the grafana/k8s-monitoring wrapper chart ahead of
     # the server rollout so the Alloy OTLP receiver is ready before the

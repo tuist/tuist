@@ -30,13 +30,13 @@ jobs:
     steps:
       - name: Validate source
         run: '[[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::source_sha must be a full commit SHA"; exit 1; }'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build the guest, not the ext4 carrier
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
@@ -46,8 +46,6 @@ jobs:
           push: false
           tags: ${{ env.IMAGE }}
           build-args: VERSION=sha-${{ env.SOURCE_SHA }}
-          cache-from: type=gha,scope=re-benchmark-guest
-          cache-to: type=gha,mode=max,scope=re-benchmark-guest
       - name: Verify unprivileged offline native tools
         run: |
           set -euo pipefail
@@ -67,7 +65,7 @@ jobs:
               test "$(/tmp/probe)" = 42
               dpkg-query -W gcc g++ clang libclang-dev libc6 binutils cmake libssl-dev
             ' | tee "$RUNNER_TEMP/guest-toolchain.txt"
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -84,7 +82,7 @@ jobs:
               note:"Rebuilt guest stage from the production template source; compare package fingerprints before claiming identical toolchains."}' \
             > "$RUNNER_TEMP/guest-image.json"
           echo "BuildBuddy image: \`$image\`" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: re-benchmark-guest-${{ github.run_id }}

@@ -47,7 +47,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: luft-server-${{ github.event_name == 'pull_request' && github.ref || 'deploy-production' }}
@@ -82,7 +81,7 @@ jobs:
   build:
     name: Build and push Luft server image
     needs: guard
-    if: always() && github.repository == 'tuist/tuist' && inputs.image_tag == '' && (needs.guard.result == 'success' || github.event_name == 'pull_request')
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request' && inputs.image_tag == ''
     runs-on: tuist-linux
     timeout-minutes: 30
     permissions:
@@ -90,7 +89,7 @@ jobs:
       packages: write
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
@@ -112,8 +111,16 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
-          cache-from: type=gha,scope=luft-server
-          cache-to: type=gha,mode=max,scope=luft-server
+          cache-from: type=registry,ref=ghcr.io/tuist/luft-server:buildcache
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/luft-server:buildcache,mode=max,ignore-error=true' || '' }}
+
+  # The same steps on a pull request, without a token that can publish.
+  build-pr:
+    name: Build Luft server image
+    if: github.repository == 'tuist/tuist' && github.event_name == 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    steps: *build-steps
 
   deploy:
     name: Deploy to production

@@ -341,10 +341,9 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runners-controller:latest
-          # Same scopes as runners-controller-image.yml, which builds these
-          # images on main, so releases reuse its layers.
-          cache-from: type=gha,scope=runners-controller
-          cache-to: type=gha,mode=max,scope=runners-controller,ignore-error=true
+          # runners-controller-image.yml writes this cache on main, so releases
+          # reuse its layers.
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache
       - name: Wait before retrying build and push
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -359,8 +358,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runners-controller:latest
-          cache-from: type=gha,scope=runners-controller
-          cache-to: type=gha,mode=max,scope=runners-controller,ignore-error=true
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache
 
       # Retried once on failure, like the build-images job explains.
       - id: build-push-cache-volumes
@@ -376,8 +374,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=gha,scope=runner-cache-volumes
-          cache-to: type=gha,mode=max,scope=runner-cache-volumes,ignore-error=true
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache
       - name: Wait before retrying build and push cache volume agent
         if: steps.build-push-cache-volumes.outcome == 'failure'
         run: sleep 30
@@ -393,8 +390,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=gha,scope=runner-cache-volumes
-          cache-to: type=gha,mode=max,scope=runner-cache-volumes,ignore-error=true
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache
 
   release-stable-egress-controller:
     name: Release stable-egress-controller

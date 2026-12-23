@@ -64,14 +64,14 @@ jobs:
     if: inputs.latency_only != true && inputs.metadata_only != true && github.repository == 'tuist/tuist' && inputs.fixture_images_only != true && inputs.fscrypt_only != true && inputs.borrowed_only != true && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
           cache-dependency-path: infra/kura-volumes-csi/go.sum
-      - uses: azure/setup-helm@v4.3.0
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
         with:
           version: v3.19.0
       - name: Test
@@ -94,10 +94,10 @@ jobs:
       matrix:
         chunk-kib: [64, 512]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
           cache-dependency-path: infra/kura-volumes-csi/go.sum
@@ -125,7 +125,7 @@ jobs:
           # The unprivileged runner owns the report artifact.
           # shellcheck disable=SC2024
           sudo env KURA_THIN_DISPOSABLE_VM=1 KURA_THIN_CHUNK_KIB=${{ matrix.chunk-kib }} ruby infra/kura-volumes-csi/thin/stack_test.rb > /tmp/kura-thin-stack.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: thin-stack-${{ matrix.chunk-kib }}
@@ -145,7 +145,7 @@ jobs:
       run:
         working-directory: kura
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: ./.github/actions/mise
@@ -171,7 +171,7 @@ jobs:
           mise run --skip-tools clippy -- --jobs=2
           mise run --skip-tools compile --binary-only -- -c opt --jobs=2
           cp bazel-bin/kura /tmp/kura-borrowed-runtime
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: borrowed-runtime
           path: |
@@ -187,14 +187,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: borrowed-runtime
           path: /tmp/borrowed-runtime
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
           cache-dependency-path: infra/kura-volumes-csi/go.sum
@@ -208,7 +208,7 @@ jobs:
           go test -tags kuraborrowed -c -o /tmp/kura-borrowed-driver.test ./internal/driver
           go build -o /tmp/kura-borrowed-cache-bench ./cmd/cache-bench
       - name: Check out the pinned sharing policy
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: 34956ca681a3dc0dc257ee5b4d0d65814bd5f23d
           path: sharing-reference
@@ -233,7 +233,7 @@ jobs:
       - name: Preserve diagnostics
         if: failure()
         run: sudo dmesg | tail -100
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: borrowed-stack
@@ -249,10 +249,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
           cache-dependency-path: infra/kura-volumes-csi/go.sum
@@ -260,7 +260,7 @@ jobs:
         working-directory: infra/kura-volumes-csi
         run: go build -o /tmp/kura-fscrypt-cache-bench ./cmd/cache-bench
       - name: Check out the pinned sharing policy for compatibility qualification
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: 34956ca681a3dc0dc257ee5b4d0d65814bd5f23d
           path: sharing-reference
@@ -306,7 +306,7 @@ jobs:
       - name: Preserve disposable VM kernel diagnostics
         if: failure()
         run: sudo dmesg | tail -100
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: fscrypt-experiment
@@ -319,11 +319,11 @@ jobs:
       contents: read
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: infra/kura-volumes-csi/Dockerfile
@@ -341,11 +341,11 @@ jobs:
       packages: write
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: github.event_name != 'pull_request'
         with:
           registry: ${{ env.REGISTRY }}
@@ -362,7 +362,7 @@ jobs:
             echo "${IMAGE}:sha-${GIT_SHA}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: infra/kura-volumes-csi/Dockerfile
@@ -370,8 +370,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.tags.outputs.tags }}
           build-args: VERSION=${{ steps.tags.outputs.version }}
-          cache-from: type=gha,scope=kura-volumes-csi
-          cache-to: type=gha,mode=max,scope=kura-volumes-csi
 
   borrowed-server-artifact:
     if: inputs.latency_only != true && inputs.metadata_only != true && github.repository == 'tuist/tuist' && github.event_name == 'workflow_dispatch' && inputs.fixture_images_only == true
@@ -381,16 +379,16 @@ jobs:
     runs-on: tuist-linux-large
     timeout-minutes: 70
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: server/Dockerfile
@@ -404,7 +402,7 @@ jobs:
             TUIST_HOSTED=1
             TUIST_VERSION=borrowed-fixture-${{ github.sha }}
             MIX_ENV=prod
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: borrowed-server-image
           path: /tmp/kura-borrowed-server.tar
@@ -418,16 +416,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: infra/kura-volumes-csi/Dockerfile
@@ -438,7 +436,7 @@ jobs:
             GO_VERSION=1.26.12
             VERSION=borrowed-fixture-${{ github.sha }}
             GO_TAGS=kuraborrowed
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: borrowed-csi-image
           path: /tmp/kura-borrowed-csi.tar
@@ -452,10 +450,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
           cache-dependency-path: infra/kura-volumes-csi/go.sum
@@ -473,7 +471,7 @@ jobs:
         run: |
           sudo env KURA_BORROWED_DISPOSABLE_VM=1 KURA_BORROWED_METADATA_SCALE=128 KURA_BORROWED_SCRIPT="$PWD/infra/kura-volumes-csi/thin/borrowed/metadata_stack.rb" KURA_BORROWED_BENCH=/bin/false KURA_BORROWED_SOURCE="$GITHUB_SHA" /tmp/kura-borrowed-driver.test -test.run '^TestBorrowedRealStack$' -test.v -test.timeout 60m | tee /tmp/kura-borrowed-driver.log
           ruby -rjson -e 'r=JSON.parse(File.read("/tmp/kura-borrowed-results.json")); abort "scale failed" if r["failure"] || r.fetch("assertions").any? { |a| !a.fetch("passed") }; abort "wrong scale" unless r.dig("observations", "metadata_scale", "devices") == 128; abort "cleanup incomplete" unless r["containers_cleaned"] && File.read("/tmp/kura-borrowed-driver.log").include?("BORROWED_CLEANUP_COMPLETE=true")'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: metadata-scale
@@ -489,17 +487,17 @@ jobs:
       contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
           cache-dependency-path: infra/kura-volumes-csi/go.sum
       - name: Build bounded latency client
         working-directory: infra/kura-volumes-csi
         run: go build -o /tmp/kura-latency-bench ./cmd/cache-bench
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -521,7 +519,7 @@ jobs:
           for chunk in 64 512; do
             sudo env KURA_THIN_DISPOSABLE_VM=1 KURA_THIN_CHUNK_KIB="$chunk" /tmp/kura-latency-driver.test -test.run '^TestThinRealStack$' -test.v -test.timeout 15m | tee "/tmp/kura-latency-driver-$chunk.log"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: latency-isolation

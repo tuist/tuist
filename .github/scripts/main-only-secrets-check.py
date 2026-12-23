@@ -25,6 +25,12 @@ read them:
   installs run inside the job before anything checks them. For the same
   reason such a job never mounts or restores mise's data directory,
   ~/.rustup or ~/.cargo/bin with tuist/cache-volume or actions/cache.
+- A job that can write packages publishes images, and BuildKit copies a cached
+  layer into the image without rebuilding or checking it. Such a job never uses
+  `type=gha` layer caches, which any job of a main run can write whatever its
+  permissions, nor a persistent builder. It never runs for a pull request,
+  whose branch chooses the actions and code that would hold the token.
+- A registry layer cache is written only by a build of main's own head.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -75,6 +81,14 @@ MAIN_REF = "github.ref == 'refs/heads/main'"
 HASH_FILES_TERM = re.compile(r"hashFiles\('[^'()]*'\) != ''")
 GIT_CHECKOUT = re.compile(r"\bgit\s+(?:checkout|switch|reset|restore|worktree)\b")
 UNPINNED_CHECKOUT = "<git checkout in a run step>"
+NOT_PULL_REQUEST = {
+    "github.event_name != 'pull_request'",
+    "github.event_name == 'workflow_dispatch'",
+    "github.event_name == 'push'",
+    MAIN_REF,
+}
+# Layer caches that never leave the job, or that no publishing job may read.
+UNSHARED_CACHE_EXPORT = re.compile(r"type=(?:gha|local|inline)\b.*")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 ENV_REFERENCE = re.compile(r"\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
@@ -95,14 +109,104 @@ def privileged(job, workflow):
     if job.get("environment"):
         return True
     permissions = job.get("permissions", workflow.get("permissions"))
-    on = workflow.get(True, workflow.get("on"))
     # A called workflow that sets no permissions inherits its caller's.
-    events = on if isinstance(on, (dict, list)) else [on]
-    if permissions is None and "workflow_call" in events:
+    if permissions is None and "workflow_call" in events(workflow):
         return True
     if permissions == "write-all":
         return True
     return isinstance(permissions, dict) and any(permissions.get(p) == "write" for p in PUBLISHING_PERMISSIONS)
+
+
+def events(workflow):
+    on = workflow.get(True, workflow.get("on"))
+    return on if isinstance(on, (dict, list)) else [on]
+
+
+def writes_packages(job, workflow):
+    """Whether a job's token can push to the registry, and so replace any image
+    or registry layer cache this repository publishes."""
+    permissions = job.get("permissions", workflow.get("permissions"))
+    # Without permissions, a called workflow inherits its caller's and any other
+    # gets the repository's default, which this check cannot read.
+    return permissions is None or permissions == "write-all" or (isinstance(permissions, dict) and permissions.get("packages") == "write")
+
+
+def conjuncts(condition):
+    """The top-level `&&` terms of an expression, or none if it has a top-level
+    `||`, which would let it pass without any one of them."""
+    terms, depth, quoted, start = [], 0, False, 0
+    for index, character in enumerate(condition):
+        if character == "'":
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif character in "()":
+            depth += 1 if character == "(" else -1
+        elif depth == 0 and condition.startswith("||", index):
+            return set()
+        elif depth == 0 and condition.startswith("&&", index):
+            terms.append(condition[start:index])
+            start = index + 2
+    return {" ".join(term.split()) for term in terms + [condition[start:]]}
+
+
+def skips_pull_requests(job_id, jobs, seen=()):
+    """Whether a pull request run always skips a job: its own `if:` says so, or
+    it needs a job such a run skips and does not run regardless of that."""
+    job = jobs.get(job_id) or {}
+    condition = expression(job.get("if"))
+    terms = conjuncts(condition)
+    if NOT_PULL_REQUEST & terms:
+        return True
+    needs = job.get("needs") or []
+    skipped = [
+        need
+        for need in ([needs] if isinstance(needs, str) else needs)
+        if need not in seen and skips_pull_requests(need, jobs, seen + (job_id,))
+    ]
+    if skipped and terms and not re.search(r"\b(?:always|cancelled|failure)\(", condition):
+        return True
+    # A skipped job has no outputs.
+    return any(re.fullmatch(rf"needs\.{re.escape(need)}\.outputs\.[\w-]+ == 'true'", term) for need in skipped for term in terms)
+
+
+def pull_request_errors(job_id, workflow):
+    """Yields why a job, or the workflow it calls, could hold a token that
+    publishes in a pull request run."""
+    if not writes_packages(workflow["jobs"][job_id], workflow):
+        return
+    if "pull_request_target" in events(workflow):
+        yield "can write packages in a pull_request_target run; give that event a workflow without packages: write"
+    if "pull_request" in events(workflow) and not skips_pull_requests(job_id, workflow["jobs"]):
+        yield (
+            "can write packages in a pull request run; give the pull request a job without packages: write, "
+            "or add github.event_name != 'pull_request' to its if:"
+        )
+
+
+def layer_cache_errors(job_id, workflow, github):
+    """Yields why a job could publish, or let others publish, layers that main
+    did not build."""
+    job = workflow["jobs"][job_id]
+    steps = list(job_steps(job.get("steps"), github))
+    publishes = writes_packages(job, workflow)
+    refs = checkout_refs(steps)
+    needed = {MAIN_REF} | {f"({ref}) == github.sha" if "||" in ref else f"{ref} == github.sha" for ref in refs}
+    for label, step, _ in steps:
+        inputs = step.get("with") or {}
+        if publishes and "type=gha" in text(step):
+            yield f"publishes images and uses a type=gha layer cache any main job can write; use a registry cache or none ({label})"
+        if publishes and (label.endswith("setup-docker-builder") or str(inputs.get("keep-state", "")).lower() == "true"):
+            yield f"publishes images from a persistent builder other jobs can write ({label})"
+        export = str(inputs.get("cache-to") or "").strip()
+        if not export or all(UNSHARED_CACHE_EXPORT.fullmatch(line.strip()) for line in export.splitlines()):
+            continue
+        gate, separator, fallback = expression(export).rpartition("||")
+        if not (export.startswith("${{") and separator and fallback.strip() == "''" and needed <= conjuncts(gate)):
+            yield (
+                "writes a registry layer cache that published images import; it needs "
+                "cache-to: ${{ " + " && ".join(sorted(needed, key=lambda term: term != MAIN_REF)) + f" && '<cache>' || '' }}}} ({label})"
+            )
 
 
 def mise_cache_uses(steps, github, seen=()):
@@ -267,6 +371,8 @@ def check(root):
         for job_id, job in (workflow.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
+            for reason in pull_request_errors(job_id, workflow):
+                errors.append(f"{name}: job {job_id} {reason}")
             if "uses" in job:
                 # Reusable workflow calls: the called workflow's jobs are checked in their own file.
                 passed = text(job.get("secrets"))
@@ -277,6 +383,8 @@ def check(root):
             if privileged(job, workflow):
                 for uses, reason in mise_cache_uses(job.get("steps"), github):
                     errors.append(f"{name}: job {job_id} {reason} ({uses})")
+            for reason in layer_cache_errors(job_id, workflow, github):
+                errors.append(f"{name}: job {job_id} {reason}")
             # Every job, privileged or not: any job that attaches the volume can save it.
             for uses, reason in build_output_cache_uses(job, workflow, github):
                 errors.append(f"{name}: job {job_id} {reason} ({uses})")

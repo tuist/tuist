@@ -60,7 +60,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
@@ -73,8 +72,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/linux-runner-image/go.mod
       - name: Test cache client and mount broker
@@ -112,19 +111,22 @@ jobs:
             "$dind_image" \
             -c 'apk add --no-cache e2fsprogs coreutils >/dev/null && /cache-volume.test -test.v -test.run "TestDockerBuildCacheAcrossJobs|TestDockerTrimReclaimsDeletedBlocks" -test.timeout=14m' \
             2>&1 | tee "$RUNNER_TEMP/docker-build-cache.log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: docker-build-cache-evidence
           path: ${{ runner.temp }}/docker-build-cache.log
   build:
     needs: cache-mounts
-    if: inputs.benchmark != true && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.event_name != 'pull_request' && inputs.benchmark != true
+    permissions:
+      contents: read
+      packages: write
     runs-on: tuist-linux
-    steps:
-      - uses: actions/checkout@v4
+    steps: &build-steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
@@ -175,7 +177,7 @@ jobs:
               -w /w "$base" bash ./metrics-sampler_test.sh
           done
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/linux-runner-image/gitlab-runner/go.mod
 
@@ -191,10 +193,10 @@ jobs:
           GOWORK: "off"
         run: go test -race ./...
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: github.event_name != 'pull_request'
         with:
           registry: ${{ env.REGISTRY }}
@@ -220,7 +222,7 @@ jobs:
             echo "tags=${IMAGE}:sha-${GIT_SHA}" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/linux-runner-image
           file: infra/linux-runner-image/Dockerfile
@@ -239,12 +241,8 @@ jobs:
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
             ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
           # Validation can read the release cache, but never overwrite it.
-          cache-from: |
-            type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache
-            type=gha,scope=linux-runner-image
-          cache-to: |
-            type=gha,mode=max,scope=linux-runner-image
-            type=local,dest=${{ runner.temp }}/linux-runner-cache,mode=max
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache
+          cache-to: type=local,dest=${{ runner.temp }}/linux-runner-cache,mode=max
 
       - name: Verify a script-only release adds at most 10 MiB
         env:
@@ -254,20 +252,30 @@ jobs:
           RUNNER_SHA256_OVERRIDE: ${{ inputs.runner_sha256 }}
         run: bash infra/linux-runner-image/verify-layer-reuse.sh "$BASELINE" "$BUILD_CACHE" "$RUNNER_VERSION_OVERRIDE" "$RUNNER_SHA256_OVERRIDE"
 
+  # The same steps on a pull request, without a token that can publish.
+  build-pr:
+    needs: cache-mounts
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: tuist-linux
+    steps: *build-steps
+
   # Every non-default Ubuntu release a Runner Profile can pick. The default
   # (24.04) is the `build` job above, which also checks layer reuse.
   build-os-variants:
     needs: cache-mounts
-    if: inputs.benchmark != true && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.event_name != 'pull_request' && inputs.benchmark != true
+    permissions:
+      contents: read
+      packages: write
     runs-on: tuist-linux
     strategy:
       fail-fast: false
       matrix:
         os_version: [ubuntu-22.04]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+    steps: &build-os-variants-steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: github.event_name != 'pull_request'
         with:
           registry: ${{ env.REGISTRY }}
@@ -287,7 +295,7 @@ jobs:
           else
             echo "tags=${IMAGE}:sha-${GIT_SHA}-${os_tag}" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/linux-runner-image
           file: infra/linux-runner-image/Dockerfile
@@ -300,10 +308,7 @@ jobs:
             OS_VERSION=${{ matrix.os_version }}
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
             ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
-          cache-from: |
-            type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-${{ matrix.os_version }}
-            type=gha,scope=linux-runner-image-${{ matrix.os_version }}
-          cache-to: type=gha,mode=max,scope=linux-runner-image-${{ matrix.os_version }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-${{ matrix.os_version }}
       # The image's own claims about its OS, which setup actions and the
       # cached checkouts (owned by UID 1000) rely on.
       - name: Verify the release, ImageOS and runner user
@@ -322,16 +327,30 @@ jobs:
             /home/runner/actions-runner/bin/Runner.Listener --version
           ' _ "$OS_VERSION"
 
+  # The same steps on a pull request, without a token that can publish.
+  build-os-variants-pr:
+    needs: cache-mounts
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: tuist-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os_version: [ubuntu-22.04]
+    steps: *build-os-variants-steps
+
   # The trusted image the poller, metrics and shell sidecars run, so the
   # dispatch token never runs inside the job's image.
   build-sidecar:
     needs: cache-mounts
-    if: inputs.benchmark != true && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.event_name != 'pull_request' && inputs.benchmark != true
+    permissions:
+      contents: read
+      packages: write
     runs-on: tuist-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+    steps: &build-sidecar-steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: github.event_name != 'pull_request'
         with:
           registry: ${{ env.REGISTRY }}
@@ -348,7 +367,7 @@ jobs:
           else
             echo "tags=${IMAGE}:sha-${GIT_SHA}-sidecar" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/linux-runner-image
           file: infra/linux-runner-image/Dockerfile
@@ -358,8 +377,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.tags.outputs.tags }}
-          cache-from: type=gha,scope=linux-runner-image-sidecar
-          cache-to: type=gha,mode=max,scope=linux-runner-image-sidecar
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-sidecar
       # The dockerd sidecar image. The controller's command skips its package
       # install only when both of these hold (podtemplate.go).
       - name: Check the dind image has its packages
@@ -411,17 +429,27 @@ jobs:
           '
           docker volume rm tuist-agent >/dev/null
 
+  # The same steps on a pull request, without a token that can publish.
+  build-sidecar-pr:
+    needs: cache-mounts
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: tuist-linux
+    steps: *build-sidecar-steps
+
   benchmark:
     if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+    permissions:
+      contents: read
+      packages: write
     runs-on: tuist-linux-large
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -432,7 +460,7 @@ jobs:
           BENCHMARK_EXPERIMENT: ${{ github.run_id }}-${{ github.run_attempt }}
           BENCHMARK_OUTPUT: ${{ runner.temp }}/linux-image-benchmark
         run: bash infra/linux-runner-image/benchmark-releases.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: linux-image-benchmark-${{ github.run_id }}-${{ github.run_attempt }}

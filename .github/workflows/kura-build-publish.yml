@@ -283,8 +283,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             APT_CACHE_BUST=${{ inputs.version }}
-          cache-from: type=gha,scope=kura-runtime
-          cache-to: type=gha,mode=max,scope=kura-runtime
           tags: ${{ steps.tags.outputs.tags }}
 
   publish-release:

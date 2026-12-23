@@ -84,7 +84,9 @@ jobs:
           file: infra/sandboxd/Dockerfile
           platforms: linux/amd64
           push: false
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: |
+            type=registry,ref=ghcr.io/tuist/sandboxd:buildcache
+            type=gha,scope=sandboxd-image
           cache-to: type=gha,mode=max,scope=sandboxd-image
 
   # Resolves the immutable daemon tag before the build job, so the build
@@ -180,8 +182,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}
-          cache-from: type=gha,scope=sandboxd-image
-          cache-to: type=gha,mode=max,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache
+          cache-to: ${{ github.ref == 'refs/heads/main' && (inputs.commit_sha || github.sha) == github.sha && 'type=registry,ref=ghcr.io/tuist/sandboxd:buildcache,mode=max,ignore-error=true' || '' }}
 
   # Signs what the build job pushed. A job of its own, so the OIDC token that
   # signing needs is never available to the build's actions and scripts.

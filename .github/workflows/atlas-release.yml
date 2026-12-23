@@ -179,7 +179,7 @@ jobs:
           # ATLAS_VERSION after compilation, so only the release step and the
           # layers whose inputs changed rebuild.
           cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas
-          cache-to: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas,mode=max' || '' }}
 
       - name: Publish matching Helm chart
         env:
