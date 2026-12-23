@@ -114,7 +114,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff jq 1password-cli"
+          install_args: "--locked git-cliff jq"
           cache: "false"
           github_token: ${{ github.token }}
       - name: Reject stale release runs

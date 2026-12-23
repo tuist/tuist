@@ -31,11 +31,12 @@ Linux and pkgutil on macOS; v2.0.2 verified nothing), so an older pin
 cannot slip back in. Bumping the action means changing OP_INSTALLER_COMMIT
 in the same change.
 
-Outside MISE_OP_PENDING, no step may name the 1Password CLI in a mise install.
+No step may name the 1Password CLI in a mise install.
 mise runs that tool's plugin from the newest commit of a branch, even with
 --locked, so whoever controls the plugin's repository would run code in the
-job. A `mise run` or bare `mise install` that adds it from the root mise.toml,
-or a name passed through a variable, is not visible here.
+job. The mise action disables the tool, so a `mise run` or bare `mise install`
+does not add it from the root mise.toml. A name passed through a variable is
+not visible here.
 
 Usage: action-pins-check.py [repository root]
 """
@@ -62,17 +63,6 @@ MISE_INSTALL = re.compile(
 )
 MISE_ACTION = re.compile(r"/(?:mise|mise-install|mise-action|setup-server-mix)(?:@|$)")
 MISE_INPUTS = ("install_args", "install", "mise-install-args")
-# Editing these on main publishes a CLI or server canary, or a new version of an
-# action to customers. Remove each entry with its install.
-MISE_OP_PENDING = {
-    ".github/workflows/cache-volume-action.yml",
-    ".github/workflows/cli-build-publish.yml",
-    ".github/workflows/cli-rc.yml",
-    ".github/workflows/install-action.yml",
-    ".github/workflows/runner-cache-actions.yml",
-    ".github/workflows/server-build-publish.yml",
-    ".github/workflows/server-rc.yml",
-}
 
 
 def steps(node):
@@ -126,8 +116,6 @@ def op_from_mise_errors(root):
     errors = []
     for path in sorted((root / ".github").rglob("*.y*ml")):
         name = path.relative_to(root).as_posix()
-        if name in MISE_OP_PENDING:
-            continue
         if any(installs_op_with_mise(step) for step in steps(yaml.safe_load(path.read_text()))):
             errors.append(
                 f"{name}: install the 1Password CLI with {OP_INSTALLER}{OP_INSTALLER_COMMIT} (v4.1.0), not mise, whose plugin for it is unpinned"

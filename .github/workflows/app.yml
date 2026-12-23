@@ -218,6 +218,10 @@ jobs:
         with:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
           cache: "false"
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          version: 2.43.0
       - name: Authenticate with Tuist
         if: github.event.pull_request.head.repo.fork != true
         run: tuist auth login

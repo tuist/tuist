@@ -76,9 +76,12 @@ jobs:
       - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked tuist 1password-cli jq"
+          install_args: "--locked tuist jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       # Install the Rust toolchain the cas-plugin bundle needs, resolving its
       # version from cas-plugin/mise.toml rather than pinning it here (single
       # source of truth, matching how kura pins its toolchain). Older release
@@ -355,7 +358,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff 1password-cli"
+          install_args: "--locked git-cliff"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       # From this workflow's revision: the checked-out source can be a release

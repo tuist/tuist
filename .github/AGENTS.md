@@ -188,8 +188,8 @@ production deploy. Every step also uses the same commit of the action,
 pkgutil on macOS); the check fails on any other commit, so a bump of the
 action also updates `OP_INSTALLER_COMMIT` in `scripts/action-pins-check.py`.
 Never install the CLI through mise in a workflow: mise runs its plugin from an
-unpinned branch even with `--locked`. The check rejects it outside the
-workflows in its `MISE_OP_PENDING`. Bump
+unpinned branch even with `--locked`. The check rejects it, and
+`actions/mise` sets `MISE_DISABLE_TOOLS` so `mise run` does not add it. Bump
 the version by hand in `mise.toml`, `mise.lock` (checksums from the release
 zips), `atlas/mise.toml`, `atlas/mise.lock`,
 `luft/mise.toml`, `swifterpm/mise.toml` and every workflow step at once.

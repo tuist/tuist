@@ -69,6 +69,12 @@ runs:
         version: "2026.5.15"
       run: |
         echo "version=$version" >> "$GITHUB_OUTPUT"
+        # mise installs the 1Password CLI by running a plugin from an unpinned
+        # branch, even with --locked. Jobs that need `op` use
+        # 1password/install-cli-action. Without this, a `mise run` without
+        # --skip-tools or a `mise x` that names no tool would install it from the
+        # root mise.toml. action-pins-check.py rejects installs that name it.
+        echo "MISE_DISABLE_TOOLS=1password-cli" >> "$GITHUB_ENV"
         # mise's default cache key names only OS and architecture, but its
         # precompiled tools (Erlang among them) link against the host's glibc.
         # GitHub's ubuntu-24.04 (glibc 2.39) and the tuist-linux runners share
