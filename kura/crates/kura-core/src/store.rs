@@ -214,9 +214,13 @@ pub struct Store {
     /// Set while `run_segment_reclamation_worker` runs, so rotations know
     /// there is a worker to hand their retired segments to.
     segment_reclamation_worker_running: AtomicBool,
-    /// Set at shutdown so no eviction writes after the clean-shutdown stamp.
+    /// Set at shutdown so neither eviction nor a background batch writes
+    /// after the clean-shutdown stamp.
     segment_reclamation_quiesced: AtomicBool,
     disk_pressure_reclamation: Mutex<PressureReclamation>,
+    /// Read-held by each reverse-reference backfill step while it writes;
+    /// shutdown takes it for writing to wait for the steps in flight.
+    background_batches: RwLock<()>,
     deferred_capacity_retirements: StdMutex<VecDeque<PressureRetirement>>,
     segment_pins: StdMutex<HashMap<String, Arc<SegmentPin>>>,
     #[cfg(test)]
@@ -1649,6 +1653,7 @@ impl Store {
             segment_reclamation_worker_running: AtomicBool::new(false),
             segment_reclamation_quiesced: AtomicBool::new(false),
             disk_pressure_reclamation: Mutex::new(PressureReclamation::default()),
+            background_batches: RwLock::new(()),
             deferred_capacity_retirements: StdMutex::new(VecDeque::new()),
             segment_pins: StdMutex::new(HashMap::new()),
             #[cfg(test)]
@@ -5033,8 +5038,9 @@ impl Store {
         Ok(())
     }
 
-    /// Stops segment eviction for shutdown and waits, up to `budget`, for
-    /// the chunk in flight to commit, so the clean-shutdown stamp stays the
+    /// Stops segment eviction and background batches for shutdown and waits,
+    /// up to `budget`, for the eviction chunk and reverse-reference backfill
+    /// steps in flight to commit, so the clean-shutdown stamp stays the
     /// store's last write: a write after it reads as an index-unaware binary
     /// at the next boot and rebuilds the backfill index.
     ///
@@ -5077,9 +5083,20 @@ impl Store {
         {
             return false;
         }
-        tokio::time::timeout_at(deadline, self.disk_pressure_reclamation.lock())
-            .await
-            .is_ok()
+        tokio::time::timeout_at(deadline, async {
+            let _reclamation = self.disk_pressure_reclamation.lock().await;
+            let _batches = self.background_batches.write().await;
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Admits one background batch, or `None` once shutdown quiesced them. The
+    /// flag is read under the lock shutdown waits on, so an admitted batch
+    /// always commits before the clean-shutdown stamp.
+    fn begin_background_batch(&self) -> Option<tokio::sync::RwLockReadGuard<'_, ()>> {
+        let batch = self.background_batches.try_read().ok()?;
+        (!self.segment_reclamation_quiesced.load(Ordering::Acquire)).then_some(batch)
     }
 
     /// A supervised, request-independent worker owns pressure cleanup. The
@@ -9657,6 +9674,12 @@ impl Store {
                 complete: true,
             });
         }
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(ActionCacheBlobRefsBackfillStep {
+                rows: 0,
+                complete: false,
+            });
+        };
 
         let after = self
             .db
@@ -9751,6 +9774,12 @@ impl Store {
                 complete: true,
             });
         }
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(ChunkRecipeRefsBackfillStep {
+                rows: 0,
+                complete: false,
+            });
+        };
         let after = self
             .db
             .get_cf(self.cf(ROCKSDB_CF_KEY_VALUE), CURSOR.as_bytes())
@@ -19376,6 +19405,48 @@ mod tests {
         assert!(matches!(error, RecoveryError::Interrupted));
         assert_eq!(store.db.latest_sequence_number(), stamped);
         assert!(store.segment_path(&segment_id).exists());
+    }
+
+    #[tokio::test]
+    async fn quiesced_backfill_steps_write_nothing_after_the_shutdown_stamp() {
+        let (_temp_dir, _config, store) = temp_store();
+        for marker in [
+            "action_cache_blob_refs/backfilled",
+            "chunk_recipe_refs/backfilled_v1",
+        ] {
+            store
+                .db
+                .delete_cf(store.cf(ROCKSDB_CF_KEY_VALUE), marker.as_bytes())
+                .expect("clear backfill marker");
+        }
+
+        // Shutdown waits for a step in flight instead of stamping under it.
+        let batch = store.begin_background_batch().expect("admitted");
+        assert!(
+            !store
+                .quiesce_segment_reclamation(Duration::from_millis(50))
+                .await
+        );
+        drop(batch);
+        assert!(
+            store
+                .quiesce_segment_reclamation(Duration::from_secs(5))
+                .await
+        );
+        store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .expect("stamp");
+        let stamped = store.db.latest_sequence_number();
+
+        let action = store
+            .backfill_action_cache_blob_refs_step()
+            .expect("blob-refs step");
+        let recipes = store
+            .backfill_chunk_recipe_refs_step()
+            .expect("chunk recipe refs step");
+        assert!(!action.complete);
+        assert!(!recipes.complete);
+        assert_eq!(store.db.latest_sequence_number(), stamped);
     }
 
     #[tokio::test]
