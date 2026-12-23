@@ -13,6 +13,7 @@ defmodule Atlas.GTM.Broadcasts do
   alias Atlas.GTM.Audiences
   alias Atlas.GTM.Broadcast
   alias Atlas.GTM.Delivery
+  alias Atlas.GTM.Email
   alias Atlas.GTM.Subscriber
   alias Atlas.GTM.Workers.DeliverBroadcast
   alias Atlas.Repo
@@ -60,14 +61,8 @@ defmodule Atlas.GTM.Broadcasts do
     |> validate_configured_address(:reply_to_email)
   end
 
-  # A broadcast speaks for the company, so an operator chooses its addresses, not the
-  # sender: another sender could pose as someone, and another reply-to collect replies.
   defp validate_configured_address(changeset, field) do
-    # Trimmed like the submitted address, so a stray newline in the setting refuses nobody.
-    allowed =
-      for {key, address} when key in [:from_email, :reply_to_email] and is_binary(address) <- email_defaults(),
-          uniq: true,
-          do: String.trim(address)
+    allowed = Email.configured_addresses()
 
     Ecto.Changeset.validate_inclusion(changeset, field, allowed, message: "must be #{Enum.join(allowed, " or ")}")
   end

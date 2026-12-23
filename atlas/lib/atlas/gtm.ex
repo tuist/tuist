@@ -58,6 +58,7 @@ defmodule Atlas.GTM do
     as: :send
 
   defdelegate queue_direct_email(attrs, sender \\ nil), to: DirectEmails, as: :queue
+  defdelegate validate_direct_email_addresses(attrs), to: DirectEmails, as: :validate_addresses
 
   defdelegate change_email_audience(audience, attrs \\ %{}), to: Audiences, as: :change_audience
   defdelegate create_email_audience(attrs, actor \\ nil), to: Audiences, as: :create_audience

@@ -60,6 +60,18 @@ defmodule Atlas.MCP.Tools.SendAccountEmailTest do
     refute_enqueued(worker: DeliverDirectEmail)
   end
 
+  test "refuses another sender or reply-to address before asking for an approval" do
+    user = insert_user!()
+    args = %{"email" => "recipient@example.com", "subject" => "A notice", "body_markdown" => @body}
+
+    for field <- ~w(from_email reply_to_email) do
+      assert {:error, message} = execute_tool(SendAccountEmail, mcp(user), Map.put(args, field, "x@evil.example"))
+      assert message =~ "#{field} must be contact@tuist.dev"
+    end
+
+    refute Repo.get_by(ToolApproval, user_id: user.id)
+  end
+
   test "queues an email to an explicit address" do
     user = insert_user!()
 

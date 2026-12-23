@@ -51,11 +51,13 @@ defmodule Atlas.MCP.Tools.SendAccountEmail do
 
   @impl EMCP.Tool
   def description do
-    "Send a single transactional email, such as a billing, pricing, or contract notice, to one primary recipient. To reach several contacts at one organization, send one email to the primary contact and list the others in cc_emails rather than sending separate copies. Unlike send_email_broadcast this carries no unsubscribe footer and ignores subscriber status, so a recipient who left a marketing audience still receives it. Only call it when the user explicitly asks to send. Every send needs that person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues delivery once. Never approve it yourself."
+    "Send a single transactional email, such as a billing, pricing, or contract notice, to one primary recipient. To reach several contacts at one organization, send one email to the primary contact and list the others in cc_emails rather than sending separate copies. Unlike send_email_broadcast this carries no unsubscribe footer and ignores subscriber status, so a recipient who left a marketing audience still receives it. Only call it when the user explicitly asks to send. Every send needs that person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues delivery once. Never approve it yourself. Emails leave from, and take replies at, the company address Atlas is configured with, so omit from_email and reply_to_email."
   end
 
   def execute(conn, args) do
-    with {:ok, recipient_email, account} <- resolve_recipient(args),
+    # Nobody should approve a message that would then be refused.
+    with :ok <- GTM.validate_direct_email_addresses(args),
+         {:ok, recipient_email, account} <- resolve_recipient(args),
          message =
            args
            |> Map.take(~w(recipient_name cc_emails subject body_markdown from_name from_email reply_to_email))

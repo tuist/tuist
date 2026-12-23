@@ -15,6 +15,13 @@ defmodule Atlas.GTM.EmailTest do
     }
   end
 
+  test "configured_addresses/1 allows the sender and reply-to an operator set, and nothing else" do
+    settings = [from_name: "Acme", from_email: "news@acme.example\n", reply_to_email: " help@acme.example"]
+
+    assert Email.configured_addresses(settings) == ["news@acme.example", "help@acme.example"]
+    assert Email.configured_addresses(from_email: "news@acme.example", reply_to_email: "") == ["news@acme.example"]
+  end
+
   describe "direct/1" do
     test "renders the body without an unsubscribe affordance" do
       email = Email.direct(delivery(%{"body_markdown" => "Your price changes on 22 October 2026."}))

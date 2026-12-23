@@ -128,7 +128,7 @@ With [Compose](https://docs.docker.com/compose/), put optional provider settings
 
 People can [connect their own Claude or ChatGPT accounts](/docs/ai-accounts) from account settings. Claude connections need no installation-wide setting; ChatGPT requires the administrator setup below.
 
-To email an audience from Atlas, set `ATLAS_GTM_EMAIL_FROM_NAME`, `ATLAS_GTM_EMAIL_FROM_EMAIL` and `ATLAS_GTM_EMAIL_REPLY_TO` to your own sender; broadcasts can't use any other address. Each broadcast goes out only after a second person approves it, so at least two people need a role with the `gtm:write` scope.
+To send broadcasts and emails to single accounts, set `ATLAS_GTM_EMAIL_FROM_NAME`, `ATLAS_GTM_EMAIL_FROM_EMAIL` and `ATLAS_GTM_EMAIL_REPLY_TO` to your own sender; they can't use any other address. Each broadcast goes out only after a second person approves it, so at least two people need a role with the `gtm:write` scope.
 
 With [Helm](https://helm.sh/docs/), inspect the available settings for the version you're running:
 
