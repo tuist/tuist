@@ -3,6 +3,8 @@ defmodule TuistWeb.EndpointTest do
 
   import Plug.Conn
 
+  alias Plug.Parsers.RequestTooLargeError
+
   test "conversation sockets and routes are retired without removing generic sockets or capabilities" do
     sockets = Enum.map(TuistWeb.Endpoint.__sockets__(), &elem(&1, 0))
     assert "/live" in sockets
@@ -51,11 +53,30 @@ defmodule TuistWeb.EndpointTest do
       padded = :zlib.gzip(small <> String.duplicate(" ", 1_000_000))
       assert byte_size(padded) < 5_000
 
-      assert_raise Plug.Parsers.RequestTooLargeError, fn ->
+      assert_raise RequestTooLargeError, fn ->
         post_json("/api/auth", padded, [{"content-encoding", "gzip"}])
       end
 
       assert parsed_params(:zlib.gzip(small), [{"content-encoding", "gzip"}]) == %{"email" => "jane@example.com"}
+    end
+
+    test "keep at most 1MB of multipart text fields in memory" do
+      multipart = fn disposition, bytes ->
+        body =
+          "--b\r\ncontent-disposition: form-data; #{disposition}\r\n\r\n" <>
+            String.duplicate("a", bytes) <> "\r\n--b--\r\n"
+
+        :post
+        |> Plug.Test.conn("/api/no-such-route", body)
+        |> put_req_header("content-type", "multipart/form-data; boundary=b")
+        |> TuistWeb.Endpoint.call([])
+      end
+
+      assert multipart.(~s(name="note"), 900_000).status == 404
+      # Files go to disk, so they keep the larger limit.
+      assert multipart.(~s(name="file"; filename="a.txt"), 3_000_000).status == 404
+
+      assert_raise RequestTooLargeError, fn -> multipart.(~s(name="note"), 1_100_000) end
     end
 
     test "decode dense JSON bodies past the 2MB that Plug's default heap limit allows" do

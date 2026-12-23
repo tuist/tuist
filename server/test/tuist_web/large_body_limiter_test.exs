@@ -5,7 +5,12 @@ defmodule TuistWeb.LargeBodyLimiterTest do
 
   setup do
     name = :"large_body_limiter_#{System.unique_integer([:positive])}"
-    start_supervised!({LargeBodyLimiter, name: name, budget_bytes: 5_000_000, wait: to_timeout(second: 5)})
+
+    start_supervised!(
+      {LargeBodyLimiter,
+       name: name, budget_bytes: 5_000_000, waiting_budget_bytes: 5_000_000, wait: to_timeout(second: 5)}
+    )
+
     %{name: name}
   end
 
@@ -87,7 +92,7 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     assert :queue.is_empty(:sys.get_state(name).waiting)
   end
 
-  test "refuses at once when the bodies already waiting fill the budget", %{name: name} do
+  test "refuses at once when the bodies already waiting fill the line", %{name: name} do
     first = holder(name, 5_000_000)
     assert_receive {:admitted, ^first, :ok}
     holder(name, 4_000_000)
@@ -97,6 +102,29 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     {microseconds, result} = :timer.tc(fn -> LargeBodyLimiter.admit(name, 2_000_000) end)
     assert result == {:error, :overloaded}
     assert microseconds < 1_000_000
+  end
+
+  test "one owner cannot fill the line for others" do
+    name = :"large_body_limiter_#{System.unique_integer([:positive])}"
+    opts = [name: name, budget_bytes: 2_000_000, waiting_budget_bytes: 8_000_000]
+    start_supervised!({LargeBodyLimiter, opts}, id: name)
+    test = self()
+
+    wait_in_line = fn owner ->
+      spawn_link(fn ->
+        send(test, {owner, LargeBodyLimiter.admit(name, 2_000_000, owner)})
+        Process.sleep(:infinity)
+      end)
+    end
+
+    first = holder(name, 2_000_000)
+    assert_receive {:admitted, ^first, :ok}
+    for _ <- 1..2, do: wait_in_line.("a")
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 4_000_000 end)
+
+    assert LargeBodyLimiter.admit(name, 2_000_000, "a") == {:error, :overloaded}
+    wait_in_line.("b")
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 6_000_000 end)
   end
 
   test "a waiter that dies leaves the line", %{name: name} do

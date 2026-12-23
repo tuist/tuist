@@ -1,30 +1,31 @@
 defmodule TuistWeb.LargeBodyLimiter do
   @moduledoc """
-  Caps how many bytes of large request bodies one node parses at a time.
+  Caps how many bytes of large request bodies one node holds in memory at a time.
 
-  Decoding JSON takes 10 to 20 times the body's size in memory, and crafted
-  bodies can take more: the endpoint's parsers let one 50MB body reach 1GiB
-  of heap (`max_parse_heap_size`). Bodies are parsed before the router, so a
-  handful of concurrent large bodies, from any account or none, could
-  exhaust a node. Each body over 1MB holds its size in bytes of a per-node
-  budget from parsing until its response is sent, since the decoded params
-  live as long as the request. A request that finds the budget spent waits
-  in line, and gets a 503 with `Retry-After` if no room frees up within the
-  wait; the CLI, `tuist_ex` and the Gradle plugin retry those. Waiting bodies
-  are already read, so the bytes waiting are capped at the budget too.
+  Decoding JSON takes 10 to 60 times the body's size in memory; the endpoint's
+  parsers let one body above 8MB reach 1GiB of heap (`max_parse_heap_size`).
+  Bodies are parsed before the router, so a handful of concurrent large bodies,
+  from any account or none, could exhaust a node. Each body over 1MB holds its
+  size in bytes of a per-node budget from before it is loaded and decoded until
+  its response is sent, since the decoded params live as long as the request.
 
-  `TuistWeb.Plugs.DeflateBodyReader` takes the share for an uncompressed body
-  once it has it, and for a compressed body that inflates past the
-  pre-authentication limit it measures the inflated size in constant memory and
-  reserves the larger of that and the compressed size before inflating, so a
-  burst of tiny gzip bombs cannot
-  each hold tens of megabytes before any is refused.
-  `TuistWeb.Plugs.BoundedParsersPlug` gives the share back
-  before the response is sent, or when parsing fails. A share whose request
-  process dies is given back too, and a request process taking a share gives
-  back any it still holds, since one HTTP/1 connection process serves its
-  requests one after another. When the limiter is not running, bodies are
-  parsed without a share.
+  `TuistWeb.Plugs.DeflateBodyReader` takes the share once the whole body
+  arrived, and keeps a body on disk past its first 1MB until then. A slow
+  client therefore holds no budget and at most about 1MB of memory while it
+  sends, and so does a request waiting in line. Compressed bodies are measured
+  first and take the larger of their compressed and inflated sizes.
+
+  A request that finds the budget spent waits in line, and gets a 503 with
+  `Retry-After` if no room frees up within the wait, or at once when the line is
+  full. One client address may fill only half of the line, so it alone cannot
+  keep everyone else out; two addresses together still can. The CLI and the Gradle plugin retry those; `tuist_ex` does
+  not retry its test and build reports.
+
+  `TuistWeb.Plugs.BoundedParsersPlug` gives the share back before the response
+  is sent, or when parsing fails. A share whose request process dies is given
+  back too, and a request process taking a share gives back any it still holds.
+  When the limiter is not running, bodies are parsed without a share.
+  Webhooks read their bodies before the endpoint's parsers and take no share.
   """
   use GenServer
 
@@ -45,12 +46,15 @@ defmodule TuistWeb.LargeBodyLimiter do
   @doc """
   Takes `bytes` of `name`'s budget for the calling process when the body is
   large, until `release_held/0`. Returns `:ok`, or `{:error, :overloaded}`
-  when no room freed up within the limiter's wait.
+  when no room freed up within the limiter's wait. `owner` is who the bytes in
+  line count against.
   """
-  def admit(name, bytes) when bytes > @min_bytes do
+  def admit(name, bytes, owner \\ nil)
+
+  def admit(name, bytes, owner) when bytes > @min_bytes do
     release_held()
 
-    case GenServer.call(name, {:acquire, bytes}, :infinity) do
+    case GenServer.call(name, {:acquire, bytes, owner}, :infinity) do
       {:ok, ref} ->
         Process.put(@slot_key, {name, ref})
         :ok
@@ -63,7 +67,10 @@ defmodule TuistWeb.LargeBodyLimiter do
     :exit, _reason -> :ok
   end
 
-  def admit(_name, _bytes), do: :ok
+  def admit(_name, _bytes, _owner), do: :ok
+
+  @doc "Whether the calling process holds a share."
+  def holding?, do: Process.get(@slot_key) != nil
 
   @doc "Gives back the share the calling process holds, if any."
   def release_held do
@@ -79,8 +86,12 @@ defmodule TuistWeb.LargeBodyLimiter do
   def init(opts) do
     {:ok,
      %{
-       budget: Keyword.get(opts, :budget_bytes, 100_000_000),
+       budget: Keyword.get(opts, :budget_bytes, 40_000_000),
        wait: Keyword.get(opts, :wait, to_timeout(second: 10)),
+       # How many bytes may wait in line. Large bodies wait on disk, so the line
+       # may be longer than the budget. Half of it plus the budget lets one
+       # address, such as a CI fleet behind one NAT, have 200MB in flight.
+       waiting_budget: Keyword.get(opts, :waiting_budget_bytes, 320_000_000),
        used: 0,
        waiting_bytes: 0,
        holders: %{},
@@ -89,7 +100,7 @@ defmodule TuistWeb.LargeBodyLimiter do
   end
 
   @impl true
-  def handle_call({:acquire, bytes}, {pid, _tag} = from, state) do
+  def handle_call({:acquire, bytes, owner}, {pid, _tag} = from, state) do
     # A body larger than the whole budget runs alone rather than never.
     bytes = min(bytes, state.budget)
 
@@ -98,7 +109,8 @@ defmodule TuistWeb.LargeBodyLimiter do
         ref = Process.monitor(pid)
         {:reply, {:ok, ref}, %{state | used: state.used + bytes, holders: Map.put(state.holders, ref, bytes)}}
 
-      state.waiting_bytes + bytes > state.budget ->
+      state.waiting_bytes + bytes > state.waiting_budget or
+          waiting_bytes(state, owner) + bytes > max(div(state.waiting_budget, 2), state.budget) ->
         {:reply, {:error, :overloaded}, state}
 
       true ->
@@ -106,7 +118,11 @@ defmodule TuistWeb.LargeBodyLimiter do
         Process.send_after(self(), {:expire, ref}, state.wait)
 
         {:noreply,
-         %{state | waiting: :queue.in({ref, from, bytes}, state.waiting), waiting_bytes: state.waiting_bytes + bytes}}
+         %{
+           state
+           | waiting: :queue.in({ref, from, bytes, owner}, state.waiting),
+             waiting_bytes: state.waiting_bytes + bytes
+         }}
     end
   end
 
@@ -122,7 +138,7 @@ defmodule TuistWeb.LargeBodyLimiter do
 
   def handle_info({:expire, ref}, state) do
     case Enum.find(:queue.to_list(state.waiting), &(elem(&1, 0) == ref)) do
-      {^ref, from, _bytes} ->
+      {^ref, from, _bytes, _owner} ->
         Process.demonitor(ref, [:flush])
         GenServer.reply(from, {:error, :overloaded})
         {:noreply, state |> drop_waiter(ref) |> grant()}
@@ -130,6 +146,10 @@ defmodule TuistWeb.LargeBodyLimiter do
       nil ->
         {:noreply, state}
     end
+  end
+
+  defp waiting_bytes(state, owner) do
+    state.waiting |> :queue.to_list() |> Enum.filter(&(elem(&1, 3) == owner)) |> Enum.map(&elem(&1, 2)) |> Enum.sum()
   end
 
   defp free(state, ref) do
@@ -148,7 +168,7 @@ defmodule TuistWeb.LargeBodyLimiter do
   # First in, first served: a large body at the head is not overtaken by small ones.
   defp grant(state) do
     case :queue.peek(state.waiting) do
-      {:value, {ref, from, bytes}} when state.used + bytes <= state.budget ->
+      {:value, {ref, from, bytes, _owner}} when state.used + bytes <= state.budget ->
         GenServer.reply(from, {:ok, ref})
 
         grant(%{

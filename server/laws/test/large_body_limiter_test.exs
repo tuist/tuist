@@ -11,7 +11,7 @@ defmodule TuistWeb.LargeBodyLimiterLawsTest do
     def init(%{limiter: limiter}, _arg), do: limiter
 
     def turn(limiter) do
-      case GenServer.call(limiter, {:acquire, 2_000_000}, :infinity) do
+      case GenServer.call(limiter, {:acquire, 2_000_000, nil}, :infinity) do
         {:ok, ref} ->
           choices do
             :release ->

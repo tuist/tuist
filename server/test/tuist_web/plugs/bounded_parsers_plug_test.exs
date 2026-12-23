@@ -5,6 +5,7 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
   import Plug.Conn
 
   alias Plug.Parsers.ParseError
+  alias Plug.Upload.Dir
   alias TuistWeb.LargeBodyLimiter
   alias TuistWeb.Plugs.BoundedParsersPlug
   alias TuistWeb.Plugs.DeflateBodyReader
@@ -176,6 +177,237 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
 
     assert_raise ParseError, fn -> post_network_report(invalid, opts) end
     assert :sys.get_state(name).used == 0
+  end
+
+  # The files `Plug.Upload` keeps for bodies of exactly `size` bytes; other
+  # tests may be spooling bodies of their own.
+  defp spooled(size) do
+    root = "probe" |> Plug.Upload.random_file!() |> Path.dirname() |> Path.dirname() |> Path.dirname()
+    root |> Path.join("plug-*/*/body-*") |> Path.wildcard() |> Enum.filter(&match?({:ok, %{size: ^size}}, File.stat(&1)))
+  end
+
+  test "a refused or oversized body leaves no file", %{name: name, opts: opts} do
+    body = large_body(3_000_000 + System.unique_integer([:positive]))
+    assert LargeBodyLimiter.admit(name, 5_000_000) == :ok
+    task = Task.async(fn -> {post(body, opts).status, spooled(byte_size(body))} end)
+    assert Task.await(task) == {503, []}
+
+    small_opts =
+      BoundedParsersPlug.init(
+        parsers: [:json],
+        json_decoder: Phoenix.json_library(),
+        body_reader: {DeflateBodyReader, :read_body, [[large_body_limiter: name]]},
+        length: 2_000_000
+      )
+
+    assert_raise Plug.Parsers.RequestTooLargeError, fn -> post(body, small_opts) end
+  end
+
+  test "answers 503 with Retry-After when the disk takes no file", %{name: name, opts: opts} do
+    # `Plug.Upload` looks up the directory it gave this process here.
+    :ets.insert(Dir, {self(), "/no-such-directory"})
+    conn = post(large_body(2_000_000), opts)
+    assert conn.status == 503
+    assert get_resp_header(conn, "retry-after") == ["5"]
+    assert :sys.get_state(name).used == 0
+  end
+
+  @tag :tmp_dir
+  test "answers 503 when a write fails partway through a body", %{name: name, opts: opts, tmp_dir: tmp_dir} do
+    # The reader of this pipe leaves after 1.5MB, which fails the writes after
+    # it. It first puts a file at the path, so that code ignoring the failure
+    # reads that instead of waiting on the pipe.
+    pipe = Path.join(tmp_dir, "pipe")
+    {_, 0} = System.cmd("mkfifo", [pipe])
+    stub(Plug.Upload, :random_file, fn "body" -> {:ok, pipe} end)
+
+    reader =
+      Task.async(fn -> System.shell("{ rm '#{pipe}'; echo '{}' > '#{pipe}'; head -c 1500000 | wc -c; } < '#{pipe}'") end)
+
+    conn = post(large_body(3_000_000), opts)
+    assert conn.status == 503
+    assert get_resp_header(conn, "retry-after") == ["5"]
+    assert :sys.get_state(name).used == 0
+    assert {read, 0} = Task.await(reader)
+    assert String.trim(read) == "1500000"
+  end
+
+  @tag :tmp_dir
+  test "answers 503 when a compressed body's file cannot be opened", %{gated_opts: opts, tmp_dir: tmp_dir} do
+    :ets.insert(Dir, {self(), tmp_dir})
+
+    # Called between the two measurements of the file.
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn ->
+      [file] = tmp_dir |> Path.join("body-*") |> Path.wildcard()
+      File.rm!(file)
+      true
+    end)
+
+    body = 1_500_000 |> :crypto.strong_rand_bytes() |> Base.encode64() |> then(&JSON.encode!(%{"padding" => &1}))
+    conn = post_network_report(:zlib.gzip(body), opts, "gzip")
+    assert conn.status == 503
+    assert get_resp_header(conn, "retry-after") == ["5"]
+  end
+
+  test "bodies in line count against the client address that sent them" do
+    name = :"large_body_limiter_#{System.unique_integer([:positive])}"
+    limiter_opts = [name: name, budget_bytes: 3_000_000, waiting_budget_bytes: 8_000_000, wait: to_timeout(minute: 1)]
+    start_supervised!({LargeBodyLimiter, limiter_opts}, id: name)
+    assert LargeBodyLimiter.admit(name, 3_000_000) == :ok
+    opts = gated_opts(name)
+    body = large_body(1_900_000)
+
+    post_from = fn address ->
+      conn = :post |> Plug.Test.conn("/", body) |> put_req_header("content-type", "application/json")
+      Task.async(fn -> BoundedParsersPlug.call(%{conn | remote_ip: address}, opts).status end)
+    end
+
+    waiting = fn count -> fn -> :queue.len(:sys.get_state(name).waiting) == count end end
+
+    for _ <- 1..2, do: post_from.({203, 0, 113, 7})
+    wait_until(waiting.(2))
+    assert Task.await(post_from.({203, 0, 113, 7})) == 503
+
+    other = post_from.({198, 51, 100, 9})
+    wait_until(waiting.(3))
+    LargeBodyLimiter.release_held()
+    assert Task.await(other) == nil
+  end
+
+  describe "over a socket" do
+    defmodule ParsersPlug do
+      @moduledoc false
+      def init(opts), do: opts
+
+      def call(conn, {opts, test}) do
+        conn = BoundedParsersPlug.call(conn, opts)
+        send(test, {:parsed, self(), conn.body_params})
+        if conn.halted, do: conn, else: send_resp(conn, 200, "")
+      end
+    end
+
+    setup %{opts: opts} do
+      server =
+        start_supervised!({Bandit, plug: {ParsersPlug, {opts, self()}}, port: 0, ip: :loopback, startup_log: false})
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+
+      connect = fn ->
+        {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false])
+        socket
+      end
+
+      %{connect: connect}
+    end
+
+    defp send_head(socket, framing) do
+      head = "POST / HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n#{framing}\r\n\r\n"
+      :ok = :gen_tcp.send(socket, head)
+    end
+
+    test "a body still arriving holds no share, so it cannot keep others out", %{name: name, connect: connect} do
+      body = large_body(4_000_000)
+      <<start::binary-size(3_000_000), rest::binary>> = body
+
+      slow = connect.()
+      send_head(slow, "content-length: #{byte_size(body)}")
+      :ok = :gen_tcp.send(slow, start)
+
+      fast = connect.()
+      send_head(fast, "content-length: #{byte_size(body)}")
+      :ok = :gen_tcp.send(fast, body)
+      assert {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(fast, 0, 5_000)
+      assert_receive {:parsed, _pid, %{"padding" => _}}
+      assert :sys.get_state(name).used == 0
+
+      :ok = :gen_tcp.send(slow, rest)
+      assert {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(slow, 0, 5_000)
+      assert_receive {:parsed, _pid, %{"padding" => padding}}
+      assert byte_size(padding) == 4_000_000
+    end
+
+    test "a large body waits for the budget on disk, and its file goes away" do
+      name = :"large_body_limiter_#{System.unique_integer([:positive])}"
+      start_supervised!({LargeBodyLimiter, name: name, budget_bytes: 5_000_000, wait: to_timeout(minute: 1)}, id: name)
+      plug = {ParsersPlug, {gated_opts(name), self()}}
+      server = start_supervised!({Bandit, plug: plug, port: 0, ip: :loopback, startup_log: false}, id: :waiting)
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      body = large_body(4_000_000 + System.unique_integer([:positive]))
+      size = byte_size(body)
+      assert LargeBodyLimiter.admit(name, 5_000_000) == :ok
+
+      send_and_wait = fn ->
+        {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false])
+        send_head(socket, "content-length: #{size}")
+        :ok = :gen_tcp.send(socket, body)
+        wait_until(fn -> :sys.get_state(name).waiting_bytes == size end)
+        assert [_file] = spooled(size)
+
+        [{_ref, {pid, _tag}, _bytes, _owner}] = :queue.to_list(:sys.get_state(name).waiting)
+        :erlang.garbage_collect(pid)
+        {:binary, binaries} = Process.info(pid, :binary)
+        assert binaries |> Enum.map(&elem(&1, 1)) |> Enum.sum() < 2_000_000
+        {socket, pid}
+      end
+
+      {_socket, pid} = send_and_wait.()
+      Process.exit(pid, :kill)
+      wait_until(fn -> spooled(size) == [] end)
+
+      {socket, _pid} = send_and_wait.()
+      LargeBodyLimiter.release_held()
+      assert {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(socket, 0, 5_000)
+      assert spooled(size) == []
+    end
+
+    test "reads a large chunked body", %{connect: connect} do
+      body = large_body(3_000_000)
+      socket = connect.()
+      send_head(socket, "transfer-encoding: chunked")
+      for <<chunk::binary-size(100_003) <- body>>, do: :gen_tcp.send(socket, ["186a3\r\n", chunk, "\r\n"])
+      rest = binary_part(body, byte_size(body), -rem(byte_size(body), 100_003))
+      :ok = :gen_tcp.send(socket, [Integer.to_string(byte_size(rest), 16), "\r\n", rest, "\r\n0\r\n\r\n"])
+
+      assert {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(socket, 0, 5_000)
+      assert_receive {:parsed, _pid, params}
+      assert params == JSON.decode!(body)
+    end
+
+    test "closes the connection after a large body only", %{connect: connect} do
+      socket = connect.()
+
+      for _ <- 1..2 do
+        send_head(socket, "content-length: 2")
+        :ok = :gen_tcp.send(socket, "{}")
+        assert {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(socket, 0, 5_000)
+      end
+
+      body = large_body(2_000_000)
+      send_head(socket, "content-length: #{byte_size(body)}")
+      :ok = :gen_tcp.send(socket, body)
+      assert {:ok, "HTTP/1.1 200" <> response} = :gen_tcp.recv(socket, 0, 5_000)
+      assert response =~ "connection: close"
+      assert {:error, :closed} = :gen_tcp.recv(socket, 0, 5_000)
+    end
+  end
+
+  test "a large compressed body made of several gzip members inflates whole", %{name: name, gated_opts: opts} do
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
+    # Random text keeps the compressed body itself past 1MB, so it waits on disk.
+    padding = Base.encode64(:crypto.strong_rand_bytes(1_800_000))
+    <<first::binary-size(1_000_001), second::binary>> = JSON.encode!(%{"padding" => padding})
+    body = :zlib.gzip(first) <> :zlib.gzip(second)
+    assert byte_size(body) > 1_500_000
+
+    conn = post_network_report(body, opts, "gzip")
+    assert conn.body_params["padding"] == padding
+    send_resp(conn, 200, "")
+    assert :sys.get_state(name).used == 0
+
+    # A body cut short is refused, not parsed in part.
+    assert_raise Plug.BadRequestError, fn ->
+      post_network_report(binary_part(body, 0, byte_size(body) - 4), opts, "gzip")
+    end
   end
 
   test "answers 503 with Retry-After while the node's budget stays full", %{name: name, opts: opts} do

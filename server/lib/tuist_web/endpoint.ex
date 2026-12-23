@@ -171,12 +171,15 @@ defmodule TuistWeb.Endpoint do
   # Decoding dense JSON takes about 2.5M heap words per MB, so the heap limit
   # admits a 50MB body; the default (4M words) would refuse bodies above 2MB.
   # A compressed body inflates past 1MB only for an authenticated request
-  # (see `TuistWeb.Plugs.DeflateBodyReader`), and bodies past 1MB share a
-  # per-node budget while they are parsed (see `TuistWeb.LargeBodyLimiter`).
+  # (see `TuistWeb.Plugs.DeflateBodyReader`), and bodies past 1MB wait on
+  # disk for a share of a per-node budget before they are loaded and parsed (see
+  # `TuistWeb.LargeBodyLimiter`). The multipart parser does not use the body
+  # reader, so its `:length` keeps the text fields it holds in memory below the
+  # size that budget starts at. It writes files to disk.
   plug TuistWeb.Plugs.BoundedParsersPlug,
     parsers: [
       :urlencoded,
-      {:multipart, file_length: 50_000_000},
+      {:multipart, length: 1_000_000, file_length: 50_000_000},
       {:json, max_parse_heap_size: 128_000_000}
     ],
     pass: ["*/*"],
