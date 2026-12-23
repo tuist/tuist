@@ -143,6 +143,7 @@ printf package > "$out/Luft.$extension"
 PACKAGER
 (
     apprun() { :; }
+    nsis_tools() { :; }
     PATH="$temp/bin:$PATH" package "$temp/moved" false >/dev/null
 )
 test "$(cat "$temp/moved/assets/Luft."*)" = package

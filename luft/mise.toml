@@ -8,7 +8,8 @@ node = "24.11.0"
 "cargo:wasm-bindgen-cli" = "0.2.130"
 yq = "4.52.5"
 kotlin = "2.4.10"
-# Signed device and macOS preview publication only; CI installs them only in those jobs.
+# Signed device and macOS preview publication only. CI installs tuist only in those
+# jobs, and the 1Password CLI with install-cli-action instead of from here.
 "1password-cli" = "2.43.0"
 # update-tuist-cli.yml keeps tuist in sync with the root mise.toml, which this workspace ignores.
 tuist = "4.221.0-canary.110"

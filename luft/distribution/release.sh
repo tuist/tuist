@@ -209,6 +209,32 @@ apprun() {
     chmod 0755 "$path"
 }
 
+# cargo-packager runs its own NSIS, not one on PATH, and unpacks a plugin archive
+# it never hashes over it; those plugins ship inside the installer. It keeps an
+# NSIS directory that has every file it needs, so build one from verified files.
+nsis_tools() (
+    local cache temp path sha256
+    cache="$(cygpath -u "$LOCALAPPDATA")/.cargo-packager"
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    while read -r sha256 path; do
+        curl -fsSL --retry 3 -o "$temp/${path##*/}" "https://github.com/tauri-apps/$path"
+        echo "$sha256  $temp/${path##*/}" | sha256sum -c --status - || fail "${path##*/} checksum mismatch"
+    done <<'FILES'
+f5dc52eef1f3884230520199bac6f36b82d643d86b003ce51bd24b05c6ba7c91 binary-releases/releases/download/nsis-3.9/nsis-3.09.zip
+1c2772b0edfb0f96a7524734d6c8fac1fc011f26221faf88f3ed2c950f0c06c0 binary-releases/releases/download/nsis-plugins-v0/NSIS-ApplicationID.zip
+0eed48313a7f904d7cc1977b70000ab3f11f18cadc8e6a69b807d288ca71f9db nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.2.1/nsis_tauri_utils.dll
+FILES
+    # Git Bash has no unzip, and its GNU tar cannot read zip files; Windows' tar can.
+    for path in nsis-3.09.zip NSIS-ApplicationID.zip; do
+        "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$temp/$path")" -C "$(cygpath -w "$temp")"
+    done
+    cp "$temp/ReleaseUnicode/ApplicationID.dll" "$temp/nsis_tauri_utils.dll" "$temp/nsis-3.09/Plugins/x86-unicode/"
+    rm -rf "$cache/NSIS"
+    mkdir -p "$cache"
+    mv "$temp/nsis-3.09" "$cache/NSIS"
+)
+
 check_tools() {
     local expected actual
     expected=$(yq -p toml -r '.tools."github:tuist/struo"' "$ROOT/mise.toml")
@@ -302,7 +328,7 @@ package() (
     if test "$fmt" = nsis; then stage=$(cd "$stage" && pwd -W); else stage=$(cd "$stage" && pwd); fi
     value=$(version "$ROOT") || exit 1
     config "$stage" "$target" "$value" "$release"
-    test "$fmt" != appimage || apprun
+    if test "$fmt" = appimage; then apprun; else nsis_tools; fi
     (
         while IFS= read -r name; do unset "$name"; done < <(compgen -A variable CARGO_PACKAGER_SIGN_)
         cargo-packager --config "$stage/packager.json"

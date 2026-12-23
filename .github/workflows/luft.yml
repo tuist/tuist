@@ -110,7 +110,7 @@ jobs:
           echo "$RUNNER_TEMP/minisign-bin" >> "$GITHUB_PATH"
       - name: Windows packaging tools
         if: runner.os == 'Windows'
-        run: choco install nsis minisign -y --no-progress
+        run: choco install minisign -y --no-progress
       # Struo's kotlin_jvm_test targets (the Android WebSocket tests) compile for
       # Java 17; Luft's mise config has no JDK, and runner defaults are older.
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
@@ -120,7 +120,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: rust github:tuist/struo jq yq
+          install_args: "--locked rust github:tuist/struo jq yq"
           cache: "false"
       - name: Authenticate hosted cache and insights
         if: github.event.pull_request.head.repo.fork != true
@@ -213,7 +213,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: rust github:tuist/struo${{ env.PUBLISH_SIGNED_PREVIEW == 'true' && ' 1password-cli tuist' || '' }}
+          install_args: rust github:tuist/struo${{ env.PUBLISH_SIGNED_PREVIEW == 'true' && ' tuist' || '' }}
           cache: "false"
       - name: Authenticate hosted cache and insights
         if: github.event.pull_request.head.repo.fork != true
@@ -243,6 +243,12 @@ jobs:
           retention-days: 14
       # Signing runs after the unsigned artifact upload and only reads the already built
       # bundle; the 1Password token is never present while code builds or tools install.
+      # Not from mise: its 1password-cli plugin runs from an unpinned branch.
+      # After the build, so no build script runs once it is installed.
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        if: env.PUBLISH_SIGNED_PREVIEW == 'true'
+        with:
+          version: 2.43.0
       - name: Sign internal Tuist preview
         if: env.PUBLISH_SIGNED_PREVIEW == 'true'
         env:

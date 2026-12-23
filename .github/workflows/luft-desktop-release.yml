@@ -18,6 +18,10 @@ permissions:
 env:
   MISE_CEILING_PATHS: ${{ github.workspace }}
   MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}/mise.toml
+  # luft/mise.toml lists tools these jobs skip, some compiled from source and
+  # one (1password-cli) installed by an unpinned mise plugin. `mise exec` would
+  # install them, next to the signing keys in the later jobs.
+  MISE_EXEC_AUTO_INSTALL: "0"
 concurrency:
   group: luft-desktop-release
   cancel-in-progress: false
@@ -38,9 +42,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          sparse-checkout: |
-            luft
-            .github/actions/mise
+          sparse-checkout: luft
       - id: guard
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -50,11 +52,11 @@ jobs:
           test "$SOURCE_SHA" = "$GITHUB_SHA" || { echo 'source_sha must be the main commit this run started from' >&2; exit 1; }
           test "$SOURCE_SHA" = "$(git ls-remote origin refs/heads/main | cut -f1)" || { echo 'main advanced; dispatch again from current main' >&2; exit 1; }
           echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/mise
+      # Not from mise: its 1password-cli plugin runs from an unpinned branch, even
+      # with --locked. This action verifies the CLI's signature.
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          working_directory: luft
-          install_args: 1password-cli
-          cache: "false"
+          version: 2.43.0
       # Public keys only: builds pin them; the private keys stay in the publish job.
       - id: keys
         working-directory: luft
@@ -113,13 +115,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake clang pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libvulkan-dev libssl-dev libglib2.0-dev libgtk-3-dev libfuse2
-      - name: Windows packaging tools
-        if: runner.os == 'Windows'
-        run: choco install nsis -y --no-progress
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: rust github:tuist/struo jq yq
+          install_args: "--locked rust github:tuist/struo jq yq"
           cache: "false"
       - name: Install pinned packager (tool only, never builds the app)
         run: cargo install --locked cargo-packager --version '=0.11.7'
@@ -156,8 +155,8 @@ jobs:
   # The only job with the Authenticode certificate, on a fresh machine. It
   # packages the finished Luft.exe and builds nothing from the source tree.
   # Any process of the runner's user can sign while the certificate is
-  # imported, so tools install before the import and it is removed before the
-  # installer runs.
+  # imported, so tools install before the import (release.sh checks the NSIS
+  # files it fetches later) and it is removed before the installer runs.
   sign-windows:
     name: Package and sign Windows
     needs: [keys, native]
@@ -176,12 +175,10 @@ jobs:
           sparse-checkout: |
             luft
             .github/actions/mise
-      - name: Windows packaging tools
-        run: choco install nsis -y --no-progress
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: rust jq yq
+          install_args: "--locked rust jq yq"
           cache: "false"
       - name: Install pinned packager
         run: cargo install --locked cargo-packager --version '=0.11.7'
@@ -210,9 +207,6 @@ jobs:
           DESKTOP_UPDATE_MLDSA65_PUBLIC_KEY: ${{ needs.keys.outputs.mldsa65_public_key }}
           DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_CERTIFICATE_THUMBPRINT }}
           DESKTOP_WINDOWS_TIMESTAMP_URL: ${{ vars.DESKTOP_WINDOWS_TIMESTAMP_URL }}
-          # luft/mise.toml lists tools this job skipped, some compiled from
-          # source; never install them while the certificate is imported.
-          MISE_EXEC_AUTO_INSTALL: "0"
         run: mise exec -- bash distribution/release.sh package --release --output "$RUNNER_TEMP/desktop-package"
       - name: Remove imported signing certificate
         if: always()
@@ -252,8 +246,11 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: rust jq yq 1password-cli
+          install_args: "--locked rust jq yq"
           cache: "false"
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Signing tools
         run: |
           bash distribution/install-openssl.sh "$RUNNER_TEMP/openssl"
