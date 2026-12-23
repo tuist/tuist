@@ -914,6 +914,28 @@ func TestArchiveDisksWithLazyDisksRestoresAndCopies(t *testing.T) {
 	}
 	sameDisks(t, "create", vm.RootDir(other.jailBase, "fresh"))
 
+	// It cold boots, so it takes a granted cache. An archive with memory does
+	// not, and is refused before the node copies one for it.
+	other.m.cfg.CacheImageDir, other.m.cfg.CacheImagesBytes = filepath.Join(other.dataDir, "cache-images"), 1<<30
+	if err := os.MkdirAll(other.m.cfg.CacheImageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agent := &copyingAgent{masters: map[string]string{"a": "cache a"}, copies: map[string]int{}}
+	other.m.cacheImages.source = agent
+	withMemory := *source
+	withMemory.LazyDisks = false
+	cached := protocol.CreateArgs{SandboxID: "cached", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: &withMemory, CacheGrant: grantFor("a")}
+	if _, err := other.m.Create(ctx, cached); !errors.Is(err, ErrCacheImage) || agent.copies["a"] != 0 {
+		t.Fatalf("an archive with memory answered %v after %d copies", err, agent.copies["a"])
+	}
+	cached.FromArchive = source
+	if created, err := other.m.Create(ctx, cached); err != nil || created.CacheGeneration != 2 {
+		t.Fatalf("create from the lazy archive with a cache grant: generation %d, %v", created.CacheGeneration, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(vm.RootDir(other.jailBase, "cached"), "cache.ext4")); string(data) != "cache a" {
+		t.Fatalf("the sandbox got cache %q", data)
+	}
+
 	if _, err := other.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 1, FromArchive: source}); err != nil {
 		t.Fatalf("copy disks: %v", err)
 	}

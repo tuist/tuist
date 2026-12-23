@@ -803,8 +803,9 @@ reaches the runner-cache volume. Hello's `cache_grants` says the daemon takes
 grants, and `cache_drive_in_template` that its template creates can attach
 one; the server sends a grant only to such nodes (a disk-snapshot create cold
 boots and needs only `cache_grants`; a create from an archive without memory,
-a disk snapshot's archive, cold boots too and needs `cache_grants_from_archive`;
-an archive with memory never takes one) and retries a create without its grant
+a disk snapshot's archive, cold boots too and needs `cache_grants_from_archive`,
+with lazy disks or not; an archive with memory never takes one, which the daemon
+checks before it copies the image) and retries a create without its grant
 when the daemon answers an `invalid cache image` error. Every grant error
 names the cache image (`copying the granted cache image: ...` when the agent
 has no route), so the server's retry covers them all.

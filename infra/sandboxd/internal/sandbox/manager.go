@@ -391,6 +391,14 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	if fromSnapshot && fromArchive {
 		return res, errors.New("create takes a disk snapshot or an archive, not both")
 	}
+	// An archive without a memory image always cold boots, like a disk
+	// snapshot, so it can take a cache drive; one with memory restores a guest
+	// that never had it. A tail means memory unless the disks are lazy; an
+	// archive with both is refused once its header is read. Checked before the
+	// grant, whose copy takes seconds.
+	if (args.CacheGrant != nil || args.CacheImage != "") && fromArchive && args.FromArchive.TailOffset > 0 && !args.FromArchive.LazyDisks {
+		return res, fmt.Errorf("%w: a create from an archive with memory cannot attach one", ErrCacheImage)
+	}
 	if args.CacheGrant != nil {
 		if args.CacheImage != "" {
 			return res, fmt.Errorf("%w: a create takes a cache image or a cache grant, not both", ErrCacheImage)
@@ -417,12 +425,6 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	if args.CacheImage != "" {
 		if m.cfg.CacheImageDir == "" {
 			return res, fmt.Errorf("%w: this daemon has no cache image directory", ErrCacheImage)
-		}
-		// An archive without a memory image always cold boots, like a disk
-		// snapshot, so it can take a cache drive; one with memory restores
-		// a guest that never had it.
-		if fromArchive && args.FromArchive.TailOffset > 0 {
-			return res, fmt.Errorf("%w: a create from an archive with memory cannot attach one", ErrCacheImage)
 		}
 		if err := vm.ValidateID(args.CacheImage); err != nil {
 			return res, fmt.Errorf("%w: %v", ErrCacheImage, err)
