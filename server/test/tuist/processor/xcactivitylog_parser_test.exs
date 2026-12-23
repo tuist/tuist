@@ -45,6 +45,14 @@ defmodule Tuist.Processor.XCActivityLogParserTest do
     assert {:ok, %{"status" => "success", "targets" => []}} = parse()
   end
 
+  test "starts the parser without the server's credentials" do
+    System.put_env("TUIST_PARSER_TEST_SECRET", "secret")
+    on_exit(fn -> System.delete_env("TUIST_PARSER_TEST_SECRET") end)
+    install_parser(~S|printf '{"secret":"%s","path":"%s"}' "$TUIST_PARSER_TEST_SECRET" "${PATH:+set}" > "$4"|)
+
+    assert {:ok, %{"secret" => "", "path" => "set"}} = parse()
+  end
+
   test "drops upload CAS outputs and task write durations when xcode cache upload is disabled" do
     payload =
       JSON.encode!(%{

@@ -20,6 +20,12 @@ defmodule Tuist.Processor.XCActivityLogParser do
   @timeout to_timeout(minute: 4)
   @delay_to_sigkill to_timeout(second: 5)
 
+  # The parser reads files customers upload, so it starts without the server's
+  # environment, which holds its credentials. That keeps them out of its own
+  # memory and crash reports. It runs as the same user, so it is no sandbox:
+  # what a compromised parser can reach is what the pod holds.
+  @inherited_env ~w(PATH HOME TMPDIR LANG LC_ALL LD_LIBRARY_PATH)
+
   @doc """
   Parses an xcactivitylog file and invokes `consume` with structured build data.
   The `build_steps` enumerable must be consumed inside the callback: its temporary
@@ -138,6 +144,7 @@ defmodule Tuist.Processor.XCActivityLogParser do
         System.cmd(
           MuonTrap.muontrap_path(),
           ["--delay-to-sigkill", to_string(@delay_to_sigkill), "--", executable | arguments],
+          env: for({name, _} <- System.get_env(), name not in @inherited_env, do: {name, nil}),
           stderr_to_stdout: true
         )
       end)
