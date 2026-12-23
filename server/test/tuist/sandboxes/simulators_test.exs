@@ -914,7 +914,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
            ) == ["warm", "packed", "packed", "packed", "", "warm"]
   end
 
-  test "a warm Mac boots a spare iPhone that its account's next create takes, unbilled and uncounted until then" do
+  test "a warm Mac fills with spare iPhones that its account's next creates take, unbilled and uncounted until then" do
     account = AccountsFixtures.account_fixture()
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
     stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
@@ -923,10 +923,10 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert :ok = Simulators.refill_warm()
     mac_id = await_warm().sandbox_id
     assert :ok = Simulators.refill_warm()
-    await_ready(mac_id, 2)
-    # Two on the Mac are one warm Mac: no third device and no surplus.
+    await_ready(mac_id, 4)
+    # Four on the Mac are one warm Mac: no fifth device and no surplus.
     assert :ok = Simulators.refill_warm()
-    assert length(on_mac(mac_id)) == 2
+    assert length(on_mac(mac_id)) == 4
 
     assert {:ok, %{sandbox_id: ^mac_id} = first} = Simulators.create(account, "iPhone 18 Pro")
     assert [%{id: first_id}] = Simulators.list(account)
@@ -934,8 +934,11 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert Simulators.in_use(account.id) == 1
     assert %{hosts: 1, simulators: 1} = Enum.find(Simulators.packing(), &(&1.pool == :account))
 
-    # Another device type boots; the default one is there already.
+    # Another device type boots in a spare's place; the default one is there
+    # already.
     assert {:ok, %{sandbox_id: ^mac_id}} = Simulators.create(account, "iPhone Air")
+    assert length(on_mac(mac_id)) == 4
+    assert {:ok, %{sandbox_id: ^mac_id}} = Simulators.create(account, "iPhone 18 Pro")
     assert {:ok, %{sandbox_id: ^mac_id}} = Simulators.create(account, "iPhone 18 Pro")
 
     SimulatorCreate.Buffer.flush()
@@ -947,9 +950,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                order_by: c.inserted_at,
                select: {c.boot_source, c.host_simulators}
              )
-           ) == [{"warm", 1}, {"packed", 2}, {"spare", 3}]
+           ) == [{"warm", 1}, {"packed", 2}, {"spare", 3}, {"spare", 4}]
 
-    assert 3 ==
+    assert 4 ==
              ClickHouseRepo.aggregate(
                from(e in SandboxEvent, where: e.sandbox_id == ^mac_id and e.event == "simulator_started"),
                :count
@@ -1016,13 +1019,60 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert Enum.all?(held, &(&1.account_id == account.id))
   end
 
-  test "a warm Mac past its hour is replaced whole, with its spare" do
+  test "a create that loses a warm Mac to another account takes the next Mac, and to its own account a spare on it" do
+    [first, second] = for _ <- 1..2, do: AccountsFixtures.account_fixture()
+    stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
+    reject(Sandboxes, :create_sandbox, 3)
+    ready = fn count -> wait_until(fn -> Repo.aggregate(where(Simulator, state: :ready), :count) == count end) end
+
+    # `racer` creates between the other create's look at the pool and its claim.
+    race = fn account, racer ->
+      stub(Sandboxes, :adopt, &call_original(Sandboxes, :adopt, [&1, &2, &3, &4]))
+
+      expect(Sandboxes, :adopt, fn account, host, creator, also ->
+        assert {:ok, %{sandbox_id: mac_id}} = Simulators.create(racer, "iPhone 18 Pro")
+        assert mac_id == host.id
+        call_original(Sandboxes, :adopt, [account, host, creator, also])
+      end)
+
+      assert {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+      simulator
+    end
+
+    # One Mac's four are all older than the other's.
+    stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
+    assert :ok = Simulators.refill_warm()
+    ready.(1)
+    assert :ok = Simulators.refill_warm()
+    ready.(4)
+    Repo.update_all(Simulator, set: [inserted_at: DateTime.add(DateTime.utc_now(:second), -60, :second)])
+    stub(Tuist.Environment, :simulators_ios_warm, fn -> 2 end)
+    assert :ok = Simulators.refill_warm()
+    ready.(5)
+    assert :ok = Simulators.refill_warm()
+    ready.(8)
+
+    assert %{sandbox_id: second_mac} = race.(second, first)
+    assert [%{sandbox_id: first_mac}] = Simulators.list(first)
+    assert first_mac != second_mac
+
+    assert :ok = Simulators.refill_warm()
+    ready.(10)
+    assert :ok = Simulators.refill_warm()
+    ready.(16)
+
+    third = AccountsFixtures.account_fixture()
+    race.(third, third)
+    assert [%{sandbox_id: mac_id}, %{sandbox_id: mac_id}] = Simulators.list(third)
+  end
+
+  test "a warm Mac past its hour is replaced whole, with its spares" do
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
     stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
     assert :ok = Simulators.refill_warm()
     warm = await_warm()
     assert :ok = Simulators.refill_warm()
-    await_ready(warm.sandbox_id, 2)
+    await_ready(warm.sandbox_id, 4)
 
     hour_ago = DateTime.add(DateTime.utc_now(:second), -3601, :second)
     Repo.update_all(from(s in Simulator, where: s.id == ^warm.id), set: [inserted_at: hour_ago])

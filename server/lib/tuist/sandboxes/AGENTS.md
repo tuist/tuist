@@ -1966,14 +1966,16 @@ socket, the poller and the caller share a replica:
   and never returns to the pool. Never give a warm row an account before a
   claim. A warm simulator is replaced after an hour, since an emulator's
   command ends six hours after boot.
-  With an iOS pool, each simulator Mac also keeps one spare iPhone
-  (`refill_spares/0`): a warm Mac boots a second one, and an account's Mac
-  boots a new one after a claim once nobody used its simulators for a
-  minute, since a boot next to a live view stalled the stream for up to
-  0.6 s (2026-12-22). An iOS create takes that spare first, then packs. The
+  With an iOS pool, each simulator Mac also keeps its free slots filled
+  with spare iPhones (`refill_spares/0`), four in all: a warm Mac boots
+  three together once its first is up, and an account's Mac boots one a
+  minute once nobody used its simulators for a minute, since a boot next to
+  a live view stalled the stream for up to 0.6 s (2026-12-22). Four running
+  an app of 1.8 GB each streamed at 92 fps or more without swapping
+  (2026-12-23). An iOS create takes a spare first, then packs. A
   spare is a row without an account on a Mac that may have one, so it is
   not billed, listed or counted, does not keep the Mac, and makes way for
-  the account's fourth simulator. Code that means "the pool" must check the
+  the account's other simulators. Code that means "the pool" must check the
   Mac's account, not the simulator's.
   Simulator Macs, warm ones included, hold at most Helm
   `sandboxes.simulatorsMacCap` of the rack's macOS slots (8 of 76 in

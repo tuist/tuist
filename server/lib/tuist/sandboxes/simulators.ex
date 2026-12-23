@@ -62,7 +62,8 @@ defmodule Tuist.Sandboxes.Simulators do
   # Before the services were disabled, three rendering apps were the most a
   # VM took: a third's create took up to 143 s and a fourth restarted the
   # guest (production, 2026-12-14).
-  @max_per_host %{ios: 4, android: 1}
+  @max_ios 4
+  @max_per_host %{ios: @max_ios, android: 1}
   @idle_seconds 600
   # A macOS host saves a VM to disk 30 s after its last command unless the
   # server holds it, and CI then takes the slot it freed, so the simulator
@@ -328,16 +329,18 @@ defmodule Tuist.Sandboxes.Simulators do
   defp claim_warm(%Account{} = account, platform, device_type, opts) do
     creator = Map.new(Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id]))
 
-    # Oldest first, since they have the least time left; a few, since
-    # concurrent creates race for the oldest.
+    # Oldest first, since they have the least time left; a few hosts, since
+    # concurrent creates race for the oldest. A Mac holds several, and a claim
+    # takes it whole, so one of each.
     from([s, h] in warm(platform),
       where: s.state == :ready and s.device_type == ^device_type and h.state == :running,
       where: ^runtime_matches(opts[:runtime]),
       order_by: [asc: s.inserted_at],
-      limit: 3,
       select: {s, h}
     )
     |> Repo.all()
+    |> Enum.uniq_by(fn {_warm, host} -> host.id end)
+    |> Enum.take(3)
     |> Enum.find_value(:none, fn {warm, host} ->
       case adopt(account, warm, host, creator) do
         {:ok, simulator} ->
@@ -345,13 +348,15 @@ defmodule Tuist.Sandboxes.Simulators do
           record_create(simulator, "warm", {:ok, simulator}, opts)
           {:ok, simulator}
 
+        # A parallel create of the account may have claimed this Mac first,
+        # and its other iPhones are the account's to take.
         {:error, _reason} ->
-          nil
+          with :none <- claim_spare(account, platform, device_type, opts), do: nil
       end
     end)
   end
 
-  # Takes the spare simulator (`refill_spares/0`) of a Mac the account
+  # Takes a spare simulator (`refill_spares/0`) of a Mac the account
   # already has, which costs no Mac and answers at once. Any refusal leaves
   # the create to pack, which answers the account's limit as it always did.
   defp claim_spare(%Account{} = account, :ios, device_type, opts) do
@@ -369,6 +374,7 @@ defmodule Tuist.Sandboxes.Simulators do
               where: is_nil(s.account_id) and s.state == :ready and s.device_type == ^device_type,
               where: h.account_id == ^account.id and h.state == :running and is_nil(h.delete_requested_at),
               where: ^runtime_matches(opts[:runtime]),
+              order_by: [asc: s.inserted_at],
               select: {s, h}
             )
           )
@@ -456,7 +462,8 @@ defmodule Tuist.Sandboxes.Simulators do
   Mac counts toward the Mac cap (`Tuist.Environment.simulators_mac_cap/0`).
   Runs every minute after `reap/0`, which recycles warm simulators older
   than #{div(@warm_max_age_seconds, 60)} minutes. With an iOS pool, every simulator Mac
-  also keeps a spare iPhone booted for its account's next create.
+  also keeps its free slots filled with spare iPhones, booted for its
+  account's next creates.
   """
   def refill_warm do
     refill_warm(:android, Environment.simulators_android_warm())
@@ -469,7 +476,7 @@ defmodule Tuist.Sandboxes.Simulators do
     {kept, surplus} =
       from([s] in warm(platform), where: s.state in [:creating, :ready], order_by: [desc: s.inserted_at])
       |> Repo.all()
-      # A warm Mac holds a spare too, and removing either removes the Mac.
+      # A warm Mac holds spares too, and removing any removes the Mac.
       |> Enum.uniq_by(&(&1.sandbox_id || &1.id))
       |> Enum.split(size)
 
@@ -482,12 +489,14 @@ defmodule Tuist.Sandboxes.Simulators do
     :ok
   end
 
-  # Boots a second iPhone on each warm Mac, before anyone watches it, and one
-  # on an account's Mac that lost its spare once that Mac is quiet
-  # (`@quiet_seconds`). A spare has no account until `claim_spare/4`, so it
-  # is not billed, listed or counted against the account's limit, and does
-  # not keep its Mac (`delete_empty_host/1`). It fills one of the Mac's
-  # slots, and gives way when the account's own simulators need it.
+  # Fills a Mac's free slots with booted iPhones: a warm Mac's all together,
+  # since nobody watches it yet (three took 40 s, 2026-12-23), and an
+  # account's one a minute while that Mac is quiet (`@quiet_seconds`). A
+  # lower priority does not spare a live view the stall of a boot
+  # (`taskpolicy`, 2026-12-23). A spare has no account until `claim_spare/4`,
+  # so it is not billed, listed or counted against the account's limit, and
+  # does not keep its Mac (`delete_empty_host/1`). It gives its slot up when
+  # the account's own simulators need it.
   defp refill_spares do
     quiet_since = DateTime.add(now(), -@quiet_seconds, :second)
 
@@ -507,10 +516,20 @@ defmodule Tuist.Sandboxes.Simulators do
     )
     |> Repo.all()
     |> Enum.each(fn
-      {%Sandbox{account_id: nil} = host, %{spares: 1, creating: 0}} -> boot_spare(host)
-      {%Sandbox{account_id: nil}, _full_or_booting} -> :ok
-      {host, %{spares: 0, creating: 0, used: 0, owned: owned}} when owned > 0 -> boot_spare(host)
-      {host, _held} -> drop_crowding_spare(host.id)
+      {%Sandbox{account_id: nil} = host, %{creating: 0, spares: held}} ->
+        for _ <- 1..(@max_ios - held)//1, do: boot_spare(host)
+
+      {%Sandbox{account_id: nil}, _booting} ->
+        :ok
+
+      {host, %{owned: owned, spares: spares}} when owned + spares > @max_ios ->
+        drop_crowding_spare(host.id)
+
+      {host, %{creating: 0, used: 0, owned: owned}} when owned > 0 ->
+        boot_spare(host)
+
+      {_host, _booting_or_used} ->
+        :ok
     end)
   end
 
@@ -541,8 +560,8 @@ defmodule Tuist.Sandboxes.Simulators do
     :ok
   end
 
-  # The account's simulators come before the spare: one past the Mac's slots
-  # takes the spare's place. The row goes first, so a create claiming the
+  # The account's simulators come before the spares: one past the Mac's slots
+  # takes a spare's place. The row goes first, so a create claiming the
   # spare meanwhile either keeps it or finds none.
   defp drop_crowding_spare(host_id) do
     held = from(s in Simulator, where: s.sandbox_id == ^host_id)
@@ -1293,7 +1312,7 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   # A ready create also answers how many ready simulators its host holds,
-  # without the spare an account has not claimed.
+  # without the spares an account has not claimed.
   defp create_outcome(_simulator, {:ok, ready}) do
     held = from(s in Simulator, where: s.sandbox_id == ^ready.sandbox_id and s.state == :ready)
     held = if ready.account_id, do: where(held, [s], s.account_id == ^ready.account_id), else: held
