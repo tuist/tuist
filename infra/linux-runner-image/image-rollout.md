@@ -1,10 +1,10 @@
 # Linux runner image releases
 
-The production release job in `server-production-deployment.yml` imports and
+The release job in `linux-runner-image-release.yml` imports and
 exports `ghcr.io/tuist/tuist-linux-runner:buildcache-v2` with BuildKit's `mode=max`.
 This retains the Android SDK and Go builder stages across ephemeral builders.
 Only the serialized main release writes this tag. PR and manual builds can read
-it, but export their cache to their existing GHA scope. The first release seeds
+it, but never export to a shared cache. The first release seeds
 the registry cache; it cannot reuse layers that previous releases never saved.
 
 The release job previously had no cache at all. GHA caching was configured only

@@ -10,6 +10,7 @@ common=(
   --progress=plain
   --secret 'id=github_token,env=GITHUB_TOKEN'
   --build-arg MIX_ENV=prod
+  --build-arg DEBIAN_SUITE=trixie
   --build-arg TUIST_HOSTED=1
   --build-arg TUIST_VERSION=benchmark
 )
@@ -21,7 +22,7 @@ build_image() {
     args+=(--build-context "mix-cache=$cache/current")
   fi
   if [[ "$phase" == seed ]]; then
-    source="ghcr.io/$GITHUB_REPOSITORY-buildcache:server-v2"
+    source="ghcr.io/$GITHUB_REPOSITORY-buildcache:server-v2-trixie"
   else
     source="$ref-seed-before"
   fi
