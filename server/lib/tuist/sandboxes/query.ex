@@ -1203,7 +1203,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:simulator_resuming),
     do:
       {:conflict, "invalid_state",
-       "The simulator was paused while unused and is still being restored on a Mac, which can take about 2 minutes. Repeat the same call: each one waits up to 45 seconds for it. It keeps its apps, their data and its settings."}
+       "The simulator was paused and is still being restored on a Mac, which can take about 2 minutes. Repeat the same call: each one waits up to 45 seconds for it. It keeps its apps, their data and its settings."}
 
   defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
 
@@ -1359,7 +1359,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:allowance_exhausted),
     do:
       {:forbidden, "allowance_exhausted",
-       "The account has used this month's free runner minutes, which sandboxes share, and has no paid plan to bill more on. Retrying does not help until next month; an account admin can upgrade the plan to keep creating and resuming sandboxes. Paused sandboxes keep their files."}
+       "The account has used this month's free runner minutes, which sandboxes and simulators share, and has no paid plan to bill more on. Retrying does not help until next month; an account admin can upgrade the plan to keep creating and resuming sandboxes and simulators. Paused sandboxes keep their files, and paused simulators their apps and data."}
 
   defp describe({:rate_limited, seconds}),
     do:

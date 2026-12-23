@@ -157,6 +157,10 @@ defmodule Tuist.Sandboxes.Simulators do
   # had no room for, which `record_create/4` counts as refused, not failed.
   @refusal_codes ~w(fleet_busy no_node allowance_exhausted account_limit member_limit simulator_limit rate_limited)
   @nil_uuid "00000000-0000-0000-0000-000000000000"
+  # Why a free account's simulator is paused once its minutes are spent
+  # (`pause_spent/0`), or stays paused (`restore/1`).
+  @spent_message "This account has used this month's free minutes, so this simulator is paused. Its apps and data are saved. " <>
+                   "An account admin can upgrade the plan in the account's billing settings to keep using it now; otherwise it can be restored next month."
 
   # The devices the dashboard offers to create, newest first. iOS: the
   # current iPhones and iPads the image's newest runtime supports (iOS 27.3
@@ -1702,7 +1706,9 @@ defmodule Tuist.Sandboxes.Simulators do
   simulators idle for `idle_seconds/0`, or deletes them while their account
   has no `FeatureFlags.simulator_pausing_enabled?/1`, and deletes idle
   emulators, simulators whose create never finished and failed ones once
-  their caller had time to read why, with the hosts they leave empty. A paused
+  their caller had time to read why, with the hosts they leave empty. It
+  pauses the running iOS simulators of a free account that spent this month's
+  minutes, idle or not (`pause_spent/0`). A paused
   simulator is kept until someone deletes it, however long that is.
   It also restarts a restore whose server stopped (`recover_restores/0`) and
   settles any other pause or restore whose task was lost (`settle/1`).
@@ -1742,18 +1748,8 @@ defmodule Tuist.Sandboxes.Simulators do
       |> Enum.split_with(&FeatureFlags.simulator_pausing_enabled?(&1.account))
 
     Enum.each(unpausable, &remove/1)
-
-    # A save takes 5–10 s, so a burst of idle simulators saves side by side
-    # rather than holding up the rest of the minute. A save outliving the
-    # script's own 5-minute limit is left to `settle/1`.
-    Tasks
-    |> Task.Supervisor.async_stream_nolink(pausable, &pause_if(&1, idle()),
-      max_concurrency: @pause_concurrency,
-      timeout: to_timeout(minute: 6),
-      on_timeout: :kill_task,
-      ordered: false
-    )
-    |> Stream.run()
+    pause_all(pausable, &pause_if(&1, idle()))
+    pause_spent()
 
     lost = DateTime.add(now(), -@transition_stuck_seconds, :second)
 
@@ -1846,6 +1842,57 @@ defmodule Tuist.Sandboxes.Simulators do
     from(s in Simulator,
       where: s.state == :ready and s.platform == :ios and not is_nil(s.account_id) and s.last_active_at < ^since
     )
+  end
+
+  # A free account that spent this month's minutes can't create or restore a
+  # simulator (`allowance/1`), and the ones it runs stop too, in use or not,
+  # since Tuist pays for them. They are paused, which keeps their apps and
+  # data, and the row says why to its page and to the next action, which
+  # `restore/1` refuses the same way. Spares and the warm pool have no
+  # account. Only accounts running a simulator are checked, once a minute,
+  # which `Allowance.minutes_used/1`'s 30-second cache recomputes each time.
+  # Simulators that can't be paused (Android, or an account without
+  # `FeatureFlags.simulator_pausing_enabled?/1`) keep running for now.
+  defp pause_spent do
+    running = from(s in Simulator, where: s.state == :ready and not is_nil(s.account_id))
+
+    with true <- Pricing.simulators_billing_started?(),
+         [_ | _] = spent <- spent_accounts(running) do
+      claimable = where(running, [s], s.platform == :ios and s.account_id in ^spent)
+      claimable |> Repo.all() |> pause_all(&pause_spent(&1, claimable))
+    end
+  end
+
+  defp spent_accounts(running) do
+    from(a in Account, where: a.id in subquery(select(running, [s], s.account_id)))
+    |> Repo.all()
+    |> Enum.filter(&(Allowance.exhausted?(&1) and FeatureFlags.simulator_pausing_enabled?(&1)))
+    |> Enum.map(& &1.id)
+  end
+
+  # In use, it may be on someone's screen, whose page is told first, as
+  # `pause/2` tells it, so losing its stream does not restore it.
+  defp pause_spent(%Simulator{} = simulator, claimable) do
+    fields = [error_code: "allowance_exhausted", error_message: @spent_message]
+
+    with {:ok, claimed} <- transition(from(s in claimable, where: s.id == ^simulator.id), :ready, :pausing, fields) do
+      Phoenix.PubSub.broadcast(Tuist.PubSub, activity_topic(claimed.id), :simulator_pausing)
+      save(claimed)
+    end
+  end
+
+  # A save takes 5–10 s, so a burst of simulators saves side by side rather
+  # than holding up the rest of the minute. A save outliving the script's own
+  # 5-minute limit is left to `settle/1`.
+  defp pause_all(simulators, pause) do
+    Tasks
+    |> Task.Supervisor.async_stream_nolink(simulators, pause,
+      max_concurrency: @pause_concurrency,
+      timeout: to_timeout(minute: 6),
+      on_timeout: :kill_task,
+      ordered: false
+    )
+    |> Stream.run()
   end
 
   @doc """
@@ -1983,7 +2030,7 @@ defmodule Tuist.Sandboxes.Simulators do
         # The script boots it again when it fails; a lost exec does not, and
         # a `ready` simulator whose device is shut down fails every action.
         _ = Devices.boot(host, simulator.device_id, simulator.id)
-        transition(simulator.id, :pausing, :ready, last_active_at: now())
+        transition(simulator.id, :pausing, :ready, last_active_at: now(), error_code: nil, error_message: nil)
 
       _gone ->
         # Its Mac is gone, and the device with it: nothing is left to save.
@@ -2137,6 +2184,10 @@ defmodule Tuist.Sandboxes.Simulators do
         Logger.warning("sandboxes: simulator not restored (#{simulator.id})", reason: "saved_runtime_gone")
         unresume(simulator, error_code: "invalid_input", error_message: message)
         {:error, {:invalid_input, message}}
+
+      {:error, :allowance_exhausted} = error ->
+        unresume(simulator, error_code: "allowance_exhausted", error_message: @spent_message)
+        error
 
       {:error, reason} = error ->
         Logger.warning("sandboxes: simulator not restored (#{simulator.id})", reason: inspect(reason))
@@ -2299,7 +2350,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
       true ->
         _ = Devices.boot(host, simulator.device_id, simulator.id)
-        transition(simulator.id, :pausing, :ready, last_active_at: now())
+        transition(simulator.id, :pausing, :ready, last_active_at: now(), error_code: nil, error_message: nil)
     end
   end
 

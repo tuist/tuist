@@ -21,8 +21,8 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.html.heex:466
 #: lib/tuist_web/live/sandbox_network_live.html.heex:412
 #: lib/tuist_web/live/sandbox_network_live.html.heex:453
-#: lib/tuist_web/live/simulator_live.html.heex:869
-#: lib/tuist_web/live/simulator_live.html.heex:903
+#: lib/tuist_web/live/simulator_live.html.heex:891
+#: lib/tuist_web/live/simulator_live.html.heex:925
 #: lib/tuist_web/live/simulators_live.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Cancel"
@@ -112,7 +112,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_instances_live.ex:373
 #: lib/tuist_web/live/sandbox_live.html.heex:165
 #: lib/tuist_web/live/sandboxes_live.ex:908
-#: lib/tuist_web/live/simulator_live.html.heex:313
+#: lib/tuist_web/live/simulator_live.html.heex:335
 #: lib/tuist_web/live/simulator_live/network.ex:249
 #: lib/tuist_web/live/simulators_live.ex:160
 #, elixir-autogen, elixir-format
@@ -166,7 +166,7 @@ msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:236
 #: lib/tuist_web/live/sandbox_live.ex:307
-#: lib/tuist_web/live/simulator_live.ex:1188
+#: lib/tuist_web/live/simulator_live.ex:1220
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
 msgstr ""
@@ -722,7 +722,7 @@ msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:336
 #: lib/tuist_web/live/prebuilds_live.html.heex:393
-#: lib/tuist_web/live/simulator_live.html.heex:171
+#: lib/tuist_web/live/simulator_live.html.heex:193
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr ""
@@ -753,7 +753,7 @@ msgid "Only partial logs could be collected before the builder Mac became unavai
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:429
-#: lib/tuist_web/live/simulator_live.html.heex:610
+#: lib/tuist_web/live/simulator_live.html.heex:632
 #, elixir-autogen, elixir-format
 msgid "Search logs..."
 msgstr ""
@@ -789,31 +789,31 @@ msgstr ""
 msgid "Labels"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:974
+#: lib/tuist_web/live/simulator_live.ex:1006
 #, elixir-autogen, elixir-format
 msgid "Home"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:274
-#: lib/tuist_web/live/simulator_live.ex:1210
+#: lib/tuist_web/live/simulator_live.ex:1242
 #, elixir-autogen, elixir-format
 msgid "Live view is not available on this server."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:998
+#: lib/tuist_web/live/simulator_live.ex:1030
 #, elixir-autogen, elixir-format
 msgid "Lock"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:430
-#: lib/tuist_web/live/simulator_live.html.heex:301
+#: lib/tuist_web/live/simulator_live.html.heex:323
 #, elixir-autogen, elixir-format
 msgid "Reconnecting…"
 msgstr ""
 
 #: lib/tuist_web/components/dashboard_navigation.ex:59
-#: lib/tuist_web/live/simulator_live.ex:96
-#: lib/tuist_web/live/simulator_live.ex:117
+#: lib/tuist_web/live/simulator_live.ex:102
+#: lib/tuist_web/live/simulator_live.ex:124
 #: lib/tuist_web/live/simulator_live.html.heex:6
 #: lib/tuist_web/live/simulators_live.ex:38
 #: lib/tuist_web/live/simulators_live.html.heex:3
@@ -824,29 +824,29 @@ msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:429
 #: lib/tuist_web/live/sandbox_live.html.heex:442
-#: lib/tuist_web/live/simulator_live.html.heex:299
-#: lib/tuist_web/live/simulator_live.html.heex:328
+#: lib/tuist_web/live/simulator_live.html.heex:321
+#: lib/tuist_web/live/simulator_live.html.heex:350
 #, elixir-autogen, elixir-format
 msgid "Starting the stream…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1213
+#: lib/tuist_web/live/simulator_live.ex:1245
 #, elixir-autogen, elixir-format
 msgid "The live view could not start. Reload the page to retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1201
+#: lib/tuist_web/live/simulator_live.ex:1233
 #, elixir-autogen, elixir-format
 msgid "The simulator is still booting. Reload the page in a moment."
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:432
-#: lib/tuist_web/live/simulator_live.html.heex:303
+#: lib/tuist_web/live/simulator_live.html.heex:325
 #, elixir-autogen, elixir-format
 msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1204
+#: lib/tuist_web/live/simulator_live.ex:1236
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this simulator's Mac."
 msgstr ""
@@ -858,13 +858,13 @@ msgstr ""
 msgid "iOS simulator"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:562
+#: lib/tuist_web/live/simulator_live.html.heex:584
 #, elixir-autogen, elixir-format
 msgid "App log"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:207
-#: lib/tuist_web/live/simulator_live.html.heex:308
+#: lib/tuist_web/live/simulator_live.html.heex:229
+#: lib/tuist_web/live/simulator_live.html.heex:330
 #, elixir-autogen, elixir-format
 msgid "Connecting"
 msgstr ""
@@ -876,13 +876,13 @@ msgstr ""
 msgid "Device"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:682
+#: lib/tuist_web/live/simulator_live.html.heex:704
 #, elixir-autogen, elixir-format
 msgid "Enter the app's bundle ID."
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:396
-#: lib/tuist_web/live/simulator_live.html.heex:219
+#: lib/tuist_web/live/simulator_live.html.heex:241
 #, elixir-autogen, elixir-format
 msgid "Exit full screen"
 msgstr ""
@@ -890,20 +890,20 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.html.heex:391
 #: lib/tuist_web/live/sandbox_live.html.heex:392
 #: lib/tuist_web/live/sandbox_live.html.heex:395
-#: lib/tuist_web/live/simulator_live.html.heex:214
-#: lib/tuist_web/live/simulator_live.html.heex:215
-#: lib/tuist_web/live/simulator_live.html.heex:218
+#: lib/tuist_web/live/simulator_live.html.heex:236
+#: lib/tuist_web/live/simulator_live.html.heex:237
+#: lib/tuist_web/live/simulator_live.html.heex:240
 #, elixir-autogen, elixir-format
 msgid "Full screen"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:309
+#: lib/tuist_web/live/simulator_live.html.heex:331
 #, elixir-autogen, elixir-format
 msgid "Live"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:164
-#: lib/tuist_web/live/simulator_live.html.heex:194
+#: lib/tuist_web/live/simulator_live.html.heex:186
+#: lib/tuist_web/live/simulator_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Live view"
 msgstr ""
@@ -913,12 +913,12 @@ msgstr ""
 msgid "Mac"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:348
+#: lib/tuist_web/live/simulator_live.html.heex:370
 #, elixir-autogen, elixir-format
 msgid "Paste"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:310
+#: lib/tuist_web/live/simulator_live.html.heex:332
 #, elixir-autogen, elixir-format
 msgid "Reconnecting"
 msgstr ""
@@ -930,7 +930,7 @@ msgstr ""
 msgid "Runtime"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1001
+#: lib/tuist_web/live/simulator_live.ex:1033
 #, elixir-autogen, elixir-format
 msgid "Save screenshot"
 msgstr ""
@@ -940,73 +940,73 @@ msgstr ""
 msgid "Simulator ID"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:342
+#: lib/tuist_web/live/simulator_live.html.heex:364
 #, elixir-autogen, elixir-format
 msgid "Swipe"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:340
+#: lib/tuist_web/live/simulator_live.html.heex:362
 #, elixir-autogen, elixir-format
 msgid "Tap"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:345
+#: lib/tuist_web/live/simulator_live.html.heex:367
 #, elixir-autogen, elixir-format
 msgid "Two fingers"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:311
+#: lib/tuist_web/live/simulator_live.html.heex:333
 #, elixir-autogen, elixir-format
 msgid "Unavailable"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:977
+#: lib/tuist_web/live/simulator_live.ex:1009
 #, elixir-autogen, elixir-format
 msgid "App switcher"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:593
+#: lib/tuist_web/live/simulator_live.html.heex:615
 #, elixir-autogen, elixir-format
 msgid "Bundle ID"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:661
+#: lib/tuist_web/live/simulator_live.html.heex:683
 #, elixir-autogen, elixir-format
 msgid "Follow"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:352
+#: lib/tuist_web/live/simulator_live.html.heex:374
 #, elixir-autogen, elixir-format
 msgid "Rotate"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:983
+#: lib/tuist_web/live/simulator_live.ex:1015
 #, elixir-autogen, elixir-format
 msgid "Rotate left"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:988
+#: lib/tuist_web/live/simulator_live.ex:1020
 #, elixir-autogen, elixir-format
 msgid "Rotate right"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:993
+#: lib/tuist_web/live/simulator_live.ex:1025
 #, elixir-autogen, elixir-format
 msgid "Shake"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:633
-#: lib/tuist_web/live/simulator_live.html.heex:662
+#: lib/tuist_web/live/simulator_live.html.heex:655
+#: lib/tuist_web/live/simulator_live.html.heex:684
 #, elixir-autogen, elixir-format
 msgid "Stop"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:677
+#: lib/tuist_web/live/simulator_live.html.heex:699
 #, elixir-autogen, elixir-format
 msgid "The log stopped. Follow it again to resume."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:671
+#: lib/tuist_web/live/simulator_live.html.heex:693
 #, elixir-autogen, elixir-format
 msgid "Waiting for the live view before following the log."
 msgstr ""
@@ -1018,12 +1018,12 @@ msgstr ""
 msgid "Android emulator"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:971
+#: lib/tuist_web/live/simulator_live.ex:1003
 #, elixir-autogen, elixir-format
 msgid "Back"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:681
+#: lib/tuist_web/live/simulator_live.html.heex:703
 #, elixir-autogen, elixir-format
 msgid "Enter the app's package name."
 msgstr ""
@@ -1033,12 +1033,12 @@ msgstr ""
 msgid "Host"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:592
+#: lib/tuist_web/live/simulator_live.html.heex:614
 #, elixir-autogen, elixir-format
 msgid "Package name"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1207
+#: lib/tuist_web/live/simulator_live.ex:1239
 #, elixir-autogen, elixir-format
 msgid "This simulator's host predates live view. Create a new simulator to watch it."
 msgstr ""
@@ -1074,54 +1074,54 @@ msgstr ""
 msgid "You don't have access to this sandbox's screen."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:572
+#: lib/tuist_web/live/simulator_live.html.heex:594
 #, elixir-autogen, elixir-format
 msgid "Choose an app"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:645
+#: lib/tuist_web/live/simulator_live.html.heex:667
 #: lib/tuist_web/live/simulator_live/network.ex:271
 #: lib/tuist_web/live/simulator_live/network.ex:272
 #, elixir-autogen, elixir-format
 msgid "Clear"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1166
+#: lib/tuist_web/live/simulator_live.ex:1198
 #, elixir-autogen, elixir-format
 msgid "Other bundle ID…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1164
+#: lib/tuist_web/live/simulator_live.ex:1196
 #, elixir-autogen, elixir-format
 msgid "Other package name…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1186
+#: lib/tuist_web/live/simulator_live.ex:1218
 #, elixir-autogen, elixir-format
 msgid "Pick an app to follow its log live."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:665
+#: lib/tuist_web/live/simulator_live.html.heex:687
 #, elixir-autogen, elixir-format
 msgid "Following %{app}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:668
+#: lib/tuist_web/live/simulator_live.html.heex:690
 #, elixir-autogen, elixir-format
 msgid "Stopped following %{app}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:687
+#: lib/tuist_web/live/simulator_live.html.heex:709
 #, elixir-autogen, elixir-format
 msgid "The app's log lines appear here as it writes them."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:620
+#: lib/tuist_web/live/simulator_live.html.heex:642
 #, elixir-autogen, elixir-format
 msgid "Timestamps"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:230
+#: lib/tuist_web/live/simulator_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Device controls"
 msgstr ""
@@ -1168,23 +1168,23 @@ msgstr ""
 msgid "Creating…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:888
-#: lib/tuist_web/live/simulator_live.html.heex:911
+#: lib/tuist_web/live/simulator_live.html.heex:910
+#: lib/tuist_web/live/simulator_live.html.heex:933
 #, elixir-autogen, elixir-format
 msgid "Delete simulator"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:706
+#: lib/tuist_web/live/simulator_live.html.heex:728
 #, elixir-autogen, elixir-format
 msgid "The account's newest previews with an Android build."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:708
+#: lib/tuist_web/live/simulator_live.html.heex:730
 #, elixir-autogen, elixir-format
 msgid "The account's newest previews with an iOS simulator build."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:890
+#: lib/tuist_web/live/simulator_live.html.heex:912
 #, elixir-autogen, elixir-format
 msgid "The device and the apps on it are deleted. Anyone watching it loses the live view."
 msgstr ""
@@ -1194,12 +1194,12 @@ msgstr ""
 msgid "The simulator could not be created. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:697
+#: lib/tuist_web/live/simulator_live.ex:706
 #, elixir-autogen, elixir-format
 msgid "The simulator could not boot and was removed."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:731
+#: lib/tuist_web/live/simulator_live.ex:740
 #, elixir-autogen, elixir-format
 msgid "The simulator could not boot."
 msgstr ""
@@ -1219,221 +1219,221 @@ msgstr ""
 msgid "The iPhone or iPad to boot, on the newest iOS the Macs have."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:386
-#: lib/tuist_web/live/simulator_live.html.heex:428
-#: lib/tuist_web/live/simulator_live.html.heex:527
-#: lib/tuist_web/live/simulator_live.html.heex:528
+#: lib/tuist_web/live/simulator_live.html.heex:408
+#: lib/tuist_web/live/simulator_live.html.heex:450
+#: lib/tuist_web/live/simulator_live.html.heex:549
+#: lib/tuist_web/live/simulator_live.html.heex:550
 #, elixir-autogen, elixir-format
 msgid "Activity"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1092
+#: lib/tuist_web/live/simulator_live.ex:1124
 #, elixir-autogen, elixir-format
 msgid "Changed a privacy permission"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1085
+#: lib/tuist_web/live/simulator_live.ex:1117
 #, elixir-autogen, elixir-format
 msgid "Changed settings"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1086
+#: lib/tuist_web/live/simulator_live.ex:1118
 #, elixir-autogen, elixir-format
 msgid "Changed the status bar"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1025
+#: lib/tuist_web/live/simulator_live.ex:1057
 #, elixir-autogen, elixir-format
 msgid "Created %{device}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1027
+#: lib/tuist_web/live/simulator_live.ex:1059
 #, elixir-autogen, elixir-format
 msgid "Created the simulator"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1148
+#: lib/tuist_web/live/simulator_live.ex:1180
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:460
+#: lib/tuist_web/live/simulator_live.html.heex:482
 #, elixir-autogen, elixir-format
 msgid "Failed: %{code}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1053
+#: lib/tuist_web/live/simulator_live.ex:1085
 #, elixir-autogen, elixir-format
 msgid "Filled a text field"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1054
+#: lib/tuist_web/live/simulator_live.ex:1086
 #, elixir-autogen, elixir-format
 msgid "Filled “%{element}”"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1031
+#: lib/tuist_web/live/simulator_live.ex:1063
 #, elixir-autogen, elixir-format
 msgid "Installed %{app}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1033
+#: lib/tuist_web/live/simulator_live.ex:1065
 #, elixir-autogen, elixir-format
 msgid "Installed an app"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1035
+#: lib/tuist_web/live/simulator_live.ex:1067
 #, elixir-autogen, elixir-format
 msgid "Launched %{app}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1037
+#: lib/tuist_web/live/simulator_live.ex:1069
 #, elixir-autogen, elixir-format
 msgid "Launched an app"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:433
+#: lib/tuist_web/live/simulator_live.html.heex:455
 #, elixir-autogen, elixir-format
 msgid "Nothing yet. What agents and people do to this simulator through the CLI, MCP, the API or this page shows up here."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1040
+#: lib/tuist_web/live/simulator_live.ex:1072
 #, elixir-autogen, elixir-format
 msgid "Opened %{url}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1042
+#: lib/tuist_web/live/simulator_live.ex:1074
 #, elixir-autogen, elixir-format
 msgid "Opened a URL"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1075
+#: lib/tuist_web/live/simulator_live.ex:1107
 #, elixir-autogen, elixir-format
 msgid "Opened the app switcher"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1029
+#: lib/tuist_web/live/simulator_live.ex:1061
 #, elixir-autogen, elixir-format
 msgid "Opened the live view"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1060
+#: lib/tuist_web/live/simulator_live.ex:1092
 #, elixir-autogen, elixir-format
 msgid "Pasted text"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1070
+#: lib/tuist_web/live/simulator_live.ex:1102
 #, elixir-autogen, elixir-format
 msgid "Pinched"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1067
+#: lib/tuist_web/live/simulator_live.ex:1099
 #, elixir-autogen, elixir-format
 msgid "Pressed %{button}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1069
+#: lib/tuist_web/live/simulator_live.ex:1101
 #, elixir-autogen, elixir-format
 msgid "Pressed a button"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1064
+#: lib/tuist_web/live/simulator_live.ex:1096
 #, elixir-autogen, elixir-format
 msgid "Pressed a key"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1062
+#: lib/tuist_web/live/simulator_live.ex:1094
 #, elixir-autogen, elixir-format
 msgid "Pressed key %{key}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1090
+#: lib/tuist_web/live/simulator_live.ex:1122
 #, elixir-autogen, elixir-format
 msgid "Privacy: %{action} %{service}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1071
+#: lib/tuist_web/live/simulator_live.ex:1103
 #, elixir-autogen, elixir-format
 msgid "Rotated left"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1072
+#: lib/tuist_web/live/simulator_live.ex:1104
 #, elixir-autogen, elixir-format
 msgid "Rotated right"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1073
+#: lib/tuist_web/live/simulator_live.ex:1105
 #, elixir-autogen, elixir-format
 msgid "Rotated the device"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1084
+#: lib/tuist_web/live/simulator_live.ex:1116
 #, elixir-autogen, elixir-format
 msgid "Sent a notification"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1082
+#: lib/tuist_web/live/simulator_live.ex:1114
 #, elixir-autogen, elixir-format
 msgid "Sent a notification to %{app}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1087
+#: lib/tuist_web/live/simulator_live.ex:1119
 #, elixir-autogen, elixir-format
 msgid "Set the clipboard"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1074
+#: lib/tuist_web/live/simulator_live.ex:1106
 #, elixir-autogen, elixir-format
 msgid "Shook the device"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:502
+#: lib/tuist_web/live/simulator_live.html.heex:524
 #: lib/tuist_web/live/simulator_live/network.ex:498
 #, elixir-autogen, elixir-format
 msgid "Show more"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1079
+#: lib/tuist_web/live/simulator_live.ex:1111
 #, elixir-autogen, elixir-format
 msgid "Simulated a location"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1077
+#: lib/tuist_web/live/simulator_live.ex:1109
 #, elixir-autogen, elixir-format
 msgid "Started recording"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1078
+#: lib/tuist_web/live/simulator_live.ex:1110
 #, elixir-autogen, elixir-format
 msgid "Stopped recording"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1058
+#: lib/tuist_web/live/simulator_live.ex:1090
 #, elixir-autogen, elixir-format
 msgid "Swiped"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1046
+#: lib/tuist_web/live/simulator_live.ex:1078
 #, elixir-autogen, elixir-format
 msgid "Tapped"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1047
+#: lib/tuist_web/live/simulator_live.ex:1079
 #, elixir-autogen, elixir-format
 msgid "Tapped “%{element}”"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1076
+#: lib/tuist_web/live/simulator_live.ex:1108
 #, elixir-autogen, elixir-format
 msgid "Took a screenshot"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1059
+#: lib/tuist_web/live/simulator_live.ex:1091
 #, elixir-autogen, elixir-format
 msgid "Typed text"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:702
+#: lib/tuist_web/live/simulator_live.html.heex:724
 #, elixir-autogen, elixir-format
 msgid "Launch a preview"
 msgstr ""
@@ -1443,12 +1443,12 @@ msgstr ""
 msgid "Launch preview"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:757
+#: lib/tuist_web/live/simulator_live.html.heex:779
 #, elixir-autogen, elixir-format
 msgid "No previews to launch yet. Share one with tuist share, then launch it here."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1193
+#: lib/tuist_web/live/simulator_live.ex:1225
 #, elixir-autogen, elixir-format
 msgid "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
 msgstr ""
@@ -1573,57 +1573,57 @@ msgstr ""
 msgid "macOS version"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:889
+#: lib/tuist_web/live/simulator_live.ex:921
 #, elixir-autogen, elixir-format
 msgid "Installing it on the simulator…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:271
+#: lib/tuist_web/live/simulator_live.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "Launching %{name}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:274
+#: lib/tuist_web/live/simulator_live.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Launching the preview"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:690
+#: lib/tuist_web/live/simulator_live.ex:699
 #, elixir-autogen, elixir-format
 msgid "Booting the simulator… %{seconds} s"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:824
+#: lib/tuist_web/live/simulator_live.html.heex:846
 #, elixir-autogen, elixir-format
 msgid "Run"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:826
+#: lib/tuist_web/live/simulator_live.html.heex:848
 #, elixir-autogen, elixir-format
 msgid "Run %{name}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:726
+#: lib/tuist_web/live/simulator_live.html.heex:748
 #, elixir-autogen, elixir-format
 msgid "All projects"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:722
+#: lib/tuist_web/live/simulator_live.html.heex:744
 #, elixir-autogen, elixir-format
 msgid "Apps in"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:766
+#: lib/tuist_web/live/simulator_live.html.heex:788
 #, elixir-autogen, elixir-format
 msgid "No previews match. Try another project or search."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:746
+#: lib/tuist_web/live/simulator_live.html.heex:768
 #, elixir-autogen, elixir-format
 msgid "Search previews…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:842
+#: lib/tuist_web/live/simulator_live.html.heex:864
 #, elixir-autogen, elixir-format
 msgid "Loading more previews…"
 msgstr ""
@@ -1633,12 +1633,12 @@ msgstr ""
 msgid "The iOS version to run. It starts on the newest the Macs have."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:883
+#: lib/tuist_web/live/simulator_live.ex:915
 #, elixir-autogen, elixir-format
 msgid "Downloading %{downloaded} of %{total}"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:880
+#: lib/tuist_web/live/simulator_live.ex:912
 #, elixir-autogen, elixir-format
 msgid "Preparing the download…"
 msgstr ""
@@ -1826,9 +1826,9 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:6
 #: lib/tuist_web/live/sandbox_network_live.ex:43
 #: lib/tuist_web/live/sandbox_network_live.html.heex:3
-#: lib/tuist_web/live/simulator_live.html.heex:394
-#: lib/tuist_web/live/simulator_live.html.heex:540
-#: lib/tuist_web/live/simulator_live.html.heex:541
+#: lib/tuist_web/live/simulator_live.html.heex:416
+#: lib/tuist_web/live/simulator_live.html.heex:562
+#: lib/tuist_web/live/simulator_live.html.heex:563
 #, elixir-autogen, elixir-format
 msgid "Network"
 msgstr ""
@@ -1980,7 +1980,7 @@ msgstr ""
 msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:177
+#: lib/tuist_web/live/simulator_live.html.heex:199
 #: lib/tuist_web/live/simulator_live/artifacts.ex:35
 #: lib/tuist_web/live/simulator_live/artifacts.ex:36
 #, elixir-autogen, elixir-format
@@ -2026,7 +2026,7 @@ msgstr ""
 msgid "Screenshots and recordings taken with tuist simulator screenshot and record, the API or MCP, or Save screenshot here appear here."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:528
+#: lib/tuist_web/live/simulator_live.ex:537
 #, elixir-autogen, elixir-format
 msgid "The screenshot could not be kept. Try again in a moment."
 msgstr ""
@@ -2038,17 +2038,17 @@ msgid_plural "This account changed its sandboxes' network access too often. Retr
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/simulator_live.ex:1028
+#: lib/tuist_web/live/simulator_live.ex:1060
 #, elixir-autogen, elixir-format
 msgid "Paused the simulator"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:771
+#: lib/tuist_web/live/simulator_live.ex:831
 #, elixir-autogen, elixir-format
 msgid "Paused. Its apps and data are saved."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:312
+#: lib/tuist_web/live/simulator_live.html.heex:334
 #, elixir-autogen, elixir-format
 msgid "Pausing"
 msgstr ""
@@ -2058,44 +2058,44 @@ msgstr ""
 msgid "Restoring"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:831
+#: lib/tuist_web/live/simulator_live.ex:863
 #, elixir-autogen, elixir-format
 msgid "Restoring the simulator… %{seconds} s"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:828
+#: lib/tuist_web/live/simulator_live.ex:860
 #, elixir-autogen, elixir-format
 msgid "Saving the simulator before restoring it…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:763
+#: lib/tuist_web/live/simulator_live.ex:772
 #, elixir-autogen, elixir-format
 msgid "Saving the simulator's apps and data…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:780
+#: lib/tuist_web/live/simulator_live.ex:786
 #, elixir-autogen, elixir-format
 msgid "The simulator could not be paused and is still running. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:805
+#: lib/tuist_web/live/simulator_live.ex:837
 #, elixir-autogen, elixir-format
 msgid "The simulator could not be restored on a Mac right now. It stays paused with its apps and data; reload the page to try again."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:235
-#: lib/tuist_web/live/simulator_live.ex:724
-#: lib/tuist_web/live/simulator_live.ex:788
+#: lib/tuist_web/live/simulator_live.ex:243
+#: lib/tuist_web/live/simulator_live.ex:733
+#: lib/tuist_web/live/simulator_live.ex:794
 #, elixir-autogen, elixir-format
 msgid "The simulator was deleted."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:821
+#: lib/tuist_web/live/simulator_live.ex:853
 #, elixir-autogen, elixir-format
 msgid "This simulator's Mac reached the end of its day, so the simulator was saved and is moving to another Mac. Its apps restart from their launch screen with their data. %{seconds} s"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:812
+#: lib/tuist_web/live/simulator_live.ex:844
 #, elixir-autogen, elixir-format
 msgid "Your account already runs %{limit} simulators, as many as its limit allows. It stays paused with its apps and data; delete a simulator or wait until one is paused, then reload the page."
 msgstr ""
@@ -2140,7 +2140,7 @@ msgstr ""
 msgid "Copy as cURL"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:604
+#: lib/tuist_web/live/simulator_live.ex:613
 #, elixir-autogen, elixir-format
 msgid "Couldn't export the requests. Try again."
 msgstr ""
@@ -2196,8 +2196,8 @@ msgstr ""
 msgid "Hidden"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:376
-#: lib/tuist_web/live/simulator_live.html.heex:377
+#: lib/tuist_web/live/simulator_live.html.heex:398
+#: lib/tuist_web/live/simulator_live.html.heex:399
 #, elixir-autogen, elixir-format
 msgid "Hide panel"
 msgstr ""
@@ -2237,7 +2237,7 @@ msgstr ""
 msgid "None."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:514
+#: lib/tuist_web/live/simulator_live.html.heex:536
 #, elixir-autogen, elixir-format
 msgid "Panel"
 msgstr ""
@@ -2284,7 +2284,7 @@ msgstr ""
 msgid "Requests"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:366
+#: lib/tuist_web/live/simulator_live.html.heex:388
 #, elixir-autogen, elixir-format
 msgid "Resize panel"
 msgstr ""
@@ -2310,8 +2310,8 @@ msgstr ""
 msgid "Send"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:518
-#: lib/tuist_web/live/simulator_live.html.heex:519
+#: lib/tuist_web/live/simulator_live.html.heex:540
+#: lib/tuist_web/live/simulator_live.html.heex:541
 #, elixir-autogen, elixir-format
 msgid "Show panel"
 msgstr ""
@@ -2352,47 +2352,47 @@ msgstr ""
 msgid "Waiting"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1102
+#: lib/tuist_web/live/simulator_live.ex:1134
 #, elixir-autogen, elixir-format
 msgid "Changed network capture"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1103
+#: lib/tuist_web/live/simulator_live.ex:1135
 #, elixir-autogen, elixir-format
 msgid "Cleared the network requests"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1093
+#: lib/tuist_web/live/simulator_live.ex:1125
 #, elixir-autogen, elixir-format
 msgid "Paused network capture"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1094
+#: lib/tuist_web/live/simulator_live.ex:1126
 #, elixir-autogen, elixir-format
 msgid "Resumed network capture"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1100
+#: lib/tuist_web/live/simulator_live.ex:1132
 #, elixir-autogen, elixir-format
 msgid "Turned off headers and bodies"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1097
+#: lib/tuist_web/live/simulator_live.ex:1129
 #, elixir-autogen, elixir-format
 msgid "Turned on headers and bodies"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:877
+#: lib/tuist_web/live/simulator_live.html.heex:899
 #, elixir-autogen, elixir-format
 msgid "Launch"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:852
+#: lib/tuist_web/live/simulator_live.html.heex:874
 #, elixir-autogen, elixir-format
 msgid "Launch this preview?"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.html.heex:854
+#: lib/tuist_web/live/simulator_live.html.heex:876
 #, elixir-autogen, elixir-format
 msgid "The link you opened installs and launches %{name} from %{project} on this simulator. You did not create the simulator, so this may interrupt what someone else is doing on it."
 msgstr ""
@@ -2454,4 +2454,14 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.ex:453
 #, elixir-autogen, elixir-format
 msgid "Traffic is logged only while the sandbox has a network policy."
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:174
+#, elixir-autogen, elixir-format
+msgid "This account has used %{percent}% of this month's free minutes. When they run out, its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.html.heex:169
+#, elixir-autogen, elixir-format
+msgid "This account has used this month's free minutes, so its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
 msgstr ""

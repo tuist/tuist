@@ -157,6 +157,28 @@
 
   <.flash_alerts flash={@flash} />
 
+  <.alert
+    :if={@minutes_used}
+    id="simulator-minutes-warning"
+    status="warning"
+    type="secondary"
+    size="small"
+    title={
+      if @minutes_used >= 100,
+        do:
+          dgettext(
+            "dashboard_sandboxes",
+            "This account has used this month's free minutes, so its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+          ),
+        else:
+          dgettext(
+            "dashboard_sandboxes",
+            "This account has used %{percent}% of this month's free minutes. When they run out, its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them.",
+            percent: @minutes_used
+          )
+    }
+  />
+
   <.tab_menu_horizontal data-part="tabs">
     <.tab_menu_horizontal_item
       :if={@simulator}
