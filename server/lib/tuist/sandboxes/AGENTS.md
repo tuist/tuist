@@ -2145,7 +2145,11 @@ socket, the poller and the caller share a replica:
   app's process (the whole device logs about 70 MB/s), crash reports are the
   Mac's `.ips` files whose `coalitionName` names the device, and a recording
   runs as a sandbox command, capped at 5 minutes, which stop uploads into the
-  account's storage and answers a download URL.
+  account's storage and answers a download URL. simctl writes a frame only
+  when the screen changes, so a still screen's MP4 played 0.067 s; the stop
+  first re-encodes it with each frame held until the next and the last until
+  the stop (`devices/hold_last_frame.swift`, compiled once per Mac), and the
+  simulators probe fails a recording whose last frame starts too early.
   Recordings and device screenshots are kept as the simulator's artifacts
   (`SimulatorArtifacts`, table `simulator_artifacts`, objects under
   `simulator-artifacts/<account>/<simulator>/`): every stopped recording, and

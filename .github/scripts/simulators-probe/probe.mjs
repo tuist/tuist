@@ -172,6 +172,54 @@ function watchView(view) {
   });
 }
 
+// The recording runs `recordingWaitMs` between the start's answer and the
+// stop. A Mac's recorder starts after the answer, so 7 s of it held 6.24 s
+// (2026-12-23); half the wait leaves room for that and still fails a file
+// that ends at the screen's last change, as simctl's did (0.067 s).
+const recordingWaitMs = 4_000;
+const minRecordingSeconds = recordingWaitMs / 1000 / 2;
+
+// When the video track's last frame starts, in seconds, or null without a
+// video track. A player stops after the last frame, whatever the file's
+// duration says, so this is how long the recording plays.
+function lastFrameSeconds(mp4) {
+  const view = new DataView(mp4.buffer, mp4.byteOffset, mp4.byteLength);
+  const type = (at) => String.fromCharCode(...mp4.subarray(at, at + 4));
+  const boxes = (start, end) => {
+    const found = [];
+    for (let at = start; at + 8 <= end; ) {
+      let size = view.getUint32(at);
+      let header = 8;
+      if (size === 1) [size, header] = [Number(view.getBigUint64(at + 8)), 16];
+      else if (size === 0) size = end - at;
+      if (size < header || at + size > end) break;
+      found.push({ type: type(at + 4), body: at + header, end: at + size });
+      at += size;
+    }
+    return found;
+  };
+  const child = (box, name) => box && boxes(box.body, box.end).find((b) => b.type === name);
+  const moov = boxes(0, mp4.byteLength).find((b) => b.type === "moov");
+  for (const trak of moov ? boxes(moov.body, moov.end).filter((b) => b.type === "trak") : []) {
+    const mdia = child(trak, "mdia");
+    const hdlr = child(mdia, "hdlr");
+    if (!hdlr || type(hdlr.body + 8) !== "vide") continue;
+    const mdhd = child(mdia, "mdhd");
+    const stts = child(child(child(mdia, "minf"), "stbl"), "stts");
+    if (!mdhd || !stts) return null;
+    const timescale = view.getUint32(mdhd.body + (view.getUint8(mdhd.body) === 1 ? 20 : 12));
+    let decoded = 0;
+    let last = 0;
+    for (let i = 0, count = view.getUint32(stts.body + 4); i < count; i++) {
+      const at = stts.body + 8 + 8 * i;
+      decoded += view.getUint32(at) * view.getUint32(at + 4);
+      last = view.getUint32(at + 4);
+    }
+    return (decoded - last) / timescale;
+  }
+  return null;
+}
+
 // A failed run deletes what it made. A simulator still `creating` can't be
 // deleted, so wait for its create to end first; the reaper takes it after 5
 // minutes otherwise.
@@ -289,16 +337,23 @@ async function main() {
   await step("recording", async () => {
     const started = await api("POST", `/${simulator.id}/recording`);
     if (!started?.recording) throw new StepError("the start answered recording: false");
-    await sleep(4_000);
+    await sleep(recordingWaitMs);
     const recorded = await api("DELETE", `/${simulator.id}/recording`, { timeoutMs: 180_000 });
     if (!(recorded?.size_bytes > 0)) throw new StepError(`the recording is ${recorded?.size_bytes} bytes`);
-    const download = await fetch(recorded.url, { headers: { Range: "bytes=0-15" }, signal: AbortSignal.timeout(60_000) });
-    const head = new Uint8Array(await download.arrayBuffer());
+    const download = await fetch(recorded.url, { signal: AbortSignal.timeout(60_000) });
+    const mp4 = new Uint8Array(await download.arrayBuffer());
     // An MP4 opens with its `ftyp` box at offset 4.
-    if (!download.ok || new TextDecoder().decode(head.slice(4, 8)) !== "ftyp") {
+    if (!download.ok || new TextDecoder().decode(mp4.slice(4, 8)) !== "ftyp") {
       throw new StepError(`the download answered ${download.status} without an MP4 header`);
     }
-    return { size_bytes: recorded.size_bytes };
+    const seconds = lastFrameSeconds(mp4);
+    if (seconds === null) throw new StepError("the recording has no video track");
+    if (seconds < minRecordingSeconds) {
+      throw new StepError(
+        `the recording's last frame starts at ${seconds.toFixed(2)} s of the ${recordingWaitMs / 1000} s it recorded`,
+      );
+    }
+    return { size_bytes: recorded.size_bytes, last_frame_seconds: Number(seconds.toFixed(2)) };
   });
 
   await step("delete", async () => {

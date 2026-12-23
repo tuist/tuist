@@ -713,6 +713,15 @@ defmodule Tuist.Sandboxes.Devices do
                                  > "$view/out" 2> "$view/log"
                                """
 
+  # simctl's frames end at the screen's last change, so the stop writes the
+  # file again to last until the stop (`devices/hold_last_frame.swift`, 1 s
+  # for 8 s and 27 s for 5 minutes on a rack Mac, 2026-12-23). It compiles once
+  # per Mac and source. Should that fail, the file goes up as simctl wrote it.
+  @external_resource Path.join(__DIR__, "devices/hold_last_frame.swift")
+  @hold_last_frame File.read!(Path.join(__DIR__, "devices/hold_last_frame.swift"))
+  @hold_last_frame_bin "$HOME/.tuist/bin/hold-last-frame-" <>
+                         (:sha256 |> :crypto.hash(@hold_last_frame) |> Base.encode16(case: :lower) |> binary_part(0, 12))
+
   # Stops the recorder, or takes the file of one that reached its limit, and
   # PUTs it to the account's storage. Prints its size in bytes.
   @record_stop_script @prelude <>
@@ -725,6 +734,17 @@ defmodule Tuist.Sandboxes.Devices do
                         fi
                         rm -f "$rec/pid"
                         [ -s "$rec/video.mp4" ] || exit #{@not_recording}
+                        hold="#{@hold_last_frame_bin}"; work="$(mktemp -d)" || exit 1; trap 'rm -rf "$work"' EXIT
+                        if [ ! -x "$hold" ]; then
+                          cat > "$work/hold.swift" <<'SWIFT'
+                        #{@hold_last_frame}
+                        SWIFT
+                          mkdir -p "${hold%/*}" && xcrun swiftc -O "$work/hold.swift" -o "$hold.$$" >"$work/build.log" 2>&1 &&
+                            mv "$hold.$$" "$hold" || { rm -f "$hold.$$"; echo "Building hold-last-frame failed:" >&2; grep error: "$work/build.log" >&2; }
+                        fi
+                        if [ -x "$hold" ]; then
+                          "$hold" "$rec/video.mp4" "$work/video.mp4" >/dev/null && mv "$work/video.mp4" "$rec/video.mp4"
+                        fi
                         curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$rec/video.mp4" "$TUIST_UPLOAD_URL" >&2 ||
                           { echo "Uploading the recording failed." >&2; exit 1; }
                         wc -c < "$rec/video.mp4" | tr -d ' '
