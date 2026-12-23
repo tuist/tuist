@@ -46,6 +46,8 @@ import yaml
 AUTOMATION_ENVIRONMENTS = {"github-automation", "gradle-plugin-portal", "hex-publish"}
 MAIN_ONLY_SECRETS = {
     "TUIST_AUTOMATION_APP_PRIVATE_KEY": AUTOMATION_ENVIRONMENTS,
+    # Creates and revokes Apple certificates, and manages the whole App Store Connect team.
+    "APP_STORE_CONNECT_ADMIN_KEY": {"apple-signing-renewal"},
 }
 # The github-app-token composite takes TUIST_AUTOMATION_APP_PRIVATE_KEY.
 ACTION = ("actions/github-app-token", "TUIST_AUTOMATION_APP_PRIVATE_KEY")

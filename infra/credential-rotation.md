@@ -361,8 +361,9 @@ ESO path above does not apply: each one is read by a CI job at release time,
 and the procedures below replace it at its issuer.
 
 **Where they live.** Each credential has its own 1Password vault, and each
-GitHub environment has its own read-only 1Password service account. The
-service account's token is that environment's `RELEASE_OP_SERVICE_ACCOUNT_TOKEN`.
+GitHub environment has its own 1Password service account, read-only except
+for `apple-signing-renewal`. The service account's token is that environment's
+`RELEASE_OP_SERVICE_ACCOUNT_TOKEN`.
 No repository-level secret has that name, so a job outside the environment
 gets an empty value instead of falling back to a broader token. Every one of
 these environments must allow deployments from `main` only. On a pull request
@@ -371,6 +372,7 @@ or a pushed branch, the jobs that sign run without an environment.
 | Environment | 1Password service account reads | Jobs |
 | --- | --- | --- |
 | `apple-signing` | `tuist-apple-signing` | `cli-build-publish.yml` `release-cli` (CLI and backports), `app-release.yml` `release-ios`, `app.yml` `app-device-build` (main only), `luft.yml` `apple` (signed legs on main only) |
+| `apple-signing-renewal` | `tuist-apple-signing`, **read and write** | `apple-signing-renewal.yml` `renew`. Also holds the Admin App Store Connect key |
 | `app-release` | `tuist-apple-signing`, `tuist-sparkle` | `app-release.yml` `release-app` (macOS app, appcast) |
 | `desktop-release` | `tuist-apple-signing` (Luft desktop update keys) | `luft-desktop-release.yml` `keys`, `sign-windows`, `publish` |
 | `google-play` | `tuist-google-play` | `app-release.yml` `release-android` |
@@ -383,18 +385,18 @@ so changing what an environment reads means creating a new service account.
 appcast. Splitting the appcast into its own job and environment would mean
 no single token holds both of the anchors Sparkle trusts (see below).
 
-**Expiry.** The repository records no expiry date for any of these. The Luft
-iOS bundle script refuses an expired ad-hoc profile at build time, and that
-is the only check. Record the dates here after reading them in the Apple
+**Expiry.** `apple-signing-renewal.yml` renews the Apple Distribution
+certificate and its profiles, and its log prints their current date. Nothing
+checks the other dates. Record them here after reading them in the Apple
 Developer portal (Certificates, Profiles) and Google Play Console. Validity
 periods set by the issuers:
 
 | Credential | Validity | Expires |
 | --- | --- | --- |
 | Developer ID Application certificate (`tuist-apple-signing`, and the separate copy in vault `swifterpm`) | 5 years from creation | _record_ |
-| Apple Distribution certificate | 1 year | _record_ |
-| Ad-hoc and App Store provisioning profiles (Tuist App, Tuist Code, Tuist Code Live Activity) | 1 year, or less if the certificate expires sooner | _record_ |
-| App Store Connect API key | No expiry; revoke to end it | n/a |
+| Apple Distribution certificate | 1 year | Renewed automatically 30 days before |
+| Ad-hoc and App Store provisioning profiles (Tuist App, Tuist Code, Tuist Code Live Activity) | 1 year, or less if the certificate expires sooner | Renewed with the certificate |
+| App Store Connect API keys | No expiry; revoke to end it | n/a |
 | Sparkle EdDSA key | No expiry | n/a |
 | Google Play upload key | Validity of the keystore's certificate | _record_ |
 | Google Cloud service-account key (Play publishing) | No expiry unless an org policy sets one | _record_ |
@@ -438,12 +440,47 @@ alone does not reach the App Store, because an upload also needs an App Store
 Connect credential. It does let someone sign an ad-hoc build that installs on
 the registered devices.
 
-- **Rotate**: create a new Apple Distribution certificate (Account Holder or
-  Admin), regenerate the four profiles against it (Tuist App Ad Hoc, Tuist App
-  Store Connect, Tuist Code Ad Hoc, Tuist Code Live Activity Ad Hoc), and
-  replace the items in `tuist-apple-signing`.
+- **Renewal** is automatic. `apple-signing-renewal.yml` runs every Monday and
+  does nothing until 30 days before expiry. Then it creates a certificate and
+  the four profiles (Tuist App Ad Hoc, Tuist App Store Connect, Tuist Code Ad
+  Hoc, Tuist Code Live Activity Ad Hoc), signs a test binary, and replaces the
+  items in `tuist-apple-signing`. It copies each profile's name, bundle ID and
+  devices from 1Password. If it fails, it puts the items back and revokes the
+  certificate it made. The failure goes to the Amp CI failure listener.
+- **Rotate** early: `gh workflow run apple-signing-renewal.yml -f force=true`.
+- **Add a device**: register it, regenerate the ad-hoc profiles in the portal
+  under the same names, and replace their items. The next renewal keeps it.
+- **If a run was killed** after it printed `Created certificate <id>`, that
+  certificate may be unused. Apple allows only a few at once, so revoke it
+  before running again, unless 1Password holds it.
+- **By hand**: do the same steps in the portal (Account Holder or Admin), and
+  replace each file with `op document edit`, not `op item edit`, which adds a
+  second attachment instead.
 - **Revoke**: revoke the certificate in the portal. App Store builds already
-  live are not affected. Ad-hoc builds signed with it stop installing.
+  live are not affected. Ad-hoc builds signed with it stop installing, so
+  renewal leaves the previous certificate to expire.
+
+#### Apple signing renewal credentials
+
+Environment `apple-signing-renewal` allows deployments from `main` only and holds:
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `APP_STORE_CONNECT_ADMIN_KEY` | secret | The `.p8` text of a team key with role **Admin**. The Developer key used for uploads cannot create distribution certificates |
+| `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` | secret | 1Password service account with `read_items,write_items` on `tuist-apple-signing` only |
+| `APP_STORE_CONNECT_ADMIN_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` | variables | Identifiers, not secrets |
+
+The Admin key can manage the whole App Store Connect team, including users,
+apps and certificates, so it stays out of 1Password and of every other
+environment. Anyone who can push to `main` can use it; add a required reviewer
+to the environment to close that, at the cost of approving every weekly run.
+
+- **Rotate**: create a second Admin key, replace the secret and the key ID,
+  run the workflow, then revoke the old key. For the token, use 1Password's
+  Rotate Token, then `gh secret set`.
+- **Revoke** (leak): revoke the key in App Store Connect → Users and Access →
+  Integrations at once. Only renewal stops. Then review the team's users, keys
+  and certificates for changes.
 
 #### App Store Connect API key (notarization and iOS upload)
 

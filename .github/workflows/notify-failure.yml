@@ -5,6 +5,7 @@ on:
     workflows:
       - Android
       - App
+      - Apple Signing Renewal
       - CLI
       - CLI Cache EE
       - CLI Canary Release
