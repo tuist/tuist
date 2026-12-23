@@ -29,6 +29,7 @@ defmodule Tuist.BuildEntities do
   alias Tuist.BuildEntities.Observation
   alias Tuist.BuildEntities.QueryLimitError
   alias Tuist.ClickHouseRepo
+  alias Tuist.CommandEvents.CommandLine
   alias Tuist.FeatureFlags
   alias Tuist.IngestRepo
   alias Tuist.OnceEvents.Run
@@ -613,7 +614,12 @@ defmodule Tuist.BuildEntities do
     )
     |> Enum.map(fn [id, user_id, name, command_arguments, actor_id, claim, submission] ->
       legacy_actor = if is_integer(user_id) and user_id > 0, do: {:user, user_id}
-      record = %{label: blank_to_nil(name), command_arguments: blank_to_nil(command_arguments)}
+
+      record = %{
+        label: blank_to_nil(name),
+        command_arguments: command_arguments |> CommandLine.redact() |> blank_to_nil()
+      }
+
       {id, parent_actor(record, legacy_actor, actor_id, claim, submission)}
     end)
   end

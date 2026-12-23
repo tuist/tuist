@@ -254,7 +254,7 @@ defmodule Tuist.Runners.Jobs do
     |> where([event], field(event, ^run_id_field) in ^run_ids)
     |> order_by([event], desc: event.ran_at, desc: event.created_at)
     |> ClickHouseRepo.all()
-    |> Enum.map(&Event.normalize_enums/1)
+    |> Enum.map(&Event.normalize/1)
     |> Enum.reduce(%{}, fn event, acc ->
       Map.put_new(acc, Map.fetch!(event, run_id_field), event)
     end)

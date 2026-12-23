@@ -1100,6 +1100,59 @@ defmodule TuistWeb.AnalyticsControllerTest do
       )
     end
 
+    test "does not store or show the secrets on a reported command line", %{conn: conn, user: user} do
+      account = Accounts.get_account_from_user(user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public)
+
+      commands = [
+        {"auth", ["auth", "login", "--email", "a@tuist.dev", "--password", "S3CRET one"], ""},
+        {"sandbox", ["sandbox", "exec", "id", "--env", "NPM_TOKEN=S3CRET", "--", "curl", "-H", "S3CRET"], ""},
+        {"xcodebuild", ["xcodebuild", "build", "-scheme", "App", "API_KEY=S3CRET"],
+         "The command '/usr/bin/xcrun xcodebuild build -scheme App API_KEY=S3CRET' terminated with the code 65:\nS3CRET"}
+      ]
+
+      ids =
+        for {name, arguments, error_message} <- commands do
+          conn
+          |> Authentication.put_current_user(user)
+          |> put_req_header("content-type", "application/json")
+          |> post("/api/analytics?project_id=#{account.name}/#{project.name}", %{
+            name: name,
+            command_arguments: arguments,
+            error_message: error_message,
+            status: if(error_message == "", do: "success", else: "failure"),
+            duration: 100,
+            tuist_version: "4.200.0",
+            swift_version: "5.0",
+            macos_version: "10.15",
+            params: %{},
+            is_ci: false,
+            client_id: "client-id"
+          })
+          |> json_response(:ok)
+          |> Map.fetch!("id")
+        end
+
+      Buffer.flush()
+
+      stored =
+        ClickHouseRepo.all(
+          from(e in CommandEvents.Event,
+            where: e.project_id == ^project.id,
+            select: {e.command_arguments, e.error_message}
+          )
+        )
+
+      assert length(stored) == 3
+      refute inspect(stored) =~ "S3CRET"
+      assert Enum.any?(stored, fn {arguments, _} -> arguments =~ "xcodebuild build -scheme App API_KEY=" end)
+
+      for id <- ids do
+        page = build_conn() |> get("/#{account.name}/#{project.name}/runs/#{id}") |> html_response(200)
+        refute page =~ "S3CRET"
+      end
+    end
+
     test "strips credentials from the remote URL before enqueuing the VCS comment", %{conn: conn, user: user} do
       test_pid = self()
 

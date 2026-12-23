@@ -6,11 +6,13 @@ defmodule TuistWeb.RunDetailLiveTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.CommandEvents
+  alias Tuist.IngestRepo
   alias Tuist.Projects
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.XcodeFixtures
+  alias TuistWeb.Authentication
   alias TuistWeb.Errors.NotFoundError
 
   setup %{conn: conn} do
@@ -46,6 +48,51 @@ defmodule TuistWeb.RunDetailLiveTest do
       assert_raise NotFoundError, fn ->
         live(build_conn(), ~p"/#{organization.account.name}/#{public_project.name}/runs/#{victim_run.id}")
       end
+    end
+
+    test "hides secrets in command lines stored before they were redacted", %{
+      organization: organization,
+      project: project
+    } do
+      {:ok, project} = Projects.update_project(project, %{visibility: :public})
+      id = UUIDv7.generate()
+      now = DateTime.utc_now()
+
+      IngestRepo.insert_all(CommandEvents.Event, [
+        CommandEvents.Event.changeset(%{
+          id: id,
+          name: "auth",
+          subcommand: "login",
+          command_arguments: "auth login --email a@tuist.dev --password S3CRET two-S3CRET",
+          error_message: "The command 'login S3CRET' terminated with the code 1",
+          status: :failure,
+          duration: 1,
+          client_id: "client-id",
+          tuist_version: "4.200.0",
+          swift_version: "6.0",
+          macos_version: "26.0",
+          project_id: project.id,
+          ran_at: now,
+          created_at: now
+        })
+      ])
+
+      handles = "#{organization.account.name}/#{project.name}"
+
+      {:ok, _lv, html} = live(build_conn(), "/#{handles}/runs/#{id}")
+      assert html =~ "tuist auth login"
+      refute html =~ "S3CRET"
+
+      stranger = AccountsFixtures.user_fixture(preload: [:account])
+
+      assert %{"runs" => [run]} =
+               build_conn()
+               |> Authentication.put_current_user(stranger)
+               |> get("/api/projects/#{handles}/runs")
+               |> json_response(200)
+
+      assert run["command_arguments"] =~ "auth login"
+      refute inspect(run) =~ "S3CRET"
     end
 
     test "JSON comparison retains individual hash inputs and historical unknowns", %{

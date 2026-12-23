@@ -8,6 +8,7 @@ defmodule Tuist.CommandEvents do
   alias Tuist.Accounts.User
   alias Tuist.ClickHouseFlop
   alias Tuist.ClickHouseRepo
+  alias Tuist.CommandEvents.CommandLine
   alias Tuist.CommandEvents.Event
   alias Tuist.CommandEvents.ModuleCacheOutput
   alias Tuist.IngestRepo
@@ -32,7 +33,7 @@ defmodule Tuist.CommandEvents do
     results =
       results
       |> hydrate_optimized_list_results(optimized_table)
-      |> Enum.map(&Event.normalize_enums/1)
+      |> Enum.map(&Event.normalize/1)
       |> attach_user_account_names()
 
     {results, meta}
@@ -52,7 +53,7 @@ defmodule Tuist.CommandEvents do
 
     results =
       results
-      |> Enum.map(&Event.normalize_enums/1)
+      |> Enum.map(&Event.normalize/1)
       |> attach_user_account_names()
 
     {results, meta}
@@ -71,14 +72,14 @@ defmodule Tuist.CommandEvents do
       select: e
     )
     |> ClickHouseRepo.all()
-    |> Enum.map(&Event.normalize_enums/1)
+    |> Enum.map(&Event.normalize/1)
   end
 
   def get_command_event_by_id(id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          event when not is_nil(event) <-
            ClickHouseRepo.one(from(e in Event, where: e.id == ^uuid)) do
-      {:ok, Repo.preload(Event.normalize_enums(event), :actor_account)}
+      {:ok, Repo.preload(Event.normalize(event), :actor_account)}
     else
       _ ->
         {:error, :not_found}
@@ -244,12 +245,12 @@ defmodule Tuist.CommandEvents do
     # Process the command arguments to be a string for both databases
     processed_event =
       Map.merge(event, %{
-        command_arguments:
-          if(is_list(Map.get(event, :command_arguments)),
-            do: Enum.join(Map.get(event, :command_arguments), " "),
-            else: Map.get(event, :command_arguments)
-          ),
-        error_message: truncate_error_message(Map.get(event, :error_message)),
+        command_arguments: CommandLine.redact(Map.get(event, :command_arguments)),
+        error_message:
+          event
+          |> Map.get(:error_message)
+          |> CommandLine.redact_error_message(Map.get(event, :command_arguments))
+          |> truncate_error_message(),
         created_at: Map.get(event, :created_at, Time.utc_now())
       })
 
@@ -530,7 +531,7 @@ defmodule Tuist.CommandEvents do
     |> ClickHouseRepo.one()
     |> case do
       nil -> {:error, :not_found}
-      event -> {:ok, Event.normalize_enums(event)}
+      event -> {:ok, Event.normalize(event)}
     end
   end
 
@@ -545,7 +546,7 @@ defmodule Tuist.CommandEvents do
     |> ClickHouseRepo.one()
     |> case do
       nil -> {:error, :not_found}
-      event -> {:ok, Event.normalize_enums(event)}
+      event -> {:ok, Event.normalize(event)}
     end
   end
 
@@ -565,7 +566,7 @@ defmodule Tuist.CommandEvents do
     query
     |> add_filters(opts)
     |> ClickHouseRepo.all()
-    |> Enum.map(&Event.normalize_enums/1)
+    |> Enum.map(&Event.normalize/1)
   end
 
   def run_average_durations(project_id, start_datetime, end_datetime, date_period, time_bucket, name, opts) do
