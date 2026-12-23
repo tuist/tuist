@@ -9,45 +9,45 @@
     "data": [
       {
         "refId": "A",
-        "queryType": "",
+        "queryType": "table",
         "relativeTimeRange": {
-          "from": 3600,
+          "from": 21600,
           "to": 0
         },
-        "datasourceUid": "cg3i1jh2k1v5sb",
+        "datasourceUid": "cg1vnyjs65blsc",
         "model": {
           "datasource": {
-            "type": "prometheus",
-            "uid": "cg3i1jh2k1v5sb"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "cg1vnyjs65blsc"
           },
-          "editorMode": "code",
-          "expr": "sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=\"failed\"}[1h])) / sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=~\"ready|failed\"}[1h]))",
-          "instant": true,
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT platform, countIf(outcome = 'failed') / count() AS value FROM tuist.simulator_creates WHERE inserted_at > now() - INTERVAL 6 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND outcome IN ('ready', 'failed') GROUP BY platform",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
-          "range": false,
           "refId": "A"
         }
       },
       {
         "refId": "B",
-        "queryType": "",
+        "queryType": "table",
         "relativeTimeRange": {
-          "from": 3600,
+          "from": 21600,
           "to": 0
         },
-        "datasourceUid": "cg3i1jh2k1v5sb",
+        "datasourceUid": "cg1vnyjs65blsc",
         "model": {
           "datasource": {
-            "type": "prometheus",
-            "uid": "cg3i1jh2k1v5sb"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "cg1vnyjs65blsc"
           },
-          "editorMode": "code",
-          "expr": "sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=~\"ready|failed\"}[1h]))",
-          "instant": true,
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT platform, count() AS value FROM tuist.simulator_creates WHERE inserted_at > now() - INTERVAL 6 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe AND outcome IN ('ready', 'failed') GROUP BY platform",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
-          "range": false,
           "refId": "B"
         }
       },
@@ -81,8 +81,8 @@
       "severity": "warning"
     },
     "annotations": {
-      "summary": "{{ $values.A.Value | humanizePercentage }} of {{ $labels.platform }} cloud simulator creates failed in the last hour",
-      "description": "More than 10% of the last hour's customer cloud simulator creates (at least 5, warm pool refills and refusals left out) ended failed: the device did not boot, the host errored, or the create was lost. Each failure is a row in ClickHouse simulator_creates with its error_code and error_message, which outlives the simulators row reap deletes 5 minutes later.\n\nCheck: SELECT error_code, error_message, boot_source, count() FROM simulator_creates WHERE outcome = 'failed' AND inserted_at > now() - INTERVAL 1 HOUR GROUP BY ALL; whether a runner image or Xcode release just shipped; the host's sandbox_events failed rows.",
+      "summary": "{{ $values.A.Value | humanizePercentage }} of the last 6 hours' {{ $values.B.Value | printf \"%.0f\" }} {{ $labels.platform }} cloud simulator creates failed",
+      "description": "More than 10% of the last 6 hours' customer cloud simulator creates on this platform (at least 5) ended failed: the device did not boot, the host errored, or the create was lost. Left out: refusals (the fleet_busy rule covers room), warm pool and spare boots, and Tuist's simulators probe (simulator_creates.probe), whose own workflow reports its failures. Each failure is a row in ClickHouse simulator_creates with its error_code and error_message, which outlives the simulators row reap deletes 5 minutes later.\n\nCheck: SELECT error_code, error_message, boot_source, count() FROM simulator_creates WHERE outcome = 'failed' AND account_id != 0 AND inserted_at > now() - INTERVAL 6 HOUR GROUP BY ALL; whether a runner image or Xcode release just shipped; the host's sandbox_events failed rows.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulator-create-success-rate-below-90"
     }
   },
@@ -96,23 +96,23 @@
     "data": [
       {
         "refId": "A",
-        "queryType": "",
+        "queryType": "table",
         "relativeTimeRange": {
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "cg3i1jh2k1v5sb",
+        "datasourceUid": "cg1vnyjs65blsc",
         "model": {
           "datasource": {
-            "type": "prometheus",
-            "uid": "cg3i1jh2k1v5sb"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "cg1vnyjs65blsc"
           },
-          "editorMode": "code",
-          "expr": "sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env=\"production\", boot_source!=\"refill\", outcome=\"refused\", code=~\"fleet_busy|no_node\"}[15m]))",
-          "instant": true,
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT platform, count() AS value FROM tuist.simulator_creates WHERE inserted_at > now() - INTERVAL 15 MINUTE AND account_id != 0 AND boot_source != 'refill' AND outcome = 'refused' AND error_code IN ('fleet_busy', 'no_node') GROUP BY platform",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
-          "range": false,
           "refId": "A"
         }
       },

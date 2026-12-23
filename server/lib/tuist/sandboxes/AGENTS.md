@@ -2097,8 +2097,8 @@ socket, the poller and the caller share a replica:
   platform: 90% of creates ready within 10 s (p90 under 10 s), counting a
   failure or a `fleet_busy`/`no_node` refusal as a miss and leaving out the
   account's own refusals, refills and account 0, and the probe. The
-  dashboard's time-to-ready stats and the
-  `sandboxes-simulator-time-to-ready` rule read `simulator_creates`, since a
+  dashboard's time-to-ready stats and all three alert rules (failures,
+  `fleet_busy`, time to ready) read `simulator_creates`, since a
   PromEx counter series misses its first create on each pod, which at this
   volume is most creates. Web pods poll `packing/0` into
   `tuist_sandboxes_simulators_hosts` and `_ready{platform, pool}` for

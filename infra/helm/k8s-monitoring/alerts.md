@@ -3663,40 +3663,57 @@ after it, which this rule ignores. When it fires:
 
 ### Cloud simulator create success rate below 90%
 
-More than 10% of the last hour's customer cloud simulator creates on one
+More than 10% of the last 6 hours' customer cloud simulator creates on one
 platform failed, out of at least 5. Rule
 `sandboxes-simulator-creates-failing`, folder `Alerts`, group `Sandboxes`,
 recorded in
 [`simulator-create-alert-rules.json`](simulator-create-alert-rules.json) and
 created like the refusal rule above. Merging the file does not provision
-Grafana: change the live rule and the file together.
+Grafana: change the live rule and the file together. It reads ClickHouse
+`simulator_creates` through the Tuist Production ClickHouse datasource
+(`cg1vnyjs65blsc`), like the time-to-ready rule below.
 
-```promql
-  sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env="production", boot_source!="refill", outcome="failed"}[1h]))
-/ sum by (cluster, env, platform) (increase(tuist_sandboxes_simulators_creates_total{env="production", boot_source!="refill", outcome=~"ready|failed"}[1h]))
-> 0.1
+```sql
+SELECT platform, countIf(outcome = 'failed') / count() AS value
+FROM tuist.simulator_creates
+WHERE inserted_at > now() - INTERVAL 6 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe
+  AND outcome IN ('ready', 'failed')
+GROUP BY platform
 ```
 
-and the denominator at least 5 (math condition `$A > 0.1 && $B >= 5`).
+B is `count()` over the same rows; the math condition is
+`$A > 0.1 && $B >= 5`.
 
 - Pending period 10 minutes; severity warning; no `affected_service` until
   cloud simulators are GA. `noDataState` OK.
 - The server records every create's outcome
   (`Tuist.Sandboxes.Simulators.record_create/4`): `ready`, `failed`, or
   `refused` for `fleet_busy`, `no_node` and the account's allowance and
-  limits. Refusals and warm pool refills are left out here; the
-  `fleet_busy` rule below covers room. The failure ratio is used, not the
-  success ratio, so a platform whose every create fails still has a series.
-- PromEx creates a counter series on its first increment, so `increase`
-  misses each pod's first event per label set after a restart. ClickHouse
-  `simulator_creates` has every outcome.
-- `test-simulator-create-alerts.sh` checks both expressions with promtool.
+  limits. Refusals are left out here; the `fleet_busy` rule below covers
+  room. So are warm pool and spare boots (`refill`, account 0, including a
+  lost one) and Tuist's simulators probe (`probe`), whose workflow reports
+  its own failures. The failure ratio is used, not the success ratio, so a
+  platform whose every create fails still has a series.
+- 6 hours: without the probe, people made about 15 creates a day per
+  platform before GA, so an hour rarely holds 5. Over 6 hours one failure
+  in 5 to 9 creates fires it.
+- It read PromEx's `tuist_sandboxes_simulators_creates_total` until
+  2026-12-23. A counter series starts on its first increment, so
+  `increase` missed each pod's first create per label set, which at this
+  volume was most of them.
+- `test-simulator-create-alerts.sh` checks the rules' shape; ClickHouse
+  queries cannot run under promtool. On 2026-12-23 this rule and the
+  `fleet_busy` rule were checked to fire in Grafana with silenced copies
+  whose table was swapped for synthetic rows: one iOS failure in 5 people's
+  creates fired this one, while Android's probe, refill, account 0, refused
+  and 7-hour-old failures did not; an iOS `fleet_busy` refusal fired the
+  other, while refill, allowance and 20-minute-old refusals did not.
 
 Before this rule a failed create left no trace: its `simulators` row was
 deleted 5 minutes later and no event was written. When it fires:
 
 1. `SELECT error_code, error_message, boot_source, count() FROM simulator_creates
-   WHERE outcome = 'failed' AND inserted_at > now() - INTERVAL 1 HOUR GROUP BY ALL`.
+   WHERE outcome = 'failed' AND account_id != 0 AND inserted_at > now() - INTERVAL 6 HOUR GROUP BY ALL`.
 2. Whether a runner image or Xcode release just shipped: simstream and the
    resident helper rely on private SimulatorKit APIs.
 3. The hosts' `sandbox_events` `failed` rows and the Cloud simulators
@@ -3706,15 +3723,22 @@ deleted 5 minutes later and no event was written. When it fires:
 
 A customer cloud simulator create found no host in the last 15 minutes.
 Rule `sandboxes-simulator-creates-fleet-busy`, folder `Alerts`, group
-`Sandboxes`, in the same file and created the same way.
+`Sandboxes`, in the same file and created the same way, and reading
+ClickHouse like the rule above.
 
-```promql
-sum by (cluster, env, platform) (
-  increase(tuist_sandboxes_simulators_creates_total{env="production", boot_source!="refill", outcome="refused", code=~"fleet_busy|no_node"}[15m])
-) > 0
+```sql
+SELECT platform, count() AS value
+FROM tuist.simulator_creates
+WHERE inserted_at > now() - INTERVAL 15 MINUTE AND account_id != 0 AND boot_source != 'refill'
+  AND outcome = 'refused' AND error_code IN ('fleet_busy', 'no_node')
+GROUP BY platform
 ```
 
+with a threshold of `A > 0`.
+
 - No pending period; severity warning. `noDataState` OK.
+- The probe's refusals count: when the probe finds no host, people do not
+  either.
 - iOS: every simulator Mac under `TUIST_SIMULATORS_MAC_CAP` (Helm
   `sandboxes.simulatorsMacCap`, 8) is taken, warm Macs included, or the rack
   had no Mac slot. Each account needs a Mac of its own, so the cap is how
