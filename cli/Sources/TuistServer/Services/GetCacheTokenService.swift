@@ -19,12 +19,13 @@ public protocol GetCacheTokenServicing: Sendable {
 
 public enum GetCacheTokenServiceError: LocalizedError, Equatable {
     case unauthorized(String)
+    case forbidden(String)
     case freeTierExhausted(String)
     case unknownError(Int)
 
     public var errorDescription: String? {
         switch self {
-        case let .unauthorized(message), let .freeTierExhausted(message):
+        case let .unauthorized(message), let .forbidden(message), let .freeTierExhausted(message):
             return message
         case let .unknownError(statusCode):
             return "Failed to obtain a cache token due to an unknown server response of \(statusCode)."
@@ -52,6 +53,11 @@ public struct GetCacheTokenService: GetCacheTokenServicing {
             switch unauthorized.body {
             case let .json(error):
                 throw GetCacheTokenServiceError.unauthorized(error.message)
+            }
+        case let .forbidden(forbidden):
+            switch forbidden.body {
+            case let .json(error):
+                throw GetCacheTokenServiceError.forbidden(error.message)
             }
         case let .code402(paymentRequired):
             switch paymentRequired.body {

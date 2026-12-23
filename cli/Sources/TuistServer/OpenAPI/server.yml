@@ -97356,6 +97356,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The account has exhausted its plan's free tier
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The credential has no cache access
       summary: Exchange the current credential for a cache token.
       tags:
         - Cache
