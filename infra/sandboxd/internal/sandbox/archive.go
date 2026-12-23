@@ -241,7 +241,7 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 			return res, err
 		}
 		defer memory.close()
-		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat, WorkingSet: archiveWorkingSet(sb.root, memory.size)}
+		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat, WorkingSet: archiveWorkingSet(sb.root, memory.size), EgressResolved: meta.EgressResolved}
 		header.CachePlaceholder = vm.Exists(filepath.Join(sb.root, firecracker.CachePath))
 	}
 	// Lazy disks need the tail the memory image leaves.
@@ -656,6 +656,9 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 					return res, err
 				}
 			}
+			sb.mu.Lock()
+			sb.meta.EgressResolved = header.Memory.EgressResolved
+			sb.mu.Unlock()
 			res, err = m.warmCreate(ctx, sb, src, header.Memory.WorkingSet, header.RootfsWorkingSet, args.WorkspaceGB, uid, log)
 			res.MemoryRestored = err == nil
 			sb.mu.Lock()

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -536,6 +537,14 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	sb, err := h.m.get("src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb.mu.Lock()
+	sb.meta.EgressResolved = map[netip.Addr]string{netip.MustParseAddr("203.0.113.7"): "api.example.com"}
+	sb.mu.Unlock()
+
 	archiveArgs := archiveArgs(server, "src")
 	if res, err := h.m.Archive(ctx, archiveArgs); err != nil || res.TailOffset != 0 {
 		t.Fatalf("an archive the server did not ask memory of answered %+v, %v", res, err)
@@ -560,12 +569,17 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	other.m.cfg.DiffSnapshots = true
 	restore := args
 	restore.SandboxID, restore.FromArchive = "dst", source
+	restore.Egress = &protocol.Egress{Domains: []string{"api.example.com"}}
 	created, err := other.m.Create(ctx, restore)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	if !created.MemoryPending {
 		t.Fatal("a warm restore must report its memory as pending")
+	}
+	// The guest still holds the addresses it resolved on the other node.
+	if calls := strings.Join(other.net.Snapshot(), "\n"); !strings.Contains(calls, "domains=[api.example.com] resolved=map[203.0.113.7:api.example.com]") {
+		t.Fatalf("the restore forgot what the guest had resolved:\n%s", calls)
 	}
 	store.mu.Lock()
 	firstGet := store.gets[0]

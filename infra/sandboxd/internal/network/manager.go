@@ -34,7 +34,12 @@ type Interface interface {
 	Namespaces(ctx context.Context) ([]string, error)
 	// SetEgress restricts what the guest in ns reaches (see egress.go).
 	// Called after Setup and after Adopt; nil leaves the guest open.
-	SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error
+	// resolved are the addresses a resuming guest still holds
+	// (ResolvedEgress), nil for one that starts afresh.
+	SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress, resolved map[netip.Addr]string) error
+	// ResolvedEgress are the addresses the guest in ns may reach because it
+	// resolved them, by name. Teardown forgets them.
+	ResolvedEgress(ns string) map[netip.Addr]string
 	// ChangeEgress replaces the policy of the live guest in ns; nil opens
 	// it.
 	ChangeEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error

@@ -3,6 +3,7 @@ package fakevm
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sync"
 
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -15,6 +16,8 @@ type Network struct {
 	Existing []string
 	// FailSetup makes the next Setup fail.
 	FailSetup error
+	// Resolved is what ResolvedEgress answers.
+	Resolved map[netip.Addr]string
 }
 
 func (n *Network) Setup(ctx context.Context, ns string, slot int) error {
@@ -43,13 +46,23 @@ func (n *Network) Adopt(ctx context.Context, ns string, pid int) error {
 	return nil
 }
 
-func (n *Network) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error {
+func (n *Network) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress, resolved map[netip.Addr]string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if policy != nil {
-		n.Calls = append(n.Calls, fmt.Sprintf("egress %s %d cidrs=%v domains=%v", ns, slot, policy.CIDRs, policy.Domains))
+		call := fmt.Sprintf("egress %s %d cidrs=%v domains=%v", ns, slot, policy.CIDRs, policy.Domains)
+		if len(resolved) > 0 {
+			call += fmt.Sprintf(" resolved=%v", resolved)
+		}
+		n.Calls = append(n.Calls, call)
 	}
 	return nil
+}
+
+func (n *Network) ResolvedEgress(ns string) map[netip.Addr]string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.Resolved
 }
 
 func (n *Network) ChangeEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error {

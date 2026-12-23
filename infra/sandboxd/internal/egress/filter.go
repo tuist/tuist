@@ -1,13 +1,16 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +31,11 @@ const MaxAdmitted = 4096
 // admitGrace keeps an answer's addresses admitted past its TTL, so a guest
 // that caches the answer for its full TTL still connects.
 const admitGrace = 5 * time.Minute
+
+// maxResolvedBytes bounds Resolved as JSON. It travels in an archive's
+// header, whose readers refuse one over 64 KiB, and the guest picks the
+// names under a wildcard.
+const maxResolvedBytes = 16 << 10
 
 // Rules admits addresses into a sandbox's firewall and revokes them again.
 type Rules interface {
@@ -68,9 +76,11 @@ type resolved struct {
 
 // Register routes DNS from source, a sandbox namespace's address, through
 // policy. Registering again keeps what was admitted. existing are addresses
-// the namespace's firewall already admits, from before a daemon restart:
-// they stay admitted for admitGrace, so they are revoked again.
-func (f *Filter) Register(source netip.Addr, ns string, policy *Policy, existing ...netip.Addr) {
+// the namespace's firewall already admits, by the name the guest resolved
+// each from: from before a pause (Resolved), or, without their names, from
+// before a daemon restart. They stay admitted for admitGrace, so they are
+// revoked again.
+func (f *Filter) Register(source netip.Addr, ns string, policy *Policy, existing map[netip.Addr]string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sandboxes == nil {
@@ -83,11 +93,51 @@ func (f *Filter) Register(source netip.Addr, ns string, policy *Policy, existing
 	}
 	reg.policy = policy
 	until := time.Now().Add(admitGrace)
-	for _, addr := range existing {
+	for addr, name := range existing {
 		if _, known := reg.admitted[addr]; !known && len(reg.admitted) < MaxAdmitted {
 			reg.admitted[addr] = until
+			if name != "" {
+				reg.name(found{addr, until}, name)
+			}
 		}
 	}
+}
+
+// Resolved are ns's admitted addresses by the name the guest resolved each
+// from, the longest-lived first up to maxResolvedBytes. A paused guest still
+// holds them when it resumes, in a namespace whose firewall starts empty.
+func (f *Filter) Resolved(ns string) map[netip.Addr]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resolved := map[netip.Addr]string{}
+	for _, reg := range f.sandboxes {
+		if reg.ns != ns {
+			continue
+		}
+		var addrs []netip.Addr
+		for addr := range reg.admitted {
+			if _, named := reg.names[addr]; named {
+				addrs = append(addrs, addr)
+			}
+		}
+		slices.SortFunc(addrs, func(a, b netip.Addr) int {
+			return cmp.Or(reg.admitted[b].Compare(reg.admitted[a]), a.Compare(b))
+		})
+		size := 0
+		for _, addr := range addrs {
+			name := reg.names[addr].name
+			quoted, err := json.Marshal(name)
+			if err != nil {
+				continue
+			}
+			// With the address's quotes, the colon and the comma.
+			if size += len(addr.String()) + len(quoted) + 4; size > maxResolvedBytes {
+				break
+			}
+			resolved[addr] = name
+		}
+	}
+	return resolved
 }
 
 // Replace gives ns policy and returns the admitted addresses it keeps: those

@@ -2,11 +2,13 @@ package egress
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -163,7 +165,7 @@ func TestFilterAnswersOnlyAllowedNamesAndAdmitsTheirAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Register(sandbox, "sbx-a", policy)
+	f.Register(sandbox, "sbx-a", policy, nil)
 	ctx := context.Background()
 
 	if got := rcode(t, f.answer(ctx, sandbox, query(t, "evil.example.com."), "udp")); got != dnsmessage.RCodeNameError {
@@ -206,7 +208,7 @@ func TestFilterFailsALookupItCouldNotAdmit(t *testing.T) {
 	f := &Filter{Upstream: []string{server}, Rules: &fakeRules{failAll: true}, Log: slog.Default()}
 	sandbox := netip.MustParseAddr("172.31.0.22")
 	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com"}})
-	f.Register(sandbox, "sbx-a", policy)
+	f.Register(sandbox, "sbx-a", policy, nil)
 	if got := rcode(t, f.answer(context.Background(), sandbox, query(t, "api.example.com."), "udp")); got != dnsmessage.RCodeServerFailure {
 		t.Fatalf("answered %v; the guest would connect to an address it cannot reach", got)
 	}
@@ -249,8 +251,8 @@ func TestFilterLogsLookupsAndObservesWithoutAdmitting(t *testing.T) {
 	observed := netip.MustParseAddr("172.31.0.26")
 	enforce, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com"}})
 	observe, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com"}, Mode: "observe"})
-	f.Register(enforced, "sbx-a", enforce)
-	f.Register(observed, "sbx-b", observe)
+	f.Register(enforced, "sbx-a", enforce, nil)
+	f.Register(observed, "sbx-b", observe, nil)
 
 	for range 2 {
 		_ = f.answer(ctx, enforced, query(t, "evil.example.com."), "udp")
@@ -289,7 +291,7 @@ func TestReplaceKeepsOnlyAddressesOfNamesStillAllowed(t *testing.T) {
 	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com", "other.example.com"}})
 	// As after a restart: the firewall admitted an address the filter
 	// cannot name.
-	f.Register(sandbox, "sbx-a", policy, adopted)
+	f.Register(sandbox, "sbx-a", policy, map[netip.Addr]string{adopted: ""})
 	_ = f.answer(ctx, sandbox, query(t, "api.example.com."), "udp")
 	addr := netip.MustParseAddr("203.0.113.7")
 
@@ -303,6 +305,46 @@ func TestReplaceKeepsOnlyAddressesOfNamesStillAllowed(t *testing.T) {
 	}
 	if got := rcode(t, f.answer(ctx, sandbox, query(t, "api.example.com."), "udp")); got != dnsmessage.RCodeNameError {
 		t.Fatalf("the replaced policy still answers api.example.com: %v", got)
+	}
+}
+
+func TestResolvedIsWhatTheGuestHoldsAndFitsAnArchiveHeader(t *testing.T) {
+	server, _ := upstream(t)
+	rules := &fakeRules{}
+	f := &Filter{Upstream: []string{server}, Rules: rules, Log: slog.Default()}
+	sandbox := netip.MustParseAddr("172.31.0.22")
+	policy, _ := Parse(&protocol.Egress{Domains: []string{"*.example.com"}})
+	f.Register(sandbox, "sbx-a", policy, map[netip.Addr]string{netip.MustParseAddr("198.51.100.9"): ""})
+	_ = f.answer(context.Background(), sandbox, query(t, "api.example.com."), "udp")
+	addr := netip.MustParseAddr("203.0.113.7")
+	if got := f.Resolved("sbx-a"); len(got) != 1 || got[addr] != "api.example.com" {
+		t.Fatalf("resolved %v, want only the address with a name", got)
+	}
+	if got := f.Resolved("sbx-other"); len(got) != 0 {
+		t.Fatalf("another namespace resolved %v", got)
+	}
+
+	// The guest picks names under a wildcard, control bytes included, which
+	// JSON spells with six.
+	many := map[netip.Addr]string{}
+	for i := range 2000 {
+		many[netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)})] = strings.Repeat("\x01", 60) + ".example.com"
+	}
+	f.Register(sandbox, "sbx-b", policy, many)
+	encoded, err := json.Marshal(f.Resolved("sbx-b"))
+	if err != nil || len(encoded) > maxResolvedBytes+2 || len(encoded) < maxResolvedBytes/2 {
+		t.Fatalf("resolved addresses take %d bytes (%v), want at most %d", len(encoded), err, maxResolvedBytes)
+	}
+
+	// Readmitted after a pause, they go again once the grace is over.
+	f.Register(sandbox, "sbx-c", policy, map[netip.Addr]string{addr: "api.example.com"})
+	f.Expire(context.Background(), time.Now().Add(admitGrace-time.Minute))
+	if len(f.Resolved("sbx-c")) != 1 {
+		t.Fatal("a readmitted address went before its grace")
+	}
+	f.Expire(context.Background(), time.Now().Add(admitGrace+time.Minute))
+	if len(f.Resolved("sbx-c")) != 0 {
+		t.Fatal("a readmitted address outlived its grace")
 	}
 }
 
@@ -351,8 +393,8 @@ func TestAFloodingGuestDropsOnlyItsOwnRecords(t *testing.T) {
 	ctx := context.Background()
 	flooder, neighbor := netip.MustParseAddr("172.31.0.22"), netip.MustParseAddr("172.31.0.26")
 	none, _ := Parse(&protocol.Egress{})
-	f.Register(flooder, "sbx-flooder", none)
-	f.Register(neighbor, "sbx-neighbor", none)
+	f.Register(flooder, "sbx-flooder", none, nil)
+	f.Register(neighbor, "sbx-neighbor", none, nil)
 	for i := range MaxLogRecords {
 		_ = f.answer(ctx, flooder, query(t, fmt.Sprintf("h%d.test.", i)), "udp")
 	}

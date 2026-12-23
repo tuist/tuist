@@ -2512,21 +2512,18 @@ func TestEgressPolicyHoldsAcrossAResume(t *testing.T) {
 	if _, err := h.m.Create(ctx, args); err != nil {
 		t.Fatal(err)
 	}
+	h.net.Resolved = map[netip.Addr]string{netip.MustParseAddr("203.0.113.7"): "api.example.com"}
 	if _, err := h.m.Pause(ctx, testID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.m.Resume(ctx, testID); err != nil {
 		t.Fatal(err)
 	}
-	want := "egress " + network.NamespaceName(testID) + " 0 cidrs=[] domains=[api.example.com]"
-	var applied int
-	for _, call := range h.net.Snapshot() {
-		if call == want {
-			applied++
-		}
-	}
-	if applied != 2 {
-		t.Fatalf("the policy must apply at create and at resume, got %d:\n%s", applied, strings.Join(h.net.Snapshot(), "\n"))
+	created := "egress " + network.NamespaceName(testID) + " 0 cidrs=[] domains=[api.example.com]"
+	resumed := created + " resolved=map[203.0.113.7:api.example.com]"
+	calls := h.net.Snapshot()
+	if !slices.Contains(calls, created) || !slices.Contains(calls, resumed) {
+		t.Fatalf("the policy must apply at create, and at resume with what the guest resolved:\n%s", strings.Join(calls, "\n"))
 	}
 }
 

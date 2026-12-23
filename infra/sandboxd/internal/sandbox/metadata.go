@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -55,6 +56,11 @@ type Metadata struct {
 	// Egress is protocol.CreateArgs.Egress, applied again on every spawn and
 	// re-attach.
 	Egress *protocol.Egress `json:"egress,omitempty"`
+
+	// EgressResolved are the addresses Egress admitted at the last pause, by
+	// name (network.SetEgress): the guest in the memory image still holds
+	// them. A cold boot forgets them.
+	EgressResolved map[netip.Addr]string `json:"egress_resolved,omitempty"`
 
 	// CacheImage names the cache image cloned into the jail at create. Its
 	// clone is never archived, so a memory image that has it mounted must

@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,7 +54,11 @@ func ExecInputRunner(ctx context.Context, input []byte, name string, args ...str
 // registers it with the DNS filter again and keeps the addresses the
 // filter admitted before, rebuilding chains from before the traffic log.
 // ChangeEgress replaces a live namespace's policy.
-func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error {
+//
+// A new namespace admits the resolved addresses whose names policy allows:
+// a resumed guest connects to what it resolved before its pause until its
+// own DNS cache expires, and every such connection was refused.
+func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress, resolved map[netip.Addr]string) error {
 	if policy == nil {
 		return nil
 	}
@@ -68,12 +74,20 @@ func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *pr
 		return err
 	}
 	restricted := m.restricted(ctx, ns)
-	var admitted []netip.Addr
+	admitted := map[netip.Addr]string{}
 	if restricted {
-		admitted = m.admitted(ctx, ns)
+		for _, addr := range m.admitted(ctx, ns) {
+			admitted[addr] = ""
+		}
+	} else {
+		for addr, name := range resolved {
+			if parsed.AllowsName(name) {
+				admitted[addr] = name
+			}
+		}
 	}
 	if !restricted || !m.chainExists(ctx, ns, EgressAllowChain) {
-		if err := m.buildEgress(ctx, ns, addrs, parsed, admitted); err != nil {
+		if err := m.buildEgress(ctx, ns, addrs, parsed, slices.SortedFunc(maps.Keys(admitted), netip.Addr.Compare)); err != nil {
 			return err
 		}
 	}
@@ -82,9 +96,16 @@ func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *pr
 			return err
 		}
 	}
-	m.DNSFilter.Register(addrs.Netns, ns, parsed, admitted...)
+	m.DNSFilter.Register(addrs.Netns, ns, parsed, admitted)
 	m.watchEgress(ns)
 	return nil
+}
+
+func (m *Manager) ResolvedEgress(ns string) map[netip.Addr]string {
+	if m.DNSFilter == nil {
+		return nil
+	}
+	return m.DNSFilter.Resolved(ns)
 }
 
 // ChangeEgress gives the live guest in ns policy, nil to open it again. The
@@ -99,7 +120,7 @@ func (m *Manager) ChangeEgress(ctx context.Context, ns string, slot int, policy 
 		return m.openEgress(ctx, ns, slot)
 	}
 	if !m.restricted(ctx, ns) {
-		return m.SetEgress(ctx, ns, slot, policy)
+		return m.SetEgress(ctx, ns, slot, policy, nil)
 	}
 	parsed, err := egress.Parse(policy)
 	if err != nil {

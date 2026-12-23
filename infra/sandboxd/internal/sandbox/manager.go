@@ -621,7 +621,7 @@ func (m *Manager) spawn(ctx context.Context, sb *Sandbox, meta Metadata) (vm.Ins
 	if err := m.net.Setup(ctx, ns, meta.Slot); err != nil {
 		return nil, nil, fmt.Errorf("network setup: %w", err)
 	}
-	if err := m.net.SetEgress(ctx, ns, meta.Slot, meta.Egress); err != nil {
+	if err := m.net.SetEgress(ctx, ns, meta.Slot, meta.Egress, meta.EgressResolved); err != nil {
 		_ = m.net.Teardown(context.Background(), ns, meta.Slot)
 		return nil, nil, fmt.Errorf("egress policy: %w", err)
 	}
@@ -1101,6 +1101,7 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 	// A booted guest has no memory image under it to merge a Diff onto.
 	sb.meta.MemoryTracked = false
 	sb.meta.MemoryAnonymous = true
+	sb.meta.EgressResolved = nil
 	meta := sb.meta
 	sb.mu.Unlock()
 	inst, fail, err := m.spawn(ctx, sb, meta)
@@ -1906,7 +1907,9 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 		m.markDied(sb, fmt.Sprintf("pause: the restored disks could not be completed: %v", err), "unusable")
 		return res, err
 	}
+	resolved := m.net.ResolvedEgress(m.namespace(id))
 	sb.mu.Lock()
+	sb.meta.EgressResolved = resolved
 	meta := sb.meta
 	sb.mu.Unlock()
 	if err := m.net.Teardown(context.Background(), m.namespace(id), meta.Slot); err != nil {
@@ -2747,7 +2750,7 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 	if err := m.net.Adopt(checkCtx, m.namespace(meta.ID), inst.PID()); err != nil {
 		return fail(fmt.Errorf("naming the network namespace: %w", err))
 	}
-	if err := m.net.SetEgress(checkCtx, m.namespace(meta.ID), meta.Slot, meta.Egress); err != nil {
+	if err := m.net.SetEgress(checkCtx, m.namespace(meta.ID), meta.Slot, meta.Egress, nil); err != nil {
 		return fail(fmt.Errorf("egress policy: %w", err))
 	}
 	agent := m.agent(inst.VsockPath())

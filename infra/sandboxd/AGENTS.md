@@ -540,6 +540,16 @@ for five more minutes. The filter no longer knows their names, so a change
 drops them and the guest resolves again. A netns without `SBX-EGRESS-OK`
 (chains from before the traffic log) is rebuilt with its admitted addresses.
 
+A pause deletes the netns, but the guest in the memory image still holds the
+addresses it resolved, so a resume that started empty refused its
+connections until its own DNS cache expired (Amp's tunnel, for about 10 s,
+staging, 2026-12-23). The pause therefore saves the admitted addresses with
+their names (`egress_resolved` in the metadata, and in the archive header's
+`memory`, at most 16 KiB of the header's 64), and the resume, on any node,
+readmits for five minutes those whose names the policy allows by then. A cold
+boot drops them, and so does a sandbox created from a disk snapshot with
+memory.
+
 **Traffic log.** The filter counts every lookup with its verdict
 (`allowed`, `denied`, `observed`), and the chains log the first packet of
 each new connection with `NFLOG` group 37 (prefix = verdict, 64 bytes copied,
