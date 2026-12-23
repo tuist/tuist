@@ -220,6 +220,24 @@ class AuthTests(unittest.TestCase):
             self.assertIn(self.fresh, self.run_client(f"http://127.0.0.1:{port}"))
         self.assertEqual(self.credentials.read_bytes(), before)
 
+    def test_session_stored_for_another_origin_is_neither_sent_nor_refreshed(self):
+        with endpoint(lambda _: (200, self.pair)) as (url, requests):
+            for stored in ({"accessToken": self.fresh}, self.old):
+                for origin in ("https://127.0.0.1:443", "http://127.0.0.1:1"):
+                    with self.subTest(stored=stored, origin=origin):
+                        self.write({**stored, "origin": origin})
+                        before = self.credentials.read_bytes()
+                        self.run_client(url, success=False)
+                        self.assertEqual(self.credentials.read_bytes(), before)
+            self.assertEqual(requests, [])
+        self.write(
+            {"accessToken": self.fresh, "origin": "https://tuist.example:443"},
+            self.credentials.with_name("tuist.example.json"),
+        )
+        self.run_client("https://tuist.example:8443", success=False)
+        for same in ("https://tuist.example", "https://TUIST.example.:443/"):
+            self.assertIn(self.fresh, self.run_client(same))
+
     def test_hostname_case_and_trailing_dot_aliases_share_credentials(self):
         alias = self.credentials.with_name("LOCALHOST..json")
         self.write({"accessToken": self.fresh}, alias)
@@ -277,7 +295,11 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.credentials.stat().st_mode), 0o600)
         self.assertEqual(
             json.loads(self.credentials.read_text()),
-            {"accessToken": self.fresh, "refreshToken": self.pair["refresh_token"]},
+            {
+                "accessToken": self.fresh,
+                "refreshToken": self.pair["refresh_token"],
+                "origin": url,
+            },
         )
         self.assertEqual(list(self.credentials.parent.iterdir()), [self.credentials])
 
@@ -480,7 +502,11 @@ class AuthTests(unittest.TestCase):
         )
         self.assertEqual(
             json.loads(self.credentials.read_text()),
-            {"accessToken": self.fresh, "refreshToken": self.pair["refresh_token"]},
+            {
+                "accessToken": self.fresh,
+                "refreshToken": self.pair["refresh_token"],
+                "origin": url,
+            },
         )
         self.assertEqual(stat.S_IMODE(self.credentials.stat().st_mode), 0o600)
 
@@ -523,7 +549,8 @@ class AuthTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            json.loads(self.credentials.read_text()), {"accessToken": self.fresh}
+            json.loads(self.credentials.read_text()),
+            {"accessToken": self.fresh, "origin": url},
         )
 
     def test_ci_without_workload_identity_does_not_open_browser_or_write_credentials(

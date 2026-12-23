@@ -57,6 +57,13 @@ def origin(url):
     return url.rstrip("/")
 
 
+def session_origin(url):
+    """Scheme, host and port, in the form the CLI records in the credential file."""
+    parts = urllib.parse.urlsplit(url)
+    port = parts.port or {"https": 443, "http": 80}[parts.scheme]
+    return f"{parts.scheme}://{parts.hostname.rstrip('.')}:{port}"
+
+
 def request(url, body=None, headers=None, retry=False, form=False):
     headers = {"Accept": "application/json", **(headers or {})}
     if body is not None:
@@ -155,6 +162,11 @@ def read(url):
         raise AuthenticationError(
             "Existing Tuist credentials are invalid; sign in again"
         )
+    # Files are named by host, so another scheme or port of the host finds the
+    # same file and must not receive its tokens. Files without an origin come
+    # from older clients; origin() already limits HTTP to loopback servers.
+    if value.get("origin") not in (None, session_origin(url)):
+        return None
     return value
 
 
@@ -301,6 +313,7 @@ def token(url):
                 **credentials,
                 "accessToken": result["access_token"],
                 "refreshToken": result["refresh_token"],
+                "origin": session_origin(url),
             },
         )
         return result["access_token"]
@@ -414,7 +427,10 @@ def login(url, email=None, password=None):
             raise AuthenticationError("Browser authentication timed out")
     if not isinstance(result, dict) or not valid(result.get("access_token", "")):
         raise AuthenticationError("Authentication returned an invalid token")
-    credentials = {"accessToken": result["access_token"]}
+    credentials = {
+        "accessToken": result["access_token"],
+        "origin": session_origin(url),
+    }
     if "refresh_token" in result:
         credentials["refreshToken"] = result["refresh_token"]
     with locked(url):
