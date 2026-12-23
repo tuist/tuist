@@ -424,7 +424,7 @@ defmodule Tuist.Sandboxes.Schemas do
       default: %Schema{
         type: :boolean,
         description:
-          "Whether Linux sandboxes created with the API, MCP or CLI get it when their create names neither `egress_policy` nor `egress`. At most one per account."
+          "Whether new Linux sandboxes, those of agent sessions and Amp orbs included, get it when nothing names another policy or `egress`. At most one per account."
       },
       created_at: timestamp(),
       updated_at: timestamp()
@@ -1287,7 +1287,7 @@ defmodule Tuist.Sandboxes.Schemas do
       default: %Schema{
         type: :boolean,
         description:
-          "Make it the default that Linux sandboxes created with the API, MCP or CLI get when they name no policy, replacing the previous default."
+          "Make it the default that new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name no policy, replacing the previous default."
       }
     }
   end

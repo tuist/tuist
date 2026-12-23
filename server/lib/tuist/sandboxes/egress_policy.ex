@@ -2,7 +2,7 @@ defmodule Tuist.Sandboxes.EgressPolicy do
   @moduledoc """
   A named egress policy of an account (`Tuist.Sandboxes.EgressPolicies`):
   rules in `Tuist.Sandboxes.Egress`'s shape (`egress`, never nil), and
-  whether Linux sandboxes created with the API, MCP or CLI that name no policy get it (`default`, at most
+  whether new Linux sandboxes that name no policy get it (`default`, at most
   one per account). Sandboxes copy the rules when they are created, so an
   edit changes only the sandboxes created after it.
   """

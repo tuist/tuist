@@ -15,11 +15,13 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
   alias Tuist.Runners.Sites
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.AmpIntegration
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.Sandbox
@@ -97,6 +99,66 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
     assert {:ok, %{template: "macos-xcode-15-4"}} = AmpOrbs.orb_type("macos-xcode-15-4")
     assert {:error, :unknown_orb_type} = AmpOrbs.orb_type("macos-xcode-latest")
+  end
+
+  describe "egress policies" do
+    setup %{account: account} do
+      {:ok, _} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["pypi.org"]}, default: true})
+      {:ok, chosen} = EgressPolicies.create(account.id, %{name: "orbs", egress: %{"domains" => ["hex.pm"]}})
+
+      integration =
+        %AmpIntegration{account_id: account.id}
+        |> AmpIntegration.changeset("aop_live_#{System.unique_integer([:positive])}")
+        |> Repo.insert!()
+
+      stub(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      test = self()
+
+      stub(Nodes, :call, fn
+        "node-a", "create", args, _opts ->
+          send(test, {:egress, args[:egress]})
+          {:ok, %{}}
+
+        "node-a", _op, _args, _opts ->
+          {:ok, %{"exit_code" => 0}}
+      end)
+
+      %{integration: integration, chosen: chosen}
+    end
+
+    test "an Orb gets its integration's policy, else the default, and always reaches Amp and GitHub", %{
+      account: account,
+      integration: integration,
+      chosen: chosen
+    } do
+      params = Map.merge(spawn_params(), %{platform: :linux, amp_integration_id: integration.id})
+      amp = ["ampcode.com", "tunnel.ampcode.com", "static.ampcode.com", "github.com"]
+
+      assert {:ok, _} = AmpOrbs.dispatch(account, "orb-default", params)
+      assert_received {:egress, %{domains: domains}}
+      assert "pypi.org" in domains and amp -- domains == []
+      refute "api.anthropic.com" in domains
+
+      integration |> Ecto.Changeset.change(egress_policy_id: chosen.id) |> Repo.update!()
+      assert {:ok, sandbox} = AmpOrbs.dispatch(account, "orb-chosen", params)
+      assert sandbox.egress_policy_id == chosen.id
+      assert_received {:egress, %{domains: domains}}
+      assert "hex.pm" in domains and amp -- domains == []
+      refute "pypi.org" in domains
+
+      # A deleted policy leaves the default, never an open Orb.
+      {:ok, _} = EgressPolicies.delete(chosen)
+      assert {:ok, _} = AmpOrbs.dispatch(account, "orb-deleted", params)
+      assert_received {:egress, %{domains: domains}}
+      assert "pypi.org" in domains
+    end
+
+    test "an Orb of a provider the account runs itself gets the default", %{account: account} do
+      params = Map.put(spawn_params(), :amp_url, "https://amp.example.com")
+      assert {:ok, _} = AmpOrbs.dispatch(account, "orb-self", params)
+      assert_received {:egress, %{domains: domains}}
+      assert "pypi.org" in domains and "amp.example.com" in domains
+    end
   end
 
   test "creates once and bootstraps repeated spawn with a protected residency", %{account: account} do

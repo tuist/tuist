@@ -9,6 +9,7 @@ defmodule TuistWeb.ClaudeIntegrationLiveTest do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Anthropic.Federation
+  alias Tuist.Sandboxes.EgressPolicies
   alias TuistTestSupport.Fixtures.SandboxesFixtures
 
   setup %{conn: conn} do
@@ -205,6 +206,43 @@ defmodule TuistWeb.ClaudeIntegrationLiveTest do
 
     render_click(component, "select_environment_image", %{"id" => to_string(linux.id), "image" => "default"})
     assert is_nil(Tuist.Repo.reload!(linux).account_image_id)
+  end
+
+  test "picks the egress policy of a Linux environment's sandboxes, only from the account's own", %{
+    conn: conn,
+    account: account
+  } do
+    {:ok, policy} = EgressPolicies.create(account.id, %{name: "strict", egress: %{}})
+    {:ok, foreign} = EgressPolicies.create(account_fixture().id, %{name: "foreign", egress: %{}})
+    linux = SandboxesFixtures.agent_environment_fixture(account: account, name: "linux")
+
+    macos =
+      SandboxesFixtures.agent_environment_fixture(
+        account: account,
+        name: "macos",
+        platform: :darwin,
+        vcpus: 8,
+        memory_mb: 16_384
+      )
+
+    {:ok, view, _html} = live(conn, "/#{account.name}/settings/integrations")
+    component = with_target(view, "#claude-integration")
+    assert has_element?(view, "#environment-policy-#{linux.id}")
+    refute has_element?(view, "#environment-policy-#{macos.id}")
+    pick = &render_click(component, "select_egress_policy", %{"id" => to_string(&1.id), "policy" => &2})
+
+    pick.(linux, policy.id)
+    assert Tuist.Repo.reload!(linux).egress_policy_id == policy.id
+
+    pick.(linux, foreign.id)
+    assert Tuist.Repo.reload!(linux).egress_policy_id == policy.id
+    assert has_element?(view, "#claude-integration-policy-error")
+
+    pick.(macos, policy.id)
+    assert is_nil(Tuist.Repo.reload!(macos).egress_policy_id)
+
+    pick.(linux, "default")
+    assert is_nil(Tuist.Repo.reload!(linux).egress_policy_id)
   end
 
   test "hidden when sandbox access is disabled", %{conn: conn, account: account} do

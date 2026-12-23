@@ -875,6 +875,23 @@
   }
 }
 
+/* The egress policy picker of the agent cards and what it always allows. */
+#integrations [data-part="policy-note"] {
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}
+
+#integrations [data-part="policy-row"] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--noora-spacing-8);
+
+  & > .noora-dropdown {
+    flex-shrink: 0;
+  }
+}
+
 #connect-claude-modal > [data-part="positioner"] > [data-part="content"],
 #connect-gemini-modal > [data-part="positioner"] > [data-part="content"] {
   width: min(640px, 92vw);

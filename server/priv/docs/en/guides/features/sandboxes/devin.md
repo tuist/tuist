@@ -66,6 +66,14 @@ An agent connected to the <.localized_link href="/guides/features/agentic-coding
 
 Sessions sign in to the connected Tuist account on their own, so they use your account's <.localized_link href="/guides/features/cache">cache</.localized_link> and report builds and test runs like CI. When the Tuist CLI or the Gradle plugin isn't signed in, it exchanges the session's Devin identity for a Tuist session. The session gets CI access to the account's projects, but can't create sandboxes or start remote builds. See <.localized_link href="/guides/server/authentication#devin-sessions">Devin sessions</.localized_link>.
 
+## Network policy {#network-policy}
+
+When a Devin [security profile](https://docs.devin.ai/product-guides/security-profiles) restricts a session's network, Tuist enforces its allowlist on the session's Linux sandbox. The allowlist replaces the <.localized_link href="/guides/features/sandboxes#egress-agents">egress policy</.localized_link> your Tuist account picked for Devin; a session without one gets that policy, or the account's default. The sandbox also always reaches `*.devin.ai`, which Devin's worker needs, and Tuist.
+
+- **It's applied when the session starts and each time it wakes.** A destination you approve while the session runs opens the next time it wakes. A session that wakes with no restriction keeps the allowlist it had.
+- **Names match exactly or start with `*.`.** `*.example.com` also allows `example.com`. Entries with a `*` elsewhere, such as `api-*.example.com`, stay blocked, and the session shows which ones.
+- **macOS sessions aren't restricted yet.** They start with open internet access, and the session says so.
+
 ## Options {#options}
 
 Send these with the token when you connect through the API:

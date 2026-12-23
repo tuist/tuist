@@ -16,13 +16,20 @@ defmodule Tuist.Sandboxes.Egress do
   its commands get (`Tuist.Sandboxes.tuist_env/2`), so `tuist` and the cache
   keep working: `node_policy/3` adds their hosts to what the node receives.
   Port URLs and SSH reach the guest through the node, never its network, so a
-  policy leaves them alone. A sandbox created from a snapshot takes the
+  policy leaves them alone. An agent's sandbox also reaches the hosts that
+  agent needs (`agent_hosts/2`, stored on the sandbox), and only that
+  agent's: a Claude session reaches Anthropic, a Devin one doesn't. They are
+  kept apart from the policy, so changing the policy never cuts the agent
+  off. A sandbox created from a snapshot takes the
   snapshot's, which took its source's. An account's named policies
   (`Tuist.Sandboxes.EgressPolicies`) hold rules in this shape that sandboxes
   copy, and one of them can be the default for its new sandboxes.
   """
 
-  # sandboxd's `egress.MaxEntries` is 512; the Tuist hosts fit in the rest.
+  alias Tuist.Environment
+
+  # sandboxd's `egress.MaxEntries` is 512; the Tuist and agent hosts fit in
+  # the rest.
   @max_entries 500
   @label ~r/\A[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\z/
   @modes ~w(enforce observe)
@@ -142,22 +149,54 @@ defmodule Tuist.Sandboxes.Egress do
   defp domain(value), do: {:error, "`#{inspect(value)}` in `domains` is not a string"}
 
   @doc """
-  What the node enforces for `egress`: the policy plus the hosts of `urls`,
-  the Tuist URL and cache endpoint the sandbox's commands get. nil stays nil.
-  """
-  def node_policy(nil, _urls), do: nil
+  The hosts an agent's sandbox needs to work, by the kind of agent.
 
-  def node_policy(%{} = egress, urls) do
+  `repository_url` is the repository Tuist clones into a Managed Agents
+  sandbox. Claude Code needs no Git host: its runner's Git traffic goes
+  through `api.anthropic.com` (`--use-anthropic-git-proxy`). Devin's worker
+  comes from `static.devin.ai` and connects to the gateway its claim names.
+  An Orb's Amp client connects to Amp's URL and to `tunnel.ampcode.com`, and
+  installs from `static.ampcode.com`. Its spawn doesn't say which repository
+  Amp clones, so every Orb reaches `github.com`.
+  """
+  def agent_hosts(kind, url \\ nil)
+
+  def agent_hosts(:managed_agents, repository_url),
+    do: hosts([Environment.anthropic_api_url()]) ++ Enum.filter(hosts([repository_url]), &(&1 == "github.com"))
+
+  def agent_hosts(:claude_code, _url), do: ["api.anthropic.com"]
+  def agent_hosts(:gemini_managed_agents, _url), do: hosts([Environment.gemini_api_url()])
+  def agent_hosts(:devin, gateway_url), do: Enum.uniq(["*.devin.ai" | hosts([gateway_url])])
+
+  def agent_hosts(:amp, amp_url), do: hosts([amp_url]) ++ ["tunnel.ampcode.com", "static.ampcode.com", "github.com"]
+
+  defp hosts(urls) do
+    urls
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&URI.parse(&1).host)
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.map(&String.downcase/1)
+  end
+
+  @doc """
+  What the node enforces for `egress`: the policy plus the hosts of `urls`,
+  the Tuist URL and cache endpoint the sandbox's commands get, and the
+  sandbox's `agent_hosts`. nil stays nil.
+  """
+  def node_policy(egress, urls, agent_hosts \\ [])
+
+  def node_policy(nil, _urls, _agent_hosts), do: nil
+
+  def node_policy(%{} = egress, urls, agent_hosts) do
     {ips, names} =
-      urls
-      |> Enum.filter(&is_binary/1)
-      |> Enum.map(&URI.parse(&1).host)
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.split_with(&match?({:ok, {_, _, _, _}}, :inet.parse_strict_address(String.to_charlist(&1))))
+      Enum.split_with(
+        hosts(urls) ++ agent_hosts,
+        &match?({:ok, {_, _, _, _}}, :inet.parse_strict_address(String.to_charlist(&1)))
+      )
 
     policy = %{
       cidrs: Enum.uniq(Map.get(egress, "cidrs", []) ++ Enum.map(ips, &(&1 <> "/32"))),
-      domains: Enum.uniq(Map.get(egress, "domains", []) ++ Enum.map(names, &String.downcase/1))
+      domains: Enum.uniq(Map.get(egress, "domains", []) ++ names)
     }
 
     # Only an observe policy names its mode, so a node that predates modes

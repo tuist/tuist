@@ -39,6 +39,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
 
   alias Tuist.Accounts.Account
   alias Tuist.Images.Image
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Xcode
   alias Tuist.Vault.Binary
@@ -84,6 +85,9 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     # (`Tuist.Sandboxes.create_agent_environment/2`). While an environment selects
     # it, the image keeps its sandbox artifact (`Tuist.Images.CleanupBuildWorker`).
     belongs_to :account_image, Image, type: UUIDv7
+    # The egress policy a Linux environment's new sandboxes get; nil is the
+    # account's default (`Tuist.Sandboxes.EgressPolicies.agent_attrs/2`).
+    field :egress_policy_id, Ecto.UUID
 
     timestamps(type: :utc_datetime)
   end
@@ -127,11 +131,13 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :max_idle_seconds,
       :pause_grace_seconds,
       :enabled,
-      :account_image_id
+      :account_image_id,
+      :egress_policy_id
     ])
     |> foreign_key_constraint(:account_image_id)
     |> validate_required([:account_id, :anthropic_environment_id, :environment_key, :template, :agent_model])
     |> validate_inclusion(:kind, [:managed_agents, :claude_code, :gemini_managed_agents])
+    |> validate_egress_policy()
     |> validate_length(:anthropic_environment_id, min: 1, max: 255)
     |> validate_environment_id()
     |> validate_length(:environment_key, min: 1)
@@ -154,10 +160,12 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :setup_script,
       :macos_setup_script,
       :account_image_id,
+      :egress_policy_id,
       :xcode_version | @federation_fields
     ])
     |> foreign_key_constraint(:account_image_id)
     |> validate_required([:agent_model])
+    |> validate_egress_policy()
     |> validate_agent_fields()
     |> Xcode.validate()
     |> put_xcode_template()
@@ -268,6 +276,13 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
          (get_field(changeset, :kind) == :claude_code and get_field(changeset, :platform) == :linux),
        do: changeset,
        else: add_error(changeset, :macos_setup_script, "is only supported by Linux Claude Code environments")
+  end
+
+  # macOS sandboxes follow no egress policy yet.
+  defp validate_egress_policy(changeset) do
+    if get_change(changeset, :egress_policy_id) && get_field(changeset, :platform) != :linux,
+      do: add_error(changeset, :egress_policy_id, "is only available for Linux environments"),
+      else: EgressPolicies.validate_choice(changeset)
   end
 
   # The token exchange needs every id, so a partial set is rejected rather

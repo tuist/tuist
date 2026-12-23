@@ -21,6 +21,8 @@ defmodule Tuist.Sandboxes.AmpIntegration do
       default: :pending
 
     field :last_checked_at, :utc_datetime
+    # The policy its new Linux sandboxes get; nil is the account's default.
+    field :egress_policy_id, Ecto.UUID
     timestamps(type: :utc_datetime)
   end
 

@@ -475,7 +475,7 @@ Package managers and build tools reach more hosts than you'd guess, such as a re
 
 ### Reuse allowlists as policies {#egress-policies}
 
-A policy is a named allowlist that any Linux sandbox in your account can take, such as `ci-github` for the hosts your CI work needs. One policy can be the account's default, which a Linux sandbox created with the API, MCP or CLI gets unless its create names another policy or its own allowlist. Sandboxes that Tuist creates for agent sessions and Amp orbs don't follow the default yet.
+A policy is a named allowlist that any Linux sandbox in your account can take, such as `ci-github` for the hosts your CI work needs. One policy can be the account's default, which a Linux sandbox gets unless its create names another policy or its own allowlist. The Linux sandboxes of Claude, Gemini and Devin sessions and Amp orbs get it too, unless you [pick another policy for that agent](#egress-agents).
 
 | Task | CLI | API | MCP |
 | --- | --- | --- | --- |
@@ -493,6 +493,25 @@ In the dashboard, **Sandboxes → Network** lists the policies, and administrato
 - **Rules of a sandbox's own end the link.** Changing a sandbox's allowlist directly means it no longer follows a policy.
 - **Only administrators create, change and delete policies.** Members can list them and give them to their sandboxes. Names are lowercase letters, digits and dashes, and an account holds up to 100 policies.
 - **`"egress": null` keeps the internet** on a create in the API, even when the account has a default policy. macOS sandboxes don't follow the default.
+
+### Policies for agent sessions {#egress-agents}
+
+Each agent you connect can have its own policy for the Linux sandboxes of its new sessions. Administrators pick it in **Settings → Integrations**, next to each Claude or Gemini environment, under Devin, or under Amp's orb provider. For a Claude Code environment, set `egress_policy_id` with `PATCH .../sandboxes/agent-environments/{agent_environment_id}`. An agent without its own policy gets the account's default, and so does one whose policy you delete.
+
+A session always reaches Tuist and the hosts its own agent needs, whatever the policy says:
+
+| Agent | Always allowed |
+| --- | --- |
+| Claude Code | `api.anthropic.com`, which also carries its Git traffic |
+| Claude Managed Agents | `api.anthropic.com`, and `github.com` when the session names a GitHub repository |
+| Gemini Managed Agents | `generativelanguage.googleapis.com` |
+| Devin | `*.devin.ai` and the gateway Devin assigns the session |
+| Amp orbs | `ampcode.com`, `tunnel.ampcode.com`, `static.ampcode.com` and `github.com` |
+
+- **`github.com` means all of GitHub**, not only the session's repository, so an agent that reaches it could also push to a repository it has credentials for.
+- **Everything else has to be in the policy**, such as package registries or another Git host. Use [observe mode](#egress-observe) to find what your sessions reach before you enforce a policy.
+- **Devin can set its own.** A session's <.localized_link href="/guides/features/sandboxes/devin#network-policy">Devin network policy</.localized_link> replaces yours.
+- **Existing sessions keep their rules.** A new choice applies to sessions that start afterwards. Setup scripts and prebuilds that prepare a repository's snapshot run without a policy.
 
 ## Persistent sandboxes {#persistent}
 

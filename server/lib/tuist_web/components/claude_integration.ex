@@ -28,6 +28,7 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Federation
   alias Tuist.Sandboxes.Sandbox
+  alias TuistWeb.Components.AgentEgressPolicy
   alias TuistWeb.Components.AgentEnvironmentImage
   alias TuistWeb.Errors.UnauthorizedError
 
@@ -43,6 +44,15 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   @impl true
   def handle_event("open", _params, socket) do
     {:noreply, socket |> load() |> reset() |> push_event("open-modal", %{id: "connect-claude-modal"})}
+  end
+
+  def handle_event("select_egress_policy", %{"id" => id, "policy" => policy}, socket) do
+    account = authorized_account!(socket)
+
+    case AgentEgressPolicy.select(account, id, policy) do
+      :ok -> {:noreply, socket |> assign(policy_error: nil) |> load()}
+      {:error, message} -> {:noreply, socket |> assign(policy_error: message) |> load()}
+    end
   end
 
   def handle_event("select_environment_image", %{"id" => id, "image" => image_id}, socket) do
@@ -171,6 +181,7 @@ defmodule TuistWeb.Components.ClaudeIntegration do
       account: account,
       environments: environments,
       images: AgentEnvironmentImage.images(account),
+      policies: AgentEgressPolicy.policies(account),
       available: FeatureFlags.sandboxes_enabled?(account),
       issuer: Federation.issuer(account.id),
       subject_prefix: "account:#{account.id}:*"
@@ -380,6 +391,14 @@ defmodule TuistWeb.Components.ClaudeIntegration do
             images={@images}
             target={@myself}
           />
+          <AgentEgressPolicy.policy_dropdown
+            :if={environment.platform == :linux}
+            id={"environment-policy-#{environment.id}"}
+            selected={environment.egress_policy_id}
+            policies={@policies}
+            target={@myself}
+            environment_id={environment.id}
+          />
           <.badge
             :for={{label, color} <- List.wrap(authentication_badge(environment))}
             label={label}
@@ -388,6 +407,18 @@ defmodule TuistWeb.Components.ClaudeIntegration do
           />
         </li>
       </ul>
+      <span
+        :if={@policies != [] and Enum.any?(@environments, &(&1.platform == :linux))}
+        data-part="policy-note"
+      >
+        {dgettext(
+          "dashboard_integrations",
+          "New Linux sessions follow the network policy you pick. They always reach Anthropic's API, and all of github.com when the session names a GitHub repository."
+        )}
+      </span>
+      <span :if={assigns[:policy_error]} id={"#{@id}-policy-error"} data-part="form-error">
+        {@policy_error}
+      </span>
       <span :if={assigns[:image_error]} id={"#{@id}-image-error"} data-part="form-error">
         {@image_error}
       </span>

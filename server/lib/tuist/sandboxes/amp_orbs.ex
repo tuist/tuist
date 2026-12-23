@@ -27,9 +27,12 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   alias Tuist.Accounts.Account
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AmpIntegration
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Egress
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker
@@ -367,6 +370,8 @@ defmodule Tuist.Sandboxes.AmpOrbs do
       attrs
       |> Map.put(:amp_snapshot_lineage_id, lineage_id)
       |> Map.put(:repository, source && source.repository)
+      |> Map.put(:agent_hosts, Egress.agent_hosts(:amp, amp_url(params)))
+      |> Map.merge(egress_attrs(account, params))
 
     Sandboxes.create_sandbox(account, attrs, from_disk_snapshot: snapshot)
   end
@@ -387,6 +392,20 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   end
 
   defp find_or_create(_account, _orb_id, sandbox, _params), do: {:ok, sandbox}
+
+  # A project snapshot's own policy doesn't carry over: Amp picks the snapshot,
+  # the account's administrators the policy. An Orb of a provider the account
+  # runs itself has no integration, so it gets the account's default.
+  defp egress_attrs(account, params) do
+    integration = if id = Map.get(params, :amp_integration_id), do: Repo.get(AmpIntegration, id)
+
+    EgressPolicies.agent_attrs(
+      integration || %{account_id: account.id, egress_policy_id: nil},
+      Map.get(params, :platform) || :linux
+    )
+  end
+
+  defp amp_url(params), do: Map.get(params, :amp_url, "https://ampcode.com")
 
   # Amp's spawn names no repository, only its project snapshot ID. A Linux
   # Orb that paused with that ID recorded the repository its checkout tracks
@@ -465,7 +484,7 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   defp bootstrap(account, sandbox, params) do
     env =
       Map.merge(
-        %{"ORB_TOKEN" => params.orb_token, "AMP_URL" => Map.get(params, :amp_url, "https://ampcode.com")},
+        %{"ORB_TOKEN" => params.orb_token, "AMP_URL" => amp_url(params)},
         tuist_env(account, sandbox)
       )
 

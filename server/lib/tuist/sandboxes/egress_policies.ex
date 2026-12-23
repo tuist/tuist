@@ -4,10 +4,11 @@ defmodule Tuist.Sandboxes.EgressPolicies do
 
   A Linux sandbox gets one of them by name (`egress_policy` on a create or a
   change), else the account's default one when its create names neither a
-  policy nor `egress`. It copies the policy's rules into its own `egress`
-  and records the policy in `egress_policy_id`, so editing or deleting a
-  policy leaves the sandboxes created before alone: only new sandboxes
-  follow an edit. A snapshot records its
+  policy nor `egress`. The sandboxes of agent sessions and Amp Orbs get the
+  policy their integration chose, else the default (`agent_attrs/2`). It
+  copies the policy's rules into its own `egress` and records the policy in
+  `egress_policy_id`, so editing or deleting a policy leaves the sandboxes
+  created before alone: only new sandboxes follow an edit. A snapshot records its
   source's policy, and a sandbox created from it takes that policy's rules
   as they are then, or the snapshot's copy once the policy is gone.
   """
@@ -55,6 +56,35 @@ defmodule Tuist.Sandboxes.EgressPolicies do
 
   @doc "The account's default policy, or nil."
   def default(account_id), do: Repo.one(from(p in EgressPolicy, where: p.account_id == ^account_id and p.default))
+
+  @doc """
+  The attributes that give an agent's sandbox its policy: the one
+  `integration` (an agent environment, or a Devin or Amp integration) chose,
+  else the account's default. None on macOS, which follows no policy yet.
+  """
+  def agent_attrs(%{account_id: account_id, egress_policy_id: id}, :linux) do
+    chosen = id && Repo.get_by(EgressPolicy, id: id, account_id: account_id)
+
+    case chosen || default(account_id) do
+      nil -> %{}
+      policy -> %{egress: policy.egress, egress_policy_id: policy.id}
+    end
+  end
+
+  def agent_attrs(_integration, _platform), do: %{}
+
+  @doc "Checks that the policy an integration's changeset chooses is its account's own."
+  def validate_choice(changeset) do
+    account_id = Ecto.Changeset.get_field(changeset, :account_id)
+
+    changeset
+    |> Ecto.Changeset.validate_change(:egress_policy_id, fn :egress_policy_id, id ->
+      if Repo.get_by(EgressPolicy, id: id, account_id: account_id),
+        do: [],
+        else: [egress_policy_id: "must be one of this account's egress policies"]
+    end)
+    |> Ecto.Changeset.foreign_key_constraint(:egress_policy_id)
+  end
 
   @doc "Names of the given policy IDs, for showing which policy sandboxes follow."
   def names(account_id, ids) do

@@ -649,6 +649,17 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   one build and a failed script waits an hour. `delete_expired/0` drops
   builds older than 90 minutes with their builder and failed rows after an
   hour.
+- Agent egress: the Linux sandboxes of agent sessions and Orbs get the policy
+  their integration chose (`egress_policy_id` on `AgentEnvironment`,
+  `DevinIntegration` and `AmpIntegration`), else the account's default
+  (`EgressPolicies.agent_attrs/2`). Devin's own `spec.network_policy` takes
+  its place, and an Orb never inherits its project snapshot's. Prebuild
+  builders stay open. The creating integration stores the hosts its agent needs in
+  `agent_hosts` (`Egress.agent_hosts/2`: only that agent's vendor, plus
+  `github.com` for Orbs and for a Managed Agents session that names a GitHub
+  repository).
+  Every policy the node gets includes them, so no policy change cuts the
+  agent off.
 - Egress allowlists (`Sandbox.egress`, `Egress`): a Linux create may take
   `egress` (`cidrs`, `domains`, `mode` `enforce`|`observe`; `{}` is no
   internet), normalized by the changeset. A create may instead name one of
