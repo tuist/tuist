@@ -508,6 +508,12 @@ func main() {
 	})
 	// installable names the on-demand templates at the default template's
 	// current tag, which their images share with a suffix.
+	templateDigests := &template.ImageDigests{
+		Path: filepath.Join(filepath.Dir(os.Getenv("SANDBOXD_CONFIG")), "template-digests"),
+		// In the staging directory, which provision-sandbox-filesystem.sh
+		// clears before it encrypts a node; it refuses files it does not know.
+		StatePath: filepath.Join(dataDir, "template-staging", "template-digests"),
+	}
 	installable := func() []protocol.InstallTemplateArgs {
 		if installer == nil {
 			return nil
@@ -516,7 +522,7 @@ func main() {
 		out := make([]protocol.InstallTemplateArgs, 0, len(installables))
 		for _, t := range installables {
 			out = append(out, protocol.InstallTemplateArgs{
-				Name: t.Name, Tag: tag, Image: templateImageRepository + ":" + tag + t.TagSuffix, RootfsBytes: t.RootfsBytes,
+				Name: t.Name, Tag: tag, Image: templateDigests.Pin(templateImageRepository, tag+t.TagSuffix), RootfsBytes: t.RootfsBytes,
 			})
 		}
 		return out

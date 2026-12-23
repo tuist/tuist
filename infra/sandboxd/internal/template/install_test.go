@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/tuist/tuist/infra/sandboxd/internal/registry"
 )
 
 type fakeEntry struct {
@@ -228,5 +230,47 @@ func TestParseInstallables(t *testing.T) {
 		if _, err := ParseInstallables(bad); err == nil {
 			t.Errorf("ParseInstallables(%q) accepted", bad)
 		}
+	}
+}
+
+func TestImageDigestsPin(t *testing.T) {
+	const repository = "ghcr.io/tuist/tuist-sandbox-template"
+	path := filepath.Join(t.TempDir(), "template-digests")
+	state := filepath.Join(t.TempDir(), "template-staging", "template-digests")
+	digests := &ImageDigests{Path: path, StatePath: state}
+	if got := digests.Pin(repository, "sha-1-ci"); got != repository+":sha-1-ci" {
+		t.Fatalf("without a file: %s", got)
+	}
+	first, second := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("2", 64)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sha-1-ci " + first + "\nsha-1-android " + second + "\n")
+	if got := digests.Pin(repository, "sha-1-ci"); got != repository+":sha-1-ci@"+first {
+		t.Fatalf("pinned: %s", got)
+	}
+	// The next deploy names only its own tag while the node still serves
+	// the previous one.
+	write("sha-2-ci " + second + "\n")
+	for tag, want := range map[string]string{"sha-1-ci": first, "sha-2-ci": second} {
+		got := digests.Pin(repository, tag)
+		if got != repository+":"+tag+"@"+want {
+			t.Fatalf("%s after a refresh: %s", tag, got)
+		}
+		ref, err := registry.ParseRef(got)
+		if err != nil || ref.Reference != want || ref.Host+"/"+ref.Repository != repository {
+			t.Fatalf("an install of %s would pull %+v, %v", got, ref, err)
+		}
+	}
+	// A daemon restarted now still knows the previous tag.
+	digests = &ImageDigests{Path: path, StatePath: state}
+	if got := digests.Pin(repository, "sha-1-ci"); got != repository+":sha-1-ci@"+first {
+		t.Fatalf("previous tag after a restart: %s", got)
+	}
+	if got := digests.Pin(repository, "sha-3-ci"); got != repository+":sha-3-ci" {
+		t.Fatalf("unnamed tag: %s", got)
 	}
 }

@@ -79,6 +79,7 @@ PROVISION_TEST_AVAILABLE=39000000000 reject "$key" 100 'less than the host floor
 # The installer's empty staging directory, on every node that ever installed a
 # template, is cleared rather than refused (rdtw5, 2026-12-04).
 mkdir -p "$root/template-staging"
+touch "$root/template-staging/template-digests"
 CLEAR_PLAINTEXT_CACHES=1 PROVISION_TEST_AVAILABLE=60000000000 run "$key" || { cat "$scratch/output"; exit 1; }
 [[ -f "$root.img" && ! -e "$root.img.new" && $(stat -c %a "$root.img") == 600 ]]
 [[ $(grep -c '^cryptsetup luksFormat ' "$scratch/calls") == 1 && $(grep -c '^mkfs.xfs ' "$scratch/calls") == 1 ]]

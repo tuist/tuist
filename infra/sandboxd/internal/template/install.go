@@ -452,3 +452,62 @@ func ParseInstallables(csv string) ([]Installable, error) {
 	}
 	return out, nil
 }
+
+// ImageDigests pins the images of on-demand templates to the digests whose
+// provenance the deploy verified. The chart writes them beside the daemon's
+// configuration, one "<image tag> sha256:<digest>" a line; the kubelet
+// refreshes the file under a running daemon, so a new template tag needs no
+// restart.
+type ImageDigests struct {
+	Path string
+	// StatePath keeps every digest seen, in the same format. Path names a new
+	// tag some minutes before the node's default template moves to it, and the
+	// daemon may restart in between.
+	StatePath string
+
+	mu    sync.Mutex
+	known map[string]string
+}
+
+// Pin returns "repository:tag@digest", or "repository:tag" for a tag whose
+// digest the file never named (an older chart, an allowlisted tag).
+func (d *ImageDigests) Pin(repository, tag string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.known == nil {
+		d.known = map[string]string{}
+		d.read(d.StatePath)
+	}
+	if d.read(d.Path) {
+		var state strings.Builder
+		for name, digest := range d.known {
+			fmt.Fprintf(&state, "%s %s\n", name, digest)
+		}
+		// Best effort: without it a restarted daemon pulls the previous tag's
+		// images by tag.
+		_ = os.MkdirAll(filepath.Dir(d.StatePath), 0o755)
+		if err := os.WriteFile(d.StatePath+".tmp", []byte(state.String()), 0o600); err == nil {
+			_ = os.Rename(d.StatePath+".tmp", d.StatePath)
+		}
+	}
+	if digest := d.known[tag]; digest != "" {
+		return repository + ":" + tag + "@" + digest
+	}
+	return repository + ":" + tag
+}
+
+// read adds the digests path names and reports whether any was new.
+func (d *ImageDigests) read(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	changed := false
+	for line := range strings.Lines(string(data)) {
+		if name, digest, ok := strings.Cut(strings.TrimSpace(line), " "); ok && d.known[name] != digest {
+			d.known[name] = digest
+			changed = true
+		}
+	}
+	return changed
+}
