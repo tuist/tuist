@@ -1,5 +1,7 @@
 // Copied from cirruslabs/macos-image-templates templates/base.pkr.hcl at
-// d6a3774b29 (MIT, see LICENSE), plus the final macOS version and SIP checks.
+// d6a3774b29 (MIT, see LICENSE), plus the final macOS version and SIP checks
+// and without their GitHub Actions runner: infra/runner-image installs its own,
+// checked against a pinned SHA-256.
 packer {
   required_plugins {
     tart = {
@@ -90,11 +92,6 @@ build {
   provisioner "file" {
     source      = "data/github_known_hosts"
     destination = "~/.ssh/known_hosts"
-  }
-
-  // Install the GitHub Actions runner
-  provisioner "shell" {
-    script = "scripts/install-actions-runner.sh"
   }
 
   // Create a /Users/runner → /Users/admin symlink to support certain GitHub Actions
