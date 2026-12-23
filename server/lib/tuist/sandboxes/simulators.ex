@@ -117,12 +117,12 @@ defmodule Tuist.Sandboxes.Simulators do
   # The Mac ports simulators' resident helpers take actions on, one each.
   @helper_ports 3400..3499
   @view_watched_seconds 300
-  # A Mac boots a spare only once none of its account's simulators was used
-  # for this long: next to a live view, a boot stalled the stream for up to
-  # 0.6 s and left 4% of its frames over 50 ms apart, while up to three idle
+  # An account's Mac boots no spare until this long after someone last
+  # watched a live view on it: a boot stalled the stream for up to 0.6 s and
+  # left 4% of its frames over 50 ms apart, while up to three idle
   # simulators changed nothing (8 vCPU / 24 GiB, iOS 27.3, 2026-12-22). Over
   # the 30 s between the gateway's checks of an open view.
-  @quiet_seconds 60
+  @unwatched_seconds 60
   # The codes of a create the fleet, the account's limits or its allowance
   # had no room for, which `record_create/4` counts as refused, not failed.
   @refusal_codes ~w(fleet_busy no_node allowance_exhausted account_limit member_limit simulator_limit rate_limited)
@@ -491,14 +491,16 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # Fills a Mac's free slots with booted iPhones: a warm Mac's all together,
   # since nobody watches it yet (three took 40 s, 2026-12-23), and an
-  # account's one a minute while that Mac is quiet (`@quiet_seconds`). A
-  # lower priority does not spare a live view the stall of a boot
-  # (`taskpolicy`, 2026-12-23). A spare has no account until `claim_spare/4`,
+  # account's one a minute while nobody watches a live view on it
+  # (`@unwatched_seconds`). A lower priority does not spare a view the stall
+  # of a boot (`taskpolicy`, 2026-12-23). As in `view_encoding/2`, a view
+  # counts as watched while its simulator is active, so one an agent uses
+  # after its viewer left still waits. A spare has no account until `claim_spare/4`,
   # so it is not billed, listed or counted against the account's limit, and
   # does not keep its Mac (`delete_empty_host/1`). It gives its slot up when
   # the account's own simulators need it.
   defp refill_spares do
-    quiet_since = DateTime.add(now(), -@quiet_seconds, :second)
+    watched_since = DateTime.add(now(), -@unwatched_seconds, :second)
 
     from(h in macs(),
       join: s in Simulator,
@@ -511,7 +513,7 @@ defmodule Tuist.Sandboxes.Simulators do
            owned: filter(count(s.id), not is_nil(s.account_id)),
            spares: filter(count(s.id), is_nil(s.account_id)),
            creating: filter(count(s.id), s.state == :creating),
-           used: filter(count(s.id), not is_nil(s.account_id) and s.last_active_at > ^quiet_since)
+           watched: filter(count(s.id), not is_nil(s.view_port) and s.last_active_at > ^watched_since)
          }}
     )
     |> Repo.all()
@@ -525,10 +527,10 @@ defmodule Tuist.Sandboxes.Simulators do
       {host, %{owned: owned, spares: spares}} when owned + spares > @max_ios ->
         drop_crowding_spare(host.id)
 
-      {host, %{creating: 0, used: 0, owned: owned}} when owned > 0 ->
+      {host, %{creating: 0, watched: 0, owned: owned}} when owned > 0 ->
         boot_spare(host)
 
-      {_host, _booting_or_used} ->
+      {_host, _booting_or_watched} ->
         :ok
     end)
   end

@@ -884,7 +884,8 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute_received :mac_booted
 
     # The claimed Mac takes its next three even with a warm Mac waiting, and
-    # the fifth claims that one.
+    # the fifth claims that one. Watched, it boots no spare meanwhile.
+    watch(id)
     assert :ok = Simulators.refill_warm()
     next = await_warm()
     packed = for _ <- 1..3, do: elem(Simulators.create(account, "iPhone 18 Pro"), 1)
@@ -959,17 +960,22 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
              )
   end
 
-  test "an account's Mac boots a new spare only once it is quiet, and never keeps the Mac for it" do
+  test "an account's Mac boots a new spare once nobody watches a live view, and never keeps the Mac for it" do
     account = AccountsFixtures.account_fixture()
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
     stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
     {:ok, %{sandbox_id: mac_id} = simulator} = Simulators.create(account, "iPhone Air")
 
-    # Someone uses it, so a boot would stall their live view.
+    # Someone watches it, so a boot would stall their live view.
+    watch(simulator.id)
     assert :ok = Simulators.refill_warm()
     assert [_] = on_mac(mac_id)
 
-    quiet(mac_id)
+    # The gateway stopped checking the view a minute ago.
+    Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id),
+      set: [last_active_at: DateTime.add(DateTime.utc_now(:second), -61, :second)]
+    )
+
     assert :ok = Simulators.refill_warm()
     await_ready(mac_id, 2)
 
@@ -1004,7 +1010,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
     stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
     [%{sandbox_id: mac_id} | _] = for _ <- 1..3, do: elem(Simulators.create(account, "iPhone Air"), 1)
-    quiet(mac_id)
+    # In use, but nobody watches.
     assert :ok = Simulators.refill_warm()
     await_ready(mac_id, 4)
 
@@ -1083,13 +1089,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
   defp on_mac(mac_id), do: Repo.all(from(s in Simulator, where: s.sandbox_id == ^mac_id))
 
-  defp await_ready(mac_id, count), do: wait_until(fn -> Enum.count(on_mac(mac_id), &(&1.state == :ready)) == count end)
+  defp watch(id), do: Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [view_port: 3300])
 
-  defp quiet(mac_id) do
-    Repo.update_all(from(s in Simulator, where: s.sandbox_id == ^mac_id),
-      set: [last_active_at: DateTime.add(DateTime.utc_now(:second), -61, :second)]
-    )
-  end
+  defp await_ready(mac_id, count), do: wait_until(fn -> Enum.count(on_mac(mac_id), &(&1.state == :ready)) == count end)
 
   test "a create that names a runtime gets that runtime, claiming only a warm simulator on it" do
     account = AccountsFixtures.account_fixture()
@@ -1166,6 +1168,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     assert {:error, :no_capacity} = Simulators.create(other, "iPhone 18 Pro")
     assert %{code: "fleet_busy"} = Query.error(:no_capacity)
+    watch(first.id)
     assert :ok = Simulators.refill_warm()
     refute Repo.one(from(s in Simulator, where: is_nil(s.account_id)))
   end

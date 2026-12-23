@@ -1969,8 +1969,9 @@ socket, the poller and the caller share a replica:
   With an iOS pool, each simulator Mac also keeps its free slots filled
   with spare iPhones (`refill_spares/0`), four in all: a warm Mac boots
   three together once its first is up, and an account's Mac boots one a
-  minute once nobody used its simulators for a minute, since a boot next to
-  a live view stalled the stream for up to 0.6 s (2026-12-22). Four running
+  minute unless someone watched a live view on it within the last minute,
+  since a boot next to one stalled the stream for up to 0.6 s (2026-12-22).
+  Device actions alone do not hold the boot back. Four running
   an app of 1.8 GB each streamed at 92 fps or more without swapping
   (2026-12-23). An iOS create takes a spare first, then packs. A
   spare is a row without an account on a Mac that may have one, so it is
