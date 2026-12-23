@@ -871,16 +871,19 @@ defmodule TuistWeb.API.AnalyticsController do
     }
   )
 
+  # `command_events` is partitioned by the month of `ran_at`, so the client can't
+  # choose any date. The CLI reports a run as soon as it ends: a date further away
+  # comes from a wrong clock, and the time the run was received is closer.
   defp date(body_params) do
-    case Map.get(body_params, :ran_at) do
-      nil ->
-        DateTime.utc_now()
+    now = DateTime.utc_now()
 
-      date_string ->
-        case DateTime.from_iso8601(date_string) do
-          {:ok, date, _} -> date
-          {:error, _} -> DateTime.utc_now()
-        end
+    with date_string when is_binary(date_string) <- Map.get(body_params, :ran_at),
+         {:ok, date, _offset} <- DateTime.from_iso8601(date_string),
+         true <- DateTime.after?(date, DateTime.add(now, -365, :day)),
+         true <- DateTime.before?(date, DateTime.add(now, 1, :day)) do
+      date
+    else
+      _ -> now
     end
   end
 

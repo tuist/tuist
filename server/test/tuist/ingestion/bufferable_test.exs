@@ -25,7 +25,7 @@ defmodule Tuist.Ingestion.BufferableTest do
 
     IngestRepo.query!("""
     CREATE TABLE bufferable_test_facts (id Int64, evidence Enum8('none' = 0, 'own' = 1), name String)
-    ENGINE = MergeTree ORDER BY id
+    ENGINE = MergeTree PARTITION BY id ORDER BY id
     """)
 
     on_exit(fn ->
@@ -64,6 +64,13 @@ defmodule Tuist.Ingestion.BufferableTest do
 
       assert rows() == []
     end
+  end
+
+  test "a buffer writes rows that fall in more partitions than one insert may touch" do
+    buffer(for id <- 1..101, do: [id, "none", "case"])
+
+    assert Buffer.flush(Fact.Buffer) == :ok
+    assert length(rows()) == 101
   end
 
   defp change_evidence(type) do

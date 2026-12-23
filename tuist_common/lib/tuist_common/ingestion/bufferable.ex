@@ -32,6 +32,8 @@ defmodule TuistCommon.Ingestion.Bufferable do
   repo, which the test suite uses to keep assertions inline.
   """
 
+  require Logger
+
   defmacro __using__(opts) do
     otp_app = Keyword.fetch!(opts, :otp_app)
     repo = Keyword.fetch!(opts, :repo)
@@ -120,8 +122,31 @@ defmodule TuistCommon.Ingestion.Bufferable do
   inserted again with `converting_insert_sql`, which has ClickHouse convert the
   types this release was compiled with to the table's. It is not the default
   because ClickHouse never inserts an `INSERT ... SELECT` asynchronously.
+
+  ClickHouse also rejects a batch whose rows fall in more than 100 partitions, of
+  the table or of a view it feeds. The same rows are rejected every time, so a
+  buffer that kept them would never write again. Such a batch is inserted again
+  without that limit. When a view caused the rejection, the table itself may already
+  hold the rows, and gets them twice unless it deduplicates them. The other error
+  with code 252, a table with too many unmerged parts, clears by itself and is
+  returned for the caller to retry.
   """
-  def insert(repo, %{header: header, insert_opts: insert_opts} = statement, rows) do
+  def insert(repo, statement, rows) do
+    case insert_rows(repo, statement, rows) do
+      {:error,
+       %Ch.Error{code: 252, message: "Code: 252. DB::Exception: Too many partitions" <> _}} ->
+        Logger.warning(
+          "Rows for #{statement.insert_opts[:source]} span more partitions than ClickHouse allows in one insert; inserting them without that limit"
+        )
+
+        insert_rows(repo, allow_any_partition_count(statement), rows)
+
+      result ->
+        result
+    end
+  end
+
+  defp insert_rows(repo, %{header: header, insert_opts: insert_opts} = statement, rows) do
     case repo.query(statement.insert_sql, [header | rows], insert_opts) do
       {:error, %Ch.Error{code: 117, message: "Code: 117. DB::Exception: Type of " <> _}} ->
         repo.query(statement.converting_insert_sql, [header | rows], insert_opts)
@@ -129,6 +154,17 @@ defmodule TuistCommon.Ingestion.Bufferable do
       result ->
         result
     end
+  end
+
+  defp allow_any_partition_count(statement) do
+    update_in(statement.insert_opts, fn insert_opts ->
+      Keyword.update(
+        insert_opts,
+        :settings,
+        [throw_on_max_partitions_per_insert_block: 0],
+        &Keyword.put(&1, :throw_on_max_partitions_per_insert_block, 0)
+      )
+    end)
   end
 
   # Enums go through their names: ClickHouse converts one enum to another by

@@ -1153,6 +1153,45 @@ defmodule TuistWeb.AnalyticsControllerTest do
       end
     end
 
+    test "keeps a run's plausible date and replaces any other with the time it was received", %{conn: conn, user: user} do
+      account = Accounts.get_account_from_user(user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+      now = DateTime.utc_now(:second)
+
+      report = fn ran_at ->
+        id =
+          conn
+          |> Authentication.put_current_user(user)
+          |> put_req_header("content-type", "application/json")
+          |> post("/api/analytics?project_id=#{account.name}/#{project.name}", %{
+            name: "generate",
+            command_arguments: ["generate"],
+            duration: 100,
+            tuist_version: "4.200.0",
+            swift_version: "5.0",
+            macos_version: "10.15",
+            is_ci: false,
+            client_id: "client-id",
+            ran_at: ran_at
+          })
+          |> json_response(:ok)
+          |> Map.fetch!("id")
+
+        ClickHouseRepo.one!(from(e in CommandEvents.Event, where: e.id == ^id, select: e.ran_at))
+      end
+
+      for offset_in_days <- [-364, -30, 0] do
+        ran_at = DateTime.add(now, offset_in_days, :day)
+        stored = ran_at |> DateTime.to_iso8601() |> report.()
+        assert NaiveDateTime.diff(stored, DateTime.to_naive(ran_at)) == 0
+      end
+
+      for ran_at <- [DateTime.add(now, -366, :day), DateTime.add(now, 2, :day), ~U[1970-01-01 00:00:00Z]] do
+        stored = ran_at |> DateTime.to_iso8601() |> report.()
+        assert NaiveDateTime.diff(stored, DateTime.to_naive(now)) in 0..60
+      end
+    end
+
     test "strips credentials from the remote URL before enqueuing the VCS comment", %{conn: conn, user: user} do
       test_pid = self()
 
