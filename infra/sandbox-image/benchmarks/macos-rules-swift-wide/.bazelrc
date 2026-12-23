@@ -1,0 +1,11 @@
+# Every action builds for and runs on a remote macOS VM. The client may be
+# Linux: rules_swift's and apple_support's Xcode toolchains are declared
+# statically, and on Linux the Xcode in BUILD.bazel replaces host
+# autodetection, which finds none there (a Mac client detects its own).
+common --enable_platform_specific_config
+build --platforms=//:macos
+build --extra_execution_platforms=//:macos
+build:linux --xcode_version_config=//:xcodes
+build --noremote_local_fallback
+# The benchmark workflow appends the .bazelrc.tuist import. Importing it here
+# too would send every Tuist header twice, which the gateway rejects.

@@ -1,0 +1,49 @@
+# Runs `generate.sh` first. Modules sit in LAYERS layers of WIDTH; each
+# imports two modules of the layer below, so every layer is WIDTH compiles
+# Bazel can run at once, as in an app split into many modules. A swift_binary
+# links the top layer.
+load("@apple_support//xcode:xcode_config.bzl", "xcode_config")
+load("@apple_support//xcode:xcode_version.bzl", "xcode_version")
+load("@rules_swift//swift:swift_binary.bzl", "swift_binary")
+load("@rules_swift//swift:swift_library.bzl", "swift_library")
+load(":shape.bzl", "LAYERS", "WIDTH")
+
+platform(
+    name = "macos",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:arm64",
+    ],
+    exec_properties = {
+        "OSFamily": "Darwin",
+        "Arch": "arm64",
+    },
+)
+
+xcode_version(
+    name = "xcode",
+    default_macos_sdk_version = "27.2",
+    version = "27.2",
+)
+
+xcode_config(
+    name = "xcodes",
+    default = ":xcode",
+    versions = [":xcode"],
+)
+
+[swift_library(
+    name = "L%dM%d" % (layer, m),
+    srcs = glob(["Sources/L%dM%d/*.swift" % (layer, m)]),
+    module_name = "L%dM%d" % (layer, m),
+    deps = [] if layer == 1 else [
+        ":L%dM%d" % (layer - 1, m),
+        ":L%dM%d" % (layer - 1, (m % WIDTH) + 1),
+    ],
+) for layer in range(1, LAYERS + 1) for m in range(1, WIDTH + 1)]
+
+swift_binary(
+    name = "benchmark",
+    srcs = ["Sources/main.swift"],
+    deps = [":L%dM%d" % (LAYERS, m) for m in range(1, WIDTH + 1)],
+)

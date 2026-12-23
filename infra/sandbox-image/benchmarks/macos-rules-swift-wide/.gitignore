@@ -1,0 +1,5 @@
+Sources/
+bazel-*
+.bazelrc.tuist
+tuist.toml
+shape.bzl
