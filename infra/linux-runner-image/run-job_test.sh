@@ -118,15 +118,14 @@ echo "ok: macOS Buildkite jobs restore the guest PEM store and disable fallback 
 
 # Run the production launch command with an agent stub. The standalone binary
 # has no packaged config to supply a plugin checkout directory.
-awk '/^  run_executor "\$\{AGENT_BIN\}\/buildkite-agent" start/ {
+awk '/^  run_executor buildkite-agent start/ {
        copying = 1
-       sub(/run_executor "\$\{AGENT_BIN\}\/buildkite-agent"/, "\"${BUILDKITE_AGENT_TEST_BINARY}\"")
+       sub(/run_executor buildkite-agent/, "\"${BUILDKITE_AGENT_TEST_BINARY}\"")
      }
      copying { print }
      copying && /--disconnect-after-job$/ { exit }' run-job.sh > "${fixtures}/launch-buildkite.sh"
 export BUILDKITE_AGENT_TEST_BINARY="${fixtures}/buildkite-agent"
 export TUIST_RUNNER_STATE_DIR="${fixtures}/state"
-export AGENT_SHARE=/usr/local/share/tuist
 cat > "${BUILDKITE_AGENT_TEST_BINARY}" <<'AGENT'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -199,6 +198,30 @@ rm -f /tmp/tuist-runner-job-started /tmp/tuist-runner-job-started-hook.sh /tmp/t
 test "$(cat "${fixtures}/relocated/result")" = "${agent}/actions-runner|--jitconfig relocated-jit --disableupdate|${agent}/bin"
 test -f "${agent}/actions-runner/.setup_info"
 echo "ok: a relocated agent root runs the runner from the agent bundle"
+
+# The bundle has no Buildkite or Bitrise agent. A warm runner on Tuist's image
+# starts from the bundle and must take both, and their hooks, from the image.
+image="${fixtures}/image"
+mkdir -p "${image}/bin" "${image}/jit"
+for name in buildkite-agent bitrise-den-agent; do
+  printf '#!/usr/bin/env bash\necho "%s $*" > "${AGENT_CALL}"\n' "${name}" > "${image}/bin/${name}"
+done
+chmod +x "${image}/bin/"*
+printf 'BUILDKITE_AGENT_TOKEN=t\nBUILDKITE_AGENT_ACQUIRE_JOB=j\n' > "${image}/buildkite-env"
+printf 'BITRISE_DEN_AGENT_INTRO_SECRET=s\n' > "${image}/bitrise-env"
+for provider in buildkite bitrise; do
+  rm -f "${image}"/jit/*
+  cp "${image}/${provider}-env" "${image}/jit/jit.${provider}-env"
+  (cd / && env -i PATH="${image}/bin:/usr/bin:/bin" HOME="${image}" TMPDIR="${image}" \
+    TUIST_AGENT_ROOT="${agent}" TUIST_RUNNER_JIT_PATH="${image}/jit/jit" \
+    TUIST_RUNNER_STATE_DIR="${image}/state" TUIST_RUNNER_SHELL_WORKDIR="${image}/work" \
+    AGENT_CALL="${image}/${provider}-call" bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+done
+grep -q '^buildkite-agent start .*--hooks-path /usr/local/share/tuist/buildkite-hooks ' "${image}/buildkite-call"
+grep -q '^bitrise-den-agent connect ' "${image}/bitrise-call"
+grep -qF 'do_on_build_start: /usr/local/share/tuist/bitrise-hooks/build-start' "${image}/.bitrise/agent-config.yml"
+rm -f /tmp/tuist-bitrise-agent.log /tmp/tuist-runner-job-started /tmp/tuist-runner-watchdog.pid
+echo "ok: with the agent bundle, Buildkite and Bitrise jobs start the image's own agents and hooks"
 
 # Every provider's executor runs as a child, so the job's caches are handed
 # back after it exits, with its exit code kept. The client stub records whether

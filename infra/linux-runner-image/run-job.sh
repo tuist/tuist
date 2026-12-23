@@ -145,10 +145,13 @@ if [ -n "${TUIST_AGENT_ROOT:-}" ]; then
   fi
 else
   AGENT_BIN=/usr/local/bin
-  AGENT_SHARE=/usr/local/share/tuist
   RUNNER_ROOT=/home/runner/actions-runner
   STATE_HOME=/home/runner
 fi
+# The Buildkite and Bitrise agents and their hooks ship in Tuist's runner image
+# alone, not in the agent bundle, and a warm runner of that image can start from
+# the bundle. So those jobs take the agent from PATH and the hooks from the
+# image's /usr/local/share/tuist, never from AGENT_BIN.
 
 # Dispatch is the only source of this attestation. An untrusted job receives
 # no grant and must not inherit one from the image environment.
@@ -259,7 +262,7 @@ if [ -s "${BITRISE_ENV_PATH}" ]; then
 bitrise_dirs:
   BITRISE_DATA_HOME_DIR: ${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}/bitrise
 hooks:
-  do_on_build_start: ${AGENT_SHARE}/bitrise-hooks/build-start
+  do_on_build_start: /usr/local/share/tuist/bitrise-hooks/build-start
 AGENT_CONFIG
   (
     umask 077
@@ -290,7 +293,7 @@ AGENT_CONFIG
   : >"${BITRISE_AGENT_LOG}"
 
   echo "$(date -u +%FT%TZ) run-job: connecting bitrise agent"
-  start_executor "${AGENT_BIN}/bitrise-den-agent" connect \
+  start_executor bitrise-den-agent connect \
     --server https://exec.bitrise.io \
     --single-task \
     --tracking-id "$(hostname)" > >(tee -a "${BITRISE_AGENT_LOG}") 2>&1
@@ -365,9 +368,9 @@ if [ -s "${BUILDKITE_ENV_PATH}" ]; then
 
   echo "$(date -u +%FT%TZ) run-job: acquiring buildkite job ${BUILDKITE_AGENT_ACQUIRE_JOB}"
   executor_stop_signal=QUIT
-  run_executor "${AGENT_BIN}/buildkite-agent" start \
+  run_executor buildkite-agent start \
     --name "$(hostname)" \
-    --hooks-path "${AGENT_SHARE}/buildkite-hooks" \
+    --hooks-path /usr/local/share/tuist/buildkite-hooks \
     --plugins-path "${TUIST_RUNNER_STATE_DIR}/plugins" \
     --build-path "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}" \
     --enable-job-log-tmpfile \

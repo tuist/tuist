@@ -19,7 +19,9 @@ Releases before that published it as `<version>-agent`, which the deploy
 still prefers when the release has one. `run-job.sh` and `tuist-cache-volume`
 read `TUIST_AGENT_ROOT` for its paths and fall back to this image's
 `/usr/local/bin` and `/home/runner` layout when it is unset. It covers
-GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.
+GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image,
+and `run-job.sh` always starts their agents and hooks from it, since a warm
+runner on this image can start from the bundle (`switchWarmRunners`).
 The job image must be glibc-based (not Alpine) and carry libssl3 for the
 runner's HTTPS (stock `ubuntu` has it, `debian:*-slim` does not). Without
 ICU, which stock Ubuntu and Debian lack, `run-job.sh` starts the runner
