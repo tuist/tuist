@@ -116,7 +116,15 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   device tools, whose fixed scripts reach Macs that boot with the snapshot's
   CI grant; MCP's command tools pass the plain user, as the API does.
   A sandbox created before the grant was stored takes the first caller's.
+
+  A cloud simulator's Mac or an emulator's host lets every member in: the
+  account shares it, it runs only the simulator tools' fixed scripts, and no
+  command there gets a credential, so its guest holds nothing to cover. A
+  grant fixed by its first caller would otherwise lock narrower credentials
+  out of their own simulators.
   """
+  def guest_access?(_subject, %Sandbox{simulator_host: true}), do: true
+
   def guest_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 

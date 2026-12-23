@@ -1728,7 +1728,12 @@ socket, the poller and the caller share a replica:
   get (`CommandCredentials.creator_grant/2`); every command's credential is
   capped at it, and only administrators and callers whose own cache access
   covers it reach inside (`CommandCredentials.guest_access?/2`, 403
-  `forbidden` otherwise), through the API and the MCP tools alike. For the MCP device tools, whose
+  `forbidden` otherwise), through the API and the MCP tools alike. Cloud
+  simulators' Macs and emulators' hosts are exempt, as from creator-only
+  access: the account shares them, they run only fixed scripts and no
+  command there gets a credential, so a grant fixed by their first caller
+  would only lock narrower tokens (the simulators probe's) out of their own
+  simulators. For the MCP device tools, whose
   scripts are fixed, a user acting through MCP holds the snapshot's CI grant,
   as their Macs boot with it. The MCP command tools run the caller's own
   commands, which can read the CI session a repository Mac's boot stored, so

@@ -154,6 +154,20 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     Repo.delete!(failed)
 
+    # The account shares its Macs, so a member whose cache access is wider
+    # than this token's using the Mac first leaves it usable: the token gets
+    # past the guest check to the install's own answer.
+    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox_id),
+      set: [guest_grant: %{"scopes" => ["account:cache:read"], "all_projects" => true}]
+    )
+
+    assert %{"code" => "preview_not_found"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{
+               preview_id: Ecto.UUID.generate()
+             })
+             |> json_response(:not_found)
+
     log =
       capture_log([level: :info], fn ->
         assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
