@@ -612,8 +612,9 @@ cancellable and leaves the reserve intact. See
     rather than the pool because the host is what is being rested — a
     pool blocked on one host stays free to reserve a different eligible
     one. A release because the Pod landed sets no cooldown; it achieved
-    what it was for. A Linux reservation is also released with the
-    cooldown after `sandboxTurnReservationWait` (3m) once only agent
+    what it was for. A Linux reservation is also released, with a shorter
+    rest (`sandboxTurnReservationRest`, 3m), after
+    `sandboxTurnReservationWait` (3m) once only agent
     sandboxes above their floor keep the Pod off the host (no other pool's
     runner left, and the Pod would fit with the agent daemons at their
     floor): the grant has paused the idle ones by then, so the rest are in

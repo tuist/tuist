@@ -2570,6 +2570,12 @@ func TestReservation_RestsAHostHeldBySandboxTurns(t *testing.T) {
 			if !inReservationCooldown(held, reservationNow) {
 				t.Error("rl-0 was released without a cooldown, so it would be reserved again at once")
 			}
+			// Only briefly, though: a host rested as long as a timed-out one
+			// is out of the running for the burst it was reserved for
+			// (2026-12-21).
+			if inReservationCooldown(held, reservationNow.Add(sandboxTurnReservationRest+time.Second)) {
+				t.Errorf("rl-0 still rests after %s; a sandbox turn should not rest it for the full %s", sandboxTurnReservationRest, reservationCooldown)
+			}
 			if !isReserved(nodeByName(t, r, "rl-1")) {
 				t.Error("rl-1 seats the shape and should take the reservation")
 			}

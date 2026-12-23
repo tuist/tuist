@@ -90,6 +90,17 @@ const (
 	// ten minutes.
 	sandboxTurnReservationWait = 3 * time.Minute
 
+	// sandboxTurnReservationRest is how long a host released for its
+	// sandbox turns rests before it may be reserved again. A rest as long as
+	// a timed-out host's (reservationCooldown) took the hosts most likely to
+	// clear next out of the running: on 2026-12-21 from 14:00 to 14:20, 6 of
+	// 19 16vcpu-32gb reservations ended this way, by 14:12 six of the
+	// fleet's about 16 shared hosts were resting, and the pool's starved Pods
+	// waited 38 to 57 minutes. A host whose turns go on ranks below every
+	// host without one, so after this rest it is taken again only when
+	// every other candidate also waits on a turn.
+	sandboxTurnReservationRest = 3 * time.Minute
+
 	// reservationRankingLogged is how many ranked candidates a reservation
 	// logs with its choice.
 	reservationRankingLogged = 5
@@ -366,12 +377,12 @@ func (r *RunnerPoolReconciler) reconcileHeldReservation(
 			return err
 		}
 		if turns {
-			// Rest the host like a timed-out one, so the pass that follows
-			// reserves another host instead of taking this one again.
+			// Rest the host briefly, so the pass that follows reserves
+			// another host instead of taking this one again.
 			logger.Info("releasing node reservation; sandboxes in a turn hold it",
 				"node", held.Name, "pool", pool.Name, "after", sandboxTurnReservationWait,
-				"cooldown", reservationCooldown)
-			return r.releaseReservation(ctx, held, now.Add(reservationCooldown))
+				"cooldown", sandboxTurnReservationRest)
+			return r.releaseReservation(ctx, held, now.Add(sandboxTurnReservationRest))
 		}
 	}
 	return r.retireIdlePodsOnReservedNode(ctx, held, pool, now)
