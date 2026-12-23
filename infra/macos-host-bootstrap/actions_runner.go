@@ -47,6 +47,10 @@ type GHActionsRunnerConfig struct {
 	// guest images it builds.
 	GHRunnerVersion string
 
+	// GHRunnerSHA256 is the SHA-256 of that release's osx-arm64 archive.
+	// The host checks it before unpacking.
+	GHRunnerSHA256 string
+
 	// GHRunnerRegistrationToken is the short-lived (~1h TTL) token
 	// minted via
 	//   gh api -X POST /orgs/<org>/actions/runners/registration-token --jq .token
@@ -211,8 +215,16 @@ func installActionsRunner(ctx context.Context, client *ssh.Client, sshUser, runn
 	if cfg.GHRunnerRegistrationToken == "" {
 		return fmt.Errorf("GHRunnerRegistrationToken is empty; the caller must resolve the registration-token Secret before calling InstallActionsRunner")
 	}
-	script := fmt.Sprintf(`set -euo pipefail
-RUNNER_DIR=/opt/actions-runner
+	if cfg.GHRunnerSHA256 == "" {
+		return fmt.Errorf("GHRunnerSHA256 is empty; refusing to install an unverified actions/runner archive")
+	}
+	script := renderActionsRunnerInstallScript("/opt/actions-runner", sshUser, runnerName, cfg)
+	return RunCommandWithStdin(ctx, client, script, strings.NewReader(cfg.GHRunnerRegistrationToken))
+}
+
+func renderActionsRunnerInstallScript(runnerDir, sshUser, runnerName string, cfg GHActionsRunnerConfig) string {
+	return fmt.Sprintf(`set -euo pipefail
+RUNNER_DIR=%[6]s
 RUNNER_VERSION=%[1]s
 TARBALL=actions-runner-osx-arm64-${RUNNER_VERSION}.tar.gz
 URL=https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/${TARBALL}
@@ -246,6 +258,11 @@ fi
 
 if [ ! -f "$RUNNER_DIR/config.sh" ]; then
   curl -fsSL -o "/tmp/${TARBALL}" "$URL"
+  if ! echo %[7]s"  /tmp/${TARBALL}" | shasum -a 256 -c -; then
+    echo "actions/runner ${RUNNER_VERSION} archive does not match its pinned SHA-256; not installing it" >&2
+    rm -f "/tmp/${TARBALL}"
+    exit 1
+  fi
   tar -xzf "/tmp/${TARBALL}" -C "$RUNNER_DIR"
   rm -f "/tmp/${TARBALL}"
 fi
@@ -308,8 +325,9 @@ sudo launchctl kickstart -k "gui/$RUNNER_UID/$RUNNER_LABEL"
 		shellQuote(cfg.GHOrg),
 		shellQuote(cfg.GHRunnerLabels),
 		shellQuote(runnerName),
+		shellQuote(runnerDir),
+		shellQuote(cfg.GHRunnerSHA256),
 	)
-	return RunCommandWithStdin(ctx, client, script, strings.NewReader(cfg.GHRunnerRegistrationToken))
 }
 
 // runActionsRunnerInstall is the public entrypoint Run() calls when

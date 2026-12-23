@@ -4250,8 +4250,14 @@ buildersFleet:
   # `infra/runner-image/runner.pkr.hcl` so the runner agent baked
   # into the runner-image guest matches the one running on the
   # host that bakes it. Renovate-tracked: bump both pins together.
-  # renovate: datasource=github-releases depName=actions/runner
+  # ghRunnerSHA256 is the SHA-256 of that release's
+  # actions-runner-osx-arm64-<version>.tar.gz, from its release notes;
+  # the host refuses an archive that doesn't match, and a bootstrap that
+  # keeps failing releases the host, so override both or neither.
+  # Renovate reads the two lines as one.
+  # renovate: datasource=custom.actions-runner-osx-arm64 depName=actions/runner
   ghRunnerVersion: "2.337.0"
+  ghRunnerSHA256: "5a2cd92908a93d7276a194e1de6008099f3e7946f3f8e14aa7a1a7b4a31fdec2"
   # Override the auto-derived Secret name (default:
   # `<fleetName>-gh-app`). Self-hosters who manage the Secret
   # out-of-band point at their own name here. The Secret has three

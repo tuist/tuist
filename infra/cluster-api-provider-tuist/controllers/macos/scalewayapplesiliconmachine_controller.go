@@ -592,7 +592,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 				conditions.MarkFalse(machine, BootstrappedCondition, "GHRunnerRegistrationTokenUnavailable",
 					clusterv1.ConditionSeverityWarning, "%v", err)
 				r.Recorder.Eventf(machine, corev1.EventTypeWarning, "GHRunnerRegistrationTokenUnavailable",
-					"%v (will retry; check the github-app Secret + GitHub App reachability)", err)
+					"%v (will retry; check the ghActionsRunner spec, the github-app Secret + GitHub App reachability)", err)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
 		}

@@ -65,6 +65,9 @@ func TestResolve_HappyPath(t *testing.T) {
 	if cfg.GHOrg != "tuist" || cfg.GHRunnerLabels == "" || cfg.GHRunnerVersion != "2.334.0" {
 		t.Fatalf("spec fields didn't pass through: %+v", cfg)
 	}
+	if cfg.GHRunnerSHA256 != "760899b29fd4e942076bcd1160a662bf83c15d9ce8a8cc466763aec7e582b21b" {
+		t.Fatalf("a Machine without a digest resolved to %q, want the published 2.334.0 one", cfg.GHRunnerSHA256)
+	}
 	if minter.gotOrg != "tuist" {
 		t.Fatalf("minter saw org=%q, want tuist", minter.gotOrg)
 	}
@@ -91,7 +94,9 @@ func TestResolve_TrimsWhitespaceOnNumericFields(t *testing.T) {
 	r := &GitHubAppResolver{Client: fakeClientWith(t, secret), Minter: minter}
 
 	if _, err := r.Resolve(context.Background(), "tuist", &infrav1.GHActionsRunnerConfig{
-		GHOrg: "tuist", GHAppSecretName: "gh-app",
+		GHRunnerVersion: "2.337.0",
+		GHOrg:           "tuist",
+		GHAppSecretName: "gh-app",
 	}); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -157,6 +162,7 @@ func TestResolve_MinterErrorPropagates(t *testing.T) {
 	r := &GitHubAppResolver{Client: fakeClientWith(t, secret), Minter: minter}
 
 	_, err := r.Resolve(context.Background(), "tuist", &infrav1.GHActionsRunnerConfig{
+		GHRunnerVersion: "2.337.0",
 		GHAppSecretName: "gh-app",
 	})
 	if err == nil || !strings.Contains(err.Error(), "github 503") {
@@ -193,4 +199,35 @@ func fakeClientWith(t *testing.T, objs ...*corev1.Secret) client.Reader {
 		builder = builder.WithObjects(s)
 	}
 	return builder.Build()
+}
+
+func TestResolve_RunnerDigest(t *testing.T) {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "tuist", Name: "builders-fleet-gh-app"},
+		Data: map[string][]byte{
+			"app-id":          []byte("1"),
+			"installation-id": []byte("2"),
+			"private-key":     []byte("key"),
+		},
+	}
+	r := &GitHubAppResolver{Client: fakeClientWith(t, secret), Minter: &stubMinter{token: "token"}}
+	spec := &infrav1.GHActionsRunnerConfig{
+		GHOrg:           "tuist",
+		GHRunnerVersion: "2.337.0",
+		GHRunnerSHA256:  strings.Repeat("a", 64),
+		GHAppSecretName: "builders-fleet-gh-app",
+	}
+
+	cfg, err := r.Resolve(context.Background(), "tuist", spec)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if cfg.GHRunnerSHA256 != spec.GHRunnerSHA256 {
+		t.Fatalf("digest = %q, want the spec's", cfg.GHRunnerSHA256)
+	}
+
+	spec.GHRunnerVersion, spec.GHRunnerSHA256 = "2.339.1", ""
+	if _, err := r.Resolve(context.Background(), "tuist", spec); err == nil {
+		t.Fatal("a version without a digest must not resolve")
+	}
 }

@@ -36,6 +36,17 @@ import (
 	"github.com/tuist/tuist/infra/macos-host-bootstrap"
 )
 
+// legacyRunnerSHA256 holds the osx-arm64 archive digests of every
+// actions/runner version the chart pinned before it carried
+// ghRunnerSHA256, so a Machine created back then can still bootstrap a
+// replacement host. Don't add versions: newer Machines carry their own
+// digest. Delete it once no Machine lacks the field.
+var legacyRunnerSHA256 = map[string]string{
+	"2.334.0": "760899b29fd4e942076bcd1160a662bf83c15d9ce8a8cc466763aec7e582b21b",
+	"2.336.0": "8e8839c49b7060b6b2154f4931f815df330c27f167d53ef2239ee3dfce28b079",
+	"2.337.0": "5a2cd92908a93d7276a194e1de6008099f3e7946f3f8e14aa7a1a7b4a31fdec2",
+}
+
 // Resolver turns a `*infrav1.GHActionsRunnerConfig` declared on a
 // Machine into a fully-populated `*bootstrap.GHActionsRunnerConfig`
 // the host-side bootstrap can consume. Returning nil for both the
@@ -125,6 +136,16 @@ func (g *GitHubAppResolver) Resolve(
 			namespace, spec.GHAppSecretName, strings.Join(missing, ", "))
 	}
 
+	// Checked here rather than on the host: a failed bootstrap ends in the
+	// host being released and another one claimed, which can't fix a spec.
+	sha256 := spec.GHRunnerSHA256
+	if sha256 == "" {
+		sha256 = legacyRunnerSHA256[spec.GHRunnerVersion]
+	}
+	if sha256 == "" {
+		return nil, fmt.Errorf("ghRunnerSHA256 is required for actions/runner %s", spec.GHRunnerVersion)
+	}
+
 	token, err := g.Minter.MintRunnerRegistrationToken(ctx, creds, spec.GHOrg)
 	if err != nil {
 		return nil, fmt.Errorf("mint runner registration token via github app: %w", err)
@@ -133,6 +154,7 @@ func (g *GitHubAppResolver) Resolve(
 		GHOrg:                     spec.GHOrg,
 		GHRunnerLabels:            spec.GHRunnerLabels,
 		GHRunnerVersion:           spec.GHRunnerVersion,
+		GHRunnerSHA256:            sha256,
 		GHRunnerRegistrationToken: token,
 	}, nil
 }
