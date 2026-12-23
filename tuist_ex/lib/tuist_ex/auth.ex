@@ -27,7 +27,7 @@ defmodule TuistEx.Auth do
 
     case Lock.with_lock(lock_path(server_url, environment), fn ->
            with {:ok, path} <- credentials_path(server_url, environment),
-                do: save(path, credentials)
+                do: save(path, Map.put(credentials, "origin", origin(server_url)))
          end) do
       :ok -> :ok
       {:error, reason} -> Mix.raise(reason)
@@ -522,12 +522,14 @@ defmodule TuistEx.Auth do
     with {:ok, path} <- credentials_path(server_url, environment),
          {:ok, credentials} <- read(path),
          %{"accessToken" => access} <- credentials,
+         true <- belongs?(credentials, server_url),
          false <- Map.get(credentials, "rejected", false),
          true <- is_binary(access) and String.trim(access) != "" do
       if expired?(access) do
         Lock.with_lock(lock_path(server_url, environment), fn ->
           with {:ok, current} <- read(path),
                %{"accessToken" => token} <- current,
+               true <- belongs?(current, server_url),
                false <- Map.get(current, "rejected", false),
                true <- is_binary(token) and String.trim(token) != "" do
             if expired?(token), do: refresh(server_url, path, current), else: {:ok, token}
@@ -543,16 +545,37 @@ defmodule TuistEx.Auth do
     end
   end
 
+  # Files are named by host, so a project's `http://` URL or another port of the host finds the
+  # same file and must not receive its tokens. Files without an origin are still served: Tuist CLI
+  # 4.220 and earlier record none, so signing in again with them would not help.
+  defp belongs?(%{"origin" => stored}, server_url) when is_binary(stored),
+    do: stored == origin(server_url)
+
+  defp belongs?(_credentials, _server_url), do: true
+
+  # Scheme, host and port, in the form the CLI records in the file.
+  defp origin(server_url) do
+    uri = URI.parse(server_url)
+    "#{uri.scheme}://#{credential_host(uri.host)}:#{uri.port}"
+  end
+
+  # Recording a cleartext origin would make the CLI, which refuses it to files without one, accept it.
+  defp refreshed_origin(%{"origin" => stored}, _server_url), do: %{"origin" => stored}
+
+  defp refreshed_origin(_current, "https://" <> _ = server_url),
+    do: %{"origin" => origin(server_url)}
+
+  defp refreshed_origin(_current, _server_url), do: %{}
+
   defp refresh(server_url, path, %{"refreshToken" => refresh} = current)
        when is_binary(refresh) do
     case HTTP.request(:post, server_url <> "/api/auth/refresh_token", %{refresh_token: refresh}) do
       {:ok, 200, %{"access_token" => access, "refresh_token" => new_refresh}}
       when is_binary(access) and access != "" and is_binary(new_refresh) and new_refresh != "" ->
-        # The CLI records the origin it stored the session for and refuses it to other origins of the host.
         save(
           path,
           current
-          |> Map.take(["origin"])
+          |> refreshed_origin(server_url)
           |> Map.merge(%{"accessToken" => access, "refreshToken" => new_refresh})
         )
 

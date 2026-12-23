@@ -176,7 +176,8 @@ defmodule TuistEx.AuthTest do
 
     assert credentials(context.directory) == %{
              "accessToken" => "access",
-             "refreshToken" => "refresh"
+             "refreshToken" => "refresh",
+             "origin" => "https://tuist.example:443"
            }
 
     refute File.exists?(lock_path(context.directory))
@@ -276,7 +277,11 @@ defmodule TuistEx.AuthTest do
     end)
 
     assert :ok = Auth.login(url: "https://tuist.example", environment: environment)
-    assert credentials(context.directory) == %{"accessToken" => "access"}
+
+    assert credentials(context.directory) == %{
+             "accessToken" => "access",
+             "origin" => "https://tuist.example:443"
+           }
   end
 
   test "prefers a supplied workload token over provider detection", context do
@@ -292,7 +297,11 @@ defmodule TuistEx.AuthTest do
     end)
 
     assert :ok = Auth.login(url: "https://tuist.example", environment: environment)
-    assert credentials(context.directory) == %{"accessToken" => "access"}
+
+    assert credentials(context.directory) == %{
+             "accessToken" => "access",
+             "origin" => "https://tuist.example:443"
+           }
   end
 
   test "logs in with a supplied workload token without CI provider variables", context do
@@ -308,7 +317,11 @@ defmodule TuistEx.AuthTest do
     end)
 
     assert :ok = Auth.login(url: "https://tuist.example", environment: environment)
-    assert credentials(context.directory) == %{"accessToken" => "access"}
+
+    assert credentials(context.directory) == %{
+             "accessToken" => "access",
+             "origin" => "https://tuist.example:443"
+           }
   end
 
   test "supplied workload login forwards the target Tuist account", context do
@@ -516,7 +529,11 @@ defmodule TuistEx.AuthTest do
     end)
 
     assert :ok = Auth.login(url: "https://tuist.example", environment: environment)
-    assert credentials(context.directory) == %{"accessToken" => "access"}
+
+    assert credentials(context.directory) == %{
+             "accessToken" => "access",
+             "origin" => "https://tuist.example:443"
+           }
   end
 
   test "environment server address takes precedence over the command option", context do
@@ -762,31 +779,111 @@ defmodule TuistEx.AuthTest do
              Auth.token(url: "https://tuist.example", environment: context.environment)
   end
 
-  test "a refresh keeps the origin the CLI recorded for the session", context do
-    path = Path.join(context.directory, "config/tuist/credentials/tuist.example.json")
-    File.mkdir_p!(Path.dirname(path))
-
-    File.write!(
-      path,
-      JSON.encode!(%{
+  test "a refresh keeps the origin recorded for the session", context do
+    for {url, origin} <- [
+          {"https://tuist.example", "https://tuist.example:443"},
+          {"http://tuist.example", "http://tuist.example:80"}
+        ] do
+      write_credentials(context.directory, "tuist.example", %{
         "accessToken" => jwt(0),
         "refreshToken" => "refresh",
-        "origin" => "https://tuist.example:443"
+        "origin" => origin
       })
-    )
 
-    expect(HTTP, :request, fn :post, "https://tuist.example/api/auth/refresh_token", _ ->
-      {:ok, 200, %{"access_token" => "access", "refresh_token" => "next-refresh"}}
+      refresh_url = url <> "/api/auth/refresh_token"
+
+      expect(HTTP, :request, fn :post, ^refresh_url, _ ->
+        {:ok, 200, %{"access_token" => "access", "refresh_token" => "next-refresh"}}
+      end)
+
+      assert {:ok, "access"} = Auth.token(url: url, environment: context.environment)
+
+      assert credentials(context.directory) == %{
+               "accessToken" => "access",
+               "refreshToken" => "next-refresh",
+               "origin" => origin
+             }
+    end
+  end
+
+  test "a session stored for another origin of the host is neither sent nor refreshed", context do
+    reject(&HTTP.request/3)
+
+    for url <- ["http://tuist.example", "http://tuist.example:443", "https://tuist.example:8443"],
+        access <- [jwt(4_000_000_000), jwt(0)] do
+      stored = %{
+        "accessToken" => access,
+        "refreshToken" => "refresh",
+        "origin" => "https://tuist.example:443"
+      }
+
+      write_credentials(context.directory, "tuist.example", stored)
+
+      assert {:error, "Run `mix tuist.login` or set TUIST_TOKEN"} =
+               Auth.token(url: url, environment: context.environment)
+
+      assert {:error, "Run `mix tuist.login` or set TUIST_TOKEN"} =
+               Auth.reporting_token(url: url, environment: context.environment)
+
+      assert credentials(context.directory) == stored
+    end
+  end
+
+  test "a session is sent to the origin it was stored for", context do
+    access = jwt(4_000_000_000)
+
+    for {origin, host, url} <- [
+          {"https://tuist.example:443", "tuist.example", "https://tuist.example"},
+          {"https://tuist.example:443", "tuist.example", "https://TUIST.example.:443/"},
+          {"https://tuist.example:8443", "tuist.example", "https://tuist.example:8443"},
+          {"http://tuist.example:80", "tuist.example", "http://tuist.example"},
+          {"http://localhost:8080", "localhost", "http://localhost:8080"}
+        ] do
+      write_credentials(context.directory, host, %{"accessToken" => access, "origin" => origin})
+      assert {:ok, ^access} = Auth.token(url: url, environment: context.environment)
+    end
+  end
+
+  test "a session without an origin keeps working and records it when refreshed over HTTPS",
+       context do
+    access = jwt(4_000_000_000)
+
+    for {url, host, origin} <- [
+          {"https://tuist.example", "tuist.example", "https://tuist.example:443"},
+          {"https://tuist.example:8443", "tuist.example", "https://tuist.example:8443"},
+          {"http://tuist.example", "tuist.example", nil},
+          {"http://localhost:8080", "localhost", nil}
+        ] do
+      write_credentials(context.directory, host, %{"accessToken" => access})
+      assert {:ok, ^access} = Auth.token(url: url, environment: context.environment)
+
+      write_credentials(context.directory, host, %{
+        "accessToken" => jwt(0),
+        "refreshToken" => "refresh"
+      })
+
+      expect(HTTP, :request, fn :post, _, %{refresh_token: "refresh"} ->
+        {:ok, 200, %{"access_token" => access, "refresh_token" => "next-refresh"}}
+      end)
+
+      assert {:ok, ^access} = Auth.token(url: url, environment: context.environment)
+
+      stored = credentials(context.directory, host)
+      assert stored["refreshToken"] == "next-refresh"
+      assert stored["origin"] == origin
+    end
+  end
+
+  test "signing in to a plain HTTP server records its origin, so the session is used", context do
+    access = jwt(4_000_000_000)
+
+    expect(HTTP, :request, fn :post, "http://tuist.example/api/auth", _ ->
+      {:ok, 200, %{"access_token" => access, "refresh_token" => "refresh"}}
     end)
 
-    assert {:ok, "access"} =
-             Auth.token(url: "https://tuist.example", environment: context.environment)
-
-    assert credentials(context.directory) == %{
-             "accessToken" => "access",
-             "refreshToken" => "next-refresh",
-             "origin" => "https://tuist.example:443"
-           }
+    options = [url: "http://tuist.example", environment: context.environment]
+    assert :ok = Auth.login([email: "person@tuist.example", password: "secret"] ++ options)
+    assert {:ok, ^access} = Auth.token(options)
   end
 
   defp circleci(context) do
@@ -818,12 +915,18 @@ defmodule TuistEx.AuthTest do
     "header.#{payload}.signature"
   end
 
-  defp credentials(directory) do
-    directory
-    |> Path.join("config/tuist/credentials/tuist.example.json")
-    |> File.read!()
-    |> JSON.decode!()
+  defp credentials(directory, host \\ "tuist.example") do
+    directory |> credentials_path(host) |> File.read!() |> JSON.decode!()
   end
+
+  defp write_credentials(directory, host, credentials) do
+    path = credentials_path(directory, host)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(credentials))
+  end
+
+  defp credentials_path(directory, host),
+    do: Path.join(directory, "config/tuist/credentials/#{host}.json")
 
   defp lock_path(directory) do
     Path.join(directory, "state/tuist/auth-locks/token_https___tuist.example.lock")

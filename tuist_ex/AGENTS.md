@@ -264,6 +264,12 @@ dashboard presentation belong in `server/`.
   written to the shared credentials file: a runner that outlives the job would
   otherwise hand it to the next repository's job. Every failure on that path is
   an `{:error, message}`, never a raise, because reporting must stay silent.
+- The credentials file is named by host and shared by every Tuist client, so
+  `TuistEx.Auth` uses it only for the `origin` (scheme, host, port) it records.
+  Files without one are served to any origin, unlike in the CLI, because CLI
+  4.220 and earlier record none. Sign-in records it, and so does a refresh over
+  HTTPS; never record a cleartext origin on refresh. Reporting to
+  another origin of the host asks for a sign-in, never publishes unsigned.
 - Validate with `mix format --check-formatted`, `mix compile --warnings-as-errors`,
   `mix test --warnings-as-errors`, `mix hex.build`, and `mix docs --warnings-as-errors`.
 - The user guides are the Elixir pages under `server/priv/docs/en/guides/`
