@@ -108,7 +108,7 @@ mkdir "$out"
 printf package > "$out/Luft.$extension"
 PACKAGER
 (
-    apprun() { :; }
+    appimage_tools() { :; }
     nsis_tools() { :; }
     PATH="$temp/bin:$PATH" package "$temp/moved" false >/dev/null
 )

@@ -170,22 +170,33 @@ sign() {
     verify "$1" "$2"
 }
 
-# cargo-packager 0.11.7 downloads AppRun into its tool cache with mode 0764 and
-# copies it into the AppDir as is, while the appimagetool it pulls from the
-# plugin's `continuous` release rejects AppDir executables that others cannot
-# run (since build 370). It skips tools that already exist, so seed a verified
-# AppRun with mode 0755 at the path it would download to.
-apprun() {
-    local cache=${XDG_CACHE_HOME:-}
+# cargo-packager 0.11.7 downloads its AppImage tools without checking them, and
+# the plugin then downloads the runtime that starts every AppImage it writes.
+# cargo-packager keeps files that exist and the plugin uses LDAI_RUNTIME_FILE,
+# so seed verified ones. Take the plugin from a tagged release: upstream rebuilds
+# its `continuous` file every month. The runtime's changes with every upstream
+# merge, but the last tagged one extracts into directories other users can read.
+# Mode 0755 because AppRun is copied as is and every user must be able to run it.
+appimage_tools() {
+    local cache=${XDG_CACHE_HOME:-} sha256 name url
     [[ $cache == /* ]] || cache=$HOME/.cache
-    local path=$cache/.cargo-packager/AppImage/AppRun-x86_64
-    mkdir -p "$(dirname "$path")"
-    if ! echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $path" | sha256sum -c --status - 2>/dev/null; then
-        curl -fsSL --retry 3 -o "$path.tmp" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
-        echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $path.tmp" | sha256sum -c --status - || fail 'AppRun checksum mismatch'
-        mv "$path.tmp" "$path"
-    fi
-    chmod 0755 "$path"
+    cache=$cache/.cargo-packager/AppImage
+    mkdir -p "$cache"
+    while read -r sha256 name url; do
+        # Packaging patches linuxdeploy in place, so a used copy is fetched again.
+        if ! echo "$sha256  $cache/$name" | sha256sum -c --status - 2>/dev/null; then
+            curl -fsSL --retry 3 -o "$cache/$name.tmp" "https://github.com/$url"
+            echo "$sha256  $cache/$name.tmp" | sha256sum -c --status - || fail "$name checksum mismatch"
+            mv "$cache/$name.tmp" "$cache/$name"
+        fi
+        chmod 0755 "$cache/$name"
+    done <<'FILES'
+f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f AppRun-x86_64 tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+e762bea85c8eb0d4b3508d46e5c1f037f717d0f9303ae3b4aafc8b04991fa1ef linuxdeploy-x86_64.AppImage tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
+992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3 linuxdeploy-plugin-appimage.AppImage linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage
+617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46 runtime-x86_64 AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+FILES
+    export LDAI_RUNTIME_FILE=$cache/runtime-x86_64
 }
 
 # cargo-packager runs its own NSIS, not one on PATH, and unpacks a plugin archive
@@ -308,7 +319,7 @@ package() (
     if test "$fmt" = nsis; then stage=$(cd "$stage" && pwd -W); else stage=$(cd "$stage" && pwd); fi
     value=$(version "$ROOT") || exit 1
     config "$stage" "$target" "$value" "$release"
-    if test "$fmt" = appimage; then apprun; else nsis_tools; fi
+    if test "$fmt" = appimage; then appimage_tools; else nsis_tools; fi
     (
         while IFS= read -r name; do unset "$name"; done < <(compgen -A variable CARGO_PACKAGER_SIGN_)
         cargo-packager --config "$stage/packager.json"

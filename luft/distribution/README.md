@@ -27,6 +27,13 @@ mise's plugin for it is unpinned even with a lockfile. Do not add a
 `luft/mise.lock` unless it also locks Kotlin and a Java version pinned in
 `luft/mise.toml`: with a lockfile, Struo installs both with `--locked`, falls
 back to the host's tools when that fails, and `LuftAndroidWebSocketTests` fails.
+
+`release.sh` checks every file cargo-packager would otherwise download by its
+SHA-256. The AppImage runtime comes from upstream's `continuous` release, so
+Linux packaging stops with `runtime-x86_64 checksum mismatch` after an upstream
+update. Review the new commits in AppImage/type2-runtime, then update the hash
+in `appimage_tools`.
+
 Run packaging through `mise exec` so pinned tool paths remain
 available when the build changes into its staging directory outside the checkout.
 From `luft/`, on native Linux/Windows x86_64:
