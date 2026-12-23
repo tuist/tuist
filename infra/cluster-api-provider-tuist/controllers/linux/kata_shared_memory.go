@@ -55,17 +55,17 @@ WantedBy=multi-user.target
 `
 
 func kataHostConfigRevision(node *corev1.Node) string {
-	config := kataSharedMemoryScript + kataSharedMemoryUnit + kataVirtiofsSysctl + kataVirtiofsDropIn + kataSandboxCgroupDropIn + kataNeedrestartConf + kataMemoryHighResetScript
+	config := kataSharedMemoryScript + kataSharedMemoryUnit + kataVirtiofsSysctl + kataVirtiofsDropIn + kataSandboxCgroupDropIn + kataNeedrestartConf + kataMemoryHighResetScript + kataDisableVhostNetDropIn
 	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(config)), node.Status.NodeInfo.BootID)
 }
 
 // Runs on existing Kata hosts. Restarting the shared-memory oneshot only
-// verifies/grows the mount, the virtiofsd and sandbox cgroup settings apply to
+// verifies/grows the mount, the vhost-net, virtiofsd and sandbox cgroup settings apply to
 // pods started afterwards, and the needrestart override applies to the next
 // upgrade; it never restarts containerd, kubelet, or a VM.
 func renderKataHostConfigRepairScript(opts linuxCloudInitOptions) string {
 	sudo, _ := escalation(opts.BootstrapUser)
-	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataNeedrestartSetup(sudo) + kataMemoryHighRemoval(sudo)
+	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataDisableVhostNetSetup(sudo) + kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataNeedrestartSetup(sudo) + kataMemoryHighRemoval(sudo)
 }
 
 func kataSharedMemorySetup(sudo string) string {

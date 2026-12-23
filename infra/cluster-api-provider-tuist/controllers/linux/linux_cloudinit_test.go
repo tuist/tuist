@@ -431,6 +431,8 @@ func TestRenderLinux_KataRuntime(t *testing.T) {
 		kataVirtiofsDropIn,
 		// Kata 4.x defaults to host emptyDirs over virtiofs.
 		"disable_guest_empty_dir = false",
+		// CVE-2026-137688: runner VMs must not use vhost-net.
+		kataDisableVhostNetDropIn,
 		kataNeedrestartConf,
 		// Set on the handler itself: the earlier rewrite only touches what the
 		// generated default emitted, and this block is appended after it.
@@ -469,7 +471,7 @@ func TestRenderLinux_KataRuntime(t *testing.T) {
 
 	// Cache fleets: nothing kata anywhere, including the node labels.
 	withoutKata := renderLinuxBootstrapScript(opts)
-	for _, unwanted := range []string{"kata-static", "kata-qemu", "katacontainers.io/kata-runtime", "tuist-kata-shared-memory", "tuist-kata-virtiofs", "tuist-virtiofs", kataNeedrestartConfPath} {
+	for _, unwanted := range []string{"kata-static", "kata-qemu", "katacontainers.io/kata-runtime", "tuist-kata-shared-memory", "tuist-kata-virtiofs", "tuist-virtiofs", kataNeedrestartConfPath, kataDisableVhostNetDropInPath} {
 		if strings.Contains(withoutKata, unwanted) {
 			t.Errorf("cache-fleet render must not contain %q", unwanted)
 		}

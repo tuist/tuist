@@ -447,6 +447,16 @@ spec:
           owner: root:root
           path: /opt/kata/share/defaults/kata-containers/config.d/50-tuist-sandbox-cgroup.toml
           permissions: "0644"
+        # Keep in sync with controllers/linux/kata_disable_vhost_net.go.
+        # Mitigates CVE-2026-137688 by running virtio-net in QEMU's
+        # userspace datapath instead of vhost-net. Remove once a fixed
+        # QEMU is pinned.
+        - content: |
+            [hypervisor.qemu]
+            disable_vhost_net = true
+          owner: root:root
+          path: /opt/kata/share/defaults/kata-containers/config.d/50-tuist-disable-vhost-net.toml
+          permissions: "0644"
         # containerd's GitHub-released tarball does NOT ship a
         # systemd unit (the older cri-containerd-cni- bundle did,
         # the plain `containerd-` tarball does not). Without this,
