@@ -126,7 +126,9 @@
   `:bad_local_file_header`, and per-entry `:bad_crc`) to
   `{:error, :corrupt_archive}`. `ProcessBuildWorker` discards those jobs on
   the first attempt and marks the build as `failed_processing` right away,
-  since the archive is a bad upload and retries won't heal it. Other
+  since the archive is a bad upload and retries won't heal it. An activity log
+  whose gzip stream is damaged inside an intact archive is discarded the same way,
+  as `:corrupt_activity_log`; the parser reports it with exit code 3. Other
   extraction errors still bubble up as `{:error, reason}` so Oban retries
   them and the final attempt marks the build as `failed_processing`.
 - Archive contents are tenant-controlled. Never atomize keys read from them:

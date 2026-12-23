@@ -103,9 +103,10 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
         {:discard, :project_not_found}
 
       # A corrupt archive, or one that extracts past the size limits, is a bad
-      # upload that retries won't heal.
-      {:error, reason} when reason in [:corrupt_archive, :archive_too_large] ->
-        Logger.warning("Build processing discarded: build #{build_id} archive is unusable (#{reason})")
+      # upload that retries won't heal. So is a damaged activity log: extraction
+      # verified its checksum, so the client uploaded it that way.
+      {:error, reason} when reason in [:corrupt_archive, :archive_too_large, :corrupt_activity_log] ->
+        Logger.warning("Build processing discarded: build #{build_id} upload is unusable (#{reason})")
         mark_failed_build_processing(build_id, project_id, account_id, build_metadata)
         {:discard, reason}
 

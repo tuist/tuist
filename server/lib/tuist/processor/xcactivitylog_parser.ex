@@ -20,6 +20,9 @@ defmodule Tuist.Processor.XCActivityLogParser do
   @timeout to_timeout(minute: 4)
   @delay_to_sigkill to_timeout(second: 5)
 
+  # Must match the exit code in `XCActivityLogParserCommand.swift`.
+  @corrupt_log_status 3
+
   # The parser reads files customers upload, so it starts without the server's
   # environment, which holds its credentials. That keeps them out of its own
   # memory and crash reports. It runs as the same user, so it is no sandbox:
@@ -42,7 +45,8 @@ defmodule Tuist.Processor.XCActivityLogParser do
   ## Returns
 
     * The return value of `consume` on successful parsing
-    * `{:error, reason}` - If parsing fails
+    * `{:error, :corrupt_activity_log}` - If the log's compressed data is truncated or damaged
+    * `{:error, reason}` - If parsing fails for any other reason
   """
   def parse(xcactivitylog_path, cas_analytics_db_path, legacy_cas_metadata_path, xcode_cache_upload_enabled, consume) do
     output_path = Path.join(System.tmp_dir!(), "xcactivitylog_#{System.unique_integer([:positive])}.json")
@@ -162,6 +166,9 @@ defmodule Tuist.Processor.XCActivityLogParser do
       # until the trap is fixed, not a transient failure worth retrying.
       {:ok, {output, status}} when status > 128 ->
         {:error, {:parser_crashed, status, String.trim(output)}}
+
+      {:ok, {_output, @corrupt_log_status}} ->
+        {:error, :corrupt_activity_log}
 
       {:ok, {output, _status}} ->
         {:error, String.trim(output)}

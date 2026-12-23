@@ -70,6 +70,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerArchiveTest do
     end
   end
 
+  test "discards a damaged activity log inside a valid archive on the first attempt and marks the build as failed" do
+    expect(XCActivityLogParser, :parse, fn _path, _, _, false, _consume -> {:error, :corrupt_activity_log} end)
+    expect(Builds, :get_build, fn @build_id, [project_id: 123] -> {:error, :not_found} end)
+    expect(Builds, :create_build, fn %{id: @build_id, status: "failed_processing"} = attrs -> {:ok, attrs} end)
+
+    assert {:discard, :corrupt_activity_log} = ProcessBuildWorker.perform(job(1))
+  end
+
   # A kilobyte-sized upload whose entry declares 1 KiB but inflates to 64 MiB.
   @tag archive_error: :zip_bomb
   test "discards an archive that inflates past the size it declares and marks the build as failed" do

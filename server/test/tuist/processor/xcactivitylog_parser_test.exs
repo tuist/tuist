@@ -130,6 +130,12 @@ defmodule Tuist.Processor.XCActivityLogParserTest do
     assert {:error, "unsupported log version"} = parse()
   end
 
+  test "distinguishes a log whose compressed data is damaged from other parser errors" do
+    install_parser(~S|echo "log.xcactivitylog is damaged" >&2; exit 3|)
+
+    assert {:error, :corrupt_activity_log} = parse()
+  end
+
   test "handles repeated immediate exits after writing diagnostics" do
     install_parser(~S|echo "unsupported log version" >&2; exit 1|)
 
