@@ -898,7 +898,8 @@ defmodule Tuist.Runners.WorkflowJobs do
         head_sha: j.head_sha,
         enqueued_at: j.enqueued_at,
         inserted_at: j.inserted_at,
-        requested_dispatch_label: j.requested_dispatch_label
+        requested_dispatch_label: j.requested_dispatch_label,
+        runner_image: j.runner_image
       }
     )
     |> exclude_accounts(ineligible_account_ids)

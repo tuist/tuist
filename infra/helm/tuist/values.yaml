@@ -4175,8 +4175,13 @@ runnersFleetLinux:
   # creates one Pod per queued job, running that job's image with the agent
   # from agentImage. Needs agentImage and runnersController.sidecarImage;
   # without them no pool renders and the server refuses such profiles.
+  #
+  # switchWarmRunners gives the shapes' default pools the agent too, so a warm
+  # runner takes an account-image job by switching to its image, and the image
+  # pools create no Pods. Turning it on or off rolls the idle runners.
   accountImagePools:
     enabled: false
+    switchWarmRunners: false
   shapeRuntimeClass: "kata-qemu"
   shapeAutoscaling:
     enabled: true

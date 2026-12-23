@@ -591,6 +591,18 @@ defmodule Tuist.Runners.Catalog do
   end
 
   @doc """
+  The `-images` pool whose jobs the warm runners of `fleet_name` take by
+  switching image, or `nil`. Only a Linux shape's default pool has one, and
+  only while `runnersFleetLinux.accountImagePools.switchWarmRunners` is on. The
+  jobs then count as the shape pool's demand and the image pool creates nothing.
+  """
+  def switch_image_pool(fleet_name) when is_binary(fleet_name) do
+    if Tuist.Environment.runner_linux_image_switch?() and
+         Enum.any?(shapes(:linux), &(pool_name(Map.put(&1, :platform, :linux)) == fleet_name)),
+       do: fleet_name <> @image_pool_suffix
+  end
+
+  @doc """
   `fleet_name` prefixes that identify `platform` jobs in
   `runner_jobs.fleet_name`. Used by the platform filter + the
   per-platform analytics grouping so profile-dispatched jobs surface

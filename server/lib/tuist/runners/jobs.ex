@@ -379,8 +379,12 @@ defmodule Tuist.Runners.Jobs do
       )
       when is_binary(fleet_name) and is_list(ineligible_account_ids) and is_list(excluded_repositories) and
              is_list(excluded_workflow_job_ids) and is_integer(k) and k > 0 do
+    # Only a Pod that can switch image may take the image pool's jobs.
+    {image_switch?, opts} = Keyword.pop(opts, :image_switch, false)
+    image_pool = if image_switch?, do: Catalog.switch_image_pool(fleet_name)
+
     WorkflowJobs.pick_queued_top_k(
-      Catalog.claimable_fleet_names(fleet_name),
+      Catalog.claimable_fleet_names(fleet_name) ++ List.wrap(image_pool),
       ineligible_account_ids,
       excluded_repositories,
       excluded_workflow_job_ids,

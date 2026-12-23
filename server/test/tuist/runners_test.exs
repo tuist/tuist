@@ -185,6 +185,69 @@ defmodule Tuist.RunnersTest do
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
+    test "a warm Pod with the agent bundle also looks for its shape's account-image jobs" do
+      image = "ghcr.io/tuist/tuist-linux-runner@sha256:current"
+
+      pod =
+        "pod-1"
+        |> pod_with_image(image)
+        |> put_in(["metadata", "annotations"], %{"tuist.dev/agent-image" => "ghcr.io/tuist/agent@sha256:a"})
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod} end)
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:ok, pool_with_image(image)} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", _, _, _, _, [image_switch: true] -> {:error, :empty} end)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    # It may have been switched to an account's image already.
+    test "a Pod that cannot be read takes no job while warm runners switch image" do
+      stub(Tuist.Environment, :runner_linux_image_switch?, fn -> true end)
+
+      stub(Catalog, :shapes, fn
+        :linux -> [%{vcpus: 4, memory_gb: 16, key: "4vcpu-16gb", default?: true, pool_dispatch_label: ""}]
+        :macos -> []
+      end)
+
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb"
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", fleet)}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:error, :timeout} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      expect(Jobs, :pick_queued_top_k, fn ^fleet, _, _, _, _, [runner_image: nil] -> {:error, :empty} end)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    # Its dispatch failed after the switch, so it is idle on another
+    # account's image and must not be handed the next job.
+    test "drains a Pod that was switched to a job's image and polls again" do
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+
+      pod =
+        "pod-1"
+        |> pod_with_image(image)
+        |> put_in(["metadata", "annotations"], %{"tuist.dev/switched-image" => image})
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "refuses a Pod that is already gone before attempting a claim" do
       expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
         {:ok, sa_with_pool_label("pod-1", "fleet-a")}
@@ -730,6 +793,62 @@ defmodule Tuist.RunnersTest do
       # binds the job to `runs-on: tuist-default`.
       assert "tuist-default" in labels
       refute "shape-linux-4vcpu-16gb" in labels
+    end
+
+    test "switches a warm Pod to the job's account image before it gets the credential" do
+      account = account_fixture()
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+      candidate = account |> candidate_with_label("tuist-default") |> Map.put(:runner_image, image)
+      test_pid = self()
+      stub_dispatch_path(account, candidate, test_pid)
+
+      stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", patch ->
+        if patch["spec"], do: send(test_pid, {:switched, patch})
+        {:ok, %{}}
+      end)
+
+      assert {:ok, _result} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:switched,
+                      %{
+                        "metadata" => %{"annotations" => %{"tuist.dev/switched-image" => ^image}},
+                        "spec" => %{"containers" => [%{"name" => "runner", "image" => ^image}]}
+                      }}
+
+      assert %{image: ^image} =
+               Repo.get_by!(RunnerSession, workflow_job_id: candidate.workflow_job_id)
+    end
+
+    test "hands the job back when the Pod's image cannot be switched" do
+      account = account_fixture()
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+      candidate = account |> candidate_with_label("tuist-default") |> Map.put(:runner_image, image)
+      workflow_job_id = candidate.workflow_job_id
+
+      stub(K8sClient, :get_pod, fn _, _ -> {:ok, pod_with_image("pod-1", "ghcr.io/tuist/r@sha256:current")} end)
+      stub(K8sClient, :get_service_account, fn _, _ -> {:ok, sa_with_pool_label("pod-1", "fleet-a")} end)
+      stub(K8sClient, :get_runner_pool, fn _, _ -> {:error, :not_found} end)
+      stub(Jobs, :pick_queued_top_k, fn _, _, _, _, _ -> {:ok, [candidate]} end)
+      stub(Claims, :attempt, fn _, _, _, _, _, _ -> {:ok, %{claimed_at: DateTime.utc_now()}} end)
+      stub(Jobs, :record_claimed, fn _, _, _ -> :ok end)
+
+      stub(Dispatch, :pool_summary_by_name, fn _ ->
+        {:ok, %{dispatch_label: "shape-linux-4vcpu-16gb", runner_labels: ["self-hosted"]}}
+      end)
+
+      stub(VCS, :get_github_app_installation_for_account, fn _ ->
+        {:ok, %{installation_id: 42, client_url: "https://github.com"}}
+      end)
+
+      stub(GitHubClient, :generate_jit_config, fn _, _, %{name: name} ->
+        {:ok, %{encoded_jit_config: "jit-blob", runner_name: name}}
+      end)
+
+      stub(K8sClient, :patch_pod, fn _, _, patch -> if patch["spec"], do: {:error, :timeout}, else: {:ok, %{}} end)
+      reject(&Claims.mark_running/3)
+      expect(Claims, :release, fn ^workflow_job_id, _claimed_at, "dispatch_failed" -> :ok end)
+
+      assert {:error, :image_switch_failed} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
     test "stamps only the account label on a macOS Pod once the dispatch commits" do
@@ -2510,6 +2629,36 @@ defmodule Tuist.RunnersTest do
 
       assert %{queued: 3, images: [%{image: "img-b", queued: 2}, %{image: "img-a", queued: 1}]} =
                Runners.scaling_signals_for_fleet(fleet)
+    end
+
+    test "counts account-image jobs for the shape pool, and none for the image pool, while warm runners switch" do
+      account = account_fixture()
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
+      stub(Tuist.Environment, :runner_linux_image_switch?, fn -> true end)
+
+      stub(Catalog, :shapes, fn
+        :linux -> [%{vcpus: 4, memory_gb: 16, key: "4vcpu-16gb", default?: true, pool_dispatch_label: ""}]
+        :macos -> []
+      end)
+
+      shape_pool = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb"
+      image_pool = shape_pool <> "-images"
+      resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+      queue_job(account, 94_001, image_pool, resources, "tuist-custom")
+      queue_job(account, 94_002, shape_pool, resources, "tuist-default")
+
+      assert %{queued: 2} = Runners.scaling_signals_for_fleet(shape_pool)
+      assert %{queued: 0, withheld: 0, images: []} = Runners.scaling_signals_for_fleet(image_pool)
+
+      # A Pod without the agent bundle has no runner to start in the job's image.
+      assert {:ok, [%{workflow_job_id: 94_002}]} = Jobs.pick_queued_top_k(shape_pool, [], [], [], 20)
+
+      assert {:ok, [%{workflow_job_id: 94_001}, %{workflow_job_id: 94_002}]} =
+               Jobs.pick_queued_top_k(shape_pool, [], [], [], 20, image_switch: true)
+
+      # Another Ubuntu release's pool is not the image jobs' shape pool.
+      assert {:error, :empty} =
+               Jobs.pick_queued_top_k(shape_pool <> "-ubuntu-22-04", [], [], [], 20, image_switch: true)
     end
 
     # Warm runners past what the pool's accounts can claim hold seats that

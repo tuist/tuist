@@ -910,7 +910,9 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("build pod: %w", err)
 	}
 	podtemplate.WithDispatchTLS(pod, r.DispatchTLSURL, r.DispatchCAConfigMap)
-	if image != "" && r.AccountImagePullSecret != "" {
+	// A warm Pod with the agent bundle may be switched to an account image, and
+	// imagePullSecrets cannot be added once it exists.
+	if (image != "" || pool.Spec.AgentImage != "") && r.AccountImagePullSecret != "" {
 		pod.Spec.ImagePullSecrets = append(pod.Spec.ImagePullSecrets, corev1.LocalObjectReference{Name: r.AccountImagePullSecret})
 	}
 	r.preferCacheVolumeNode(ctx, pool, pod, queuePosition)
@@ -1392,6 +1394,11 @@ func guestVCPUsOf(pod *corev1.Pod) int32 {
 func isStaleImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
 	// An image pool's Pods each run their job's image, never spec.image.
 	if pool.Spec.ImagePool || len(pod.Spec.Containers) == 0 {
+		return false
+	}
+	// Neither does a warm Pod the server switched to its job's image. It stays
+	// Pending until its runner starts, when a stale Pod would be reaped.
+	if pod.Annotations[podtemplate.SwitchedImageAnnotation] != "" {
 		return false
 	}
 	return pod.Spec.Containers[0].Image != pool.Spec.Image

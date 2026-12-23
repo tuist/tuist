@@ -456,6 +456,10 @@ environment.
             - name: TUIST_RUNNER_LINUX_IMAGE_POOLS
               value: "1"
             {{- end }}
+            {{- if include "tuist.runnersLinuxImageSwitch" $ }}
+            - name: TUIST_RUNNER_LINUX_IMAGE_SWITCH
+              value: "1"
+            {{- end }}
             # The Ubuntu releases the shape pools above run on, limited to
             # those with an image, so profiles only offer an OS with pools.
             {{- $serverOSVersions := list }}

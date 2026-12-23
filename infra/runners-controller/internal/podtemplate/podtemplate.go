@@ -1054,6 +1054,11 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 // pool whose `agentImage` changes retires its Pods like an image change.
 const AgentImageAnnotation = "tuist.dev/agent-image"
 
+// SwitchedImageAnnotation holds the account image the server switched a warm
+// Pod's runner container to for the job it claimed (`switch_image/4` in
+// server/lib/tuist/runners.ex). Only Pods with an agent bundle are switched.
+const SwitchedImageAnnotation = "tuist.dev/switched-image"
+
 const (
 	// MacosSandboxWarmLabel marks a darwin RunnerPool, and its Pods, as
 	// pre-booted macOS sandbox VMs instead of CI runners.

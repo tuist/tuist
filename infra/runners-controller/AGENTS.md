@@ -1469,6 +1469,13 @@ block-rootfs hosts), which the image's first Pod on the host otherwise spends
 36 to 41 s on, unless the Kata thin pool has under 40% free
 (`cmd/cache-volumes/image_unpack.go`).
 
+With `accountImagePools.switchWarmRunners` (off by default), Helm sets
+`agentImage` on the shapes' default pools too, and the server switches a warm
+Pod's `runner` image to its job's instead of the image pool creating a Pod.
+Such Pods carry the account registry's pull Secret from the start, since
+`imagePullSecrets` cannot change later, and one annotated
+`tuist.dev/switched-image` is never stale on image.
+
 The containers:
 
 - **`poller` init container** — the only container that mounts the

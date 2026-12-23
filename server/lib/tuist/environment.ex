@@ -2757,6 +2757,10 @@ defmodule Tuist.Environment do
   # RunnerPool, so profiles can select account images only where a pool runs them.
   def runner_linux_image_pools?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_POOLS") == "1"
 
+  # Set by the chart when the shapes' warm runners carry the agent bundle and
+  # can switch to a job's account image (`Tuist.Runners.Catalog.switch_image_pool/1`).
+  def runner_linux_image_switch?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_SWITCH") == "1"
+
   @doc """
   Kubernetes namespace the sandboxd DaemonSet runs in. The node
   WebSocket endpoint only accepts ServiceAccount tokens reviewed

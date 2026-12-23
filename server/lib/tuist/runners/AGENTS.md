@@ -263,6 +263,14 @@ and tart-kubelet call it.
   oldest first, within each account's headroom and the pool's dispatchable
   count. The controller creates one Pod per job from it.
 - An image a profile references cannot be deleted (409).
+- With `runnersFleetLinux.accountImagePools.switchWarmRunners` (off by default,
+  `TUIST_RUNNER_LINUX_IMAGE_SWITCH`), a warm Pod of the shape's default pool
+  that carries the agent bundle (`tuist.dev/agent-image`) also claims
+  `-images` jobs. `switch_image/4` patches its `runner` container's image after
+  minting and before the credential reaches the Pod: kubelet restarts a
+  runner container that already started, and the one-time credential is then
+  spent. A Pod with `tuist.dev/switched-image` never takes another job. The
+  jobs count as the shape pool's demand, and `-images` pools report none.
 
 ## API jobs
 

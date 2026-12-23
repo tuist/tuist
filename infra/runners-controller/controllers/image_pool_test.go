@@ -107,16 +107,27 @@ func TestCreateRunner_AccountImagePodsNameTheRegistryPullSecret(t *testing.T) {
 		AccountImagePullSecret: "tuist-account-image-registry-pull",
 	}
 
+	// A warm Pod with the agent bundle can be switched to an account image
+	// later, when the Secret can no longer be added; one without cannot.
+	switchable := newImagePool(1)
+	switchable.Name, switchable.Spec.ImagePool = "warm", false
+	plain := switchable.DeepCopy()
+	plain.Name, plain.Spec.AgentImage = "plain", ""
+
 	withImage, err := r.createRunner(context.Background(), pool, 0, imageA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	poolImage, err := r.createRunner(context.Background(), pool, 0, "")
+	warm, err := r.createRunner(context.Background(), switchable, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutAgent, err := r.createRunner(context.Background(), plain, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	for name, want := range map[string]int{withImage: 1, poolImage: 0} {
+	for name, want := range map[string]int{withImage: 1, warm: 1, withoutAgent: 0} {
 		pod := &corev1.Pod{}
 		if err := c.Get(context.Background(), nn(pool.Namespace, name), pod); err != nil {
 			t.Fatal(err)

@@ -143,6 +143,17 @@ func TestIsStaleImage(t *testing.T) {
 	}
 }
 
+// The server switches a warm Pod's image before its runner starts, while the
+// Pod is still Pending; read as stale, it would be reaped with its job.
+func TestIsStaleImage_SwitchedToItsJobsImage(t *testing.T) {
+	pool := newPool("p", "ghcr.io/tuist/tuist-runner@sha256:new", 1)
+	pod := newRunnerPod("p-runner-x", "ghcr.io/acme/ci@sha256:job", corev1.PodPending, "p")
+	pod.Annotations = map[string]string{podtemplate.SwitchedImageAnnotation: "ghcr.io/acme/ci@sha256:job"}
+	if isStaleImage(pod, pool) {
+		t.Fatal("a Pod switched to its job's image must not be stale")
+	}
+}
+
 func TestIsStaleImage_EmptyContainers(t *testing.T) {
 	// Defensive: a Pod that somehow has no containers shouldn't be
 	// classified as stale (it isn't a runner Pod we'd want to delete).

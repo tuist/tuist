@@ -2403,6 +2403,16 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/*
+Whether the shapes' warm runners switch to a job's account image: "true" or
+empty. The server's TUIST_RUNNER_LINUX_IMAGE_SWITCH follows the same answer.
+*/}}
+{{- define "tuist.runnersLinuxImageSwitch" -}}
+{{- if and (include "tuist.runnersLinuxImagePools" .) (dig "accountImagePools" "switchWarmRunners" false .Values.runnersFleetLinux) -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "tuist.runnersLinuxOSVersions" -}}
 {{- $values := .Values.runnersFleetLinux -}}
 {{- $entries := $values.osVersions | default list -}}
@@ -2431,6 +2441,9 @@ true
 {{- if not $agentImage -}}
 {{- $image = "" -}}
 {{- end -}}
+{{- end -}}
+{{- if and $isDefault (include "tuist.runnersLinuxImageSwitch" $) -}}
+{{- $agentImage = $values.agentImage -}}
 {{- end -}}
 {{- if or $isDefault $image -}}
 {{- $result = append $result (dict "osVersion" $osVersion "tag" $tag "default" $isDefault "image" $image "agentImage" $agentImage "autoscaling" (.autoscaling | default dict)) -}}

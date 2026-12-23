@@ -169,6 +169,8 @@ defmodule Tuist.Runners do
   # the open-loop time stagger this replaced drained on a fixed 30s
   # cadence that was far shorter than a multi-minute image pull.
   @operator_drain_label "tuist.dev/runner-operator-drain"
+  @switched_image_annotation "tuist.dev/switched-image"
+  @agent_image_annotation "tuist.dev/agent-image"
   @drain_eligible_label "tuist.dev/drain-eligible"
   @max_claim_attempts_per_dispatch 16
   @mint_hold_ttl to_timeout(minute: 1)
@@ -831,6 +833,18 @@ defmodule Tuist.Runners do
     end
   end
 
+  # The account-image jobs the shape pool's own runners take by switching
+  # image, by account. They are that pool's demand, as a candidate's routed
+  # jobs are its line's, and their image pool then reports none.
+  defp switch_image_jobs(fleet_name) do
+    case Catalog.switch_image_pool(fleet_name) do
+      nil -> %{}
+      image_pool -> Jobs.queued_routed_count_by_account(image_pool)
+    end
+  end
+
+  defp switched_away?(fleet_name), do: Catalog.image_pool?(fleet_name) and Tuist.Environment.runner_linux_image_switch?()
+
   # An image pool's runner Pods each run one job's image, so the controller
   # creates them per image: the dispatchable queued jobs counted by image,
   # oldest first, each account up to its headroom and all of them up to the
@@ -969,11 +983,18 @@ defmodule Tuist.Runners do
   # capped in that case, so nothing is withheld.
   defp dispatchable_queued_count(fleet_name) do
     queued_by_account =
-      Map.merge(
-        Jobs.queued_count_by_fleet_and_account(fleet_name),
-        routed_to_candidate(fleet_name),
-        fn _account_id, own, routed -> own + routed end
-      )
+      if switched_away?(fleet_name) do
+        %{}
+      else
+        Enum.reduce(
+          [
+            Jobs.queued_count_by_fleet_and_account(fleet_name),
+            routed_to_candidate(fleet_name),
+            switch_image_jobs(fleet_name)
+          ],
+          &Map.merge(&1, &2, fn _account_id, own, routed -> own + routed end)
+        )
+      end
 
     raw = queued_by_account |> Map.values() |> Enum.sum()
 
@@ -1470,7 +1491,7 @@ defmodule Tuist.Runners do
       namespace,
       sa_name,
       fleet_name,
-      # Whole, so the retry keeps to the jobs this Pod may run.
+      # Whole, so the retry keeps to the jobs this Pod may run (`claim_scope/1`).
       pod,
       retry_context,
       candidate,
@@ -1579,8 +1600,8 @@ defmodule Tuist.Runners do
          excluded_workflow_job_ids
        ) do
     picked =
-      case Map.get(pod, :runner_image, :any) do
-        :any ->
+      case claim_scope(pod) do
+        [] ->
           Jobs.pick_queued_top_k(
             fleet_name,
             excluded_account_ids,
@@ -1589,15 +1610,14 @@ defmodule Tuist.Runners do
             volume_affinity_top_k()
           )
 
-        # An image pool's Pod takes only jobs of the image it runs.
-        runner_image ->
+        scope ->
           Jobs.pick_queued_top_k(
             fleet_name,
             excluded_account_ids,
             excluded_repositories,
             excluded_workflow_job_ids,
             volume_affinity_top_k(),
-            runner_image: runner_image
+            scope
           )
       end
 
@@ -1628,6 +1648,17 @@ defmodule Tuist.Runners do
 
     note_poll(fleet_name, node_name, result)
     result
+  end
+
+  # An image pool's Pod takes only jobs of the image it runs; a Pod that can
+  # switch image also takes its shape's account-image jobs.
+  defp claim_scope(%{image_switch: true}), do: [image_switch: true]
+
+  defp claim_scope(pod) do
+    case Map.get(pod, :runner_image, :any) do
+      :any -> []
+      runner_image -> [runner_image: runner_image]
+    end
   end
 
   # Leaves a young job to an idle runner on a Mac with no running job, on the
@@ -1741,6 +1772,10 @@ defmodule Tuist.Runners do
              :ok <- stamp_owner_label(namespace, pod_name, account),
              {:ok, credential, runner_name} <-
                mint_credential(account, candidate, name_prefix, dispatch_label, runner_labels),
+             # Before the credential reaches the Pod: kubelet restarts a runner
+             # container that already started when its image changes, and the
+             # restarted one could not reuse the one-time credential.
+             {:ok, switched_image} <- switch_image(namespace, pod_name, fleet_name, candidate),
              :ok <- Claims.mark_running(candidate.workflow_job_id, runner_name, claim.claimed_at),
              :ok <- record_running_safe(candidate.workflow_job_id, runner_name),
              # Last, so only a Pod that receives its credential is recorded: an
@@ -1776,7 +1811,7 @@ defmodule Tuist.Runners do
             memory_gb: resources.memory_gb,
             pod_name: pod_name,
             node_name: node_name,
-            image: Map.get(context, :image),
+            image: switched_image || Map.get(context, :image),
             runner_name: runner_name,
             executed_workflow_job_id: if(assigned_job?, do: candidate.workflow_job_id),
             repository: Map.get(candidate, :repository, ""),
@@ -1950,6 +1985,42 @@ defmodule Tuist.Runners do
   defp stamp_owner_label(namespace, pod_name, account) do
     patch = %{"metadata" => %{"labels" => %{@owner_label => account.name}}}
     patch_pod_labels(namespace, pod_name, patch, @owner_label_stamp_attempts)
+  end
+
+  # A warm shape runner takes an account-image job by running the job's image:
+  # its runner container does not exist until the poller exits, so patching the
+  # image is enough. The annotation, set in the same patch, keeps the Pod from
+  # taking another job should this dispatch still fail (`switched?/1`), and the
+  # controller from reading its image as stale. Unlike the label stamps this
+  # must succeed: on the wrong image the job would run in the wrong environment.
+  defp switch_image(namespace, pod_name, fleet_name, candidate) do
+    image = Map.get(candidate, :runner_image)
+
+    if is_binary(image) and not Catalog.image_pool?(fleet_name) do
+      patch = %{
+        "metadata" => %{"annotations" => %{@switched_image_annotation => image}},
+        "spec" => %{"containers" => [%{"name" => "runner", "image" => image}]}
+      }
+
+      case K8sClient.patch_pod(namespace, pod_name, patch) do
+        {:ok, _pod} ->
+          {:ok, image}
+
+        {:error, :not_found} ->
+          {:error, :pod_retiring}
+
+        {:error, reason} ->
+          Logger.warning("runners: could not switch the runner image; handing the job back",
+            pod: pod_name,
+            workflow_job_id: candidate.workflow_job_id,
+            reason: inspect(reason)
+          )
+
+          {:error, :image_switch_failed}
+      end
+    else
+      {:ok, nil}
+    end
   end
 
   # A dispatch that fails after the stamp returns the job to the queue but the
@@ -2453,9 +2524,10 @@ defmodule Tuist.Runners do
     end
   end
 
-  # An image pool's Pod without a readable image takes no job.
+  # A Pod that may run an account's image takes no job while it is unreadable.
   defp unreadable_pod(fleet_name) do
-    runner_image = if Catalog.image_pool?(fleet_name), do: nil, else: :any
+    may_run_account_image? = Catalog.image_pool?(fleet_name) or Catalog.switch_image_pool(fleet_name) != nil
+    runner_image = if may_run_account_image?, do: nil, else: :any
     {:ok, %{node_name: nil, runner_image: runner_image, image: nil}}
   end
 
@@ -2471,12 +2543,26 @@ defmodule Tuist.Runners do
   # A Pod carries the account label once its dispatch has committed.
   defp committed?(pod), do: is_binary(get_in(pod, ["metadata", "labels", @account_label]))
 
+  defp switched?(pod), do: is_binary(get_in(pod, ["metadata", "annotations", @switched_image_annotation]))
+
+  # The controller annotates a Pod with the agent bundle it injected. Without
+  # the bundle a job's image has no runner to start.
+  defp image_switch?(pod), do: get_in(pod, ["metadata", "annotations", @agent_image_annotation]) not in [nil, ""]
+
   defp operator_drain?(pod), do: get_in(pod, ["metadata", "labels", @operator_drain_label]) == "true"
 
   defp check_image_staleness(namespace, fleet_name, pod) do
-    seen = %{node_name: node_name_of(pod), runner_image: :any, image: runner_image_of(pod)}
+    seen = %{
+      node_name: node_name_of(pod),
+      runner_image: :any,
+      image: runner_image_of(pod),
+      image_switch: image_switch?(pod)
+    }
 
-    with {:ok, pool} <- K8sClient.get_runner_pool(namespace, fleet_name),
+    # A Pod switched to a job's image whose dispatch then failed no longer runs
+    # the pool's image, so it must not take another job.
+    with false <- switched?(pod),
+         {:ok, pool} <- K8sClient.get_runner_pool(namespace, fleet_name),
          {:ok, pool_image} <- pool_image(pool),
          {:ok, pod_image} <- pod_image(pod) do
       cond do
@@ -2504,9 +2590,13 @@ defmodule Tuist.Runners do
           {:error, :drain}
       end
     else
+      true ->
+        {:error, :drain}
+
       # Pool lookup / image parse failed but we have the Pod; degrade to "not
       # stale" with the Pod's node for affinity.
-      _ -> {:ok, seen}
+      _ ->
+        {:ok, seen}
     end
   end
 
