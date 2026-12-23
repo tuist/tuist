@@ -803,6 +803,28 @@ func TestPauseWhileDisksLoadKeepsRunning(t *testing.T) {
 	}
 }
 
+// The worker learns that its disks still load, and only then.
+func TestWorkerIsToldWhileDisksLoad(t *testing.T) {
+	for _, loading := range []bool{true, false} {
+		h := newHarness(t)
+		h.create(t, testID, 0)
+		sb, err := h.m.get(testID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb.mu.Lock()
+		sb.disksPending = loading
+		sb.mu.Unlock()
+		if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: testID, Env: map[string]string{"KEPT": "yes"}}); err != nil {
+			t.Fatal(err)
+		}
+		env, _ := h.launcher.Last().Agent.RequestsOf("exec")[0]["env"].(map[string]any)
+		if _, told := env[protocol.DisksLoadingEnv]; told != loading || env["KEPT"] != "yes" {
+			t.Fatalf("loading=%t: worker env %v", loading, env)
+		}
+	}
+}
+
 func TestRecover(t *testing.T) {
 	h := newHarness(t)
 	base := filepath.Join(h.jailBase, "firecracker")

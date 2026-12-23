@@ -805,6 +805,10 @@ type CheckoutGrant struct {
 	Path string `json:"path"`
 }
 
+// DisksLoadingEnv is set for a worker that starts while its sandbox's disks
+// still arrive from an archive, when each first read waits on object storage.
+const DisksLoadingEnv = "SBX_DISKS_LOADING"
+
 // The worker environment a host adds for a checkout grant. The guest copies
 // the master's tree to CheckoutPathEnv before the worker's own work starts and,
 // after it, exports the objects of CheckoutCommitEnv's commit to the host. On

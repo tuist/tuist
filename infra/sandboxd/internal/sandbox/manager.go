@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -2260,9 +2261,17 @@ func (m *Manager) StartWorker(ctx context.Context, args protocol.StartWorkerArgs
 	sb.meta.FinishedWorkID = ""
 	fresh := sb.fresh && sb.inflight == 0
 	sb.fresh = false
+	disksLoading := sb.disksPending
 	meta := sb.meta
 	sb.mu.Unlock()
 
+	if disksLoading {
+		args.Env = maps.Clone(args.Env)
+		if args.Env == nil {
+			args.Env = map[string]string{}
+		}
+		args.Env[protocol.DisksLoadingEnv] = "1"
+	}
 	log := m.log.With("sandbox", args.SandboxID, "process", "sbx-worker")
 	logLines := newLineLogger(log)
 	key, keyed := m.workspaceKey(meta, args.Checkout)

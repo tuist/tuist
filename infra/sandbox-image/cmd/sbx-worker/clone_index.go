@@ -30,6 +30,10 @@ import (
 
 const indexPollInterval = 5 * time.Millisecond
 
+// disksLoadingEnv is sandboxd's protocol.DisksLoadingEnv: the disks still
+// arrive from an archive.
+const disksLoadingEnv = "SBX_DISKS_LOADING"
+
 type keptIndex struct {
 	gitDir, saved string
 	// config is .git/config's modification time before the runner replaces it.
@@ -40,8 +44,16 @@ type keptIndex struct {
 // for a sandbox's first runner: with an index its reset deletes new files that
 // were staged, and a later one finds a session's. The runner creates _sessions
 // before it touches a clone.
+//
+// Not while the disks still load either: the refresh reads every file, about
+// 670 MiB with the reset on tuist/tuist against 255 MiB for the full reset
+// alone, and took 13 to 17 s in production (2026-12).
 func keepIndexes(ctx context.Context, logger *slog.Logger, baseDir string, credential *syscall.Credential) []keptIndex {
 	if _, err := os.Lstat(filepath.Join(baseDir, "_sessions")); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if os.Getenv(disksLoadingEnv) != "" {
+		logger.Info("clone index not kept: the disks are still loading")
 		return nil
 	}
 	gitDirs, _ := filepath.Glob(filepath.Join(baseDir, "*", "*", ".git"))

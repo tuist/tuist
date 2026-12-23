@@ -114,3 +114,12 @@ func TestCloneIndexIsNotKeptWithStagedChanges(t *testing.T) {
 		t.Fatalf("kept %d indexes", len(kept))
 	}
 }
+
+// Reading every file would wait on a disk that is still loading.
+func TestCloneIndexIsNotKeptWhileTheDisksLoad(t *testing.T) {
+	base, _, _ := staleClone(t)
+	t.Setenv(disksLoadingEnv, "1")
+	if kept := keepIndexes(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), base, nil); len(kept) != 0 {
+		t.Fatalf("kept %d indexes", len(kept))
+	}
+}
