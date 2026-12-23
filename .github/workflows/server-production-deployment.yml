@@ -148,9 +148,8 @@ jobs:
       # subject ships straight to production via the production-hotfix leg and
       # skips the canary cascade. The deploy-tail jobs (canary, production,
       # production-hotfix) all gate on this one output, so the marker format
-      # lives in exactly one place instead of three inline contains() checks
-      # with inverted logic.
-      is-hotfix: ${{ contains(github.event.head_commit.message, '(hotfix)') }}
+      # lives in exactly one place, cascade-hotfix.sh. The body never counts.
+      is-hotfix: ${{ steps.hotfix.outputs.is-hotfix }}
       superseded: ${{ steps.supersede.outputs.superseded }}
     steps:
       # Without a workflow-level lock every push starts a run. A push whose run
@@ -186,6 +185,11 @@ jobs:
           # full-history fetch costs ~60s on the warm runner workspace against
           # ~7s blobless.
           filter: blob:none
+      - id: hotfix
+        if: steps.supersede.outputs.superseded != 'true'
+        env:
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: bash .github/scripts/cascade-hotfix.sh
       # Every deploy leg needs this job, so a version collision from two
       # PRs merged independently stops before canary migrates.
       - name: Check migration versions are unique

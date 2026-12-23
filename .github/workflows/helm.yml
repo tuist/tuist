@@ -46,11 +46,13 @@ on:
       - .github/scripts/trusted-proxies-preflight*
       - .github/scripts/cascade-order-guard*
       - .github/scripts/cascade-queue-guard*
+      - .github/scripts/cascade-hotfix*
       - .github/scripts/sandboxd-upgrade*
       - .github/scripts/cilium-health-pairs*
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
+      - .github/workflows/server-production-deployment.yml
       - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
@@ -74,11 +76,13 @@ on:
       - .github/scripts/trusted-proxies-preflight*
       - .github/scripts/cascade-order-guard*
       - .github/scripts/cascade-queue-guard*
+      - .github/scripts/cascade-hotfix*
       - .github/scripts/sandboxd-upgrade*
       - .github/scripts/cilium-health-pairs*
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
+      - .github/workflows/server-production-deployment.yml
       - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
@@ -415,6 +419,8 @@ jobs:
         run: bash .github/scripts/cascade-order-guard.test.sh
       - name: An older cascade run never pushes a newer one out of the canary queue
         run: bash .github/scripts/cascade-queue-guard.test.sh
+      - name: Only a marker in the commit subject skips canary
+        run: bash .github/scripts/cascade-hotfix.test.sh
       - name: In-place sandboxd upgrades hand over only to an armed daemon
         run: bash .github/scripts/sandboxd-upgrade.test.sh
       - name: Cilium rollouts read just-started, hung and stale agents as not known to pass
