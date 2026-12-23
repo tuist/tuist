@@ -119,4 +119,12 @@ defmodule TuistWeb.LargeBodyLimiterTest do
   test "lets bodies through when the limiter is not running" do
     assert LargeBodyLimiter.admit(:no_such_large_body_limiter, 50_000_000) == :ok
   end
+
+  test "holding? reflects whether the calling process took a share", %{name: name} do
+    refute LargeBodyLimiter.holding?()
+    assert LargeBodyLimiter.admit(name, 2_000_000) == :ok
+    assert LargeBodyLimiter.holding?()
+    assert LargeBodyLimiter.release_held() == :ok
+    refute LargeBodyLimiter.holding?()
+  end
 end

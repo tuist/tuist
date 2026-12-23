@@ -21,6 +21,7 @@ defmodule Tuist.Accounts.AgentAuth do
   alias Tuist.Accounts.AgentAuthSigningKey
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AgentRegistrationEvent
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserNotifier
@@ -470,6 +471,37 @@ defmodule Tuist.Accounts.AgentAuth do
   end
 
   def claimed_user_for_registration(_registration_id), do: nil
+
+  @doc """
+  Whether `subject` is a credential of an anonymous registration that has not
+  been claimed by a real user: a pre-claim `POST /agent/auth` API key, or an
+  anonymous protocol access token. Anyone can mint one without logging in, and
+  until it is claimed it is not treated as a signed-in user, so callers that
+  gate a privilege on a real credential (such as inflating a compressed request
+  body past the pre-authentication limit) exclude it. An unclaimed anonymous
+  API key keeps authenticating after its claim window expires (its registration
+  turns `:expired` but the token has no expiry), so any status other than
+  `:claimed` counts. Claimed registrations, ordinary account and project
+  tokens, and user sessions all return false.
+  """
+  def preclaim_anonymous_credential?(%AuthenticatedAccount{agent_registration_id: id}) when is_binary(id) do
+    unclaimed_anonymous_registration?(dynamic([r], r.id == ^id))
+  end
+
+  def preclaim_anonymous_credential?(%AuthenticatedAccount{token_id: token_id}) when is_binary(token_id) do
+    unclaimed_anonymous_registration?(dynamic([r], r.account_token_id == ^token_id))
+  end
+
+  def preclaim_anonymous_credential?(_subject), do: false
+
+  defp unclaimed_anonymous_registration?(match) do
+    Repo.exists?(
+      from(r in AgentRegistration,
+        where: ^match,
+        where: r.registration_type == :anonymous and r.status != :claimed
+      )
+    )
+  end
 
   def create_registration(
         %{email: email, requested_credential_type: requested_credential_type, claim_view_url: claim_view_url} = attrs

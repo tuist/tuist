@@ -1,8 +1,10 @@
 defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
   use ExUnit.Case, async: true
+  use Mimic
 
   import Plug.Conn
 
+  alias Plug.Parsers.ParseError
   alias TuistWeb.LargeBodyLimiter
   alias TuistWeb.Plugs.BoundedParsersPlug
   alias TuistWeb.Plugs.DeflateBodyReader
@@ -19,7 +21,35 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
         length: 50_000_000
       )
 
-    %{name: name, opts: opts}
+    # Options whose body reader also gates inflation past 1 MB, as the endpoint's do.
+    gated_opts =
+      BoundedParsersPlug.init(
+        parsers: [:json],
+        json_decoder: Phoenix.json_library(),
+        body_reader: {DeflateBodyReader, :read_body, [[anonymous_inflated_length: 1_000_000, large_body_limiter: name]]},
+        length: 50_000_000
+      )
+
+    %{name: name, opts: opts, gated_opts: gated_opts}
+  end
+
+  defp deflate(data) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+    compressed = IO.iodata_to_binary([:zlib.deflate(z, data), :zlib.deflate(z, [], :finish)])
+    :zlib.close(z)
+    compressed
+  end
+
+  # A credential-free report on a self-hosted instance that allows them is the
+  # one path that inflates past 1 MB without a database lookup, so it drives the
+  # reserve-before-inflate path in a unit test.
+  defp post_network_report(body, opts) do
+    :post
+    |> Plug.Test.conn("/api/projects/acme/app/gradle/builds", body)
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("content-encoding", "deflate")
+    |> BoundedParsersPlug.call(opts)
   end
 
   defp post(body, opts) do
@@ -56,7 +86,47 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
   end
 
   test "gives the share back when the body fails to parse", %{name: name, opts: opts} do
-    assert_raise Plug.Parsers.ParseError, fn -> post("{" <> String.duplicate("a", 2_000_000), opts) end
+    assert_raise ParseError, fn -> post("{" <> String.duplicate("a", 2_000_000), opts) end
+    assert :sys.get_state(name).used == 0
+  end
+
+  test "reserves the inflated body's exact size, held until the response is sent", %{name: name, gated_opts: opts} do
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
+    # A 47 KB compressed body that inflates to ~2 MB takes exactly ~2 MB of the
+    # budget, not the whole 50 MB length, so concurrent uploads are not refused.
+    body = deflate(large_body(2_000_000))
+
+    conn = post_network_report(body, opts)
+    assert byte_size(conn.body_params["padding"]) == 2_000_000
+    used = :sys.get_state(name).used
+    assert used > 2_000_000 and used < 2_100_000
+
+    send_resp(conn, 200, "")
+    assert :sys.get_state(name).used == 0
+  end
+
+  test "reserves before inflating, so a full budget refuses the body with a 503", %{name: name, gated_opts: opts} do
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
+    test = self()
+
+    holder = spawn(fn -> send(test, {:held, LargeBodyLimiter.admit(name, 5_000_000)}) && Process.sleep(:infinity) end)
+    assert_receive {:held, :ok}
+
+    # The body is invalid JSON: were it inflated before the budget check it
+    # would raise a parse error, not a 503. A 503 proves the reserve came first.
+    invalid = deflate("{" <> String.duplicate(" ", 2_000_000))
+    conn = post_network_report(invalid, opts)
+    assert conn.status == 503
+    assert get_resp_header(conn, "retry-after") == ["5"]
+
+    Process.exit(holder, :kill)
+  end
+
+  test "gives the reserved budget back when the inflated body fails to parse", %{name: name, gated_opts: opts} do
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
+    invalid = deflate("{" <> String.duplicate(" ", 2_000_000))
+
+    assert_raise ParseError, fn -> post_network_report(invalid, opts) end
     assert :sys.get_state(name).used == 0
   end
 

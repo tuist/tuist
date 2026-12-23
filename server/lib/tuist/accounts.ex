@@ -139,6 +139,7 @@ defmodule Tuist.Accounts do
   defdelegate agent_auth_service_jwks(), to: AgentAuth, as: :service_jwks
   defdelegate claimed_agent_registration_user(account_token_id), to: AgentAuth, as: :claimed_user_for_account_token
   defdelegate claimed_protocol_agent_user(registration_id), to: AgentAuth, as: :claimed_user_for_registration
+  defdelegate preclaim_anonymous_agent_credential?(subject), to: AgentAuth, as: :preclaim_anonymous_credential?
   defdelegate create_agent_registration(attrs), to: AgentAuth, as: :create_registration
   defdelegate create_protocol_agent_registration(attrs), to: AgentAuth, as: :create_protocol_registration
   defdelegate initiate_protocol_agent_claim(attrs), to: AgentAuth, as: :initiate_protocol_claim

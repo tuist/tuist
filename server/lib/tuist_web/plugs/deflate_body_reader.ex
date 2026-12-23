@@ -47,10 +47,17 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
     |> admit(reader_opts)
   end
 
-  # With `large_body_limiter:`, a large body waits for room in the node's
-  # budget before it is parsed (`TuistWeb.LargeBodyLimiter`).
+  # With `large_body_limiter:`, a large body takes a share of the node's budget
+  # before it is parsed (`TuistWeb.LargeBodyLimiter`). A compressed body that
+  # inflates past the anonymous limit already reserved its exact inflated size
+  # up front (`reserve_large_inflate!/4`), measured without allocating the
+  # bytes, so a burst of tiny gzip bombs cannot each hold tens of megabytes
+  # before any is refused; nothing more to take here. Every other large body
+  # (uncompressed, or compressed within the anonymous limit) takes its share
+  # now that it is in memory.
   defp admit({:ok, body, conn} = result, reader_opts) do
     with {:ok, limiter} <- Keyword.fetch(reader_opts, :large_body_limiter),
+         false <- LargeBodyLimiter.holding?(),
          {:error, :overloaded} <- LargeBodyLimiter.admit(limiter, byte_size(body)) do
       raise LargeBodyLimiter.OverloadedError, conn: conn
     else
@@ -78,7 +85,7 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
     limit = Keyword.get(opts, :length, 8_000_000)
 
     with {:ok, compressed, conn} <- read_compressed_body(conn, opts, limit, [], 0) do
-      case inflate_within(conn, compressed, limit, anonymous_limit, window_bits) do
+      case inflate_within(conn, compressed, limit, anonymous_limit, window_bits, reader_opts) do
         {:ok, body} -> {:ok, body, conn}
         :too_large -> {:more, "", conn}
         :invalid -> {:error, :invalid_deflate_body}
@@ -87,20 +94,43 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   end
 
   # Inflating to the smaller limit first keeps small bodies, such as most Git
-  # history uploads, from costing a credential lookup.
-  defp inflate_within(conn, compressed, limit, anonymous_limit, window_bits)
+  # history uploads, from costing a credential lookup. Before inflating past
+  # that limit, reserve the node's budget for the whole `:length`: the inflated
+  # size is not known yet, and reserving before allocating the bytes is what
+  # bounds how much memory concurrent large inflations hold.
+  defp inflate_within(conn, compressed, limit, anonymous_limit, window_bits, reader_opts)
        when is_integer(anonymous_limit) and anonymous_limit < limit do
     case inflate(compressed, anonymous_limit, window_bits) do
       :too_large ->
-        if may_inflate_past_anonymous_limit?(conn), do: inflate(compressed, limit, window_bits), else: :too_large
+        if may_inflate_past_anonymous_limit?(conn) do
+          # Measure the inflated size without allocating it, reserve exactly
+          # that much of the budget, then inflate for real. Reserving the real
+          # size (not the whole `:length`) keeps legitimate concurrent uploads
+          # admitted while still reserving before the bytes exist.
+          with {:ok, size} <- inflate_size(compressed, limit, window_bits) do
+            reserve_large_inflate!(conn, size, reader_opts)
+            inflate(compressed, limit, window_bits)
+          end
+        else
+          :too_large
+        end
 
       result ->
         result
     end
   end
 
-  defp inflate_within(_conn, compressed, limit, _anonymous_limit, window_bits),
+  defp inflate_within(_conn, compressed, limit, _anonymous_limit, window_bits, _reader_opts),
     do: inflate(compressed, limit, window_bits)
+
+  defp reserve_large_inflate!(conn, size, reader_opts) do
+    with {:ok, limiter} <- Keyword.fetch(reader_opts, :large_body_limiter),
+         {:error, :overloaded} <- LargeBodyLimiter.admit(limiter, size) do
+      raise LargeBodyLimiter.OverloadedError, conn: conn
+    else
+      _ -> :ok
+    end
+  end
 
   defp may_inflate_past_anonymous_limit?(conn) do
     if network_report?(conn) do
@@ -112,8 +142,12 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
 
   defp authenticated?(conn) do
     with token when is_binary(token) <- TuistWeb.Authentication.get_authorization_token_from_conn(conn),
-         %{subject: subject} <- Tuist.Authentication.authenticated_subject_snapshot(token) do
-      Tuist.Authentication.resource_allowed?(subject, conn.request_path)
+         %{subject: subject} <- Tuist.Authentication.authenticated_subject_snapshot(token),
+         true <- Tuist.Authentication.resource_allowed?(subject, conn.request_path) do
+      # An unclaimed anonymous agent registration is not a signed-in user
+      # (auth.md): anyone can mint one without logging in, so it must not earn
+      # the large-inflation privilege a real credential does.
+      not Tuist.Accounts.preclaim_anonymous_agent_credential?(subject)
     else
       _ -> false
     end
@@ -141,12 +175,18 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
     end
   end
 
-  defp inflate(compressed, limit, window_bits) do
+  # Decodes the body. `inflate_size/3` runs the same decode but keeps nothing,
+  # so it measures the inflated size in constant memory; the body reader uses
+  # it to reserve the node's budget before `inflate/3` allocates the bytes.
+  defp inflate(compressed, limit, window_bits), do: run_inflate(compressed, limit, window_bits, :build)
+  defp inflate_size(compressed, limit, window_bits), do: run_inflate(compressed, limit, window_bits, :measure)
+
+  defp run_inflate(compressed, limit, window_bits, mode) do
     z = :zlib.open()
 
     try do
       :ok = init_inflate(z, window_bits)
-      inflate_chunks(z, :zlib.safeInflate(z, compressed), [], 0, limit)
+      inflate_chunks(z, :zlib.safeInflate(z, compressed), [], 0, limit, mode)
     rescue
       ErlangError -> :invalid
     after
@@ -160,7 +200,7 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   defp init_inflate(z, 31), do: :zlib.inflateInit(z, 31, :reset)
   defp init_inflate(z, window_bits), do: :zlib.inflateInit(z, window_bits)
 
-  defp inflate_chunks(z, {status, output}, acc, size, limit) do
+  defp inflate_chunks(z, {status, output}, acc, size, limit, mode) do
     size = size + IO.iodata_length(output)
 
     cond do
@@ -171,10 +211,14 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
       # `inflateEnd` raises unless the stream (and a gzip trailer) is complete.
       status == :finished ->
         :ok = :zlib.inflateEnd(z)
-        {:ok, IO.iodata_to_binary([acc, output])}
+        case mode do
+          :build -> {:ok, IO.iodata_to_binary([acc, output])}
+          :measure -> {:ok, size}
+        end
 
       true ->
-        inflate_chunks(z, :zlib.safeInflate(z, []), [acc, output], size, limit)
+        acc = if mode == :build, do: [acc, output], else: []
+        inflate_chunks(z, :zlib.safeInflate(z, []), acc, size, limit, mode)
     end
   end
 end

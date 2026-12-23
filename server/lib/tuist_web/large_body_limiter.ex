@@ -13,8 +13,12 @@ defmodule TuistWeb.LargeBodyLimiter do
   wait; the CLI, `tuist_ex` and the Gradle plugin retry those. Waiting bodies
   are already read, so the bytes waiting are capped at the budget too.
 
-  `TuistWeb.Plugs.DeflateBodyReader` takes the share once it has the whole
-  (inflated) body, and `TuistWeb.Plugs.BoundedParsersPlug` gives it back
+  `TuistWeb.Plugs.DeflateBodyReader` takes the share for an uncompressed body
+  once it has it, and for a compressed body that inflates past the
+  pre-authentication limit it measures the inflated size in constant memory and
+  reserves exactly that before inflating, so a burst of tiny gzip bombs cannot
+  each hold tens of megabytes before any is refused.
+  `TuistWeb.Plugs.BoundedParsersPlug` gives the share back
   before the response is sent, or when parsing fails. A share whose request
   process dies is given back too, and a request process taking a share gives
   back any it still holds, since one HTTP/1 connection process serves its
@@ -59,6 +63,9 @@ defmodule TuistWeb.LargeBodyLimiter do
   end
 
   def admit(_name, _bytes), do: :ok
+
+  @doc "Whether the calling process currently holds a share."
+  def holding?, do: Process.get(@slot_key) != nil
 
   @doc "Gives back the share the calling process holds, if any."
   def release_held do

@@ -362,6 +362,14 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
              |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
 
       assert_error_sent(413, fn -> "Bearer not-a-credential" |> deflated_conn.() |> post(url, body) end)
+
+      # An unclaimed anonymous agent registration can be minted without logging
+      # in, so it must not earn the large-inflation privilege a real credential
+      # does: the body is refused at the pre-authentication limit (TUIST-X1-05).
+      {:ok, %{credential: anonymous_key}} =
+        Tuist.Accounts.create_agent_registration(%{registration_type: :anonymous, requested_credential_type: :api_key})
+
+      assert_error_sent(413, fn -> "Bearer #{anonymous_key}" |> deflated_conn.() |> post(url, body) end)
     end
 
     test "take at most the project's window of commits, in one request", %{conn: conn, user: user, project: project} do

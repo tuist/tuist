@@ -7578,6 +7578,110 @@ defmodule Tuist.AccountsTest do
     end
   end
 
+  describe "preclaim_anonymous_agent_credential?/1" do
+    test "is true for an unclaimed anonymous API key and false once it is claimed" do
+      {:ok, result} =
+        Accounts.create_agent_registration(%{
+          registration_type: :anonymous,
+          requested_credential_type: :api_key,
+          registration_ip: "127.0.0.1"
+        })
+
+      subject = Authentication.authenticated_subject(result.credential)
+      assert %AuthenticatedAccount{token_id: token_id} = subject
+      assert is_binary(token_id)
+      assert Accounts.preclaim_anonymous_agent_credential?(subject)
+
+      registration = Repo.get!(AgentRegistration, result.registration.id)
+      user = AccountsFixtures.user_fixture()
+      token = Repo.get!(AccountToken, registration.account_token_id)
+      {:ok, _} = token |> Ecto.Changeset.change(account_id: user.account.id) |> Repo.update()
+
+      {:ok, _} =
+        registration
+        |> Ecto.Changeset.change(status: :claimed, claimed_by_user_id: user.id, claimed_at: DateTime.utc_now(:second))
+        |> Repo.update()
+
+      refute Accounts.preclaim_anonymous_agent_credential?(%{subject | account: Repo.reload(subject.account)})
+    end
+
+    test "stays true after the claim window expires, since the API key keeps working" do
+      {:ok, result} =
+        Accounts.create_agent_registration(%{
+          registration_type: :anonymous,
+          requested_credential_type: :api_key,
+          registration_ip: "127.0.0.1"
+        })
+
+      subject = Authentication.authenticated_subject(result.credential)
+
+      # The claim window lapses: the registration turns :expired but the API key
+      # has no expiry and still authenticates, so it must still be excluded.
+      {:ok, _} =
+        result.registration
+        |> Ecto.Changeset.change(status: :expired)
+        |> Repo.update()
+
+      assert Accounts.preclaim_anonymous_agent_credential?(subject)
+    end
+
+    test "is true for an anonymous protocol token keyed by its registration id" do
+      user = AccountsFixtures.user_fixture()
+
+      {:ok, {account_token, _}} =
+        Accounts.create_account_token(%{
+          account: user.account,
+          created_by_account: user.account,
+          scopes: ["mcp"],
+          name: "proto"
+        })
+
+      {:ok, registration} =
+        %{
+          registration_type: :anonymous,
+          status: :pending,
+          requested_credential_type: :access_token,
+          email: "agent-proto@agents.tuist.local",
+          claim_token_hash: :crypto.hash(:sha256, "proto-#{System.unique_integer([:positive])}"),
+          claim_token_expires_at: DateTime.add(DateTime.utc_now(:second), 600, :second),
+          account_token_id: account_token.id
+        }
+        |> AgentRegistration.create_anonymous_changeset()
+        |> Repo.insert()
+
+      subject = %AuthenticatedAccount{account: user.account, scopes: ["mcp"], agent_registration_id: registration.id}
+
+      assert Accounts.preclaim_anonymous_agent_credential?(subject)
+
+      {:ok, _} = registration |> Ecto.Changeset.change(status: :claimed, claimed_by_user_id: user.id) |> Repo.update()
+
+      refute Accounts.preclaim_anonymous_agent_credential?(subject)
+    end
+
+    test "is false for an ordinary account token and other subjects" do
+      user = AccountsFixtures.user_fixture()
+
+      {:ok, {account_token, _}} =
+        Accounts.create_account_token(%{
+          account: user.account,
+          created_by_account: user.account,
+          scopes: ["mcp"],
+          name: "ordinary"
+        })
+
+      refute Accounts.preclaim_anonymous_agent_credential?(%AuthenticatedAccount{
+               account: user.account,
+               scopes: ["mcp"],
+               token_id: account_token.id
+             })
+
+      # A project token and a user session resolve to non-account subjects, which
+      # the gate treats as real credentials.
+      refute Accounts.preclaim_anonymous_agent_credential?(nil)
+      refute Accounts.preclaim_anonymous_agent_credential?(user)
+    end
+  end
+
   defp sso_enforced_organization_fixture(opts \\ []) do
     sso_organization_id =
       Keyword.get(opts, :sso_organization_id, "sso-org-#{TuistTestSupport.Utilities.unique_integer(6)}.com")
