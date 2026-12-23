@@ -25,8 +25,8 @@ public class GraphTraverser: GraphTraversing {
     public var dependencies: [GraphDependency: Set<GraphDependency>] { graph.dependencies }
 
     private let graph: Graph
-    private let conditionCache = ConditionCache()
-    private let conditionalTargets: Set<GraphDependency>
+    private typealias ConditionsBySource = [GraphDependency: PlatformCondition.CombinationResult]
+    private let conditionCaches: [GraphDependency: ThreadSafe<ConditionsBySource>]
     private let precompiledSwiftMacroExecutablesCache = GraphCache<GraphDependency, Set<String>>()
     private let precompiledDynamicLibrariesAndFrameworksCache = GraphCache<GraphDependency, [GraphDependency]>()
     private let linkableDependenciesCache = GraphCache<LinkableDependenciesKey, Set<GraphDependencyReference>>()
@@ -65,32 +65,29 @@ public class GraphTraverser: GraphTraversing {
 
     public required init(graph: Graph) {
         self.graph = graph
-        conditionalTargets = Self.computeConditionalTargets(graph: graph)
+        conditionCaches = Self.makeConditionCaches(graph: graph)
     }
 
-    private static func computeConditionalTargets(graph: Graph) -> Set<GraphDependency> {
+    private static func makeConditionCaches(
+        graph: Graph
+    ) -> [GraphDependency: ThreadSafe<ConditionsBySource>] {
         if graph.dependencyConditions.isEmpty {
-            return []
+            return [:]
         }
-        let directConditionalTargets = Set(graph.dependencyConditions.keys.map { [$0.from, $0.to] }.joined())
-        var stack = Array(directConditionalTargets)
-        var visited = Set<GraphDependency>()
-        var references = Set<GraphDependency>()
+        var stack = Array(Set(graph.dependencyConditions.keys.flatMap { [$0.from, $0.to] }))
+        var caches: [GraphDependency: ThreadSafe<ConditionsBySource>] = [:]
         while let node = stack.popLast() {
-            if visited.contains(node) {
+            if caches[node] != nil {
                 continue
             }
-            visited.insert(node)
-            if !directConditionalTargets.contains(node) {
-                references.insert(node)
-            }
-            if let deps = graph.dependencies[node] {
-                for dep in deps where !visited.contains(dep) {
-                    stack.append(dep)
+            caches[node] = ThreadSafe([:])
+            if let dependencies = graph.dependencies[node] {
+                for dependency in dependencies where caches[dependency] == nil {
+                    stack.append(dependency)
                 }
             }
         }
-        return references.union(directConditionalTargets)
+        return caches
     }
 
     public var hasRemotePackages: Bool {
@@ -2011,75 +2008,65 @@ public class GraphTraverser: GraphTraversing {
     public func combinedCondition(
         to transitiveDependency: GraphDependency,
         from rootDependency: GraphDependency
-    )
-        -> PlatformCondition
-        .CombinationResult
-    {
-        if graph.dependencyConditions.isEmpty {
+    ) -> PlatformCondition.CombinationResult {
+        if conditionCaches.isEmpty {
             return .condition(nil)
         }
-
-        if !conditionalTargets.contains(rootDependency), !conditionalTargets.contains(transitiveDependency) {
-            return .condition(nil)
+        // The cached dependency set is closed over descendants of conditional edges.
+        guard let destinationCache = conditionCaches[transitiveDependency] else {
+            return conditionCaches[rootDependency] == nil ? .condition(nil) : .incompatible
         }
 
-        if let cached = conditionCache[(rootDependency, transitiveDependency)] {
+        return destinationCache.mutate { cache in
+            combinedCondition(to: transitiveDependency, from: rootDependency, cache: &cache)
+        }
+    }
+
+    private func combinedCondition(
+        to transitiveDependency: GraphDependency,
+        from root: GraphDependency,
+        cache: inout ConditionsBySource
+    ) -> PlatformCondition.CombinationResult {
+        if let cached = cache[root] {
             return cached
         }
+        // Caching leaf misses could retain a source entry for every unrelated destination.
+        guard let dependencies = graph.dependencies[root], !dependencies.isEmpty else { return .incompatible }
 
-        // if we're at a leaf dependency, there is nothing else to traverse.
-        guard let dependencies = graph.dependencies[rootDependency] else { return .incompatible }
-
-        let result: PlatformCondition.CombinationResult
-        let xcframework = transitiveDependency.xcframeworkDependency
         let hasDirectDependency = dependencies.contains(transitiveDependency)
+        let xcframework = transitiveDependency.xcframeworkDependency
+        var result = PlatformCondition.CombinationResult.incompatible
 
         // Signature normalization can coalesce direct and transitive XCFramework references.
         // Preserve direct-edge precedence for other dependency kinds.
-        if hasDirectDependency,
-           xcframework == nil || graph.dependencyConditions[(rootDependency, transitiveDependency)] == nil
-        {
-            result = .condition(graph.dependencyConditions[(rootDependency, transitiveDependency)])
-        } else {
-            // Capture the filters that could be applied to intermediate dependencies
-            // A --> (.ios) B --> C : C should have the .ios filter applied due to B
-            let filters = dependencies.map { node -> PlatformCondition.CombinationResult in
-                let currentCondition = graph.dependencyConditions[(rootDependency, node)]
-                if node == transitiveDependency {
-                    return .condition(currentCondition)
-                }
-                // Dynamic linkers absorb static dependencies; source dynamic targets also link their own frameworks.
-                // Precompiled dynamic frameworks still propagate their dynamic dependencies to the consumer.
-                if hasDirectDependency,
-                   canDependencyLinkStaticProducts(dependency: node),
-                   node.isTarget || xcframework?.linking == .static
-                {
-                    return .incompatible
-                }
-                let transitive = combinedCondition(to: transitiveDependency, from: node)
-                switch transitive {
-                case .incompatible:
-                    return .incompatible
-                case let .condition(.some(condition)):
-                    return condition.intersection(currentCondition)
-                case .condition:
-                    return .condition(currentCondition)
-                }
+        if hasDirectDependency {
+            let direct = graph.dependencyConditions[(root, transitiveDependency)]
+            result = .condition(direct)
+            if xcframework == nil || direct == nil {
+                cache[root] = result
+                return result
             }
-
-            // Union our filters because multiple paths could lead to the same dependency (e.g. AVFoundation)
-            //  A --> (.ios) B --> C
-            //  A --> (.macos) D --> C
-            // C should have `[.ios, .macos]` set for filters to satisfy both paths
-            let transitiveFilters = filters.compactMap { $0 }
-                .reduce(PlatformCondition.CombinationResult.incompatible) { result, condition in
-                    result.combineWith(condition)
-                }
-
-            result = transitiveFilters
         }
 
-        conditionCache[(rootDependency, transitiveDependency)] = result
+        for node in dependencies where node != transitiveDependency {
+            // Dynamic linkers absorb static dependencies; source dynamic targets also link their own frameworks.
+            // Precompiled dynamic frameworks still propagate their dynamic dependencies to the consumer.
+            if hasDirectDependency,
+               canDependencyLinkStaticProducts(dependency: node),
+               node.isTarget || xcframework?.linking == .static
+            {
+                continue
+            }
+            guard case let .condition(condition) = combinedCondition(to: transitiveDependency, from: node, cache: &cache)
+            else { continue }
+
+            let edge = graph.dependencyConditions[(root, node)]
+            result = result.combineWith(condition?.intersection(edge) ?? .condition(edge))
+            if case .condition(nil) = result {
+                break
+            }
+        }
+        cache[root] = result
         return result
     }
 
