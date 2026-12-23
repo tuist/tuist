@@ -116,7 +116,55 @@ struct ManifestGraphLoaderTests {
 
         #expect(error?.names == ["Formatting", "Highlighting", "CasePathsMacrosSupport"])
     }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedSwiftVersionProvider)
+    func load_ignoresInvalidPackageSettings_whenNoProjectHasExternalDependencies() async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        try await FileSystem().touch(temporaryDirectory.appending(component: "Project.swift"))
+        try await FileSystem().makeDirectory(at: temporaryDirectory.appending(component: "Tuist"))
+
+        let manifestLoader = MockManifestLoading()
+        given(manifestLoader).validateHasRootManifest(at: .any).willReturn()
+        given(manifestLoader).register(plugins: .any).willReturn()
+        given(manifestLoader).loadWorkspace(at: .any, disableSandbox: .any)
+            .willReturn(Workspace(name: "Workspace", projects: ["."]))
+        given(manifestLoader).loadProject(at: .any, disableSandbox: .any).willReturn(Project(name: "App"))
+        given(manifestLoader).manifests(at: .any).willReturn([.project])
+        let configLoader = MockConfigLoading()
+        given(configLoader).loadConfig(path: .any).willReturn(.test())
+        let rootDirectoryLocator = MockRootDirectoryLocating()
+        given(rootDirectoryLocator).locate(from: .any).willReturn(temporaryDirectory)
+        let manifestFilesLocator = MockManifestFilesLocating()
+        given(manifestFilesLocator).locatePackageManifest(at: .any)
+            .willReturn(temporaryDirectory.appending(components: "Tuist", "Package.swift"))
+        let packageSettingsLoader = MockPackageSettingsLoader()
+        packageSettingsLoader.loadPackageSettingsStub = { _, _, _ in throw InvalidPackageSettings() }
+        let subject = ManifestGraphLoader(
+            configLoader: configLoader,
+            manifestLoader: manifestLoader,
+            recursiveManifestLoader: RecursiveManifestLoader(
+                manifestLoader: manifestLoader,
+                rootDirectoryLocator: rootDirectoryLocator
+            ),
+            converter: ManifestModelConverter(manifestLoader: manifestLoader),
+            graphLoader: GraphLoader(),
+            pluginsService: MockPluginService(),
+            swiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoaderSpy(),
+            graphLoaderLinter: CircularDependencyLinter(),
+            manifestLinter: ManifestLinter(),
+            workspaceMapper: SequentialWorkspaceMapper(mappers: []),
+            graphMapper: SequentialGraphMapper([]),
+            packageSettingsLoader: packageSettingsLoader,
+            manifestFilesLocator: manifestFilesLocator
+        )
+
+        let (graph, _, _, _) = try await subject.load(path: temporaryDirectory, disableSandbox: true)
+
+        #expect(graph.projects.values.map(\.name) == ["App"])
+    }
 }
+
+private struct InvalidPackageSettings: Error {}
 
 private struct CapturedExternalDependencyNames: Error {
     let names: Set<String>
