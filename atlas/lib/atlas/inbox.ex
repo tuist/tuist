@@ -99,11 +99,11 @@ defmodule Atlas.Inbox do
   def trusted_addresses(email) do
     case sender_address(email) do
       nil -> []
-      sender -> Enum.uniq([sender | signed_addresses(email, sender, to: "to", cc: "cc", reply_to: "reply-to")])
+      sender -> Enum.uniq([sender | signed_addresses(email, sender)])
     end
   end
 
-  defp signed_addresses(email, sender, fields) do
+  defp signed_addresses(email, sender) do
     domain = EmailParser.email_domain(sender)
 
     signed =
@@ -116,7 +116,7 @@ defmodule Atlas.Inbox do
     # Only addresses written in the header itself count. The parser fills an
     # empty To from the SMTP envelope, which no signature covers, and reads
     # addresses out of some quoted display names.
-    fields
+    [to: "to", cc: "cc", reply_to: "reply-to"]
     |> Enum.filter(fn {_field, header} -> header in signed end)
     |> Enum.flat_map(fn {field, header} ->
       written = written_addresses(email.raw, header)
@@ -156,17 +156,17 @@ defmodule Atlas.Inbox do
 
   A contact authorizes that person's later mail, so a signature over the
   address is not enough: anyone who received a signed message can replay it to
-  the inbox, and its signed `To` is then the attacker. The address must belong
-  to this account already, or belong to nobody and be introduced by a customer
-  (see `introduced_addresses/1`). An address of another account is refused,
-  because the contact would pull that person's mail onto this one.
+  the inbox, and its signed `To` is then the attacker. A customer copying a
+  consultant on mail to us looks the same as a customer's reply to an attacker
+  who copied us, so the address must belong to this account already, as a
+  contact or by its domain. Staff add anyone else by hand.
 
   Mail a person accepted on the review page may add every participant: the
   page listed them.
   """
   def contact_allowed?(%{sender_accepted: true}, _account_id, _address), do: true
 
-  def contact_allowed?(email, account_id, address) do
+  def contact_allowed?(_email, account_id, address) do
     address = normalize_address(address)
 
     cond do
@@ -180,27 +180,7 @@ defmodule Atlas.Inbox do
         match.account.id == account_id or at_domain_of?(account_id, address)
 
       true ->
-        address in Map.get(email, :introduced_addresses, [])
-    end
-  end
-
-  @doc """
-  The addresses an authorized email introduces to us, which may become contacts
-  although they belong to no account yet.
-
-  A customer introduces an outsider, such as a consultant, by copying them on a
-  message to us. Staff mail introduces nobody: a support reply to a stranger can
-  copy a customer without anyone at that customer vouching for them. Reply-To
-  does not count either, because it names no recipient.
-  """
-  def introduced_addresses(email) do
-    with sender when is_binary(sender) <- sender_address(email),
-         %{} <- EventRouting.find_account([sender]),
-         recipients = signed_addresses(email, sender, to: "to", cc: "cc"),
-         true <- Enum.any?(recipients, &EventRouting.internal_email?/1) do
-      recipients
-    else
-      _ -> []
+        false
     end
   end
 
@@ -571,7 +551,6 @@ defmodule Atlas.Inbox do
 
     verified = %{
       trusted_addresses: trusted,
-      introduced_addresses: introduced_addresses(email),
       sender_accepted: accepted?
     }
 

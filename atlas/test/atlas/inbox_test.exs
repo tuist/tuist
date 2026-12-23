@@ -827,6 +827,9 @@ defmodule Atlas.InboxTest do
             [{"To", ~s("e\\" <x@tuist.dev>, \\"" <#{outsider}>)}, {"Cc", outsider}],
             [{"To", "x@tuist.dev <#{outsider}>"}],
             [{"To", ~s(" <x@tuist.dev>, <#{outsider}>)}, {"Cc", outsider}],
+            # The customer's reply to an outsider who copied us.
+            [{"To", outsider}, {"Cc", "teammate@tuist.dev"}],
+            [{"To", "#{outsider}, inbox@atlas.tuist.dev"}],
             # A product invitation sent to the inbox on the outsider's behalf.
             [{"To", "inbox@atlas.tuist.dev"}, {"Reply-To", outsider}]
           ] do
@@ -855,21 +858,17 @@ defmodule Atlas.InboxTest do
     test "a customer cannot file mail on another account or claim its people", ctx do
       known = "known@#{ctx.beta_domain}"
       insert_contact!(ctx.beta, %{email: known})
-      vendor = "sales@vendor#{System.unique_integer([:positive])}.example"
-      [_, vendor_domain] = String.split(vendor, "@")
-
       headers = [{"From", ctx.sender}, {"To", "inbox@atlas.tuist.dev"}, {"Cc", "#{known}, new@#{ctx.beta_domain}"}]
       assert {:ok, %Event{} = event} = ingest_signed(ctx, headers)
       assert event.account_id == ctx.acme.id
       assert contact_emails(ctx.acme) == [ctx.sender]
       assert contact_emails(ctx.beta) == [known]
 
-      vendor_account = insert_account!(%{primary_domain: vendor_domain})
-      vendor_account |> Ecto.Changeset.change(not_an_account_at: DateTime.utc_now(:second)) |> Repo.update!()
-      email = EmailParser.parse(sign_email(ctx, [{"From", ctx.sender}, {"To", "inbox@atlas.tuist.dev, #{vendor}"}]))
-      email = Map.put(email, :introduced_addresses, Inbox.introduced_addresses(email))
-      assert vendor in email.introduced_addresses
-      refute Inbox.contact_allowed?(email, ctx.acme.id, vendor)
+      # Someone filed under a company marked as not an account stays there.
+      blocked = insert_account!(%{primary_domain: "blocked-#{ctx.beta_domain}"})
+      insert_contact!(blocked, %{email: ctx.colleague})
+      blocked |> Ecto.Changeset.change(not_an_account_at: DateTime.utc_now(:second)) |> Repo.update!()
+      refute Inbox.contact_allowed?(%{}, ctx.acme.id, ctx.colleague)
     end
 
     test "attachments never join another sender's event with the same Message-ID", ctx do
@@ -912,25 +911,43 @@ defmodule Atlas.InboxTest do
       assert contact_emails(newer) == Enum.sort([ctx.sender, ctx.colleague])
     end
 
-    test "mail sent to the inbox or a teammate still adds colleagues and outside participants", ctx do
+    test "mail sent to the inbox or a teammate adds colleagues but not outside participants", ctx do
       %{sender: sender, colleague: colleague, outsider: outsider} = ctx
+      subsidiary = "lead@eu.#{ctx.acme.primary_domain}"
 
       for {headers, i} <-
             Enum.with_index([
-              [{"To", "inbox@atlas.tuist.dev"}, {"Cc", "#{colleague}, OUTSIDER"}],
-              [
-                {"To", ~s("Consultant, Lead \(Agency\)" <OUTSIDER>)},
-                {"Cc", "Atlas <inbox@atlas.tuist.dev>, #{colleague}"}
-              ],
-              [{"To", "teammate@tuist.dev, #{colleague}"}, {"Cc", "=?utf-8?Q?Jos=C3=A9?= <OUTSIDER>"}]
+              [{"To", "inbox@atlas.tuist.dev"}, {"Cc", "COLLEAGUE, #{subsidiary}, #{outsider}"}],
+              [{"To", ~s("Buyer, Lead \(Acme\)" <COLLEAGUE>)}, {"Cc", "Atlas <inbox@atlas.tuist.dev>, #{outsider}"}],
+              [{"To", "teammate@tuist.dev, #{outsider}"}, {"Cc", "=?utf-8?Q?Jos=C3=A9?= <COLLEAGUE>"}]
             ]) do
-        outsider = "#{i}#{outsider}"
-        headers = Enum.map(headers, fn {name, value} -> {name, String.replace(value, "OUTSIDER", outsider)} end)
+        colleague = "#{i}#{colleague}"
+        headers = Enum.map(headers, fn {name, value} -> {name, String.replace(value, "COLLEAGUE", colleague)} end)
 
         assert {:ok, %Event{} = event} = ingest_signed(ctx, [{"From", ~s("Chen, Maya" <#{sender}>)} | headers])
         assert event.account_id == ctx.acme.id
-        assert Enum.all?([sender, colleague, outsider], &(&1 in contact_emails(ctx.acme)))
+        assert Enum.all?([sender, colleague, subsidiary], &(&1 in contact_emails(ctx.acme)))
+        refute outsider in contact_emails(ctx.acme)
       end
+    end
+
+    test "an outsider's first mail waits for a person, and accepting it lets later mail through", ctx do
+      headers = [{"From", ctx.outsider}, {"To", "inbox@atlas.tuist.dev"}, {"Cc", ctx.sender}]
+      raw = sign_email(ctx, headers)
+      stub_permissive_agent(raw)
+      {:ok, row} = Inbox.persist_inbound(raw)
+
+      assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
+      {entries, _meta} = Inbox.list_unverified_emails()
+      assert %{reason: "unknown_sender"} = Enum.find(entries, &(&1.id == row.id))
+
+      {:ok, _row} = Inbox.accept_unverified_email(row.id, insert_user!([:"accounts:write"]))
+      assert {:ok, %Event{} = event} = Inbox.process_inbound(row.id)
+      assert event.account_id == ctx.acme.id
+      assert contact_emails(ctx.acme) == Enum.sort([ctx.sender, ctx.outsider])
+
+      later = sign_email(ctx, [{"From", ctx.outsider}, {"To", "inbox@atlas.tuist.dev"}])
+      assert Inbox.sender_check(EmailParser.parse(later)) == :ok
     end
 
     test "staff mail with the inbox in Bcc is filed on the recipient's account", ctx do
