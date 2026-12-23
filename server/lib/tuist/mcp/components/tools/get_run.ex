@@ -69,7 +69,7 @@ defmodule Tuist.MCP.Components.Tools.GetRun do
   def description,
     do:
       "Get any Tuist CLI command's status and duration (ms), even `tuist test` without a linked test run. " <>
-        "Only project members get a 15-minute CLI log URL. Missing or pruned archives return 404."
+        "Only members and tokens that can write runs get a 15-minute CLI log URL. Missing or pruned archives return 404."
 
   def execute(conn, %{"run_id" => run_id}) do
     run_id = MCPTool.resource_id(run_id)

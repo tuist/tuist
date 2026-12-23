@@ -71,7 +71,7 @@ defmodule Tuist.MCP.Components.Tools.GetGeneration do
   def description,
     do:
       "Get one `tuist generate` run's arguments, duration (ms) and targets hit locally or remotely. " <>
-        "Only project members get a 15-minute CLI log URL. Missing or pruned archives return 404."
+        "Only members and tokens that can write runs get a 15-minute CLI log URL. Missing or pruned archives return 404."
 
   def execute(conn, %{"generation_id" => generation_id}) do
     generation_id = MCPTool.resource_id(generation_id)

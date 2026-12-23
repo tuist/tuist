@@ -129,7 +129,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
       "Get one test run's status, duration (ms), failed and flaky counts, coverage and selective testing strategy, baseline and counts. " <>
         "A null selective_testing means the summary is unavailable, not that selection was disabled. Flaky counts alone don't explain a failure. " <>
         "The .xcresult includes failure details, attachments and timings. For sharded runs result_bundle_url points to the first reporting shard; " <>
-        "shard_result_bundles lists recorded reports with status, including retries. Session logs require a linked CLI command and project membership. " <>
+        "shard_result_bundles lists recorded reports with status, including retries. Session logs require a linked CLI command and access to write runs. " <>
         "Download URLs expire in 15 minutes and may return 404 for missing or pruned artifacts. " <>
         "failures lists up to 10 failing tests with their first failure. In clients that support MCP Apps, the result also renders as a summary card, " <>
         "so call it when the user asks how a run went or why it failed, and still explain the failures."

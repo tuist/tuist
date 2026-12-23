@@ -2,6 +2,7 @@ defmodule TuistWeb.RunsControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  alias Tuist.Accounts
   alias Tuist.Storage
   alias Tuist.Tests
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -118,6 +119,22 @@ defmodule TuistWeb.RunsControllerTest do
         |> get(~p"/#{user.account.name}/#{project.name}/runs/#{command_event.id}/download_session")
 
       assert redirected_to(conn) == "https://tuist.io/session"
+    end
+
+    test "doesn't hand the session archive to a viewer", %{conn: conn} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      viewer = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+      project = ProjectsFixtures.project_fixture(account_id: organization.account.id)
+      command_event = CommandEventsFixtures.command_event_fixture(project_id: project.id)
+      reject(&Storage.generate_download_url/3)
+
+      conn =
+        conn
+        |> log_in_user(viewer)
+        |> get(~p"/#{organization.account.name}/#{project.name}/runs/#{command_event.id}/download_session")
+
+      assert conn.status == 403
     end
 
     # Archives uploaded before the CLI redacted bodies hold tokens and passwords.

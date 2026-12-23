@@ -290,8 +290,8 @@ The command accepts the following options:
 | `project:tests:write` | Upload test results |
 | `project:builds:read` | Read build analytics |
 | `project:builds:write` | Upload build analytics |
-| `project:runs:read` | Read command runs |
-| `project:runs:write` | Create and update command runs |
+| `project:runs:read` | Read command runs, without their session archives |
+| `project:runs:write` | Create and update command runs, and download their session archives |
 
 ### Scope groups {#scope-groups}
 

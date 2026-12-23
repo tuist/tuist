@@ -71,7 +71,7 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
   def description,
     do:
       "Get one `tuist cache` run's arguments, duration (ms) and targets hit locally or remotely. " <>
-        "Only project members get a 15-minute CLI log URL. Missing or pruned archives return 404."
+        "Only members and tokens that can write runs get a 15-minute CLI log URL. Missing or pruned archives return 404."
 
   def execute(conn, %{"cache_run_id" => cache_run_id}) do
     cache_run_id = MCPTool.resource_id(cache_run_id)

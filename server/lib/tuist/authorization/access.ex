@@ -75,6 +75,12 @@ defmodule Tuist.Authorization.Access do
   defp resolve(_user, %Account{} = account), do: %__MODULE__{account_id: account.id}
 
   defp permissions(preset, nil), do: Permissions.for_preset(preset)
+
+  # A viewer never holds more than the defaults, also in a row stored before a
+  # default was removed.
+  defp permissions(:viewer, permissions),
+    do: MapSet.intersection(MapSet.new(permissions), Permissions.for_preset(:viewer))
+
   defp permissions(_preset, permissions), do: MapSet.new(permissions)
 
   # Uses the account the caller preloaded with its organization, so the check

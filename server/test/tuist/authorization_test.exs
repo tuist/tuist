@@ -2,10 +2,14 @@ defmodule Tuist.AuthorizationTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.OrganizationRole
   alias Tuist.Authorization
   alias Tuist.Environment
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
@@ -1759,16 +1763,34 @@ defmodule Tuist.AuthorizationTest do
       assert Authorization.authorize(:run_read_session, outsider, project) == {:error, :forbidden}
     end
 
-    test "are readable by every member of the project's organization", %{organization: organization, project: project} do
-      for role <- [:admin, :user, :viewer] do
+    test "are readable by the members who can write, and through their sign-in's tokens", %{
+      organization: organization,
+      account: account,
+      project: project
+    } do
+      # A row stored when viewers could download session archives.
+      Repo.update_all(from(r in OrganizationRole, where: r.organization_id == ^organization.id),
+        push: [permissions: "project:runs:read_session"]
+      )
+
+      for {role, expected} <- [admin: :ok, user: :ok, viewer: {:error, :forbidden}] do
         member = AccountsFixtures.user_fixture()
         Accounts.add_user_to_organization(member, organization, role: role)
 
-        assert Authorization.authorize(:run_read_session, member, project) == :ok
+        token = %AuthenticatedAccount{
+          account: account,
+          scopes: ["project:runs:read", "project:runs:write"],
+          all_projects: true,
+          issued_by: member
+        }
+
+        assert Authorization.authorize(:run_read, member, project) == :ok
+        assert Authorization.authorize(:run_read_session, member, project) == expected
+        assert Authorization.authorize(:run_read_session, token, project) == expected
       end
     end
 
-    test "are readable by the project itself and by the account's tokens with run scopes", %{
+    test "are readable by the project itself and by the account's tokens that write runs", %{
       account: account,
       project: project
     } do
@@ -1777,12 +1799,19 @@ defmodule Tuist.AuthorizationTest do
       assert Authorization.authorize(:run_read_session, project, project) == :ok
       assert Authorization.authorize(:run_read_session, other_project, project) == {:error, :forbidden}
 
-      token = %AuthenticatedAccount{account: account, scopes: ["project:runs:read"], all_projects: true}
-      assert Authorization.authorize(:run_read_session, token, project) == :ok
+      for {scope, expected} <- [
+            {"project:runs:write", :ok},
+            {"ci", :ok},
+            {"project:runs:read", {:error, :forbidden}},
+            {"mcp", {:error, :forbidden}}
+          ] do
+        token = %AuthenticatedAccount{account: account, scopes: [scope], all_projects: true}
+        assert Authorization.authorize(:run_read_session, token, project) == expected
+      end
 
       other_token = %AuthenticatedAccount{
         account: AccountsFixtures.user_fixture().account,
-        scopes: ["project:runs:read"],
+        scopes: ["project:runs:write"],
         all_projects: true
       }
 

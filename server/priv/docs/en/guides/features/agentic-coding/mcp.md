@@ -791,7 +791,7 @@ A flaky test can pass and fail across separate runs. To check for a pass on retr
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_test_runs` | List test runs for a project, each with its `selective_testing_strategy`. Filter by `selective_testing` (`coverage`, which includes coverage-based selection's fallbacks, or `module_hash`). The `query` fields are `git_branch`, `scheme`, `status`, and `selective_testing`: `field:"value"` matches exactly, `field~"value"` matches a case-insensitive substring (not on `selective_testing`), and a leading `-` negates either operator. For example, `-git_branch~"gh-readonly-queue"` excludes merge-queue branches. Whitespace-separated query filters and explicit arguments combine with AND semantics. | `account_handle`, `project_handle` |
-| `get_test_run` | Get detailed metrics for a test run, including its own code coverage (`coverage`: whether it measured any, its lines and figure, and whether it was partial or ran from a dirty checkout), its selective testing summary (`selective_testing`: strategy, baseline commit, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs for its result bundle (`.xcresult`) and for the session archive (CLI logs) of the command that ran it, or `null` when no command is linked to the run or you are not a member of the project. A sharded run's `result_bundle_url` is the first reporting shard's bundle; `shard_result_bundles` lists a bundle for every shard report, CI retries included, with its shard index and status, so a shard that failed without a failing test can be inspected. It lists up to 10 failing tests with their first failure, and clients that support MCP Apps render a card with the run's counts and those failures. | `test_run_id` |
+| `get_test_run` | Get detailed metrics for a test run, including its own code coverage (`coverage`: whether it measured any, its lines and figure, and whether it was partial or ran from a dirty checkout), its selective testing summary (`selective_testing`: strategy, baseline commit, and requested, selected, skipped and estimated test counts, the ones test selection effectiveness is computed from), and temporary download URLs for its result bundle (`.xcresult`) and for the session archive (CLI logs) of the command that ran it, or `null` when no command is linked to the run or you cannot write the project's runs. A sharded run's `result_bundle_url` is the first reporting shard's bundle; `shard_result_bundles` lists a bundle for every shard report, CI retries included, with its shard index and status, so a shard that failed without a failing test can be inspected. It lists up to 10 failing tests with their first failure, and clients that support MCP Apps render a card with the run's counts and those failures. | `test_run_id` |
 | `list_test_module_runs` | List test module runs for a specific test run. | `test_run_id` |
 | `list_test_suite_runs` | List test suite runs for a specific test run, optionally filtered by module. | `test_run_id` |
 | `list_test_cases` | Filter tests by their current flaky flag and state (enabled, muted or skipped). | `account_handle`, `project_handle` |
@@ -830,14 +830,14 @@ The code coverage tools are available to accounts with code coverage enabled.
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_generations` | List generation runs for a project. | `account_handle`, `project_handle` |
-| `get_generation` | Get detailed information about a specific generation run, including a temporary download URL for its session archive (CLI logs), or `null` when you are not a member of the project. | `generation_id` |
+| `get_generation` | Get detailed information about a specific generation run, including a temporary download URL for its session archive (CLI logs), or `null` when you cannot write the project's runs. | `generation_id` |
 
 #### Cache runs
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_cache_runs` | List cache runs for a project. | `account_handle`, `project_handle` |
-| `get_cache_run` | Get detailed information about a specific cache run, including a temporary download URL for its session archive (CLI logs), or `null` when you are not a member of the project. | `cache_run_id` |
+| `get_cache_run` | Get detailed information about a specific cache run, including a temporary download URL for its session archive (CLI logs), or `null` when you cannot write the project's runs. | `cache_run_id` |
 | `get_module_cache_analytics` | Get the module cache's hit rate, hits and misses over a 7, 30 or 90 day `period` with their trends, and the modules that missed most, split into their own changes and upstream changes. Optional `environment` and `git_branch`. In clients that support MCP Apps, it renders a card with the hit rate chart. | `account_handle`, `project_handle` |
 | `list_xcode_module_cache_targets` | List module cache targets for a generation or cache run, showing per-target cache hit/miss status and diagnostic component hashes, including additional hashing inputs. | `run_id` |
 
@@ -845,7 +845,7 @@ The code coverage tools are available to accounts with code coverage enabled.
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
-| `get_run` | Get a CLI run of any Tuist command (for example `build`, `test`, `cache`, or `generate`), including a temporary download URL for its session archive (CLI logs), or `null` when you are not a member of the project. It reaches runs no other tool does, such as a `tuist test` run with no linked test run. | `run_id` |
+| `get_run` | Get a CLI run of any Tuist command (for example `build`, `test`, `cache`, or `generate`), including a temporary download URL for its session archive (CLI logs), or `null` when you cannot write the project's runs. It reaches runs no other tool does, such as a `tuist test` run with no linked test run. | `run_id` |
 
 #### Previews
 

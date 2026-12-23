@@ -44,7 +44,7 @@ defmodule Tuist.Authorization.Permissions do
     {"project:tests:read", :insights, @all},
     {"project:tests:write", :insights, @members},
     {"project:runs:read", :insights, @all},
-    {"project:runs:read_session", :insights, @all},
+    {"project:runs:read_session", :insights, @members},
     {"project:runs:write", :insights, @members},
     {"project:bundles:read", :insights, @all},
     {"project:bundles:write", :insights, @members},
