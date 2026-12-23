@@ -2957,7 +2957,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert log =~ "by user #{member.id}"
     end
 
-    test "a Mac created through MCP for a user signs its proxy in with the snapshot's CI grant", %{
+    test "a Mac created through MCP signs its proxy in with its user's own cache access", %{
       account: account,
       member: member,
       repository_project: repository_project,
@@ -2976,10 +2976,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         end
       end
 
-      # The MCP tool's OAuth credential holds only the `mcp` preset. The Mac
-      # gets the CI grant on the account's cache even when its member only
-      # reads it, as every session's first build needs.
-      {:ok, account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+      # The MCP tool's OAuth credential holds only the `mcp` preset, so the Mac
+      # gets what the member who granted it holds: CI, as members write the cache.
       oauth = %AuthenticatedAccount{account: member.account, scopes: ["mcp"], all_projects: true, issued_by: member}
       conn = %Plug.Conn{assigns: %{current_subject: oauth, current_user: member}}
 
@@ -2987,7 +2985,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["ci"]}
 
       assert log =~
-               ~r/repository Mac boot cache credential ci on all projects for its creator through MCP in \S+ of account #{account.id} by account token \(exchanged\) of account #{member.account.id} issued by user #{member.id}/
+               ~r/repository Mac boot cache credential ci on all projects for its creator through MCP in \S+ of account #{account.id} by user #{member.id}/
 
       # The proxy signs in with it while the boot runs.
       %{"access_token" => access_token} =
@@ -3032,7 +3030,28 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert message =~ "cache access this credential lacks"
 
       user_conn = %Plug.Conn{assigns: %{current_subject: oauth, current_user: member}}
-      refute match?({:error, "The sandbox was created" <> _}, SandboxTools.execute(:devices, user_conn, args))
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+        {:ok, %{exit_code: 0, stdout: ~s({"devices":{}}), stderr: ""}}
+      end)
+
+      assert {:ok, %{devices: []}} = SandboxTools.execute(:devices, user_conn, args)
+
+      # Once only tokens write the cache, that Mac holds more than the member
+      # does. A Mac they create then only reads the cache, and stays theirs to use.
+      {:ok, _account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+      assert {:error, message} = SandboxTools.execute(:devices, user_conn, args)
+      assert message =~ "cache access this credential lacks"
+
+      known = Sandbox |> Repo.all_by(account_id: account.id) |> Enum.map(& &1.id)
+      {env, _log} = create_repository_mac(mcp_create.(user_conn), snapshot)
+      read_only = %{"all_projects" => true, "scopes" => ["account:cache:read", "project:cache:read"]}
+      assert boot_grant(env) == read_only
+
+      assert [%Sandbox{guest_grant: ^read_only} = own_mac] =
+               Sandbox |> Repo.all_by(account_id: account.id) |> Enum.reject(&(&1.id in known))
+
+      assert {:ok, %{devices: []}} = SandboxTools.execute(:devices, user_conn, %{args | "sandbox_id" => own_mac.id})
     end
 
     test "only callers whose cache access covers what a Mac's guest may hold reach inside it", %{

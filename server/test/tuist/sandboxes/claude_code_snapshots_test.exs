@@ -7,6 +7,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.Accounts.User
   alias Tuist.GitHub
   alias Tuist.Projects
   alias Tuist.Repo
@@ -570,7 +571,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
                :create,
                account,
                %{"platform" => "darwin", "repository" => "acme/app"},
-               {:mcp_user, user_fixture()}
+               {:mcp_user, Repo.get!(User, account.user_id)}
              )
 
     setup_command = Repo.get!(SandboxCommand, id)
@@ -586,7 +587,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     {_id, setup_env} = Enum.find(starts, fn {command_id, _env} -> command_id == id end)
     # The clone's token reaches only the setup command, which waits for nothing.
     assert setup_env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic"
-    # MCP callers hold no cache access, so the prebuild signs in with the Mac's own CI grant.
+    # The prebuild signs in with the cache access of the user behind the MCP credential.
     assert {:ok, %{sandbox_command: %{"grant" => %{"all_projects" => true, "scopes" => ["ci"]}}}} =
              CommandCredentials.claims(setup_env["TUIST_OIDC_TOKEN"])
 

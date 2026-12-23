@@ -435,8 +435,7 @@ defmodule Tuist.Sandboxes.Ports do
   @doc """
   Whether `subject` may reach the sandbox's ports. `{:mcp_user, user}`, a
   user through MCP, is judged by the user's own access: a port reaches
-  whatever the guest serves, not the fixed scripts that let MCP's device
-  tools past the sandbox's `guest_grant`.
+  whatever the guest serves.
   """
   def authorize(subject, sandbox) do
     account = Repo.preload(sandbox, :account).account

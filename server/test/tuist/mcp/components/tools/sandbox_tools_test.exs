@@ -1013,9 +1013,46 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> _}]} =
                tool.call(conn, Map.merge(args, extra))
     end
+
+    # A saved copy of such a Mac's disks holds what the Mac did.
+    snapshot =
+      disk_snapshot_fixture(
+        account: account,
+        node_name: "node-a",
+        expires_at: DateTime.add(DateTime.utc_now(), 3600),
+        guest_grant: %{"all_projects" => true, "scopes" => ["ci"]}
+      )
+
+    reject(Nodes, :call, 4)
+
+    assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> _}]} =
+             CreateSandbox.call(conn, %{"account_handle" => account.name, "snapshot_id" => snapshot.id})
   end
 
-  test "a Mac's live view and ports reach only members whose cache access covers its grant" do
+  test "a sandbox created through MCP without a repository holds no cache access, though its user writes the cache" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+
+    stub(Capacity, :place, fn sandbox ->
+      sandbox |> Ecto.Changeset.change(node_name: "node-a") |> Repo.update!()
+      {:ok, "node-a"}
+    end)
+
+    stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+    conn = %Plug.Conn{
+      assigns: %{
+        current_subject: %AuthenticatedAccount{account: account, scopes: ["mcp"], all_projects: true, issued_by: user},
+        current_user: user
+      }
+    }
+
+    assert %{"structuredContent" => %{"id" => id}} = CreateSandbox.call(conn, %{"account_handle" => account.name})
+    # So every member reaches it, whatever cache access they hold.
+    assert %{"scopes" => []} = Sandboxes.get_sandbox_by_id(id).guest_grant
+  end
+
+  test "a Mac's live view, ports and devices reach only members whose cache access covers its grant" do
     stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
     # simstream already serves, so opening the view runs one status check.
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
@@ -1063,7 +1100,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
           {OpenSandboxView, %{}},
           {ExposeSandboxPort, %{"port" => 8080, "visibility" => "public"}},
           {ListSandboxPorts, %{}},
-          {UnexposeSandboxPort, %{"port" => 3000}}
+          {UnexposeSandboxPort, %{"port" => 3000}},
+          # A simulator opens the Mac's files by URL, and a screenshot shows them.
+          {OpenSandboxURL, %{"url" => "file:///Users/runner/.config/tuist/credentials/tuist.dev.json"}},
+          {GetSandboxScreenshot, %{}},
+          {ListSandboxDevices, %{}}
         ] do
       assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> text}]} =
                tool.call(mcp_conn.(member), Map.merge(args, extra))
@@ -1076,14 +1117,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     for {id, token} <- [{view_port.id, view["access_token"]}, {view_port.id, issued_before}, {app_id, app_token}],
         do: assert({:error, :unauthorized} = Ports.validate_access(id, token))
 
-    # Administrators and the fixed device scripts keep working.
+    # Administrators keep working.
     assert %{"structuredContent" => %{"access_token" => token}} = OpenSandboxView.call(mcp_conn.(admin), args)
     assert {:ok, _} = Ports.validate_access(view_port.id, token)
-
-    refute match?(
-             %{"content" => [%{"text" => "code: forbidden" <> _}]},
-             ListSandboxDevices.call(mcp_conn.(member), args)
-           )
   end
 
   test "with creator-only access, the command and device tools reach inside only the creator's sandbox" do

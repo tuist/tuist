@@ -11,10 +11,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The command actions run the caller's own commands and read what they printed.
   @command_actions [:start_command, :run_command, :list_commands, :read_command, :cancel_command]
 
-  # The actions that hand the caller, or whoever holds the URL, a connection
-  # into the guest.
-  @port_actions [:open_sandbox_view, :expose_port, :list_ports, :unexpose_port]
-
   # A cloud simulator's tools that read what its app did; each runs a fixed
   # script on the simulator's Mac (`Query.run({:simulator, action}, ...)`).
   @simulator_tools %{
@@ -186,14 +182,18 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
 
   defp admin_message(_action), do: "Prebuilds require an account administrator."
 
-  # A repository Mac's cache proxy signs in for its creator. One created for a
-  # user, through an `mcp` credential they granted or claimed (`current_user`,
-  # which holds no cache access itself), gets the CI grant its snapshot was
-  # built with, so every session's first build reaches the cache. An account
-  # token reaches this endpoint too, and stays bounded by its own access, as
-  # on the HTTP API: it could otherwise take that grant from the Mac.
+  # A repository Mac's cache proxy signs in for its creator, with their own
+  # cache access, as on the HTTP API: whoever drives the Mac can read that
+  # session. Any other sandbox a user creates through MCP holds no cache
+  # access, which `{:mcp_user, user}` tells apart.
   defp run(:create, account, args, conn) do
-    Query.run(:create, account, args, guest_subject(:create, conn))
+    created_by =
+      case command_subject(conn) do
+        %User{} = user -> {:mcp_user, user}
+        subject -> subject
+      end
+
+    Query.run(:create, account, args, created_by)
   end
 
   # A command gets the Tuist credential its caller's own `tuist sandbox exec`
@@ -203,7 +203,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   end
 
   defp run(:create_snapshot, account, args, conn) do
-    Query.run(:create_snapshot, account, args, MCPTool.authenticated_subject(conn.assigns))
+    Query.run(:create_snapshot, account, args, command_subject(conn))
   end
 
   defp run(:delete_snapshot, account, args, conn) do
@@ -213,21 +213,13 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The tokens are judged again on every use (`Ports.authorize/2`), and end
   # with the OAuth grant this call came through, which only the request's own
   # subject leads to: `command_subject/1`'s user would lose it.
-  defp run(action, account, args, conn) when action in [:open_sandbox_view, :expose_port, :list_ports] do
+  defp run(action, account, args, conn)
+       when action in [:open_sandbox_view, :open_simulator_view, :expose_port, :list_ports] do
     Query.run(
-      action,
+      if(action == :open_simulator_view, do: {:simulator, :view}, else: action),
       account,
       args,
       Sandboxes.Ports.viewer(MCPTool.authenticated_subject(conn.assigns), bearer(conn))
-    )
-  end
-
-  defp run(:open_simulator_view, account, args, conn) do
-    Query.run(
-      {:simulator, :view},
-      account,
-      args,
-      Sandboxes.Ports.viewer(guest_subject(:open_simulator_view, conn), bearer(conn))
     )
   end
 
@@ -258,32 +250,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
 
   defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
-  # Who a command runs as, as on the HTTP API: the user when a user signed in,
-  # otherwise the account token.
+  # Who reaches inside a sandbox, as on the HTTP API: the user when a user
+  # signed in (an `mcp` credential holds no cache access itself), otherwise the
+  # account token. The device tools are judged by it too: `open_url` hands the
+  # simulator any file of the Mac's, such as the session its boot stored.
   defp command_subject(conn) do
     case conn.assigns[:current_user] do
       %User{} = user -> user
       _ -> MCPTool.authenticated_subject(conn.assigns)
     end
-  end
-
-  # Judged like `run(:create, ...)`: a user through MCP holds what a Mac they
-  # create boots with. That holds for the device actions, whose scripts are
-  # fixed; a command reads whatever the guest stores, such as the CI session a
-  # repository Mac's boot signs in, so it is judged by the caller's own cache
-  # access, as the HTTP API judges it.
-  defp guest_subject(action, conn) when action in @command_actions, do: command_subject(conn)
-  # A snapshot holds whatever the guest stores, as a command could read it.
-  defp guest_subject(:create_snapshot, conn), do: command_subject(conn)
-  # The live view's keyboard and mouse open a terminal as well as a command
-  # does, and a port reaches whatever the guest serves on it.
-  defp guest_subject(action, conn) when action in @port_actions, do: command_subject(conn)
-  # Opening the network lets out whatever the guest holds.
-  defp guest_subject(action, conn) when action in [:update_egress, :egress_log], do: command_subject(conn)
-
-  defp guest_subject(_action, conn) do
-    subject = MCPTool.authenticated_subject(conn.assigns)
-    if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
   end
 
   # Cloud simulators' tools, and the device tools that drive one on its Mac,
@@ -316,7 +291,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
           {:error, error_text(Query.error(:integration_sandbox))}
 
         Sandboxes.member_sandbox?(sandbox) and not admin? and
-            not CommandCredentials.guest_access?(guest_subject(action, conn), sandbox) ->
+            not CommandCredentials.guest_access?(command_subject(conn), sandbox) ->
           {:error, error_text(Query.error(:guest_grant_exceeded))}
 
         true ->
@@ -854,7 +829,7 @@ defmodule Tuist.MCP.Components.Tools.ListSandboxDevices do
   @impl EMCP.Tool
   def description,
     do:
-      "List a sandbox's available devices with their `id`, `name`, `platform` (such as `ios`), `runtime` (such as `iOS 27.2`) and `state` (`Booted`, `Shutdown`). Today these are the iOS and other Apple simulators of a macOS sandbox; Android emulators are not supported yet, and a Linux sandbox answers `devices_unsupported`. Resumes a paused sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "List a sandbox's available devices with their `id`, `name`, `platform` (such as `ios`), `runtime` (such as `iOS 27.2`) and `state` (`Booted`, `Shutdown`). Today these are the iOS and other Apple simulators of a macOS sandbox; Android emulators are not supported yet, and a Linux sandbox answers `devices_unsupported`. Resumes a paused sandbox. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:devices, conn, args)
 end
@@ -872,7 +847,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSandboxDevice do
   @impl EMCP.Tool
   def description,
     do:
-      "Create a new device in a sandbox and boot it, waiting up to 60 seconds: `device` names its type, such as `iPhone 18 Pro`. A copy of one the image prepared boots in about 5 seconds, any other in about 30. Pass `session`, a stable name for your agent session, to keep the device apart from other sessions on the same Mac, and pass the same `session` to the other device tools. Returns the device; drive it by its `id`. Delete it with `delete_sandbox_device` when done. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Create a new device in a sandbox and boot it, waiting up to 60 seconds: `device` names its type, such as `iPhone 18 Pro`. A copy of one the image prepared boots in about 5 seconds, any other in about 30. Pass `session`, a stable name for your agent session, to keep the device apart from other sessions on the same Mac, and pass the same `session` to the other device tools. Returns the device; drive it by its `id`. Delete it with `delete_sandbox_device` when done. Today the device is an iOS simulator on a macOS sandbox. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_device, conn, args)
 end
@@ -890,7 +865,7 @@ defmodule Tuist.MCP.Components.Tools.DeleteSandboxDevice do
   @impl EMCP.Tool
   def description,
     do:
-      "Shut down and delete a device `create_sandbox_device` made, by its `id`, with the same `session`. The devices that came with the sandbox's image are never deleted. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Shut down and delete a device `create_sandbox_device` made, by its `id`, with the same `session`. The devices that came with the sandbox's image are never deleted. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_device, conn, args)
 end
@@ -908,7 +883,7 @@ defmodule Tuist.MCP.Components.Tools.BootSandboxDevice do
   @impl EMCP.Tool
   def description,
     do:
-      "Boot a device in a sandbox, by name or ID from `list_sandbox_devices`, and wait up to 40 seconds for it to finish booting. Today this is an iOS simulator on a macOS sandbox, shown in the Simulator app; Android emulators are not supported yet. Booting a booted device succeeds. Returns the device; its `state` is still `Booting` when it took longer. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Boot a device in a sandbox, by name or ID from `list_sandbox_devices`, and wait up to 40 seconds for it to finish booting. Today this is an iOS simulator on a macOS sandbox, shown in the Simulator app; Android emulators are not supported yet. Booting a booted device succeeds. Returns the device; its `state` is still `Booting` when it took longer. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:boot_device, conn, args)
 end
@@ -926,7 +901,7 @@ defmodule Tuist.MCP.Components.Tools.LaunchSandboxApp do
   @impl EMCP.Tool
   def description,
     do:
-      "Launch an app on a booted device of a sandbox, restarting it when it already runs. Today the device is an iOS simulator on a macOS sandbox. Pass `app_path`, an .app built in the sandbox, to install it first (its `app_id`, the bundle ID, is read from it), or `app_id` for an installed app. Build the app in the sandbox first, such as with `start_sandbox_command` running `xcodebuild ... -derivedDataPath build/dd`. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Launch an app on a booted device of a sandbox, restarting it when it already runs. Today the device is an iOS simulator on a macOS sandbox. Pass `app_path`, an .app built in the sandbox, to install it first (its `app_id`, the bundle ID, is read from it), or `app_id` for an installed app. Build the app in the sandbox first, such as with `start_sandbox_command` running `xcodebuild ... -derivedDataPath build/dd`. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:launch_app, conn, args)
 end
@@ -946,7 +921,7 @@ defmodule Tuist.MCP.Components.Tools.OpenSandboxURL do
   @impl EMCP.Tool
   def description,
     do:
-      "Open a URL on a booted device of a sandbox: a web page in the browser (Safari on an iOS simulator), or an app's deep link to go to one of its screens. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Open a URL on a booted device of a sandbox: a web page in the browser (Safari on an iOS simulator), or an app's deep link to go to one of its screens. Today the device is an iOS simulator on a macOS sandbox. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_url, conn, args)
 end
@@ -964,7 +939,7 @@ defmodule Tuist.MCP.Components.Tools.SendSandboxDeviceInput do
   @impl EMCP.Tool
   def description,
     do:
-      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with that exact accessibility `id` or `label`, `fill` a text field named by `id` or `label`, or at `x`/`y`, with `text` (replacing what it holds), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`), `pinch` by `scale` (above 1 zooms in) around `x`/`y` or the screen's center, or `rotate` the device a quarter turn `left` or `right`. A tap or fill by `id` or `label`, or a fill at a point, waits up to `wait_seconds` (default 5) for exactly one enabled element, and sends nothing when several match (`element_ambiguous`), the one is disabled (`element_disabled`) or it sits under a sheet or the keyboard (`element_covered`); the error lists them with their `id` and point. Pass `then_describe: true` to get back `screen`, the screen once it stopped changing: whether it `changed`, its `affordances` (each with the exact `input` arguments that act on it; what a sheet or the keyboard covers and the keyboard's keys are left out), `disabled` elements, `text` and whether the `keyboard` is up, so you need no separate screenshot or `get_sandbox_device_ui` after each input. Coordinates are points, not screenshot pixels. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with that exact accessibility `id` or `label`, `fill` a text field named by `id` or `label`, or at `x`/`y`, with `text` (replacing what it holds), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`), `pinch` by `scale` (above 1 zooms in) around `x`/`y` or the screen's center, or `rotate` the device a quarter turn `left` or `right`. A tap or fill by `id` or `label`, or a fill at a point, waits up to `wait_seconds` (default 5) for exactly one enabled element, and sends nothing when several match (`element_ambiguous`), the one is disabled (`element_disabled`) or it sits under a sheet or the keyboard (`element_covered`); the error lists them with their `id` and point. Pass `then_describe: true` to get back `screen`, the screen once it stopped changing: whether it `changed`, its `affordances` (each with the exact `input` arguments that act on it; what a sheet or the keyboard covers and the keyboard's keys are left out), `disabled` elements, `text` and whether the `keyboard` is up, so you need no separate screenshot or `get_sandbox_device_ui` after each input. Coordinates are points, not screenshot pixels. Today the device is an iOS simulator on a macOS sandbox. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_input, conn, args)
 end
@@ -984,7 +959,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxDeviceUI do
   @impl EMCP.Tool
   def description,
     do:
-      "Read the accessibility tree of a booted device of a sandbox: each element's label, identifier, value, frame in points, role and type, nested by its children. Pass `short: true` for only what an agent decides on, about a tenth of the size: `affordances` (each with the exact `send_sandbox_device_input` arguments that act on it), `disabled` elements and `text`. Use it to find what to tap and to check text on screen without a screenshot. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Read the accessibility tree of a booted device of a sandbox: each element's label, identifier, value, frame in points, role and type, nested by its children. Pass `short: true` for only what an agent decides on, about a tenth of the size: `affordances` (each with the exact `send_sandbox_device_input` arguments that act on it), `disabled` elements and `text`. Use it to find what to tap and to check text on screen without a screenshot. Today the device is an iOS simulator on a macOS sandbox. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_ui, conn, args)
 end
@@ -1008,7 +983,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
   @impl EMCP.Tool
   def description,
     do:
-      "Capture a booted device of a sandbox (default), or with `target: screen` the sandbox's whole screen, and return it as an image, a JPEG at most 1600 pixels on its longer side. Today this works on macOS sandboxes, whose devices are iOS simulators. Use it to show the user the app running and to check what a change did. Hosts that support MCP Apps show the image in a device frame in the conversation, so call it whenever the user wants to see the screen. Fails with `device_not_booted` until a device is booted (`boot_sandbox_device`). Where the Tuist CLI runs, `tuist sandbox screenshot <id> --out shot.png` saves the full-size PNG instead. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Capture a booted device of a sandbox (default), or with `target: screen` the sandbox's whole screen, and return it as an image, a JPEG at most 1600 pixels on its longer side. Today this works on macOS sandboxes, whose devices are iOS simulators. Use it to show the user the app running and to check what a change did. Hosts that support MCP Apps show the image in a device frame in the conversation, so call it whenever the user wants to see the screen. Fails with `device_not_booted` until a device is booted (`boot_sandbox_device`). Where the Tuist CLI runs, `tuist sandbox screenshot <id> --out shot.png` saves the full-size PNG instead. Requires guest access, like `start_sandbox_command`."
 
   @impl EMCP.Tool
   def call(conn, args) do

@@ -33,16 +33,15 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   A Mac created for a repository (`Sandbox.repository`) starts the command
   that signs its compilation cache proxy in (`Devices.boot_in_background/2`)
   as `{:repository_mac, created_by}`. Whoever may create a sandbox can also
-  run commands in it and read that credential, so through the API it gets
-  what its creator's own command would: the CI preset only when they may
-  write the account's cache, and only on their projects. Otherwise an
-  account token limited to sandboxes could take the whole account's cache,
-  previews and reports. A Mac the `create_sandbox` MCP tool creates for a
-  user (`{:mcp_user, subject}`, an `mcp` credential they granted or claimed,
-  which holds no cache access itself) gets the CI preset its snapshot was
-  built with, so every session's first build reaches the cache. Each
-  issuance is logged with the creator, the only record of whose access the
-  Mac's proxy holds. Only the server starts commands as it.
+  run commands in it and read that credential, so it gets what its creator's
+  own command would: the CI preset only when they may write the account's
+  cache, and only on their projects. Otherwise an account token limited to
+  sandboxes could take the whole account's cache, previews and reports. A Mac
+  the `create_sandbox` MCP tool creates for a user (`{:mcp_user, user}`) gets
+  what that user's own command would, since their `mcp` credential holds no
+  cache access itself. Each issuance is logged with the creator, the only
+  record of whose access the Mac's proxy holds. Only the server starts
+  commands as it.
 
   Every command in a plain sandbox shares one guest user and home, so the
   sandbox's `guest_grant` (`creator_grant/2`) caps every command's
@@ -112,10 +111,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   member sandbox `sandbox`: account administrators always, as for
   integration sandboxes; anyone else only when their own cache access covers
   the sandbox's `guest_grant`, so they can take nothing from it they don't
-  hold. `subject` is `{:mcp_user, subject}` for a user acting through MCP's
-  device tools, whose fixed scripts reach Macs that boot with the snapshot's
-  CI grant; MCP's command, port and live view tools pass the plain user, as
-  the API does. A sandbox created before the grant was stored takes the first
+  hold. That covers the device tools as well: a simulator opens any file of
+  its Mac's by URL. A user through MCP (`{:mcp_user, user}`) is judged by the
+  user's own access, as on the API. A sandbox created before the grant was stored takes the first
   caller's.
 
   A cloud simulator's Mac or an emulator's host lets every member in: the
@@ -124,20 +122,15 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   grant fixed by its first caller would otherwise lock narrower credentials
   out of their own simulators.
   """
+  def guest_access?({:mcp_user, user}, sandbox), do: guest_access?(user, sandbox)
   def guest_access?(_subject, %Sandbox{simulator_host: true}), do: true
 
   def guest_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
-    Authorization.authorize(:account_sandbox_settings_update, plain(subject), account) == :ok or
-      covers?(caller_grant(subject, account), guest_grant(sandbox, subject))
+    Authorization.authorize(:account_sandbox_settings_update, subject, account) == :ok or
+      covers?(creator_grant(subject, account), guest_grant(sandbox, subject))
   end
-
-  defp plain({:mcp_user, subject}), do: subject
-  defp plain(subject), do: subject
-
-  defp caller_grant({:mcp_user, _subject} = subject, account), do: creator_grant({:repository_mac, subject}, account)
-  defp caller_grant(subject, account), do: creator_grant(subject, account)
 
   # Set once, atomically: the first caller of a sandbox created before
   # `guest_grant` existed fixes it.
@@ -145,14 +138,11 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
   defp guest_grant(%Sandbox{} = sandbox, subject) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
-    first = caller_grant(guest_subject(subject), account)
+    first = creator_grant(subject, account)
 
     Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id and is_nil(s.guest_grant)), set: [guest_grant: first])
     Repo.one!(from(s in Sandbox, where: s.id == ^sandbox.id, select: s.guest_grant)) || first
   end
-
-  defp guest_subject({:repository_mac, created_by}), do: created_by
-  defp guest_subject(subject), do: subject
 
   # Whether a holder of `held` can do everything `wanted` allows. A write
   # scope also allows its read.
@@ -226,7 +216,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
     {via, subject} =
       case created_by do
-        {:mcp_user, subject} -> {" through MCP", subject}
+        {:mcp_user, user} -> {" through MCP", user}
         subject -> {"", subject}
       end
 
@@ -250,7 +240,8 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
   defp grant(:snapshot_build, _account), do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
 
-  defp grant({:repository_mac, {:mcp_user, _subject}}, account), do: grant(:snapshot_build, account)
+  # An `mcp` credential holds no cache access itself; the user behind it does.
+  defp grant({:repository_mac, {:mcp_user, user}}, account), do: grant(user, account)
   defp grant({:repository_mac, created_by}, account), do: grant(created_by, account)
 
   defp grant(subject, %Account{} = account) do

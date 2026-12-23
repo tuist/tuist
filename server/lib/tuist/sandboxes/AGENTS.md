@@ -853,9 +853,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   bounded by the creator's cache access like their own commands', and so is
   every later caller, who must cover it to reach inside (`guest_grant`). A Mac the
   `create_sandbox` MCP tool creates for a user (an `mcp` credential they
-  granted or claimed, `{:mcp_user, subject}`) gets the snapshot build's
-  account-wide CI grant, since that preset holds no cache access; an account
-  token calling the tool stays bounded. The agent ran at login without the
+  granted or claimed, `{:mcp_user, user}`) gets what that user's own command
+  would, since the preset holds no cache access; an account token calling the
+  tool is bounded by its own. The agent ran at login without the
   session the build removed, and `tuist cache-proxy` exits cleanly when
   signed out, so without it the session's builds reached no compilation
   cache (166 s and 2,231 Swift compiles for TuistApp against 14 s and 13,
@@ -1733,14 +1733,13 @@ socket, the poller and the caller share a replica:
   access: the account shares them, they run only fixed scripts and no
   command there gets a credential, so a grant fixed by their first caller
   would only lock narrower tokens (the simulators probe's) out of their own
-  simulators. For the MCP device tools, whose
-  scripts are fixed, a user acting through MCP holds the snapshot's CI grant,
-  as their Macs boot with it. The MCP command tools run the caller's own
-  commands, which can read the CI session a repository Mac's boot stored, so
-  they judge the caller as the API does (the user, or the account token),
-  never as `{:mcp_user, subject}`. So do the MCP port tools and
-  `open_sandbox_view`, whose keyboard and mouse open a terminal, and the
-  gateway on every use of a token they issued (`Ports.authorize/2`). A
+  simulators. Every MCP tool judges
+  the caller as the API does (the user, or the account token), and so does the
+  gateway on every use of a token the port and view tools issued
+  (`Ports.authorize/2`). The device tools are no exception though their
+  scripts are fixed: `open_sandbox_url` with a `file://` URL makes a simulator
+  offer to save any file of its Mac's, such as the session a repository Mac's
+  boot stored, and a screenshot then shows it (reproduced 2026-12-23). A
   sandbox created before the column takes its first caller's grant. Every guest action (exec, command starts, reads, logs, stdin,
   cancels, uploads, files, ports) logs its caller (never the command or its
   input), which no row stores.

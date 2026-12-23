@@ -6,9 +6,8 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   At create, `start/4` starts the Mac's setup command with the sandbox's own
   ID, signed in to the account's cache for the Mac's creator
   (`{:repository_mac, created_by}`, see `Tuist.Sandboxes.CommandCredentials`,
-  which gives a Mac the `create_sandbox` MCP tool creates for a user the CI
-  grant its snapshot's build has). It writes the repository's `boot` to
-  `$HOME/.tuist-sandbox/boot`. A Mac that booted without the repository's
+  which bounds it by that creator's own cache access). It writes the
+  repository's `boot` to `$HOME/.tuist-sandbox/boot`. A Mac that booted without the repository's
   snapshot also clones the default branch to `$HOME/work/<name>`, where the
   snapshot would have it, with a token minted for that repository's
   contents alone (`Router.credentials/3`) and dropped before `prebuild`
