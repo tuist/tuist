@@ -133,7 +133,7 @@ defmodule TuistWeb.SimulatorLive.Network do
       ticks: Enum.map(0..3, &%{label: offset(from - origin + div(span * &1, 3), span)}),
       marks:
         for %{at: at} = mark <- marks, ms = DateTime.to_unix(at, :millisecond), ms >= from, ms <= to do
-          %{left: percent.(ms), label: mark.label, end?: percent.(ms) > 70}
+          %{left: percent.(ms), label: mark.label}
         end
     }
   end
@@ -410,10 +410,10 @@ defmodule TuistWeb.SimulatorLive.Network do
               <div
                 :for={mark <- @waterfall.marks}
                 data-part="net-wf-mark"
-                data-align={mark.end? && "end"}
+                data-label={mark.label}
+                data-left={mark.left}
                 style={"left: #{mark.left}%;"}
               >
-                <span>{mark.label}</span>
               </div>
               <div
                 data-part="net-wf-lanes"

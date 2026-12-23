@@ -1399,25 +1399,11 @@
 
   & [data-part="net-wf-mark"] {
     position: absolute;
-    top: 0;
+    top: 18px;
     bottom: 16px;
     z-index: 1;
     border-left: 1px dashed var(--noora-surface-label-tertiary);
     pointer-events: none;
-
-    & span {
-      position: absolute;
-      top: 0;
-      left: 3px;
-      color: var(--noora-surface-label-secondary);
-      font: var(--noora-font-weight-medium) 10px/14px system-ui;
-      white-space: nowrap;
-    }
-
-    &[data-align="end"] span {
-      right: 3px;
-      left: auto;
-    }
   }
 
   /* The focus preview and the hover cursor follow the build timeline's. */
@@ -1464,12 +1450,16 @@
   & [data-part="net-wf-cursor-time"] {
     position: absolute;
     top: 0;
+    box-sizing: border-box;
     border-radius: var(--noora-radius-3);
     background: var(--noora-chart-primary);
     padding: 0 var(--noora-spacing-3);
+    max-width: 100%;
+    overflow: hidden;
     color: var(--noora-neutral-light-50);
     font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
     font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 

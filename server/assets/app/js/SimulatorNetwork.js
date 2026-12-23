@@ -1,11 +1,15 @@
 // The simulator page's Network card. Its waterfall focuses like the build
 // timeline's: dragging across it previews the window with its length, and
 // letting go asks the server to zoom the waterfall and the list to it. Home
-// or a double-click goes back to the whole capture. Hovering a request in the
-// list picks out its bar. A HAR export the server
-// prepared downloads without leaving the page.
+// or a double-click goes back to the whole capture. Hovering near an activity
+// line names it beside the time, so names of close ones can't overlap. Hovering
+// a request in the list picks out its bar. A HAR export the server prepared
+// downloads without leaving the page.
 import { bindDragFocus } from "./BuildTimelineFocus.mjs";
 import { cursorTimeLabel, timeLabel } from "./BuildTimelineModel.mjs";
+
+// How close, in pixels, the pointer has to be to an activity line to name it.
+const MARK_REACH = 6;
 
 export default {
   mounted() {
@@ -85,6 +89,16 @@ export default {
         }),
     });
 
+    const nearestMark = (x, width) => {
+      let nearest = null;
+      let reach = MARK_REACH;
+      for (const mark of waterfall.querySelectorAll('[data-part="net-wf-mark"]')) {
+        const distance = Math.abs((Number(mark.dataset.left) / 100) * width - x);
+        if (distance <= reach) [nearest, reach] = [mark, distance];
+      }
+      return nearest;
+    };
+
     const hideCursor = () => (part("net-wf-cursor").hidden = true);
     waterfall.addEventListener(
       "pointermove",
@@ -96,8 +110,10 @@ export default {
         const label = part("net-wf-cursor-time");
         part("net-wf-cursor").hidden = false;
         part("net-wf-cursor-line").style.left = `${fraction * 100}%`;
-        label.textContent = cursorTimeLabel(start - origin + fraction * span);
         const x = fraction * rect.width;
+        const time = cursorTimeLabel(start - origin + fraction * span);
+        const mark = nearestMark(x, rect.width);
+        label.textContent = mark ? `${time} · ${mark.dataset.label}` : time;
         label.style.left = `${Math.max(0, Math.min(rect.width - label.offsetWidth, x - label.offsetWidth / 2))}px`;
       },
       { signal },
