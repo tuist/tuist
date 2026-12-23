@@ -300,7 +300,7 @@ func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
 	filter := &egress.Filter{Log: slog.Default()}
 	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: filter, DNSFilterPort: 10053}
 	policy := &protocol.Egress{CIDRs: []string{"203.0.113.0/24"}, Domains: []string{"api.example.com"}}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy); err != nil {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy, nil); err != nil {
 		t.Fatal(err)
 	}
 	nflog := "-m limit --limit 20/second --limit-burst 100 -j NFLOG --nflog-group 37 --nflog-prefix "
@@ -348,7 +348,7 @@ func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
 	f.chains[EgressDNSChain] = "-N SBX-EGRESS-DNS\n-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j SBX-EGRESS-OK\n"
 	f.restores = nil
 	m.DNSFilter = &egress.Filter{Log: slog.Default()}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy); err != nil {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.restores) != 0 {
@@ -367,6 +367,26 @@ func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
 	}
 }
 
+func TestSetEgressReadmitsWhatAResumedGuestResolvedFromNamesStillAllowed(t *testing.T) {
+	f := &fakeRunner{}
+	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
+	still, dropped := netip.MustParseAddr("198.51.100.4"), netip.MustParseAddr("198.51.100.5")
+	resolved := map[netip.Addr]string{still: "api.example.com", dropped: "old.example.com"}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{Domains: []string{"api.example.com"}}, resolved); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.restores) != 1 || !strings.Contains(f.restores[0], "-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j SBX-EGRESS-OK\n") {
+		t.Fatalf("the guest cannot reach what it resolved before its pause:\n%v", f.restores)
+	}
+	if strings.Contains(f.restores[0], "198.51.100.5") {
+		t.Fatalf("readmitted a name the policy dropped while the guest was paused:\n%v", f.restores)
+	}
+	// The next pause finds it again.
+	if got := m.ResolvedEgress("sbx-abc"); len(got) != 1 || got[still] != "api.example.com" {
+		t.Fatalf("resolved %v", got)
+	}
+}
+
 func TestSetEgressRebuildsChainsFromBeforeTheTrafficLogKeepingTheirAddresses(t *testing.T) {
 	f := &fakeRunner{
 		exists: map[string]bool{"ip netns exec sbx-abc iptables -w 5 -t filter -A FORWARD -i tap0 -j SBX-EGRESS": true},
@@ -376,7 +396,7 @@ func TestSetEgressRebuildsChainsFromBeforeTheTrafficLogKeepingTheirAddresses(t *
 		},
 	}
 	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}); err != nil {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.restores) != 1 || !strings.Contains(f.restores[0], "-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j SBX-EGRESS-OK\n") {
@@ -392,7 +412,7 @@ func TestSetEgressRebuildsChainsFromBeforeTheTrafficLogKeepingTheirAddresses(t *
 func TestSetEgressBuildsUnloggedChainsOnANodeWithoutNFLOG(t *testing.T) {
 	f := &fakeRunner{failRestore: "NFLOG"}
 	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053, Traffic: &egress.Log{}}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}); err != nil {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.restores) != 1 || strings.Contains(f.restores[0], "NFLOG") || !m.nflogOff.Load() {
@@ -402,7 +422,7 @@ func TestSetEgressBuildsUnloggedChainsOnANodeWithoutNFLOG(t *testing.T) {
 	// on for the next sandbox.
 	f = &fakeRunner{failRestore: "COMMIT"}
 	m = &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}); err == nil || m.nflogOff.Load() {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); err == nil || m.nflogOff.Load() {
 		t.Fatalf("err %v, nflog off %v", err, m.nflogOff.Load())
 	}
 	for _, call := range f.calls {
@@ -416,7 +436,7 @@ func TestChangeEgressSwapsTheChainsOrOpensTheGuest(t *testing.T) {
 	f := &fakeRunner{}
 	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
 	ctx := context.Background()
-	if err := m.SetEgress(ctx, "sbx-abc", 5, &protocol.Egress{Domains: []string{"api.example.com"}}); err != nil {
+	if err := m.SetEgress(ctx, "sbx-abc", 5, &protocol.Egress{Domains: []string{"api.example.com"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.restores, f.calls = nil, nil
@@ -459,10 +479,10 @@ func TestChangeEgressSwapsTheChainsOrOpensTheGuest(t *testing.T) {
 func TestSetEgressWithoutAPolicyOrAFilter(t *testing.T) {
 	f := &fakeRunner{}
 	m := &Manager{Run: f.run, Log: slog.Default()}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, nil); err != nil || len(f.calls) != 0 {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, nil, nil); err != nil || len(f.calls) != 0 {
 		t.Fatalf("an open sandbox ran %v (%v)", f.calls, err)
 	}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}); !errors.Is(err, ErrEgressUnsupported) {
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); !errors.Is(err, ErrEgressUnsupported) {
 		t.Fatalf("a node without the filter accepted a policy: %v", err)
 	}
 }

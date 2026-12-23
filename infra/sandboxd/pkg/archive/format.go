@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -90,6 +91,10 @@ type MemoryHeader struct {
 	// the rest. It is a hint: older writers leave it out and readers skip
 	// what it names outside the image.
 	WorkingSet []int `json:"working_set,omitempty"`
+	// EgressResolved are the addresses the guest's egress policy admitted
+	// at its pause, by the name it resolved each from, which the guest still
+	// holds. Older writers leave it out.
+	EgressResolved map[netip.Addr]string `json:"egress_resolved,omitempty"`
 }
 
 // Source is one file to archive under Name.
