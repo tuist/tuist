@@ -944,16 +944,15 @@ class ProjectFileElements {
     func synchronizedRootGroup(containing path: AbsolutePath)
         -> (group: PBXFileSystemSynchronizedRootGroup, relativePath: String)?
     {
-        var match: (folderPath: AbsolutePath, group: PBXFileSystemSynchronizedRootGroup)?
-        for (folderPath, element) in elements {
-            guard let group = element as? PBXFileSystemSynchronizedRootGroup,
-                  path.isDescendant(of: folderPath) else { continue }
-            if match == nil || folderPath.pathString.count > match!.folderPath.pathString.count {
-                match = (folderPath, group)
+        // Every target configuration with an xcconfig asks, so look up the ancestors instead of scanning every element.
+        var folderPath = path.parentDirectory
+        while !folderPath.isRoot {
+            if let group = elements[folderPath] as? PBXFileSystemSynchronizedRootGroup {
+                return (group, path.relative(to: folderPath).pathString)
             }
+            folderPath = folderPath.parentDirectory
         }
-        guard let match else { return nil }
-        return (match.group, path.relative(to: match.folderPath).pathString)
+        return nil
     }
 
     private func isInsideBuildableFolder(_ path: AbsolutePath, of target: Target) -> Bool {
