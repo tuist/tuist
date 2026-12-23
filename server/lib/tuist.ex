@@ -335,6 +335,7 @@ defmodule Tuist do
       Analytics,
       Draining,
       Environment,
+      MemoryWatch,
       OrganizationContext,
       FeatureFlags,
       Pulse,

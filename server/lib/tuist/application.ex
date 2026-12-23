@@ -432,6 +432,8 @@ defmodule Tuist.Application do
         redis_children() ++
         [
           Tuist.Draining,
+          # Names what fills the memory before the kubelet kills the pod for it.
+          Tuist.MemoryWatch,
           TuistWeb.TrustedProxies,
           TuistWeb.LargeBodyLimiter,
           TuistWeb.Endpoint,
