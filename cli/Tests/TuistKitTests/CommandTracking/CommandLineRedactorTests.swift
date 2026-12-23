@@ -66,6 +66,95 @@ struct CommandLineRedactorTests {
         #expect(CommandLineRedactor(arguments).arguments.joined(separator: " ") == expected)
     }
 
+    @Test(arguments: [
+        (
+            "fatal: unable to access 'https://user:S3CRET@github.com/a/b/': 403",
+            "fatal: unable to access 'https://[REDACTED]@github.com/a/b/': 403"
+        ),
+        (
+            "fatal: unable to access 'https://user:S3CRETS3C... (truncated)",
+            "fatal: unable to access 'https://user:[REDACTED] (truncated)"
+        ),
+        ("remote: gh" + "p_S3CRETS3CRET is expired", "remote: [REDACTED] is expired"),
+        ("Request failed: Bearer ey" + "JS3CRETS3.eyJS3CRET.S3CRET", "Request failed: Bearer [REDACTED]"),
+        ("export VERCEL_BYPASS_TOKEN=S3CRET done", "export VERCEL_BYPASS_TOKEN=[REDACTED] done"),
+        ("export API_KEY=\"S3CRET two\" done", "export API_KEY=[REDACTED] done"),
+        ("{\"access_token\": \"S3CRET\", \"id\": 1}", "{\"access_token\": [REDACTED], \"id\": 1}"),
+        ("X-Api-Key: S3CRETS3CRETS3CRET", "X-Api-Key: [REDACTED]"),
+        ("usage: login --password S3CRET --verbose", "usage: login --password [REDACTED] --verbose"),
+        (
+            "Authorization: token S3CRETS3CRET",
+            "Authorization: token [REDACTED]"
+        ),
+        (
+            "> Authorization: Bearer SECRETSECRET",
+            "> Authorization: Bearer [REDACTED]"
+        ),
+        (
+            "clone 'https://user:1234-S3CRET... (truncated)",
+            "clone 'https://user:[REDACTED] (truncated)"
+        ),
+        (
+            "export API_TOKEN\\=S3CRET done",
+            "export API_TOKEN\\=[REDACTED] done"
+        ),
+        (
+            "    API_TOKEN = S3CRET",
+            "    API_TOKEN = [REDACTED]"
+        ),
+        (
+            "https%3A%2F%2Fuser%3Agh" + "p_S3CRETS3CRET%40github.com",
+            "https%3A%2F%2Fuser%3A[REDACTED]%40github.com"
+        ),
+        (
+            "{\"password\":\"ab\\\"cd S3CRET\"}",
+            "{\"password\":[REDACTED]}"
+        ),
+        (
+            "The command 'xcodebuild test API_TOKEN=S3CRET' terminated with the code 65",
+            "The command 'xcodebuild test [REDACTED]' terminated with the code 65"
+        ),
+    ] as [(String, String)])
+    func hides_secrets_a_tool_printed(message: String, expected: String) {
+        #expect(CommandLineRedactor(["install"]).redact(errorMessage: message) == expected)
+    }
+
+    @Test(arguments: [
+        "Could not connect to https://tuist.dev:8080/api: timed out",
+        "Failed to clone ssh://git@github.com/tuist/tuist.git",
+        "error: unexpected token: expected '}'",
+        "The token is invalid or expired. Run tuist auth login",
+        "Unknown option '--token'",
+        "Couldn't resolve https://github.com: basic authentication required",
+        "Target App-3 has 12 duplicated keys in Sources/TokenStore.swift:42:10",
+        "Missing expected argument '--token <token>'",
+        "The option --token is required",
+        "{\"token\": null, \"id\": 1}",
+    ])
+    func keeps_ordinary_error_messages(message: String) {
+        #expect(CommandLineRedactor(["install"]).redact(errorMessage: message) == message)
+    }
+
+    @Test
+    func hides_a_secret_longer_than_the_regular_expression_engine_can_match() {
+        let message = "API_TOKEN=" + String(repeating: "S3CRET", count: 200_000)
+        #expect(CommandLineRedactor(["install"]).redact(errorMessage: message) == "API_TOKEN=[REDACTED]")
+    }
+
+    @Test
+    func hides_an_environment_variables_value_that_a_tool_printed_alone() {
+        let subject = CommandLineRedactor(["sandbox", "exec", "id", "--env", "A=S3CRET", "--env", "B=true"])
+        #expect(subject.redact(errorMessage: "bad S3CRET, true") == "bad [REDACTED], true")
+    }
+
+    @Test
+    func redacting_an_error_message_again_changes_nothing() {
+        let subject = CommandLineRedactor(["xcodebuild", "test", "DIR=build"])
+        let message = "The command 'xcodebuild test DIR=build' terminated with the code 65:\nbuild/build failed"
+        let redacted = subject.redact(errorMessage: message)
+        #expect(CommandLineRedactor(subject.arguments).redact(errorMessage: redacted) == redacted)
+    }
+
     @Test
     func hides_secrets_in_error_messages() {
         let subject = CommandLineRedactor(["xcodebuild", "build", "-scheme", "App", "API_KEY=S3CRET one"])
