@@ -65,6 +65,10 @@ struct XCResultParserTests {
         return try AbsolutePath(validating: url.path)
     }
 
+    private func exportedManifests(in directory: AbsolutePath) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: directory.pathString).filter { $0.hasSuffix("/manifest.json") }
+    }
+
     @Test
     func parse_populatesRunDestinationsFromTheXcresultDevicesArray() async throws {
         let zipPath = try fixtureZipPath("test-with-arguments.xcresult")
@@ -110,9 +114,7 @@ struct XCResultParserTests {
             }
             #expect(!FileManager.default.fileExists(atPath: markerPath), "the bundle name ran as a shell command")
             #expect(
-                try await fileSystem.exists(
-                    attachmentsDirectory.appending(components: "xcresult-attachments", "manifest.json")
-                ),
+                try exportedManifests(in: attachmentsDirectory).count == 1,
                 "attachments were not exported"
             )
             return try #require(try summary.get())
@@ -136,7 +138,113 @@ struct XCResultParserTests {
 
             // Exported attachments must live under the caller-owned
             // attachments dir so its wholesale cleanup reclaims them.
-            #expect(try await fileSystem.exists(attachmentsDirectory.appending(component: "xcresult-attachments")))
+            #expect(try exportedManifests(in: attachmentsDirectory).count == 1)
+        }
+    }
+
+    /// An uploaded archive can hold an `xcresult-attachments` directory beside the bundle, with a
+    /// manifest of its own. `xcresulttool` refuses to replace an existing `manifest.json`, so
+    /// exporting there would leave the uploader naming the files the server reads and stores.
+    @Test
+    func parse_ignoresAnAttachmentManifestPlantedBesideTheBundle() async throws {
+        let zipPath = try fixtureZipPath("test-with-arguments.xcresult")
+
+        try await fileSystem.runInTemporaryDirectory(prefix: "xcresult-parser-tests") { workDir in
+            try await fileSystem.writeText("secret", at: workDir.appending(component: "outside.txt"))
+            let jobDirectory = workDir.appending(component: "job")
+            let planted = jobDirectory.appending(component: "xcresult-attachments")
+            try await fileSystem.makeDirectory(at: planted)
+            try await fileSystem.unzip(zipPath, to: jobDirectory)
+            try await fileSystem.writeText("planted", at: planted.appending(component: "inside.txt"))
+            try await fileSystem.writeText(
+                """
+                [{"testIdentifier": "AppTests/example()", "attachments": [
+                  {"exportedFileName": "../../outside.txt", "suggestedHumanReadableName": "a.txt"},
+                  {"exportedFileName": "inside.txt", "suggestedHumanReadableName": "b.txt"}
+                ]}]
+                """,
+                at: planted.appending(component: "manifest.json")
+            )
+
+            let summary = try #require(try await parser.parse(
+                path: jobDirectory.appending(component: "test-with-arguments.xcresult"),
+                rootDirectory: jobDirectory,
+                attachmentsDirectory: jobDirectory
+            ))
+
+            #expect(summary.testCases.contains { $0.testSuite == "AppTests" && $0.name == "example()" })
+            #expect(summary.testCases.flatMap(\.attachments).map(\.filePath.pathString) == [])
+        }
+    }
+
+    /// The names in the manifest derive from the uploaded bundle, so only a regular file directly
+    /// inside the export directory is an attachment, whatever the manifest says.
+    @Test
+    func parse_keepsOnlyAttachmentsInsideTheExportDirectory() async throws {
+        let testResults = """
+        {"devices": [], "testPlanConfigurations": [], "testNodes": [
+          {"nodeType": "Unit test bundle", "name": "AppTests", "children": [
+            {"nodeType": "Test Suite", "name": "Suite", "children": [
+              {"nodeType": "Test Case", "name": "example()", "nodeIdentifier": "Suite/example()", "result": "Failed"}
+            ]}
+          ]}
+        ]}
+        """
+
+        try await fileSystem.runInTemporaryDirectory(prefix: "xcresult-parser-tests") { workDir in
+            let outside = workDir.appending(component: "outside.ips")
+            let crashReport = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/crash-report.ips")
+            try FileManager.default.copyItem(at: crashReport, to: URL(fileURLWithPath: outside.pathString))
+            let jobDirectory = workDir.appending(component: "job")
+            try await fileSystem.makeDirectory(at: jobDirectory)
+            let sipsPaths = OSAllocatedUnfairLock<[String]>(initialState: [])
+
+            let parser = XCResultParser(execute: { arguments in
+                if arguments.first == "/usr/bin/sips" {
+                    sipsPaths.withLock { $0.append(arguments.last ?? "") }
+                } else if arguments.contains("export"), let output = arguments.last {
+                    let directory = URL(fileURLWithPath: output)
+                    try Data("log".utf8).write(to: directory.appendingPathComponent("kept.txt"))
+                    try Data("png".utf8).write(to: directory.appendingPathComponent("kept (1).PNG"))
+                    try FileManager.default.copyItem(at: crashReport, to: directory.appendingPathComponent("kept.ips"))
+                    try FileManager.default.createDirectory(
+                        at: directory.appendingPathComponent("folder"), withIntermediateDirectories: false
+                    )
+                    for nested in ["folder/nested.txt", "folder/\u{301}nested.txt"] {
+                        #expect(FileManager.default.createFile(atPath: "\(output)/\(nested)", contents: Data("nested".utf8)))
+                    }
+                    try FileManager.default.createSymbolicLink(
+                        atPath: directory.appendingPathComponent("link.ips").path, withDestinationPath: outside.pathString
+                    )
+                    let names = [
+                        "../../outside.ips", outside.pathString, "link.ips", "folder", "folder/nested.txt",
+                        "folder/\u{301}nested.txt",
+                        "..", ".", "", "../../outside.png", "kept.txt", "kept (1).PNG", "kept.ips",
+                    ]
+                    let attachments = names.map { ["exportedFileName": $0, "isAssociatedWithFailure": true] as [String: Any] }
+                    let manifest: [[String: Any]] = [["testIdentifier": "Suite/example()", "attachments": attachments]]
+                    try JSONSerialization.data(withJSONObject: manifest)
+                        .write(to: directory.appendingPathComponent("manifest.json"))
+                }
+                return XCResultToolOutput(
+                    standardOutput: arguments.contains("test-results") ? testResults : "", standardError: "", succeeded: true
+                )
+            })
+            // Present so that a parser following the name would convert it in place.
+            try await fileSystem.writeText("png", at: workDir.appending(component: "outside.png"))
+
+            let summary = try #require(try await parser.parse(
+                path: jobDirectory.appending(component: "App.xcresult"),
+                rootDirectory: jobDirectory,
+                attachmentsDirectory: jobDirectory
+            ))
+
+            let testCase = try #require(summary.testCases.first)
+            #expect(testCase.attachments.map(\.fileName) == ["kept.txt", "kept (1).PNG", "kept.ips"])
+            #expect(testCase.crashReport?.filePath == testCase.attachments.last?.filePath)
+            #expect(sipsPaths.withLock { $0 } == [testCase.attachments[1].filePath.pathString])
         }
     }
 
@@ -345,7 +453,7 @@ struct XCResultParserTests {
 
             _ = try await parser.parse(path: xcresult, rootDirectory: projectRoot)
 
-            #expect(try await !fileSystem.exists(projectRoot.appending(component: "xcresult-attachments")))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: projectRoot.pathString) == [])
         }
     }
 

@@ -843,9 +843,13 @@ public struct XCResultParser: Sendable {
     /// xcresulttool scratch dirs.
     ///
     /// When the caller provides a directory — one it owns and cleans up
-    /// (the server worker's per-run temp dir) — we export into an
-    /// `xcresult-attachments` subdirectory of it so the caller's cleanup
-    /// reclaims the (potentially large) attachment files too. Callers that
+    /// (the server worker's per-run temp dir) — we export into a
+    /// subdirectory of it so the caller's cleanup
+    /// reclaims the (potentially large) attachment files too. That directory
+    /// also holds the extracted upload, and `xcresulttool` keeps a
+    /// `manifest.json` that already exists, so the subdirectory is always a
+    /// new one: under a fixed name, an upload could bring its own manifest and
+    /// name any file on the host as an attachment. Callers that
     /// don't manage one (the CLI, where the only directory in hand is the
     /// user's project) get a process-wide temp dir instead, so we never
     /// drop attachments into a source tree.
@@ -854,11 +858,22 @@ public struct XCResultParser: Sendable {
             return try await fileSystem.makeTemporaryDirectory(prefix: "xcresult-attachments")
         }
 
-        let directory = attachmentsDirectory.appending(component: "xcresult-attachments")
-        if try await !fileSystem.exists(directory) {
-            try await fileSystem.makeDirectory(at: directory)
-        }
+        let directory = attachmentsDirectory.appending(component: "xcresult-attachments-\(UUID().uuidString)")
+        try await fileSystem.makeDirectory(at: directory)
         return directory
+    }
+
+    /// The file an attachment manifest names, or nil unless it is a regular file directly inside
+    /// the export directory. The manifest derives from an uploaded bundle, and
+    /// `appending(component:)` only asserts against separators in debug builds and resolves `..`.
+    private func exportedFile(named fileName: String, in directory: AbsolutePath) -> AbsolutePath? {
+        // Compares bytes: a "/" followed by a combining mark is not the character "/".
+        guard !fileName.isEmpty, fileName != ".", fileName != "..", !fileName.utf8.contains(UInt8(ascii: "/"))
+        else { return nil }
+        let filePath = directory.appending(component: fileName)
+        // Describes a symbolic link itself rather than its target.
+        let attributes = try? FileManager.default.attributesOfItem(atPath: filePath.pathString)
+        return attributes?[.type] as? FileAttributeType == .typeRegular ? filePath : nil
     }
 
     private func attachmentsByTestIdentifiers(
@@ -891,8 +906,8 @@ public struct XCResultParser: Sendable {
                 let normalizedIdentifier = normalizeTestIdentifier(testIdentifier)
 
                 for attachment in entry.attachments {
-                    let filePath = temporaryDirectory.appending(component: attachment.exportedFileName)
-                    guard try await fileSystem.exists(filePath) else { continue }
+                    guard let filePath = exportedFile(named: attachment.exportedFileName, in: temporaryDirectory)
+                    else { continue }
 
                     let testAttachment = TestAttachment(
                         filePath: filePath,
@@ -925,13 +940,13 @@ public struct XCResultParser: Sendable {
     }
 
     private func convertCgBIPNGs(in directory: AbsolutePath, manifestEntries: [AttachmentManifest]) async {
-        let pngFileNames = manifestEntries
+        let pngFilePaths = manifestEntries
             .flatMap(\.attachments)
             .map(\.exportedFileName)
             .filter { $0.lowercased().hasSuffix(".png") }
+            .compactMap { exportedFile(named: $0, in: directory) }
 
-        for fileName in pngFileNames {
-            let filePath = directory.appending(component: fileName)
+        for filePath in pngFilePaths {
             do {
                 _ = try await execute(["/usr/bin/sips", "-s", "format", "png", filePath.pathString, "--out", filePath.pathString])
             } catch {

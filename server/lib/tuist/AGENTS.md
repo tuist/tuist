@@ -96,6 +96,11 @@
   extraction refuses any entry other than a directory or regular file and
   reports `unsupported_entry`, which `XCResultProcessor` fails once as
   `:bundle_invalid`. Xcode result bundles hold only those two entry types.
+- An upload can place any file beside its bundle. The parser therefore exports
+  attachments into a new, uniquely named directory: `xcresulttool` keeps a
+  `manifest.json` that already exists, and the server uploads the files the
+  manifest names. Only regular files directly inside that directory count as
+  attachments.
 - The processor must always be able to delete an extraction. The NIF drops the
   archive's flags, modes, ACLs and extended attributes (an immutable entry or a
   mode-000 directory would otherwise survive `File.rm_rf`). It refuses a path
