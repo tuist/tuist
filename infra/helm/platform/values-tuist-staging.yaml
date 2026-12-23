@@ -11,6 +11,9 @@ clusterIssuer:
 disableMultipathTCP:
   enabled: true
 
+onepasswordTokenSync:
+  enabled: true
+
 cacheDNS:
   enabled: true
   hostedZoneId: Z046862130S1WUMPV7Z3P
