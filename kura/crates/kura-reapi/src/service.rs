@@ -345,22 +345,31 @@ fn ref_metadata<T>(request: &Request<T>, header: &str, binary_header: &str) -> O
 }
 
 /// A compressed ByteStream write is expected to weigh at most this much per
-/// declared-size byte: the largest valid zstd encoding of `declared`
-/// uncompressed bytes plus a small slack for framing overhead. Skippable
-/// frames decode to zero bytes and would otherwise let a client hold a
-/// compressed write open indefinitely — bounding `wire_received` here is what
-/// gates that.
+/// declared-size byte: zstd's single-pass compress bound of `declared`
+/// uncompressed bytes, plus room for streaming encoders that flush small
+/// blocks, plus a small fixed slack for framing overhead. Skippable frames
+/// decode to zero bytes and would otherwise let a client hold a compressed
+/// write open indefinitely — bounding `wire_received` here is what gates that.
 fn compressed_wire_ceiling(declared_uncompressed: u64) -> u64 {
     // 64 KiB slack absorbs skippable-frame headers and multi-frame framing
     // overhead legitimate encoders may add, without giving an attacker useful
     // room. Falls back to a large but finite ceiling when the declared size
     // saturates zstd's usize input bound so the check remains meaningful.
     const WIRE_CEILING_SLACK_BYTES: u64 = 64 * 1024;
+    // compress_bound assumes full 128 KiB blocks. Every flush ends a block and
+    // adds a 3-byte header, so incompressible data flushed in small pieces
+    // exceeds it. Bazel before bazelbuild/bazel#31528 (Oct 2026) flushed
+    // every 491 bytes, about 0.61% overhead against compress_bound's 0.39%,
+    // which pushed incompressible blobs over roughly 30 MB past the ceiling.
+    // Another 1/64 of the declared size covers flushes down to ~200 bytes.
+    let small_block_allowance = declared_uncompressed / 64;
     let compressed_bound = usize::try_from(declared_uncompressed)
         .map(zstd::zstd_safe::compress_bound)
         .map(|bound| bound as u64)
         .unwrap_or(u64::MAX);
-    compressed_bound.saturating_add(WIRE_CEILING_SLACK_BYTES)
+    compressed_bound
+        .saturating_add(small_block_allowance)
+        .saturating_add(WIRE_CEILING_SLACK_BYTES)
 }
 
 /// Sink handed to the streaming zstd `write::Decoder` on the ByteStream upload
@@ -14871,6 +14880,36 @@ mod tests {
         assert!(
             compressed_wire_ceiling(0) >= 64 * 1024,
             "even a zero-byte blob keeps the slack for framing overhead",
+        );
+
+        // Bazel before bazelbuild/bazel#31528 flushed its zstd stream every
+        // 491 source bytes. On incompressible data each flush becomes a raw
+        // block with a 3-byte header, so a 32 MiB blob encodes well past
+        // compress_bound plus the fixed slack, yet it is a valid upload.
+        let declared = 32 * 1024 * 1024;
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let source: Vec<u8> = (0..declared)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 3).unwrap();
+        for piece in source.chunks(491) {
+            std::io::Write::write_all(&mut encoder, piece).unwrap();
+            std::io::Write::flush(&mut encoder).unwrap();
+        }
+        let encoded = encoder.finish().unwrap().len() as u64;
+        let bound = zstd::zstd_safe::compress_bound(declared) as u64;
+        assert!(
+            encoded > bound + 64 * 1024,
+            "fixture must exceed the old ceiling"
+        );
+        assert!(
+            encoded <= compressed_wire_ceiling(declared as u64),
+            "small-block flushing must stay within the ceiling: {encoded} bytes"
         );
     }
 
