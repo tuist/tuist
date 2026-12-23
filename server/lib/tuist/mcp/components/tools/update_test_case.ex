@@ -115,9 +115,10 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
   end
 
   defp apply_update(conn, test_case_id, attrs) do
-    actor_id = conn.assigns |> Authorization.authenticated_subject() |> subject_account_id()
+    subject = Authorization.authenticated_subject(conn.assigns)
+    credential = Tuist.Authentication.credential_label(subject)
 
-    case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id) do
+    case Tests.update_test_case(test_case_id, attrs, actor_id: subject_account_id(subject), credential: credential) do
       {:ok, updated} -> MCPTool.json_response(reply_payload(updated), __MODULE__)
       {:error, :not_found} -> EMCP.Tool.error("Test case not found: #{test_case_id}")
     end

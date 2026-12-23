@@ -338,7 +338,11 @@ defmodule TuistWeb.API.OIDCController do
       projects ->
         with {:ok, account} <- single_account(projects, identity) do
           grant = %{"project_ids" => Enum.map(projects, & &1.id)}
-          {:ok, account, Map.merge(grant, simulators_probe_grant(account, identity))}
+
+          {:ok, account,
+           grant
+           |> Map.merge(simulators_probe_grant(account, identity))
+           |> Map.merge(github_run_claim(identity))}
         end
     end
   end
@@ -355,6 +359,13 @@ defmodule TuistWeb.API.OIDCController do
        }), do: %{"scopes" => ["ci", "account:sandboxes:write"], "simulators_probe" => true}
 
   defp simulators_probe_grant(_account, _identity), do: %{}
+
+  # The workflow run the token was issued to, so what the token changes can be
+  # traced to it. Attribution only, never authorization evidence.
+  defp github_run_claim(%{repository: repository, workflow_ref: workflow_ref, ref: ref, run_id: run_id}),
+    do: %{"github_run" => %{"repository" => repository, "workflow_ref" => workflow_ref, "ref" => ref, "run_id" => run_id}}
+
+  defp github_run_claim(_identity), do: %{}
 
   defp legacy_bitrise_account({:ok, account, _grant}), do: "account_id=#{account.id} account=#{account.name}"
   defp legacy_bitrise_account(_error), do: "account_id=none"

@@ -4,6 +4,7 @@ defmodule Tuist.Authentication do
   """
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Cache
@@ -179,6 +180,28 @@ defmodule Tuist.Authentication do
   """
   def origin_claims(nil), do: %{}
   def origin_claims(origin), do: %{"cache_origin" => origin}
+
+  @doc """
+  Names the shared credential behind a change, for audit logs: the GitHub
+  Actions run or the account token that made it. An account's tokens all act as
+  that account, so the account alone doesn't say which one did. Returns `nil`
+  for a person's own credential, which the account already identifies, and for
+  one we can't name.
+  """
+  def credential_label(%AuthenticatedAccount{issued_by: nil, github_run: %{"repository" => repository} = run}) do
+    "GitHub Actions run #{run["run_id"]} of #{repository} on #{run["ref"]} (#{run["workflow_ref"]})"
+  end
+
+  def credential_label(%AuthenticatedAccount{issued_by: nil, token_id: token_id}) when is_binary(token_id) do
+    case Tuist.Repo.get(AccountToken, token_id) do
+      # Revoking a token frees its name for another one, so the name alone
+      # could point at the wrong token.
+      %AccountToken{name: name} -> "account token #{name} (#{token_id})"
+      nil -> nil
+    end
+  end
+
+  def credential_label(_subject), do: nil
 
   defp replace_sso_claims(claims, nil), do: claims
 

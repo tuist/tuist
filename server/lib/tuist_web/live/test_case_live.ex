@@ -978,6 +978,13 @@ defmodule TuistWeb.TestCaseLive do
   defp event_title("unskipped"), do: dgettext("dashboard_tests", "Enabled")
   defp event_title(_), do: dgettext("dashboard_tests", "Event")
 
+  # Only people who can change the test see the credential: a public project's
+  # page is open to anyone, and the label names tokens and branches.
+  defp format_event_subtitle(%{actor: %{name: name}, credential: credential}, true) when is_binary(credential),
+    do: dgettext("dashboard_tests", "By @%{name} using %{credential}", name: name, credential: credential)
+
+  defp format_event_subtitle(event, _can_update_test_case), do: format_event_subtitle(event)
+
   defp format_event_subtitle(%{event_type: "first_run"}), do: nil
 
   defp format_event_subtitle(%{alert: %{name: name}}),

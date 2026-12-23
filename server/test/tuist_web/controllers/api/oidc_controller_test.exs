@@ -5,11 +5,15 @@ defmodule TuistWeb.API.OIDCControllerTest do
   import ExUnit.CaptureLog
 
   alias Tuist.Accounts
+  alias Tuist.IngestRepo
   alias Tuist.OAuth.Introspection
   alias Tuist.OAuth2.SSRFGuard
   alias Tuist.OIDC
+  alias Tuist.Tests
+  alias Tuist.Tests.TestCase
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.Fixtures.RunsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
 
   describe "POST /api/auth/oidc/token" do
@@ -288,6 +292,45 @@ defmodule TuistWeb.API.OIDCControllerTest do
                "job_workflow_ref" => "tuist/tuist/.github/workflows/simulators-probe.yml@refs/heads/main",
                "ref" => "refs/heads/main"
              }) == {["ci"], nil}
+    end
+  end
+
+  describe "changing a test case with an exchanged GitHub Actions token" do
+    test "records the workflow run that made the change", %{conn: conn} do
+      project =
+        ProjectsFixtures.project_fixture(vcs_connection: [repository_full_handle: "acme/app"], preload: [:account])
+
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id, state: "enabled")
+
+      IngestRepo.insert_all(TestCase, [Map.take(Map.from_struct(test_case), TestCase.__schema__(:fields))])
+
+      %{"access_token" => token} =
+        conn
+        |> exchange("acme/app", %{
+          "job_workflow_ref" => "acme/app/.github/workflows/ci.yml@refs/pull/7/merge",
+          "ref" => "refs/pull/7/merge",
+          "run_id" => "4242"
+        })
+        |> json_response(:ok)
+
+      response =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{token}")
+        |> put_req_header("content-type", "application/json")
+        |> patch("/api/projects/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case.id}", %{
+          state: "muted"
+        })
+        |> json_response(:ok)
+
+      assert response["state"] == "muted"
+
+      assert {[%{event_type: "muted", actor_id: actor_id, credential: credential}], _meta} =
+               Tests.list_test_case_events(test_case.id)
+
+      assert actor_id == project.account.id
+
+      assert credential ==
+               "GitHub Actions run 4242 of acme/app on refs/pull/7/merge (acme/app/.github/workflows/ci.yml@refs/pull/7/merge)"
     end
   end
 

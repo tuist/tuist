@@ -1773,7 +1773,8 @@ defmodule Tuist.Tests do
   - `test_case_id` - the test case UUID to update
   - `update_attrs` - map with `:is_flaky` boolean and/or `:state` (`"enabled"` | `"muted"` | `"skipped"`)
   - `opts` - optional keyword list with `:actor_id` (account_id for user actions, nil for system / automation)
-    and `:alert_id` (set by `ActionExecutor` so the event timeline can attribute the change to its automation)
+    `:alert_id` (set by `ActionExecutor` so the event timeline can attribute the change to its automation)
+    and `:credential` (`Tuist.Authentication.credential_label/1`, the shared credential the actor used)
   """
   def update_test_case(test_case_id, update_attrs, opts \\ []) when is_map(update_attrs) do
     valid_keys = [:is_flaky, :state]
@@ -1787,7 +1788,7 @@ defmodule Tuist.Tests do
       updated_test_case = Map.merge(test_case, filtered_attrs)
 
       event_types = determine_test_case_events(test_case, filtered_attrs)
-      recorded_events = record_test_case_events(test_case, event_types, actor_id, alert_id)
+      recorded_events = record_test_case_events(test_case, event_types, actor_id, alert_id, opts[:credential])
       # Broadcast THIS call's update before fanning out to event-driven
       # automations. An automation action (e.g. change_state) re-enters
       # `update_test_case/3`, which will broadcast its own update; we want
@@ -1854,12 +1855,12 @@ defmodule Tuist.Tests do
     :ok
   end
 
-  defp record_test_case_events(_test_case, [], _actor_id, _alert_id), do: []
+  defp record_test_case_events(_test_case, [], _actor_id, _alert_id, _credential), do: []
 
   # `project_id` is denormalized onto the event so `test_case_states_mv` can
   # project it into `test_case_states`, whose reads are all project-scoped. A
   # materialized view only sees the inserted rows and can't join back for it.
-  defp record_test_case_events(test_case, event_types, actor_id, alert_id) do
+  defp record_test_case_events(test_case, event_types, actor_id, alert_id, credential) do
     now = NaiveDateTime.utc_now()
 
     events =
@@ -1871,6 +1872,7 @@ defmodule Tuist.Tests do
           event_type: to_string(event_type),
           actor_id: actor_id,
           alert_id: alert_id,
+          credential: credential,
           inserted_at: now
         }
       end)
@@ -3251,6 +3253,7 @@ defmodule Tuist.Tests do
           event_type: "first_run",
           actor_id: nil,
           alert_id: nil,
+          credential: nil,
           inserted_at: now
         }
       end)

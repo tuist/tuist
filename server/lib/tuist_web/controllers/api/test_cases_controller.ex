@@ -440,7 +440,9 @@ defmodule TuistWeb.API.TestCasesController do
         if test_case.project_id == selected_project.id do
           actor_id = Authentication.authenticated_subject_account(conn).id
 
-          case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id) do
+          credential = conn |> Authentication.authenticated_subject() |> Tuist.Authentication.credential_label()
+
+          case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id, credential: credential) do
             {:ok, updated_test_case} ->
               json(conn, %{
                 id: updated_test_case.id,

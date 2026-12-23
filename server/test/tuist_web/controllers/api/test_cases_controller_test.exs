@@ -2,6 +2,7 @@ defmodule TuistWeb.API.TestCasesControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  alias Tuist.Accounts
   alias Tuist.IngestRepo
   alias Tuist.Tests
   alias Tuist.Tests.Analytics
@@ -951,6 +952,45 @@ defmodule TuistWeb.API.TestCasesControllerTest do
       response = json_response(conn, :ok)
       assert response["state"] == "enabled"
       assert response["is_flaky"] == false
+    end
+
+    test "names the account token that made the change, and no credential for a user", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      # Given
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id, state: "enabled")
+      IngestRepo.insert_all(TestCase, [Map.take(Map.from_struct(test_case), TestCase.__schema__(:fields))])
+      path = "/api/projects/#{user.account.name}/#{project.name}/tests/test-cases/#{test_case.id}"
+
+      {:ok, {%{id: token_id}, token}} =
+        Accounts.create_account_token(%{
+          account: user.account,
+          scopes: ["ci"],
+          name: "release-bot",
+          all_projects: true
+        })
+
+      # When
+      build_conn()
+      |> put_req_header("authorization", "Bearer #{token}")
+      |> put_req_header("content-type", "application/json")
+      |> patch(path, %{state: "muted"})
+      |> json_response(:ok)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> patch(path, %{state: "enabled"})
+      |> json_response(:ok)
+
+      # Then
+      {events, _meta} = Tests.list_test_case_events(test_case.id)
+
+      assert Map.new(events, &{&1.event_type, &1.credential}) == %{
+               "muted" => "account token release-bot (#{token_id})",
+               "unmuted" => nil
+             }
     end
   end
 end

@@ -20,6 +20,9 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     `{:oauth_grant, client_id, grant_id}`. Anything derived from the token
     can end with it. `:simulators_probe` marks the cloud simulators probe
     workflow's token, which no record revokes.
+  - `github_run` - The GitHub Actions run a token was exchanged for, as GitHub
+    signed it (`repository`, `workflow_ref`, `ref` and `run_id`). It attributes
+    what the token changes and never authorizes anything.
   """
   @enforce_keys [:account, :scopes]
   defstruct [
@@ -32,6 +35,7 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     :issued_by,
     :agent_registration_id,
     :resource,
-    :connection
+    :connection,
+    :github_run
   ]
 end

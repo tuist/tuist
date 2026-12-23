@@ -59,7 +59,8 @@ defmodule Tuist.Guardian do
              issued_by: user,
              agent_registration_id: claims["agent_registration_id"],
              resource: claims["resource"],
-             connection: connection(claims)
+             connection: connection(claims),
+             github_run: claims["github_run"]
            }}
         end
 

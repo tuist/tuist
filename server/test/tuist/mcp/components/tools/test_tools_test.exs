@@ -2,6 +2,8 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.CommandEvents
   alias Tuist.MCP.Components.Tools.GetTestCase
   alias Tuist.MCP.Components.Tools.GetTestCaseRun
@@ -698,6 +700,28 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
                UpdateTestCase.call(conn, %{"test_case_id" => "test-case-id", "state" => "muted"})
 
       assert text =~ "You do not have access to this resource."
+    end
+
+    test "records the credential that made the change" do
+      project = %{id: "project-id", name: "project-name"}
+      stub(Tests, :get_test_case_by_id, fn "test-case-id" -> {:ok, %{project_id: project.id}} end)
+      stub(Projects, :get_project_by_id, fn _id -> project end)
+      stub(Tuist.Authorization, :authorize, fn :test_update, _subject, ^project -> :ok end)
+
+      subject = %AuthenticatedAccount{
+        account: %Account{id: 7},
+        scopes: ["ci"],
+        github_run: %{"repository" => "acme/app", "ref" => "refs/heads/x", "workflow_ref" => "ci.yml", "run_id" => "42"}
+      }
+
+      expect(Tests, :update_test_case, fn "test-case-id", %{state: "muted"}, opts ->
+        assert opts[:actor_id] == 7
+        assert opts[:credential] == "GitHub Actions run 42 of acme/app on refs/heads/x (ci.yml)"
+        {:error, :not_found}
+      end)
+
+      conn = %Plug.Conn{assigns: %{current_subject: subject}}
+      UpdateTestCase.call(conn, %{"test_case_id" => "test-case-id", "state" => "muted"})
     end
 
     test "returns error without state or is_flaky" do

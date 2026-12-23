@@ -60,7 +60,7 @@ defmodule Tuist.Tests.LegacySuiteIdentityTest do
     } do
       {:ok, _} = create_test(project, account, "Inner", "main")
       legacy_id = Tests.generate_test_case_id(project.id, "b()", "LibTests", "Inner")
-      {:ok, _} = Tests.update_test_case(legacy_id, %{state: "skipped", is_flaky: true})
+      {:ok, _} = Tests.update_test_case(legacy_id, %{state: "skipped", is_flaky: true}, credential: "account token bot")
 
       alert_id = UUIDv7.generate()
       triggered_at = NaiveDateTime.utc_now()
@@ -96,6 +96,15 @@ defmodule Tuist.Tests.LegacySuiteIdentityTest do
 
       assert event_types(new_id) == event_types(legacy_id)
       assert Enum.count(event_types(new_id), &(&1 == "first_run")) == 1
+
+      assert ["account token bot"] =
+               ClickHouseRepo.all(
+                 from(e in TestCaseEvent,
+                   where: e.test_case_id == ^new_id and e.event_type == "skipped",
+                   distinct: true,
+                   select: e.credential
+                 )
+               )
     end
 
     test "leaves the legacy ID's state in place for clients that still report the innermost suite", %{

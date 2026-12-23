@@ -81,7 +81,7 @@ msgstr ""
 msgid "Attachments"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:986
+#: lib/tuist_web/live/test_case_live.ex:993
 #, elixir-autogen, elixir-format
 msgid "Automatically by Tuist"
 msgstr ""
@@ -714,7 +714,7 @@ msgstr ""
 msgid "Mac device"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:988
+#: lib/tuist_web/live/test_case_live.ex:995
 #, elixir-autogen, elixir-format
 msgid "Manually by @%{name}"
 msgstr ""
@@ -1986,7 +1986,7 @@ msgstr ""
 msgid "Skipped tests"
 msgstr ""
 
-#: lib/tuist_web/live/test_case_live.ex:984
+#: lib/tuist_web/live/test_case_live.ex:991
 #, elixir-autogen, elixir-format
 msgid "By automation %{name}"
 msgstr ""
@@ -4153,4 +4153,9 @@ msgstr ""
 #: lib/tuist_web/live/coverage/components.ex:652
 #, elixir-autogen, elixir-format
 msgid "This commit's coverage pipeline signalled it finished, or no run reported for two hours, so its figure is final and its gates are decided."
+msgstr ""
+
+#: lib/tuist_web/live/test_case_live.ex:984
+#, elixir-autogen, elixir-format
+msgid "By @%{name} using %{credential}"
 msgstr ""

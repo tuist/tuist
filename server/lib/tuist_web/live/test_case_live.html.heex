@@ -749,8 +749,11 @@
                   timezone={@user_timezone}
                 />
               </div>
-              <span :if={format_event_subtitle(event)} data-part="item-subtitle">
-                {format_event_subtitle(event)}
+              <span
+                :if={format_event_subtitle(event, @can_update_test_case)}
+                data-part="item-subtitle"
+              >
+                {format_event_subtitle(event, @can_update_test_case)}
               </span>
             </div>
           </div>
@@ -1108,8 +1111,11 @@
             <span data-part="timeline-title">
               {event_title(event.event_type)}
             </span>
-            <span :if={format_event_subtitle(event)} data-part="timeline-subtitle">
-              {format_event_subtitle(event)}
+            <span
+              :if={format_event_subtitle(event, @can_update_test_case)}
+              data-part="timeline-subtitle"
+            >
+              {format_event_subtitle(event, @can_update_test_case)}
             </span>
           </div>
           <.relative_time_with_tooltip
