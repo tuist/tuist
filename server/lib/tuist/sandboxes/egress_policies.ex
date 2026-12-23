@@ -44,7 +44,7 @@ defmodule Tuist.Sandboxes.EgressPolicies do
     query = from(p in EgressPolicy, where: p.account_id == ^account_id)
 
     found =
-      case Ecto.UUID.cast(ref) do
+      case EgressPolicy.cast_id(ref) do
         {:ok, id} -> Repo.one(from(p in query, where: p.id == ^id))
         :error -> Repo.one(from(p in query, where: p.name == ^ref))
       end

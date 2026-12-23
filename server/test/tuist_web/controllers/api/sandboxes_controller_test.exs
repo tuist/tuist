@@ -4100,6 +4100,13 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert %{"code" => "invalid_input", "message" => "name is taken by another policy"} =
                admin |> as.() |> post(path, %{name: "ci", egress: %{}}) |> json_response(:bad_request)
 
+      # Any 16 bytes are a raw UUID to Ecto, but a name of that length isn't an ID.
+      named = &(admin |> as.() |> post(path, %{name: &1, egress: %{}}) |> json_response(&2))
+      assert %{"id" => sixteen_id} = named.("agent-test-block", :created)
+      assert %{"id" => ^sixteen_id} = member |> as.() |> get("#{path}/agent-test-block") |> json_response(:ok)
+      assert named.(Ecto.UUID.generate(), :bad_request)["message"] =~ "can't be a UUID"
+      admin |> as.() |> delete("#{path}/agent-test-block") |> json_response(:ok)
+
       # A new default takes over from the old one.
       assert %{"name" => "offline", "default" => true} =
                admin |> as.() |> post(path, %{name: "offline", egress: %{}, default: true}) |> json_response(:created)

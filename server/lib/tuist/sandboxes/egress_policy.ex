@@ -40,11 +40,18 @@ defmodule Tuist.Sandboxes.EgressPolicy do
     )
     |> validate_change(:name, fn :name, name ->
       # A policy is named by its ID or its name in the API and CLI.
-      if match?({:ok, _}, Ecto.UUID.cast(name)), do: [name: "can't be a UUID"], else: []
+      if match?({:ok, _}, cast_id(name)), do: [name: "can't be a UUID"], else: []
     end)
     |> validate_egress()
     |> unique_constraint([:account_id, :name], error_key: :name, message: "is taken by another policy")
   end
+
+  @doc """
+  The policy ID `ref` spells, or `:error` when it is a name. `Ecto.UUID.cast/1`
+  takes any 16 bytes as a raw UUID, which a 16-character name is.
+  """
+  def cast_id(ref) when byte_size(ref) == 16, do: :error
+  def cast_id(ref), do: Ecto.UUID.cast(ref)
 
   defp validate_egress(changeset) do
     case fetch_change(changeset, :egress) do
