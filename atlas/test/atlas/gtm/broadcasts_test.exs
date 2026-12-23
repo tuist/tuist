@@ -29,6 +29,28 @@ defmodule Atlas.GTM.BroadcastsTest do
     assert delivery.status == "pending"
   end
 
+  test "sends only from, and takes replies only at, the configured addresses" do
+    {audience, _subscriber} = audience_with_subscriber!()
+    attrs = %{"subject" => "Update", "body_markdown" => "Hello."}
+
+    for field <- ~w(from_email reply_to_email),
+        address <- ~w(pedro@tuist.dev contact@tuist.dev.evil.example contact@tuist.dev,x@evil.example) do
+      assert {:error, changeset} = Broadcasts.queue_broadcast(audience, Map.put(attrs, field, address))
+      assert ["must be contact@tuist.dev"] = errors_on(changeset)[String.to_existing_atom(field)]
+    end
+
+    refute_enqueued(worker: DeliverBroadcast)
+
+    assert {:ok, %{from_email: "contact@tuist.dev", reply_to_email: "contact@tuist.dev"}} =
+             Broadcasts.queue_broadcast(audience, attrs)
+
+    assert {:ok, %{from_email: "contact@tuist.dev", reply_to_email: nil}} =
+             Broadcasts.queue_broadcast(
+               audience,
+               Map.merge(attrs, %{"from_email" => " contact@tuist.dev ", "reply_to_email" => ""})
+             )
+  end
+
   test "rejects a broadcast when the audience has no active recipients" do
     audience = insert_audience!()
 

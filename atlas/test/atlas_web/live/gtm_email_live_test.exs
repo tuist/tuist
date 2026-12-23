@@ -170,7 +170,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
           "subject" => "Product update",
           "body_markdown" => "Hello.",
           "from_name" => "Tuist",
-          "from_email" => "pedro@tuist.dev"
+          "from_email" => "contact@tuist.dev"
         },
         user
       )
@@ -313,15 +313,16 @@ defmodule AtlasWeb.GTMEmailLiveTest do
 
     assert has_element?(view, "#email-audience-members-table", "recipient@example.com")
 
-    render_submit(view, "queue_broadcast", %{
-      "broadcast" => %{
-        "subject" => "Product update",
-        "body_markdown" => "Hello from Atlas.",
-        "from_name" => "Tuist",
-        "from_email" => "pedro@tuist.dev",
-        "reply_to_email" => "pedro@tuist.dev"
-      }
-    })
+    broadcast = %{"subject" => "Product update", "body_markdown" => "Hello from Atlas."}
+
+    for field <- ~w(from_email reply_to_email) do
+      html = render_submit(view, "queue_broadcast", %{"broadcast" => Map.put(broadcast, field, "x@evil.example")})
+      assert html =~ "must be contact@tuist.dev"
+    end
+
+    refute has_element?(view, "#email-broadcasts-table", "Product update")
+
+    render_submit(view, "queue_broadcast", %{"broadcast" => broadcast})
 
     assert has_element?(view, "#email-broadcasts-table", "Product update")
     assert has_element?(view, "#email-broadcasts-table", "Pending")

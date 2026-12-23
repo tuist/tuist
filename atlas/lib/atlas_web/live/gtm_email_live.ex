@@ -1166,6 +1166,7 @@ defmodule AtlasWeb.GTMEmailLive do
           />
           <.text_input
             id="broadcast-from-email"
+            readonly
             field={@form[:from_email]}
             type="basic"
             label={gettext("From email")}
@@ -1175,6 +1176,7 @@ defmodule AtlasWeb.GTMEmailLive do
           />
           <.text_input
             id="broadcast-reply-to"
+            readonly
             field={@form[:reply_to_email]}
             type="basic"
             label={gettext("Reply-to email")}

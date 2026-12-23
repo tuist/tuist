@@ -51,6 +51,20 @@ defmodule Atlas.GTM.Broadcasts do
         stringify_keys(attrs)
       )
     )
+    |> validate_configured_address(:from_email)
+    |> validate_configured_address(:reply_to_email)
+  end
+
+  # A broadcast speaks for the company, so an operator chooses its addresses, not the
+  # sender: another sender could pose as someone, and another reply-to collect replies.
+  defp validate_configured_address(changeset, field) do
+    # Trimmed like the submitted address, so a stray newline in the setting refuses nobody.
+    allowed =
+      for {key, address} when key in [:from_email, :reply_to_email] and is_binary(address) <- email_defaults(),
+          uniq: true,
+          do: String.trim(address)
+
+    Ecto.Changeset.validate_inclusion(changeset, field, allowed, message: "must be #{Enum.join(allowed, " or ")}")
   end
 
   def queue_broadcast(%Audience{} = audience, attrs, sender \\ nil) when is_map(attrs) do

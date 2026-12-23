@@ -28,6 +28,20 @@ defmodule Atlas.MCP.Tools.SendEmailBroadcastTest do
              execute_tool(SendEmailBroadcast, conn, args)
   end
 
+  test "refuses another sender or reply-to address before asking for an approval" do
+    user = insert_user!()
+    {:ok, audience} = GTM.create_email_audience(%{name: "Digest #{System.unique_integer([:positive])}"})
+    conn = %{assigns: %{current_user: user, audit_interface: "mcp"}}
+    args = %{"audience_id" => audience.id, "subject" => "Update", "body_markdown" => "News."}
+
+    for field <- ~w(from_email reply_to_email) do
+      assert {:error, message} = execute_tool(SendEmailBroadcast, conn, Map.put(args, field, "x@evil.example"))
+      assert message =~ "must be contact@tuist.dev"
+    end
+
+    refute Repo.get_by(ToolApproval, user_id: user.id)
+  end
+
   test "does not queue to recipients other than the approved ones" do
     {:ok, audience} = GTM.create_email_audience(%{name: "Approved digest #{System.unique_integer([:positive])}"})
 

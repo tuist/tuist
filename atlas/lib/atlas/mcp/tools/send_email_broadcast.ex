@@ -29,12 +29,14 @@ defmodule Atlas.MCP.Tools.SendEmailBroadcast do
 
   @impl EMCP.Tool
   def description do
-    "Immediately queue an email broadcast to a subscribed Atlas audience. This creates a fixed delivery record for every current recipient. Every broadcast needs the person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues it once. Never approve it yourself."
+    "Immediately queue an email broadcast to a subscribed Atlas audience. This creates a fixed delivery record for every current recipient. Every broadcast needs the person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues it once. Never approve it yourself. Broadcasts leave from, and take replies at, the company address Atlas is configured with, so omit from_email and reply_to_email."
   end
 
   def execute(conn, args) do
     with audience when not is_nil(audience) <- GTM.get_email_audience(args["audience_id"]),
          attrs = Map.take(args, ~w(subject body_markdown from_name from_email reply_to_email)),
+         # Nobody should approve a message that would then be refused.
+         %Ecto.Changeset{valid?: true} <- GTM.change_email_broadcast(audience, attrs),
          recipient_emails = audience |> Audiences.subscribed_recipients() |> Enum.map(& &1.email),
          :ok <-
            Tool.authorize_send(
@@ -59,6 +61,9 @@ defmodule Atlas.MCP.Tools.SendEmailBroadcast do
     else
       nil ->
         {:error, "Email audience not found."}
+
+      %Ecto.Changeset{} = changeset ->
+        {:error, "Could not queue broadcast: #{Tool.format_changeset_errors(changeset)}"}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:error, "Could not queue broadcast: #{Tool.format_changeset_errors(changeset)}"}
