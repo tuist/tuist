@@ -347,6 +347,10 @@ defmodule Tuist.Tests.Coverage do
 
   def enqueue_publish(%Test{} = test, coverage, shard_index, expected_shards) do
     if enabled_for_project?(test.project_id) do
+      # Without a row count, which `publish/4` records: the commit's fold waits
+      # for totals at least this new (`RunInputs.status/2`).
+      Receipts.put_report(test.project_id, test.id, shard_index, "coverage_run_files", NaiveDateTime.utc_now())
+
       %{
         test_run_id: test.id,
         project_id: test.project_id,

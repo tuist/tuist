@@ -112,7 +112,10 @@ defmodule Tuist.Tests.Coverage.Receipts do
       inserted_at: now
     }
 
-    merge = from(r in CoverageReceipt, update: [set: [receipts: fragment("? || ?::jsonb", r.receipts, ^receipt)]])
+    merge =
+      from(r in CoverageReceipt,
+        update: [set: [receipts: fragment("? || ?::jsonb", r.receipts, ^receipt), replicated_at: nil]]
+      )
 
     attempt(row, fn ->
       Repo.insert_all(CoverageReceipt, [row], on_conflict: merge, conflict_target: [:project_id, :key])

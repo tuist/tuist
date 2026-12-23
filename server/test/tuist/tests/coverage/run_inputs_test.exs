@@ -7,11 +7,13 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
+  alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageReceipt
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -71,6 +73,50 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
 
     assert RunInputs.status(project.id, "abc123") == :ready
     assert Repo.get_by!(CoverageReceipt, project_id: project.id, key: key).replicated_at
+  end
+
+  # The totals job runs seconds after the report. A completion signal that
+  # lands in between must not take the run for one that measured nothing.
+  test "holds the fold until the run's totals are in the ledger", %{account: account, project: project} do
+    CoverageFixtures.run_with_coverage(project, account, [CoverageFixtures.file("Sources/A.swift", [1, 0])], %{
+      recompute: false
+    })
+
+    [report] = Repo.all(from(r in CoverageReport, where: r.project_id == ^project.id))
+    Repo.delete_all(from(r in CoverageReport, where: r.project_id == ^project.id))
+
+    assert RunInputs.status(project.id, "abc123") == :wait
+    assert Commits.signal_complete(project, "abc123", wait_ms: 0) == nil
+    assert Commits.summary(project.id, "abc123") == nil
+
+    # Totals of an earlier report of the shard don't cover this one.
+    older = Enum.map(report.report_inserted_at, &DateTime.add(&1, -1, :second))
+    Repo.insert!(%{report | report_inserted_at: older})
+    assert RunInputs.status(project.id, "abc123") == :wait
+
+    Repo.update_all(CoverageReport, set: [report_inserted_at: report.report_inserted_at])
+    assert RunInputs.status(project.id, "abc123") == :ready
+    assert %{complete: true, reported_kind: "measured"} = Commits.recompute(project, "abc123")
+  end
+
+  test "holds the fold for coverage the client uploaded until it is published", %{account: account, project: project} do
+    run =
+      CoverageFixtures.run_with_coverage(project, account, [], %{
+        recompute: false,
+        xcode_coverage: nil,
+        coverage: %{tool: "xccov", partial: false, storage_key: "coverage.ndjson.deflate"}
+      })
+
+    assert RunInputs.status(project.id, "abc123") == :wait
+
+    coverage = %{
+      tool: "xccov",
+      partial: false,
+      files: [%{path: "Sources/A.swift", lines: [%{line: 1, execution_count: 1}]}]
+    }
+
+    Coverage.publish(run, Coverage.rows(project.id, coverage), 0)
+    assert RunInputs.status(project.id, "abc123") == :ready
   end
 
   test "a receipt holds the fold on its own, with no clickhouse_inserts record", %{project: project} do

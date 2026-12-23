@@ -12,7 +12,10 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   run was processed), its `test_module_runs` (the targets it executed, which
   the reported figure's carry reads) and the `xcode_targets` its command
   event reported
-  (what selective testing skipped, what came from the binary cache). A fold
+  (what selective testing skipped, what came from the binary cache). The
+  totals themselves can lag behind the run's row, and a fold that ran in
+  between would take the run for one that measured nothing and publish only
+  what it carried. A fold
   reading a replica that lacks some of them still counts the run, and what
   it derives from half the run stays: a snapshot that left out the run's
   tests while the run became a carry source is never rewritten, since a
@@ -139,6 +142,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   `{:incomplete, missing}` once only inputs recorded too long ago to wait
   for are missing. A fold then reads part of a run, so its figure is only a
   lower bound (`Tuist.Tests.Coverage.Commits.recompute/3`'s `incomplete:`).
+  A report's coverage counts as an input until its run's totals cover it
+  (`coverage_reports`).
   Receipts whose inputs were all found are marked replicated either way, and missing ones are counted
   again by every later fold until they're found or pruned.
   """
@@ -161,7 +166,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
     # Recorded without rows: still being written. Recorded with none: nothing to find.
     {writing, recorded} = Enum.split_with(inserts, &is_nil(&1.rows))
     {empty, counted} = Enum.split_with(recorded, &(&1.rows == 0))
-    found = empty ++ found(project_id, subject, counted)
+    {totals, stored} = Enum.split_with(counted, &(&1.table == "coverage_reports"))
+    found = empty ++ totalled(project_id, totals) ++ found(project_id, subject, stored)
     missing = Enum.reject(inserts, &(&1 in found))
 
     receipts
@@ -244,10 +250,39 @@ defmodule Tuist.Tests.Coverage.RunInputs do
         [Map.merge(insert, %{table: "receipt:" <> receipt.kind, rows: 0})]
 
       true ->
-        for {table, %{"at" => at, "rows" => rows}} <- tables do
-          Map.merge(insert, %{table: table, at: DateTime.from_unix!(at, :microsecond), rows: rows})
-        end
+        totals(receipt, insert) ++
+          for {table, %{"at" => at, "rows" => rows}} <- tables do
+            Map.merge(insert, %{table: table, at: DateTime.from_unix!(at, :microsecond), rows: rows})
+          end
     end
+  end
+
+  # The totals the report's coverage still has to be in. A report that stored
+  # no file has nothing to total.
+  defp totals(%{receipts: %{"coverage_run_files" => %{"at" => at} = files}}, insert) do
+    if files["rows"] == 0,
+      do: [],
+      else: [Map.merge(insert, %{table: "coverage_reports", at: DateTime.from_unix!(at, :microsecond), rows: 1})]
+  end
+
+  defp totals(_receipt, _insert), do: []
+
+  # The reports the ledger's totals cover: this one or a newer one of its shard.
+  defp totalled(_project_id, []), do: []
+
+  defp totalled(project_id, inserts) do
+    reports = Coverage.reports(project_id, inserts |> Enum.map(&run_id(&1.key)) |> Enum.uniq())
+
+    Enum.filter(inserts, fn %{key: key, at: at} ->
+      [run_id, shard] = String.split(key, "/")
+      report = Map.get(reports, run_id, %{report_shards: [], report_inserted_at: []})
+
+      report.report_shards
+      |> Enum.zip(report.report_inserted_at)
+      |> Enum.any?(fn {covered, covered_at} ->
+        covered == String.to_integer(shard) and DateTime.compare(covered_at, at) != :lt
+      end)
+    end)
   end
 
   defp expired?(insert), do: age(insert) > @give_up_seconds

@@ -92,6 +92,22 @@ defmodule Tuist.Tests.Coverage.Workers.CommitWorker do
     end
   end
 
+  @doc """
+  Whether a fold of the commit is running or due within a minute, so what is
+  published now is about to be folded again. A follow-up in case late inputs
+  arrive (`enqueue_follow_up/3`) is further away and doesn't count.
+  """
+  def pending?(project_id, sha) do
+    soon = DateTime.add(DateTime.utc_now(), 60, :second)
+
+    Repo.exists?(
+      from(j in commit_jobs(project_id, sha),
+        where:
+          j.state in ["available", "executing"] or (j.state in ["scheduled", "retryable"] and j.scheduled_at <= ^soon)
+      )
+    )
+  end
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"project_id" => project_id, "git_commit_sha" => sha}} = job) do
     case Projects.get_project_by_id(project_id) do

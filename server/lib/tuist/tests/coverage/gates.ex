@@ -25,6 +25,11 @@ defmodule Tuist.Tests.Coverage.Gates do
   more of the measured lines, so a patch that meets a threshold meets it for
   certain, and one below it counts only when the gap can't reach the changed
   files (`patch_exact?/3`).
+
+  A changed source file no run compiled, nor an earlier push's, has lines
+  nothing counted. When the commit's runs skipped tests that may be why, so a
+  patch that isn't already below a threshold is unknown then, and so is
+  whether a module is untouched.
   """
   import Ecto.Query
 
@@ -44,6 +49,7 @@ defmodule Tuist.Tests.Coverage.Gates do
   alias Tuist.Tests.Coverage.Gates.Rule
   alias Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker
   alias Tuist.Tests.Coverage.Instrumentation
+  alias Tuist.Tests.Coverage.Xcode
   alias Tuist.VCS
 
   @check_name "tuist/coverage"
@@ -136,14 +142,10 @@ defmodule Tuist.Tests.Coverage.Gates do
   """
   def evaluate(%Project{} = project, rules, comparison) do
     {project_rules, module_rules} = Enum.split_with(rules, &(&1.module == ""))
-    incomplete_patch? = comparison.status == :incomplete and Enum.any?(rules, &patch?/1)
-
-    changes =
-      if module_rules != [] or incomplete_patch?, do: changed_paths(project, comparison)
-
-    unmeasured? =
-      incomplete_patch? and
-        Commits.unmeasured_among(project.id, comparison.head, changes.present) != []
+    selective? = comparison.status == :incomplete or comparison.head.reported_kind != "measured"
+    unmeasurable? = selective? and (module_rules != [] or Enum.any?(rules, &patch?/1))
+    changes = if module_rules != [] or unmeasurable?, do: changed_paths(project, comparison)
+    unmeasured? = unmeasurable? and Commits.unmeasured_among(project, comparison.head, changes.present) != []
 
     context = %{project: project, comparison: comparison, unmeasured?: unmeasured?}
 
@@ -162,13 +164,13 @@ defmodule Tuist.Tests.Coverage.Gates do
 
   defp module_results(rules, changes, %{project: project, comparison: comparison} = context) do
     {touched, known?} = touched_modules(project, comparison, changes)
+    known? = known? and not context.unmeasured?
     targets = Map.new(comparison[:targets] || [], &{&1.name, &1})
-    # Rules name modules in any case, and results as the commit reports them.
-    names = targets |> Map.keys() |> Enum.concat(touched) |> Enum.uniq() |> Enum.group_by(&String.downcase/1)
+    names = targets |> Map.keys() |> Enum.concat(touched) |> Enum.uniq()
 
-    named = for rule <- rules, module <- Map.get(names, String.downcase(rule.module), [rule.module]), do: {rule, module}
-
-    Enum.flat_map(named, fn {rule, module} ->
+    rules
+    |> rule_modules(names)
+    |> Enum.flat_map(fn {rule, module} ->
       cond do
         comparison.status == :complete and not is_map_key(targets, module) ->
           [result(:module, module, :skipped, reason: :unknown_module)]
@@ -183,6 +185,19 @@ defmodule Tuist.Tests.Coverage.Gates do
           [result(:module, module, :unknown, reason: :unknown_changes)]
       end
     end)
+  end
+
+  # Rules name modules in any case, and results as the commit reports them.
+  # Xcode's coverage calls a target by its product's file, such as
+  # `Core.framework`, which a rule may leave the extension out of.
+  defp rule_modules(rules, names) do
+    exact = Enum.group_by(names, &String.downcase/1)
+    by_product = Enum.group_by(names, &(&1 |> Xcode.product_name() |> String.downcase()))
+
+    for rule <- rules,
+        key = String.downcase(rule.module),
+        module <- exact[key] || by_product[key] || [rule.module],
+        do: {rule, module}
   end
 
   defp module_subject(module, target, patch) do
@@ -259,10 +274,15 @@ defmodule Tuist.Tests.Coverage.Gates do
       is_nil(comparison.requested_base_sha) -> unknown.(:no_base)
       is_nil(patch) -> unknown.(:no_diff)
       patch.truncated -> unknown.(:truncated)
-      context.unmeasured? -> unknown.(:unmeasured_files)
-      true -> measured_patch_result(rule, subject, context)
+      true -> rule |> measured_patch_result(subject, context) |> unless_unmeasured(context)
     end
   end
+
+  # A figure below a threshold stands: the uncounted lines ran in no test.
+  defp unless_unmeasured(%{status: status} = result, %{unmeasured?: true}) when status in [:pass, :skipped, :unknown],
+    do: %{result | status: :unknown, coverage: nil, threshold: nil, reason: :unmeasured_files}
+
+  defp unless_unmeasured(result, _context), do: result
 
   defp measured_patch_result(rule, %{module: module, patch: patch}, %{project: project, comparison: comparison}) do
     cond do
@@ -428,8 +448,7 @@ defmodule Tuist.Tests.Coverage.Gates do
   defp describe(%{reason: :no_diff}), do: "Not checked: the diff couldn't be read"
   defp describe(%{reason: :truncated}), do: "Not checked: GitHub listed only part of the diff"
 
-  defp describe(%{reason: :unmeasured_files}),
-    do: "Not checked: the commit's coverage is incomplete and leaves out changed files"
+  defp describe(%{reason: :unmeasured_files}), do: "Not checked: no test run compiled some of the changed files"
 
   defp describe(%{reason: :no_executable_lines}), do: "Skipped: no changed line is executable code"
   defp describe(%{reason: :small_change}), do: "Skipped: the change is under the minimum size"

@@ -31,6 +31,7 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   alias Tuist.ClickHouseRepo
   alias Tuist.GitHistory
+  alias Tuist.GitHistory.Workers.FileChangesWorker
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Fold
@@ -689,6 +690,23 @@ defmodule Tuist.Tests.Coverage.Commits do
     end
   end
 
+  @doc """
+  Whether the files of a commit's published coverage are about to be readable
+  again: the fold gives the commit its place in the history, and until its
+  file changes are written there
+  (`Tuist.GitHistory.Workers.FileChangesWorker`) no file can be told to be
+  the same as one another run measured, so a patch would leave such files out.
+  """
+  def files_moving?(project_id, sha) do
+    case summary(project_id, sha) do
+      %{git_repository_id: repository_id} when repository_id not in [nil, 0] ->
+        not GitHistory.listing_complete?(repository_id, sha) and FileChangesWorker.queued?(repository_id, [sha])
+
+      _ ->
+        false
+    end
+  end
+
   @quiet_seconds 2 * 60 * 60
   @quiet_batch 200
   @quiet_comment_seconds 24 * 60 * 60
@@ -1126,6 +1144,33 @@ defmodule Tuist.Tests.Coverage.Commits do
     |> Enum.sort_by(& &1.ran_at, NaiveDateTime)
   end
 
+  @earlier_runs 50
+
+  @doc """
+  The newest #{@earlier_runs} runs that measured other commits of the pull
+  request before `before`, newest first, as `runs/2` returns them. A job on
+  GitHub's merge ref measures a new merge commit for every push, none an
+  ancestor of the next, so the commit graph doesn't lead from one push's
+  measurement to the one before it.
+  """
+  def earlier_pull_request_runs(project_id, number, sha, before) do
+    totals =
+      from(r in CoverageReport,
+        where: r.project_id == ^project_id and r.pull_request_number == ^number and r.git_commit_sha != ^sha,
+        where: r.ran_at < ^before and r.executable_lines > 0,
+        order_by: [desc: r.ran_at, desc: r.test_run_id],
+        limit: @earlier_runs,
+        select:
+          map(r, [:test_run_id, :scheme, :build_system, :git_commit_sha, :covered_lines, :executable_lines, :partial])
+      )
+      |> Repo.all()
+      |> Map.new(&{&1.test_run_id, &1})
+
+    if totals == %{},
+      do: [],
+      else: project_id |> runs_by_id(Map.keys(totals), totals) |> Enum.sort_by(& &1.ran_at, {:desc, NaiveDateTime})
+  end
+
   defp runs_by_id(project_id, ids, totals) do
     runs =
       from(t in Test.query(),
@@ -1536,18 +1581,28 @@ defmodule Tuist.Tests.Coverage.Commits do
   end
 
   @doc """
-  The source files among `paths` that no run of the published commit
-  (`summary/2`) reported, by the rules `unmeasured_files_count` follows:
-  files that share an extension with something the runs did report, less
-  build manifests and the project's excluded paths.
+  The source files among `paths` whose lines the published commit
+  (`summary/2`) says nothing about, by the rules `unmeasured_files_count`
+  follows: files that share an extension with something measured, less build
+  manifests and the project's excluded paths. What earlier runs measured
+  tells the extensions and which files are tests, since a commit whose
+  tests were all skipped reported nothing itself, and on an exact figure
+  the files it keeps from them are measured.
   """
-  def unmeasured_among(project_id, summary, paths) do
-    measured = project_id |> report_paths(summary.test_run_ids) |> MapSet.new()
-    extensions = extensions(measured)
+  def unmeasured_among(%Project{} = project, summary, paths) do
+    excluded = Coverage.excluded(project.id, [])
+    reported = project.id |> report_paths(summary.test_run_ids) |> MapSet.new()
+    %{paths: earlier, tests: tests} = Reported.earlier_paths(project, summary, paths)
+
+    kept =
+      if summary.reported_kind == "reported", do: Reported.unbuilt_paths(project, summary, reported, excluded), else: []
+
+    measured = reported |> MapSet.union(tests) |> MapSet.union(MapSet.new(kept))
+    extensions = reported |> MapSet.union(earlier) |> extensions()
 
     paths
     |> Enum.filter(&(Path.extname(&1) in extensions))
-    |> without_coverage(measured, Coverage.excluded(project_id, []))
+    |> without_coverage(measured, excluded)
   end
 
   defp extensions(paths), do: paths |> Enum.map(&Path.extname/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()

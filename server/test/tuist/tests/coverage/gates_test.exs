@@ -168,6 +168,23 @@ defmodule Tuist.Tests.Coverage.GatesTest do
            ) == %{{:patch_minimum, nil} => :pass, {:patch_minimum, "UI"} => :pass}
   end
 
+  test "a rule names an Xcode module without its product's extension", %{project: project, account: account} do
+    head(project, account, [
+      file("Sources/Core.swift", 5, 10, "Core.framework"),
+      file("Sources/Kit.swift", 5, 10, "libKit.a"),
+      file("Sources/Api.swift", 5, 10, "Core.Api")
+    ])
+
+    changed = %{"Sources/Core.swift" => 1..2, "Sources/Kit.swift" => 1..2, "Sources/Api.swift" => 1..2}
+    values = %{total_minimum_fail: 60.0}
+
+    assert evaluate(project, %{"core" => values, "Kit" => values, "Core.Api" => values}, changed) == %{
+             {:total_minimum, "Core.framework"} => :fail,
+             {:total_minimum, "libKit.a"} => :fail,
+             {:total_minimum, "Core.Api"} => :fail
+           }
+  end
+
   test "a module new since the base can't have dropped", %{project: project, account: account} do
     base(project, account, [file("Sources/Core.swift", 9, 10, "Core")])
     head(project, account, [file("Sources/Core.swift", 9, 10, "Core"), file("Sources/New.swift", 1, 10, "New")])
@@ -280,6 +297,84 @@ defmodule Tuist.Tests.Coverage.GatesTest do
       assert %{{:patch_minimum, nil} => {:unknown, :unmeasured_files}} =
                evaluate(project, @rules, %{"Sources/Core.swift" => 1..4, "Sources/New.swift" => 1..9})
     end
+  end
+
+  # The pull request adds a file no test covers, so selective testing skips
+  # every target and no run compiles it.
+  test "a new file is never reported as harmless when every test was skipped", %{project: project, account: account} do
+    CoverageFixtures.seed_listing(account, "m", ["Sources/Core.swift"])
+    CoverageFixtures.seed_listing(account, "p", ["Sources/Core.swift", "Sources/New.swift"])
+
+    tests = [
+      %{
+        name: "CoreTests",
+        status: "success",
+        duration: 1,
+        test_cases: [%{name: "testCore()", status: "success", duration: 1}]
+      }
+    ]
+
+    base =
+      CoverageFixtures.run_with_coverage(project, account, [file("Sources/Core.swift", 9, 10, "Core")], %{
+        git_commit_sha: "m",
+        test_modules: tests,
+        coverage_evidence: %{
+          paths: ["Sources/Core.swift"],
+          scopes: [%{kind: "test", module: "CoreTests", suite: "", name: "testCore()", files: [0], lines: [[1, 9]]}]
+        }
+      })
+
+    selective_testing(project, base, :miss)
+    Commits.signal_complete(project, "m")
+
+    {:ok, head} =
+      Tuist.Tests.create_test(%{
+        id: UUIDv7.generate(),
+        project_id: project.id,
+        account_id: account.id,
+        duration: 1,
+        status: "success",
+        scheme: "App",
+        git_branch: "feature",
+        git_ref: "refs/pull/7/merge",
+        git_remote_url_origin: CoverageFixtures.remote_url(),
+        git_commit_sha: "p",
+        is_pull_request: true,
+        pull_request_number: 7,
+        base_branch: "main",
+        merge_base_sha: "m",
+        ran_at: NaiveDateTime.utc_now(),
+        is_ci: true,
+        coverage_enabled: true,
+        test_modules: []
+      })
+
+    selective_testing(project, head, :local)
+    Commits.signal_complete(project, "p")
+    CoverageFixtures.settle_account_file_changes(account.id)
+    assert %{reported_kind: "reported", carried_tests_count: 1} = Commits.summary(project.id, "p")
+
+    results =
+      evaluate(
+        project,
+        %{"" => %{total_minimum_fail: 80.0, patch_minimum_fail: 50.0}, "Core" => %{total_minimum_fail: 50.0}},
+        %{"Sources/New.swift" => 1..9}
+      )
+
+    assert results[{:total_minimum, nil}] == :pass
+    assert results[{:patch_minimum, nil}] == {:unknown, :unmeasured_files}
+    assert results[{:module, "Core"}] == {:unknown, :unknown_changes}
+  end
+
+  defp selective_testing(project, run, hit) do
+    event = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", test_run_id: run.id)
+
+    XcodeFixtures.xcode_target_fixture(
+      command_event_id: event.id,
+      name: "CoreTests",
+      selective_testing_hash: "core-hash",
+      selective_testing_hit: hit
+    )
   end
 
   # Prebuilt code without counters leaves a commit incomplete, but no test out.

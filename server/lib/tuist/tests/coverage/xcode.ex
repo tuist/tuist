@@ -18,6 +18,21 @@ defmodule Tuist.Tests.Coverage.Xcode do
   # a macro's runs at compile time. Taken from the cache, they hide nothing.
   @uncounted_products ["bundle", "macro"]
 
+  @product_extensions ~w(.app .appex .bundle .dylib .framework .xctest)
+
+  @doc """
+  The name of the target a run's coverage names by its product's file:
+  `Lib` for `Lib.framework` and `libLib.a`. Any other name, such as another
+  build system's module, is returned as it is.
+  """
+  def product_name(name) do
+    cond do
+      Path.extname(name) in @product_extensions -> Path.rootname(name)
+      String.starts_with?(name, "lib") and Path.extname(name) == ".a" -> name |> Path.rootname() |> String.slice(3..-1//1)
+      true -> name
+    end
+  end
+
   @doc """
   The repository targets each run took from the binary cache without coverage
   counters, as `%{test_run_id => [target name]}`; a run that took none has no

@@ -104,7 +104,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
       [
         file("Sources/Math.swift", [1, 1, 0]),
         file("Sources/Text.swift", [1, 1, 1, 0], Keyword.take(opts, [:git_blob_id])),
-        file("Tests/AppTests.swift", [1, 1], is_test: true)
+        file("Tests/AppTests.swift", [1, 1], [is_test: true] ++ Keyword.take(opts, [:targets]))
       ],
       Map.merge(
         %{
@@ -2256,6 +2256,161 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
       assert %{covered_lines: 3, executable_lines: 4, files: [%{missing_lines: [[4, 4]], targets: ["App"]}]} =
                Patch.compute(project.id, summary, "trunk", diff)
+    end
+  end
+
+  describe "a pull request's later push that skipped every test" do
+    # Both pushes were measured on GitHub's merge commits, neither an ancestor
+    # of the other. The first changed AppTests.swift and Text.swift and added
+    # New.swift, and ran AppTests; the second changed only documentation.
+    setup %{project: project, account: account} do
+      CoverageFixtures.seed_history(account, [
+        CoverageFixtures.commit("h1", ["base"], 2),
+        CoverageFixtures.commit("m1", ["base", "h1"], 3),
+        CoverageFixtures.commit("h2", ["h1"], 4),
+        CoverageFixtures.commit("m2", ["base", "h2"], 5)
+      ])
+
+      repository_id = CoverageFixtures.repository_id(account)
+
+      changed = %{
+        "Sources/Text.swift" => "text-pr",
+        "Sources/New.swift" => "new-pr",
+        "Tests/AppTests.swift" => "tests-pr"
+      }
+
+      base = %{"Sources/Math.swift" => "blob-Sources/Math.swift"}
+      base_files = Map.merge(base, Map.new(["Sources/Text.swift", "Tests/AppTests.swift"], &{&1, "blob-" <> &1}))
+      push(repository_id, "base", base_files)
+      push(repository_id, "m1", Map.merge(base, changed))
+      push(repository_id, "m2", base |> Map.merge(changed) |> Map.put("README.md", "docs"))
+
+      now = NaiveDateTime.utc_now()
+      base_run = base_run(project, account, ran_at: NaiveDateTime.add(now, -120), targets: ["AppTests.xctest"])
+      selective_testing(project, base_run, [{"AppTests", :miss, "base-hash"}])
+
+      first =
+        CoverageFixtures.run_with_coverage(
+          project,
+          account,
+          [
+            file("Sources/Math.swift", [1, 1, 0]),
+            # Line 6, which one of its tests ran, is not in the base's version.
+            file("Sources/Text.swift", [1, 0, 0, 0, 0, 1], git_blob_id: "text-pr"),
+            file("Sources/New.swift", [0, 0, 0], git_blob_id: "new-pr"),
+            file("Tests/AppTests.swift", [1, 1], is_test: true, git_blob_id: "tests-pr", targets: ["AppTests.xctest"])
+          ],
+          Map.merge(pull_request(), %{
+            git_commit_sha: "m1",
+            ran_at: NaiveDateTime.add(now, -60),
+            test_modules: modules([test_case("testAdd()", "MathTests"), test_case("testTrim()", "TextTests")]),
+            coverage_evidence: %{
+              paths: ["Sources/Math.swift", "Sources/Text.swift", "Tests/AppTests.swift"],
+              scopes: [
+                %{
+                  kind: "test",
+                  module: "AppTests",
+                  suite: "MathTests",
+                  name: "testAdd()",
+                  files: [0, 2],
+                  lines: [[1, 2], [1, 1]]
+                },
+                %{
+                  kind: "test",
+                  module: "AppTests",
+                  suite: "TextTests",
+                  name: "testTrim()",
+                  files: [1, 2],
+                  lines: [[1, 1, 6, 6], [2, 2]]
+                }
+              ]
+            }
+          })
+        )
+
+      selective_testing(project, first, [{"AppTests", :miss, "pr-hash"}])
+
+      {:ok, second} = nothing_to_run_test(project, account, "m2", pull_request())
+      %{repository_id: repository_id, second: second}
+    end
+
+    defp pull_request, do: %{git_branch: "feature", is_pull_request: true, pull_request_number: 7}
+
+    defp push(repository_id, sha, files) do
+      listing = Enum.map(files, fn {path, blob} -> %{path: path, git_blob_id: blob, mode: 0o100644} end)
+      record_listing(repository_id, sha, listing, files_count: length(listing))
+    end
+
+    # The fold gives the commit its place, and its files are read there once
+    # the write that queues has moved them.
+    defp complete(project, sha) do
+      Commits.signal_complete(project, sha)
+      CoverageFixtures.settle_account_file_changes(project.account_id)
+    end
+
+    defp totals(project, sha),
+      do: Map.take(Commits.summary(project.id, sha), [:reported_covered_lines, :reported_executable_lines])
+
+    test "keeps the figure and the patch of the push that ran them", %{project: project, second: second} do
+      selective_testing(project, second, [{"AppTests", :local, "pr-hash"}])
+      complete(project, "m2")
+
+      assert %{reported_kind: "reported", skipped_tests_count: 2, carried_tests_count: 2} =
+               summary = Commits.summary(project.id, "m2")
+
+      # New.swift, which no test ran, still counts against the pull request.
+      assert totals(project, "m2") == %{reported_covered_lines: 4, reported_executable_lines: 12}
+      assert totals(project, "m2") == totals(project, "m1")
+
+      paths = ["Sources/Text.swift", "Sources/New.swift", "Tests/AppTests.swift", "README.md"]
+
+      diff = fn "base", _head ->
+        {:ok, %{files: Enum.map(paths, &%{path: &1, added_lines: [1, 2, 3]}), truncated: false}}
+      end
+
+      for sha <- ["m1", "m2"] do
+        assert %{covered_lines: 1, executable_lines: 6} =
+                 Patch.compute(project.id, Commits.summary(project.id, sha), "base", diff)
+      end
+
+      assert Commits.unmeasured_among(project, summary, paths) == []
+    end
+
+    test "is a gap when the target was skipped under another hash", %{project: project, second: second} do
+      selective_testing(project, second, [{"AppTests", :local, "other-hash"}])
+      complete(project, "m2")
+
+      assert %{reported_kind: "partial"} = summary = Commits.summary(project.id, "m2")
+      assert :test_list_changed in reasons(summary)
+
+      assert "Sources/New.swift" in Commits.unmeasured_among(project, summary, [
+               "Sources/New.swift",
+               "Tests/AppTests.swift"
+             ])
+
+      refute "Tests/AppTests.swift" in Commits.unmeasured_among(project, summary, ["Tests/AppTests.swift"])
+    end
+
+    test "says nothing of a file that changed again and no run compiled", %{
+      project: project,
+      second: second,
+      repository_id: repository_id
+    } do
+      push(repository_id, "m2", %{
+        "Sources/Math.swift" => "blob-Sources/Math.swift",
+        "Sources/Text.swift" => "text-pr",
+        "Sources/New.swift" => "new-again",
+        "Tests/AppTests.swift" => "tests-pr"
+      })
+
+      selective_testing(project, second, [{"AppTests", :local, "pr-hash"}])
+      complete(project, "m2")
+      summary = Commits.summary(project.id, "m2")
+      assert totals(project, "m2") == %{reported_covered_lines: 4, reported_executable_lines: 9}
+
+      assert Commits.unmeasured_among(project, summary, ["Sources/New.swift", "Sources/Text.swift"]) == [
+               "Sources/New.swift"
+             ]
     end
   end
 

@@ -12,7 +12,10 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
   A commit whose pipeline signalled completion before any run was folded gets
   an in-progress check while its runs may still be on their way, then a
   neutral one, so neither a late run is missed nor a pull request without
-  coverage blocked.
+  coverage blocked. A commit about to be folded again is in progress too: a
+  check that completes is final to GitHub, and a pull request set to merge
+  once its checks pass could merge on a result the next fold turns into a
+  failure.
   """
   use Oban.Worker,
     max_attempts: 5,
@@ -30,6 +33,7 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
   alias Tuist.Tests.Coverage.Comparison
   alias Tuist.Tests.Coverage.Gates
   alias Tuist.Tests.Coverage.RunInputs
+  alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.Test
   alias Tuist.VCS
 
@@ -37,6 +41,7 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
   @accept %{label: "Accept", description: "Accept the coverage of this commit", identifier: @accept_action}
 
   @snooze_seconds 20
+  @fold_snooze_seconds 5
   # Runs before a commit without coverage is taken to have none: a minute for
   # its runs to arrive, and half an hour while one is known to be processing.
   @grace_runs 4
@@ -89,17 +94,33 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
         summary == nil or not summary.complete ->
           unmeasured(project, head, sha, Run.number(job))
 
+        seconds = Run.number(job) < @pending_runs && unsettled(project, sha) ->
+          wait(project, head, sha, seconds)
+
         true ->
           measured(project, rules, head, sha)
       end
     end
   end
 
+  # How long to wait for a measured commit whose result isn't final, or nil.
+  defp unsettled(project, sha) do
+    cond do
+      runs_pending?(project, sha) -> @snooze_seconds
+      CommitWorker.pending?(project.id, sha) or Commits.files_moving?(project.id, sha) -> @fold_snooze_seconds
+      true -> nil
+    end
+  end
+
+  defp wait(project, head, sha, seconds) do
+    output = %{title: "Waiting for coverage", summary: "The commit's test runs are still being processed."}
+
+    with :ok <- post(project, head, sha, %{status: "in_progress", output: output}), do: {:snooze, seconds}
+  end
+
   defp unmeasured(project, head, sha, run) do
     if run < @grace_runs or (run < @pending_runs and runs_pending?(project, sha)) do
-      output = %{title: "Waiting for coverage", summary: "The commit's test runs are still being processed."}
-
-      with :ok <- post(project, head, sha, %{status: "in_progress", output: output}), do: {:snooze, @snooze_seconds}
+      wait(project, head, sha, @snooze_seconds)
     else
       summary = "The commit's pipeline finished and none of its test runs reported coverage, so no rule was checked."
       post(project, head, sha, completed("neutral", "No coverage reported", summary))
