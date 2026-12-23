@@ -61,7 +61,7 @@ Pick the integration for your project:
 > [!TIP]
 > **Fastest on Tuist Runners**
 >
-> On <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, snapshot images can be kept in the runners' own storage, so uploads and baseline downloads don't wait on the default storage. A first baseline of 5,000 images then takes about 13 seconds instead of 46. [Reach out](mailto:contact@tuist.dev) to turn it on for your account.
+> On <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, snapshot images are kept in the runners' own storage, so uploads and baseline downloads don't wait on the default storage. A first baseline of 5,000 images then takes about 13 seconds instead of 46.
 
 ## Review changes in the dashboard {#dashboard}
 

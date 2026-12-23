@@ -171,7 +171,6 @@ defmodule TuistWeb.API.SnapshotsControllerTest do
       }
     end)
 
-    stub(Tuist.FeatureFlags, :snapshots_rack_storage_enabled?, fn _account -> true end)
     stub(Tuist.Runners.CacheGrant, :runner_site, fn "larch-grant", _account_id -> {:ok, :macos, "larch"} end)
 
     stub(Storage, :generate_upload_url, fn key, actor, _opts ->
@@ -190,5 +189,6 @@ defmodule TuistWeb.API.SnapshotsControllerTest do
       |> json_response(:ok)
 
     assert [%{"url" => "https://s3-larch.tuist.dev/" <> _}] = response["uploads"]
+    assert response["build"]["id"] |> then(&Tuist.Repo.get!(Build, &1)) |> Map.get(:rack_storage)
   end
 end

@@ -227,7 +227,7 @@ jq -e '
         .runner_endpoints == {larch: "https://s3-larch.tuist.dev", ber1: "https://s3-larch-via-ber1.tuist.dev"} and
         .placement_sites == ["larch", "ber1"] and
         .actions_cache_bucket == "actions-cache" and .actions_cache_bytes == 500000000000 and
-        .snapshots_bucket == "snapshots" and .previews_bucket == "previews"))) and
+        .snapshots_bucket == "snapshots" and .snapshots_bytes == 500000000000 and .previews_bucket == "previews"))) and
   any(.[]; .kind == "CiliumNetworkPolicy" and .spec.ingress[0].fromEntities == ["host", "remote-node"]) and
   any(.[]; .kind == "NetworkPolicy" and .metadata.name == "rustfs-larch-store" and
     ([.spec.ingress[].from[] | .namespaceSelector.matchLabels["kubernetes.io/metadata.name"] // empty]) == ["tuist"])

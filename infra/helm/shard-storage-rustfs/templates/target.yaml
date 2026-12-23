@@ -53,6 +53,7 @@
 {{- end }}
 {{- with .Values.snapshots.bucket }}
 {{- $_ := set $config "snapshots_bucket" . }}
+{{- $_ := set $config "snapshots_bytes" (mul (int64 $.Values.snapshots.maxGB) 1000000000) }}
 {{- end }}
 {{- with .Values.previews.bucket }}
 {{- $_ := set $config "previews_bucket" . }}

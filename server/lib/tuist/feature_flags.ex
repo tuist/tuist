@@ -536,15 +536,17 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Default-off account enrollment in the rack's snapshot store
-  (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
-  images there, and the comparison reads it first.
+  Whether the rack's snapshot store (`Tuist.Snapshots.RackStorage`) is
+  switched off. Every build a rack Mac uploads uses the store, so this is a
+  kill switch, not an opt-in: enabling `snapshots_rack_storage_kill_switch`
+  (via /ops/flags, no deploy) sends new builds' uploads and diffs to the
+  account's storage. Reads keep trying both stores, so no image is lost.
   """
-  def snapshots_rack_storage_enabled?(account, flags \\ nil) do
+  def snapshots_rack_storage_killed?(flags \\ nil) do
     Observability.feature_flag_evaluated(
-      :snapshots_rack_storage,
-      account,
-      flag_enabled?(:snapshots_rack_storage, account, flags)
+      :snapshots_rack_storage_kill_switch,
+      nil,
+      flag_enabled?(:snapshots_rack_storage_kill_switch, nil, flags)
     )
   end
 

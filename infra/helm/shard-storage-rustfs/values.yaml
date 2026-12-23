@@ -98,7 +98,9 @@ actionsCache:
 # Snapshot images rack Macs upload (Tuist.Snapshots.RackStorage), capped by a
 # hard RustFS quota of maxGB (decimal). A cache in front of the account's
 # storage: the server copies every image there after the verdict and deletes
-# what no current baseline uses after a week, so nothing expires here.
+# what no current baseline uses after a week, and the oldest beyond 90% of
+# maxGB (published as snapshots_bytes), so nothing expires here. Every build a
+# rack Mac uploads uses it; snapshots_rack_storage_kill_switch turns it off.
 snapshots:
   bucket: ""
   maxGB: 0

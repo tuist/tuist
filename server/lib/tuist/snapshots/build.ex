@@ -39,6 +39,7 @@ defmodule Tuist.Snapshots.Build do
     field :renamed_count, :integer, default: 0
     field :skipped_count, :integer, default: 0
     field :selective, :boolean, default: false
+    field :rack_storage, :boolean, default: false
     field :approved_at, :utc_datetime
     field :processed_at, :utc_datetime
     field :changes_signature, :string
@@ -71,7 +72,8 @@ defmodule Tuist.Snapshots.Build do
       :pull_request_title,
       :is_ci,
       :build_system,
-      :selective
+      :selective,
+      :rack_storage
     ])
     |> validate_required([:project_id, :set_name])
     |> validate_length(:pull_request_title, max: 1_024)

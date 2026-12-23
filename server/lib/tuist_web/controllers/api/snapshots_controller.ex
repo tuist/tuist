@@ -203,7 +203,7 @@ defmodule TuistWeb.API.SnapshotsController do
         ])
       )
 
-    case Snapshots.create_build(project, attrs, images) do
+    case Snapshots.create_build(project, attrs, images, runner_grant(conn)) do
       {:ok, build, missing} ->
         urls = Snapshots.upload_urls(project, missing, runner_grant(conn))
 

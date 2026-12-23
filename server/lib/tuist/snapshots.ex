@@ -72,10 +72,12 @@ defmodule Tuist.Snapshots do
 
   @doc """
   Creates a build with its images' manifest and returns it with the content
-  hashes the client still has to upload, each with a presigned upload URL.
+  hashes the client still has to upload. A build created with a rack Mac's
+  runner `grant` is a rack build (`RackStorage`).
   """
-  def create_build(project, attrs, images) do
+  def create_build(project, attrs, images, grant \\ nil) do
     {all_image_names, attrs} = Map.pop(attrs, :all_image_names)
+    attrs = Map.put(attrs, :rack_storage, not is_nil(RackStorage.runner_target(project, grant)))
 
     with :ok <- validate_images(images),
          :ok <- validate_all_image_names(all_image_names) do
@@ -332,7 +334,7 @@ defmodule Tuist.Snapshots do
       |> run_storage(&RackStorage.copy_out(project, target, &1))
       |> raise_failed("copied out of the rack")
 
-      if build.git_branch == project.default_branch and RackStorage.write_target(project) do
+      if build.git_branch == project.default_branch and RackStorage.write_target(build) do
         in_rack = RackStorage.keys(target, blobs_prefix(project))
 
         hashes
@@ -349,9 +351,11 @@ defmodule Tuist.Snapshots do
   @doc """
   Deletes rack objects older than `RackStorage.retention_days/0` that no
   current baseline uses (the newest processed default-branch build of each
-  set), copying each to the account's storage first, so it is read from
-  there. Objects of a deleted project are deleted without a copy. Returns
-  how many objects it deleted.
+  set), and then, oldest first, the objects beyond
+  `RackStorage.fill_percent/0` of the bucket's quota, current baselines
+  last, so uploads keep finding room under it. Each is copied to the
+  account's storage first, so it is read from there. Objects of a deleted
+  project are deleted without a copy. Returns how many objects it deleted.
   """
   def evict_rack(now \\ DateTime.utc_now()) do
     case RackStorage.target() do
@@ -364,8 +368,10 @@ defmodule Tuist.Snapshots do
         keep = current_baseline_keys()
         projects = snapshot_projects_by_prefix()
 
-        expired =
-          for %{key: key} = object <- objects, modified_before?(object, cutoff), not MapSet.member?(keep, key), do: key
+        {expired, kept} =
+          Enum.split_with(objects, &(modified_before?(&1, cutoff) and not MapSet.member?(keep, &1.key)))
+
+        expired = Enum.map(expired, & &1.key) ++ over_quota(kept, keep)
 
         {copied, failed} =
           run_storage(expired, fn key ->
@@ -380,6 +386,50 @@ defmodule Tuist.Snapshots do
         length(copied)
     end
   end
+
+  # The oldest objects, current baselines last, beyond the share of the
+  # bucket's quota eviction keeps it under: past the quota RustFS refuses
+  # uploads, and a rack Mac's upload has no other store to go to.
+  defp over_quota(objects, keep) do
+    case RackStorage.quota_bytes() do
+      nil ->
+        []
+
+      quota ->
+        limit = div(quota * RackStorage.fill_percent(), 100)
+
+        objects
+        |> Enum.sort_by(&{MapSet.member?(keep, &1.key), last_modified(&1)}, :desc)
+        |> Enum.map_reduce(0, fn object, total ->
+          {{object.key, total + object_size(object)}, total + object_size(object)}
+        end)
+        |> elem(0)
+        |> Enum.filter(fn {_key, total} -> total > limit end)
+        |> Enum.map(&elem(&1, 0))
+    end
+  end
+
+  defp object_size(%{size: size}) when is_integer(size), do: size
+
+  defp object_size(%{size: size}) when is_binary(size) do
+    case Integer.parse(size) do
+      {bytes, _} -> bytes
+      :error -> 0
+    end
+  end
+
+  defp object_size(_object), do: 0
+
+  defp last_modified(%{last_modified: %DateTime{} = modified}), do: DateTime.to_unix(modified)
+
+  defp last_modified(%{last_modified: modified}) when is_binary(modified) do
+    case DateTime.from_iso8601(modified) do
+      {:ok, datetime, _offset} -> DateTime.to_unix(datetime)
+      _ -> 0
+    end
+  end
+
+  defp last_modified(_object), do: 0
 
   # Runs a storage call for each key, 16 at a time, and returns the keys it
   # succeeded and failed for.
@@ -674,7 +724,7 @@ defmodule Tuist.Snapshots do
     {checks_us, missing} =
       :timer.tc(fn ->
         unstored
-        |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
+        |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1), build.rack_storage)},
           max_concurrency: 20,
           timeout: 30_000
         )
@@ -904,7 +954,8 @@ defmodule Tuist.Snapshots do
       if build.git_branch == project.default_branch,
         do: %{build_id: build.id} |> StoreThumbnailsWorker.new() |> Oban.insert!()
 
-      if RackStorage.write_target(project), do: %{build_id: build.id} |> SyncRackWorker.new() |> Oban.insert!()
+      if build.rack_storage and RackStorage.target(),
+        do: %{build_id: build.id} |> SyncRackWorker.new() |> Oban.insert!()
 
       build
     end
@@ -1181,8 +1232,8 @@ defmodule Tuist.Snapshots do
       baseline_height: baseline.height
     }
 
-    head_binary = blob(project, image.content_hash)
-    baseline_binary = blob(project, baseline.content_hash)
+    head_binary = blob(project, build, image.content_hash)
+    baseline_binary = blob(project, build, baseline.content_hash)
 
     case Diff.compare(head_binary, baseline_binary) do
       # Different bytes can decode to the same pixels (another PNG encoder,
@@ -1194,14 +1245,14 @@ defmodule Tuist.Snapshots do
       # page, but the image doesn't count as changed.
       {:ok, %{ratio: ratio, diff_png: diff_png}} ->
         key = diff_key(project, build, image)
-        :ok = RackStorage.put(project, key, diff_png)
+        :ok = RackStorage.put(project, build, key, diff_png)
         status = if ratio > (image.diff_threshold || 0.0), do: "changed", else: "unchanged"
         {image, Map.merge(attrs, %{status: status, diff_ratio: ratio, diff_key: key})}
     end
   end
 
-  defp blob(project, content_hash) do
-    case RackStorage.read(project, blob_key(project, content_hash)) do
+  defp blob(project, build, content_hash) do
+    case RackStorage.read(project, blob_key(project, content_hash), build.rack_storage) do
       {:ok, binary} -> binary
       {:error, :not_found} -> nil
     end

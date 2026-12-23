@@ -7,19 +7,23 @@ defmodule Tuist.Snapshots.RackStorage do
   It is a write-through cache in front of the account's storage, which keeps
   every image:
 
-  - With `:snapshots_rack_storage`, a rack Mac uploads to and downloads from
-    the rack, the comparison reads and writes diffs there, and
-    `Tuist.Snapshots.Workers.SyncRackWorker` copies each build's objects to
-    the account's storage after the verdict. A default-branch build's images
-    are also copied into the rack, so the baselines the next pull requests
-    compare with stay warm.
+  - A build a rack Mac uploads (its runner grant names a site the store
+    publishes an entrance for) is a rack build (`Build.rack_storage`): the
+    Mac uploads to and downloads from the rack, the comparison reads it
+    first and writes diffs there, and `Tuist.Snapshots.Workers.SyncRackWorker`
+    copies the build's objects to the account's storage after the verdict.
+    A default-branch rack build's images are also copied into the rack, so
+    the baselines the next pull requests compare with stay warm. Builds
+    uploaded from anywhere else never touch the rack.
   - `Tuist.Snapshots.Workers.EvictRackWorker` deletes rack objects older than
-    `retention_days/0` that no current baseline uses, once the account's
-    storage holds them, so other images are read from there.
+    `retention_days/0` that no current baseline uses, and then the oldest
+    beyond `fill_percent/0` of the bucket's quota, once the account's storage
+    holds them, so other images are read from there.
 
-  Reads try both stores, the rack first only with the flag on, so turning the
-  flag off never loses an image that wasn't copied yet. An account with its
-  own S3 storage keeps its images there only.
+  `:snapshots_rack_storage_kill_switch` stops new rack builds and rack writes
+  without a deploy. Reads try both stores, so it never loses an image that
+  wasn't copied yet. An account with its own S3 storage keeps its images
+  there only.
   """
   alias Tuist.Accounts.Account
   alias Tuist.Environment
@@ -29,6 +33,9 @@ defmodule Tuist.Snapshots.RackStorage do
   alias Tuist.Storage
 
   def retention_days, do: 7
+
+  @doc "The share of the bucket's quota, in percent, eviction keeps the rack under."
+  def fill_percent, do: 90
 
   @doc "The rack store for the server's own calls, or nil when none publishes a snapshots bucket."
   def target do
@@ -41,21 +48,21 @@ defmodule Tuist.Snapshots.RackStorage do
   end
 
   @doc """
-  The rack store the project's uploads and diffs go to: nil unless the
-  account is enrolled, keeps its images in Tuist's storage and a rack store
-  is configured.
+  The rack store a rack build's diffs and warmed baselines go to: nil for
+  any other build, or while the kill switch is on.
   """
-  def write_target(project) do
-    if enabled?(project.account), do: target()
-  end
+  def write_target(%{rack_storage: true}), do: if(not killed?(), do: target())
+  def write_target(_build), do: nil
 
   @doc """
   The rack store as the runner presenting `grant` reaches it, with URLs
-  signed for its site's entrance: nil unless `write_target/1` is set and the
-  grant is a rack Mac's at a site the store publishes an entrance for.
+  signed for its site's entrance: nil unless the grant is a rack Mac's at a
+  site the store publishes an entrance for, the account keeps its images in
+  Tuist's storage and the kill switch is off. A build created with one is a
+  rack build.
   """
   def runner_target(project, grant) do
-    with true <- enabled?(project.account),
+    with true <- available?(project.account),
          {id, config} <- store(),
          {:ok, :macos, site} <- CacheGrant.runner_site(grant, project.account.id),
          {:ok, target} <- ShardStorage.runner_entrance_target(id, config, site) do
@@ -66,24 +73,24 @@ defmodule Tuist.Snapshots.RackStorage do
   end
 
   @doc """
-  The stores to read the project's objects from, in order. The rack comes
-  last for an account that isn't enrolled, since its objects may not have
-  been copied out yet.
+  The stores to read the project's objects from, in order: the rack first
+  with `rack_first`, as for a rack build's own images, and otherwise last,
+  since a rack build's objects may not have been copied out yet.
   """
-  def read_order(project) do
+  def read_order(project, rack_first \\ false) do
     account = project.account
 
     cond do
       Account.custom_s3_storage_configured?(account) -> [account]
-      target = target() -> if enabled?(account), do: [target, account], else: [account, target]
+      target = target() -> if rack_first, do: [target, account], else: [account, target]
       true -> [account]
     end
   end
 
-  @doc "Reads an object from the first store in `read_order/1` that holds it."
-  def read(project, key) do
+  @doc "Reads an object from the first store in `read_order/2` that holds it."
+  def read(project, key, rack_first \\ false) do
     project
-    |> read_order()
+    |> read_order(rack_first)
     |> Enum.find_value({:error, :not_found}, fn store ->
       case get(key, store) do
         {:ok, binary} -> {:ok, binary}
@@ -92,11 +99,22 @@ defmodule Tuist.Snapshots.RackStorage do
     end)
   end
 
-  @doc "Whether any store in `read_order/1` holds the object."
-  def exists?(project, key), do: project |> read_order() |> Enum.any?(&Storage.object_exists?(key, &1))
+  @doc "Whether any store in `read_order/2` holds the object."
+  def exists?(project, key, rack_first \\ false),
+    do: project |> read_order(rack_first) |> Enum.any?(&Storage.object_exists?(key, &1))
 
-  @doc "Stores an object in the rack when enrolled, otherwise in the account's storage."
-  def put(project, key, binary), do: Storage.put_object(key, binary, write_target(project) || project.account)
+  @doc """
+  Stores a build's object in the rack for a rack build, otherwise, or when
+  the rack refuses it (such as at its quota), in the account's storage.
+  """
+  def put(project, build, key, binary) do
+    with %{} = target <- write_target(build),
+         :ok <- Storage.put_object(key, binary, target) do
+      :ok
+    else
+      _ -> Storage.put_object(key, binary, project.account)
+    end
+  end
 
   @doc """
   The keys under `prefix` the rack store holds, for answering a whole
@@ -158,8 +176,17 @@ defmodule Tuist.Snapshots.RackStorage do
 
   defp get(key, target), do: Storage.get_object(key, target)
 
-  defp enabled?(account),
-    do: FeatureFlags.snapshots_rack_storage_enabled?(account) and not Account.custom_s3_storage_configured?(account)
+  defp available?(account), do: not killed?() and not Account.custom_s3_storage_configured?(account)
+
+  defp killed?, do: FeatureFlags.snapshots_rack_storage_killed?()
+
+  @doc "The bucket's quota in bytes, or nil when the store publishes none."
+  def quota_bytes do
+    case store() do
+      {_id, %{"snapshots_bytes" => bytes}} when is_integer(bytes) and bytes > 0 -> bytes
+      _ -> nil
+    end
+  end
 
   defp store do
     Environment.shard_storage_targets()
