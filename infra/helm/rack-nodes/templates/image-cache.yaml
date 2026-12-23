@@ -40,13 +40,10 @@ here; zot tries its URLs in order when one is unreachable.
 {{- $tlsVerify := hasPrefix "https://" (first $syncFrom) }}
 {{- $registries := list (dict "urls" $syncFrom "onDemand" true "tlsVerify" $tlsVerify "maxRetries" 3 "retryDelay" "1m" "disableHTTP2" true "reqConcurrent" 2 "content" $onDemand) }}
 {{- /*
-With `syncFrom`, the upstream stays as the last registry: zot's on-demand sync
-tries its registries in order, so an image `syncFrom` cannot serve (missing,
-or the registry unreachable) still comes from the upstream while it is public.
+With `syncFrom`, the upstream is not a fallback: the images are private there
+(Apple's Xcode terms), so a cache without credentials would only add a failing
+request, and an image the registry lacks should fail loudly as missing.
 */}}
-{{- if $cache.syncFrom }}
-{{- $registries = append $registries (dict "urls" (list (printf "https://%s" $cache.upstream)) "onDemand" true "tlsVerify" true "maxRetries" 3 "retryDelay" "1m" "disableHTTP2" true "reqConcurrent" 2 "content" $onDemand) }}
-{{- end }}
 {{- /*
 Retention matches each prewarm Xcode's tags by a pattern that spans releases,
 not by this release's tags, so the config, and with it the pod, stays the same
