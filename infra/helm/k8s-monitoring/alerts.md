@@ -3780,7 +3780,8 @@ When it fires:
 
 1. The dashboard's Time to ready by boot source, exact table, with the range set
    to 24 hours: warm and spare claims take milliseconds; `packed` (a new
-   device on the account's Mac, about 20 s) and `cold` (a new host, 30 s to
+   device on the account's Mac, about 20 s), `warm_mac` (another device on a
+   claimed warm Mac) and `cold` (a new host, 30 s to
    over a minute) miss the target.
 2. Whether the warm pool ran out (`sandboxes.simulatorsIosWarm`,
    `sandboxes.simulatorsAndroidWarm`) or creates asked for a device or

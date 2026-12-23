@@ -53,6 +53,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorHelper
+  alias Tuist.Sandboxes.SimulatorWarmFloor
   alias Tuist.Sandboxes.Tasks
   alias Tuist.Sandboxes.Uploads
   alias Tuist.Storage
@@ -213,9 +214,11 @@ defmodule Tuist.Sandboxes.Simulators do
          :ok <- allowance(account, %Simulator{account_id: account.id, platform: platform, device_type: device_type}, opts) do
       # An iOS simulator takes the spare booted on the account's Mac first,
       # then packs onto that Mac, which boots a device but holds no new slot;
-      # a warm Mac comes next. An emulator always has a host of its own.
+      # a warm Mac comes next, with its iPhone when that is the device asked
+      # for. An emulator always has a host of its own.
       with :none <- claim_spare(account, platform, device_type, opts),
            :none <- claim_warm_host(account, platform, device_type, opts),
+           :none <- boot_on_warm_mac(account, platform, device_type, opts),
            do: create_cold(account, platform, device_type, opts)
     end
   end
@@ -229,19 +232,21 @@ defmodule Tuist.Sandboxes.Simulators do
   defp create_cold(account, platform, device_type, opts) do
     opts = Keyword.put_new_lazy(opts, :started_at, fn -> System.monotonic_time(:millisecond) end)
 
-    simulator =
-      struct!(
-        %Simulator{
-          id: Ecto.UUID.generate(),
-          account_id: account && account.id,
-          platform: platform,
-          device_type: device_type,
-          last_active_at: now()
-        },
-        Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
-      )
-
+    simulator = new_simulator(account, platform, device_type, opts)
     with {:ok, simulator} <- insert(account, simulator, opts), do: start(account, simulator, opts)
+  end
+
+  defp new_simulator(account, platform, device_type, opts) do
+    struct!(
+      %Simulator{
+        id: Ecto.UUID.generate(),
+        account_id: account && account.id,
+        platform: platform,
+        device_type: device_type,
+        last_active_at: now()
+      },
+      Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id])
+    )
   end
 
   # A warm simulator has no account to count against.
@@ -355,18 +360,8 @@ defmodule Tuist.Sandboxes.Simulators do
   defp claim_warm(%Account{} = account, platform, device_type, opts) do
     creator = Map.new(Keyword.take(opts, [:created_by_user_id, :created_by_account_token_id]))
 
-    # Oldest first, since they have the least time left; a few hosts, since
-    # concurrent creates race for the oldest. A Mac holds several, and a claim
-    # takes it whole, so one of each.
-    from([s, h] in warm(platform),
-      where: s.state == :ready and s.device_type == ^device_type and h.state == :running,
-      where: ^runtime_matches(opts[:runtime]),
-      order_by: [asc: s.inserted_at],
-      select: {s, h}
-    )
-    |> Repo.all()
-    |> Enum.uniq_by(fn {_warm, host} -> host.id end)
-    |> Enum.take(3)
+    from([s] in warm(platform), where: s.device_type == ^device_type, where: ^runtime_matches(opts[:runtime]))
+    |> claimable()
     |> Enum.find_value(:none, fn {warm, host} ->
       case adopt(account, warm, host, creator) do
         {:ok, simulator} ->
@@ -380,6 +375,58 @@ defmodule Tuist.Sandboxes.Simulators do
           with :none <- claim_spare(account, platform, device_type, opts), do: nil
       end
     end)
+  end
+
+  # Warm simulators with their hosts. Oldest first, since they have the least
+  # time left; a few hosts, since concurrent creates race for the oldest. A
+  # Mac holds several, and a claim takes it whole, so one of each.
+  defp claimable(warm) do
+    from([s, h] in warm,
+      where: s.state == :ready and h.state == :running,
+      order_by: [asc: s.inserted_at],
+      select: {s, h}
+    )
+    |> Repo.all()
+    |> Enum.uniq_by(fn {_warm, host} -> host.id end)
+    |> Enum.take(3)
+  end
+
+  # Boots a device or runtime the pool does not hold on a warm Mac, which
+  # saves the Mac's own boot. The Mac's iPhones become the account's spares.
+  # Tuist's probe asks for such a device to test a cold boot, so it gets one.
+  # Any refusal leaves the create to boot cold, as in `claim_warm/4`.
+  defp boot_on_warm_mac(account, :ios, device_type, opts) do
+    with false <- Keyword.get(opts, :probe, false),
+         nil <- host_with_slot(account.id, :ios),
+         %Simulator{} = simulator <- adopt_mac(account, new_simulator(account, :ios, device_type, opts)) do
+      start(account, simulator, opts)
+    else
+      _probe_or_no_mac -> :none
+    end
+  end
+
+  defp boot_on_warm_mac(_account, _platform, _device_type, _opts), do: :none
+
+  defp adopt_mac(account, simulator) do
+    creator = Map.take(simulator, [:created_by_user_id, :created_by_account_token_id])
+
+    :ios
+    |> warm()
+    |> claimable()
+    |> Enum.find_value(fn {_warm, host} ->
+      case Sandboxes.adopt(account, host, creator, fn -> insert_on(host, account, simulator) end) do
+        {:ok, simulator} -> simulator
+        {:error, _reason} -> nil
+      end
+    end)
+  end
+
+  # `room/3` takes the account's create lock, under which a parallel create
+  # may turn out to have got the account a Mac.
+  defp insert_on(host, account, simulator) do
+    with :ok <- room(account.id, :ios),
+         :ok <- no_slot(account.id, :ios),
+         do: {:ok, Repo.insert!(%{simulator | sandbox_id: host.id, helper_port: free_helper_port(host.id)})}
   end
 
   # Takes a spare simulator (`refill_spares/0`) of a Mac the account
@@ -478,9 +525,10 @@ defmodule Tuist.Sandboxes.Simulators do
 
   @doc """
   Keeps `Tuist.Environment.simulators_android_warm/0` default Android
-  emulators and `Tuist.Environment.simulators_ios_warm/0` Macs, each with a
-  default iPhone, booted for `create/3` to claim, and removes ready ones past
-  those numbers. A warm simulator and its host belong to no account until
+  emulators and at least `Tuist.Environment.simulators_ios_warm/0` Macs, each
+  with a default iPhone, booted for `create/3` to claim, and removes ready
+  ones past those numbers. The Macs follow recent demand above that minimum
+  (`SimulatorWarmFloor`); a minimum of 0 keeps none. A warm simulator and its host belong to no account until
   claimed (`Sandboxes.create_unowned_sandbox/1`), so nobody reaches the VM,
   the only boundary between accounts, before the account that gets it, and
   Tuist covers the host it holds while it waits. Refills never wait for
@@ -493,9 +541,24 @@ defmodule Tuist.Sandboxes.Simulators do
   """
   def refill_warm do
     refill_warm(:android, Environment.simulators_android_warm())
-    refill_warm(:ios, Environment.simulators_ios_warm())
-    if Environment.simulators_ios_warm() > 0, do: refill_spares()
+    ios_warm = Environment.simulators_ios_warm()
+    refill_warm(:ios, if(ios_warm > 0, do: max(ios_warm, learned_warm_macs()), else: 0))
+    if ios_warm > 0, do: refill_spares()
     :ok
+  end
+
+  # Without an answer the pool keeps the Macs it has, so a ClickHouse outage
+  # does not shrink it to its minimum.
+  defp learned_warm_macs do
+    case SimulatorWarmFloor.ios() do
+      {:ok, floor} ->
+        floor
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: failed to learn the warm Mac floor", reason: inspect(reason))
+
+        Repo.one(from([s] in warm(:ios), where: s.state in [:creating, :ready], select: count(s.sandbox_id, :distinct)))
+    end
   end
 
   defp refill_warm(platform, size) do
@@ -1353,7 +1416,8 @@ defmodule Tuist.Sandboxes.Simulators do
   # telemetry for `Tuist.Sandboxes.PromExPlugin`. A refusal is a create the
   # fleet, the account's limits or its allowance had no room for; any other
   # error is a failure. `boot_source` is how it got its slot: `warm` (claimed
-  # from the warm pool), `spare` (claimed on the account's running Mac),
+  # from the warm pool), `warm_mac` (another device booted on a claimed warm
+  # Mac), `spare` (claimed on the account's running Mac),
   # `packed` (booted on the account's running host), `cold` (a new host),
   # `refill` (a warm pool or spare boot) or empty (refused before placing). `duration_ms` runs from the create call, so a create that
   # answered `creating` is timed to when it got ready or failed. `probe:`
@@ -1992,6 +2056,12 @@ defmodule Tuist.Sandboxes.Simulators do
            |> Repo.update() do
       {:ok, simulator, new_host_source(nil)}
     end
+  end
+
+  # `boot_on_warm_mac/4` placed it already.
+  defp reserve(_account, %Simulator{sandbox_id: host_id} = simulator, _opts) when not is_nil(host_id) do
+    drop_crowding_spare(host_id)
+    {:ok, simulator, "warm_mac"}
   end
 
   # Takes a slot on a host of the account and platform that has one, else

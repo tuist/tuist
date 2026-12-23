@@ -34,7 +34,7 @@ defmodule Tuist.Sandboxes.PromExPlugin do
           event_name: [:tuist, :sandboxes, :simulators, :create],
           tags: [:platform, :boot_source, :outcome, :code],
           description:
-            "Cloud simulator creates by outcome (ready, failed, refused), error code and boot source (warm, packed, cold, refill)."
+            "Cloud simulator creates by outcome (ready, failed, refused), error code and boot source (warm, warm_mac, spare, packed, cold, refill)."
         ),
         distribution([:tuist, :sandboxes, :simulators, :create, :duration, :milliseconds],
           event_name: [:tuist, :sandboxes, :simulators, :create],

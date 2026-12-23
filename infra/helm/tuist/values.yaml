@@ -3582,10 +3582,11 @@ sandboxes:
   # an 8 GiB, 2 vCPU host that no account owns or pays for until a create
   # claims it. 0 keeps no pool.
   simulatorsAndroidWarm: 0
-  # Macs kept booted, each with an iPhone, for iOS creates to claim when the
+  # Fewest Macs kept booted, each with iPhones, for iOS creates to claim when the
   # account's own Mac has no room (Tuist.Sandboxes.Simulators.refill_warm/0).
   # Each holds a macOS slot that no account owns or pays for until claimed,
-  # and counts toward simulatorsMacCap. 0 keeps no pool.
+  # and counts toward simulatorsMacCap. Recent demand raises the number up to
+  # that cap (Tuist.Sandboxes.SimulatorWarmFloor). 0 keeps no pool.
   simulatorsIosWarm: 0
   # Most Macs cloud iOS simulators hold at once, warm ones included, so they
   # never take more of the rack's macOS slots from CI; a create past it

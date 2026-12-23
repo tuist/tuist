@@ -2015,9 +2015,13 @@ socket, the poller and the caller share a replica:
   create that succeeded. Without `wait_seconds` the request waits as before.
   The warm pool (`refill_warm/0`) keeps default Android emulators (Helm
   `sandboxes.simulatorsAndroidWarm`) and Macs with a booted default iPhone
-  (`sandboxes.simulatorsIosWarm`). An Android create claims a warm emulator
+  (at least `sandboxes.simulatorsIosWarm`, more once
+  `SimulatorWarmFloor` learned that creates needed more at once in the last
+  14 days, within the Mac cap). An Android create claims a warm emulator
   first; an iOS create first takes room on the account's running Mac
-  (`host_with_slot/2`), then a warm Mac, then boots one, so an account's
+  (`host_with_slot/2`), then a warm Mac, whose iPhone it claims or, for
+  another device or runtime, boots its own beside (`boot_on_warm_mac/4`;
+  the probe's creates skip that to test a cold boot), then boots one, so an account's
   simulators still pack four to a Mac. A warm device boots on a host no
   account owns (`Sandboxes.create_unowned_sandbox/1`): its simulator,
   sandbox and command rows have a null `account_id`, so no account can
@@ -2079,7 +2083,8 @@ socket, the poller and the caller share a replica:
   `ready`, `failed` or `refused` (`fleet_busy`, `no_node`,
   `allowance_exhausted`, `account_limit`, `member_limit`, `simulator_limit`,
   `rate_limited`;
-  `@refusal_codes`). `boot_source` is `warm` (a claim), `spare` (a claim of
+  `@refusal_codes`). `boot_source` is `warm` (a claim), `warm_mac`
+  (another device booted on a claimed warm Mac), `spare` (a claim of
   the spare on the account's Mac), `packed` (a slot on
   the account's running host), `cold` (a new host, waits for room
   included), `refill` (a warm pool or spare boot, account 0) or empty (refused before

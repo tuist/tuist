@@ -2818,8 +2818,10 @@ defmodule Tuist.Environment do
   def simulators_android_warm, do: positive_integer_env("TUIST_SIMULATORS_ANDROID_WARM") || 0
 
   @doc """
-  How many Macs the warm pool keeps booted, each with an iPhone, for iOS
-  creates to claim (`Tuist.Sandboxes.Simulators.refill_warm/0`), default 0.
+  The fewest Macs the warm pool keeps booted, each with iPhones, for iOS
+  creates to claim (`Tuist.Sandboxes.Simulators.refill_warm/0`); recent
+  demand raises it (`Tuist.Sandboxes.SimulatorWarmFloor`). The default, 0,
+  keeps none.
   """
   def simulators_ios_warm, do: positive_integer_env("TUIST_SIMULATORS_IOS_WARM") || 0
 
