@@ -154,6 +154,30 @@ struct HARRecorderTests {
         #expect(entry.time == 1000)
     }
 
+    @Test
+    func recordings_holdNoURLCredentials() async throws {
+        let recorder = HARRecorder()
+        let url = try #require(URL(string: "https://s3.dev/a%20b?partNumber=1&X-Amz-Signature=S3CRET"))
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        let response = try #require(HTTPURLResponse(
+            url: url, statusCode: 307, httpVersion: nil, headerFields: ["Location": "https://s3.dev/c?sig=S3CRET"]
+        ))
+        let error = NSError(domain: "Transfer", code: 1, userInfo: [NSLocalizedDescriptionKey: "PUT \(url) failed"])
+
+        await recorder.recordRequest(
+            request: request, response: response, requestBody: nil, responseBody: nil, startTime: Date(), endTime: Date()
+        )
+        await recorder.recordError(request: request, error: error, requestBody: nil, startTime: Date(), endTime: Date())
+
+        for entry in await recorder.getEntries() {
+            #expect(entry.request.url == "https://s3.dev/a%20b?partNumber=1&X-Amz-Signature=REDACTED")
+            #expect(entry.request.queryString.map(\.value) == ["1", "REDACTED"])
+        }
+        let har = String(decoding: try HAR.encode(await recorder.getLog()), as: UTF8.self)
+        #expect(!har.contains("S3CRET"))
+    }
+
     // MARK: - Persistence Tests
 
     @Test(.inTemporaryDirectory)

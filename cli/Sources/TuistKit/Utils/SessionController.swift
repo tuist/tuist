@@ -75,6 +75,8 @@ public struct SessionController {
         if !(try await fileSystem.exists(sessionDirectory)) {
             try await fileSystem.makeDirectory(at: sessionDirectory)
         }
+        // Logs can hold secrets, so other users of the machine can't read them. Some file systems have no permissions.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.pathString)
 
         let logFilePath = sessionDirectory.appending(component: "logs.txt")
         let networkFilePath = sessionDirectory.appending(component: "network.har")

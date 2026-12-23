@@ -243,13 +243,17 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
 
     /// Filters sensitive headers from a list of headers.
     /// - Parameter headers: The headers to filter.
-    /// - Returns: Headers with sensitive values redacted.
+    /// - Returns: Headers with sensitive values, and the credentials of URLs such as a redirect's, redacted.
     public static func filterSensitiveHeaders(_ headers: [HAR.Header]) -> [HAR.Header] {
         headers.map { header in
             if sensitiveHeaders.contains(header.name.lowercased()) {
                 return HAR.Header(name: header.name, value: "[REDACTED]", comment: header.comment)
             }
-            return header
+            return HAR.Header(
+                name: header.name,
+                value: CredentialRedactor.redact(message: header.value),
+                comment: header.comment
+            )
         }
     }
 
@@ -284,6 +288,7 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
         requestBodySize: Int? = nil
     ) -> HAR.Entry {
         let durationMs = Int((endTime.timeIntervalSince(startTime)) * 1000)
+        let recordedURL = CredentialRedactor.redact(message: url.absoluteString)
         let filteredRequestHeaders = Self.filterSensitiveHeaders(requestHeaders)
         let filteredResponseHeaders = Self.filterSensitiveHeaders(responseHeaders)
 
@@ -314,11 +319,11 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
             time: durationMs,
             request: HAR.Request(
                 method: method,
-                url: url.absoluteString,
+                url: recordedURL,
                 httpVersion: resolvedHttpVersion,
                 cookies: [],
                 headers: filteredRequestHeaders,
-                queryString: extractQueryParameters(from: url),
+                queryString: extractQueryParameters(from: recordedURL),
                 postData: buildPostData(from: requestBody, headers: requestHeaders),
                 headersSize: resolvedRequestHeadersSize,
                 bodySize: requestBodySize ?? requestBody?.count ?? 0
@@ -352,8 +357,9 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
         requestBodySize: Int? = nil
     ) -> HAR.Entry {
         let durationMs = Int((endTime.timeIntervalSince(startTime)) * 1000)
+        let recordedURL = CredentialRedactor.redact(message: url.absoluteString)
         let filteredRequestHeaders = Self.filterSensitiveHeaders(requestHeaders)
-        let errorMessage = String(describing: error)
+        let errorMessage = CredentialRedactor.redact(message: String(describing: error))
 
         let entryTimings = timings ?? HAR.Timings(
             send: 0,
@@ -375,11 +381,11 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
             time: durationMs,
             request: HAR.Request(
                 method: method,
-                url: url.absoluteString,
+                url: recordedURL,
                 httpVersion: resolvedHttpVersion,
                 cookies: [],
                 headers: filteredRequestHeaders,
-                queryString: extractQueryParameters(from: url),
+                queryString: extractQueryParameters(from: recordedURL),
                 postData: buildPostData(from: requestBody, headers: requestHeaders),
                 headersSize: resolvedRequestHeadersSize,
                 bodySize: requestBodySize ?? requestBody?.count ?? 0
@@ -403,8 +409,8 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
         )
     }
 
-    private func extractQueryParameters(from url: URL) -> [HAR.QueryParameter] {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+    private func extractQueryParameters(from url: String) -> [HAR.QueryParameter] {
+        guard let components = URLComponents(string: url),
               let queryItems = components.queryItems
         else {
             return []

@@ -12,7 +12,6 @@ struct ProjectTokensCreateServiceTests {
     private let serverEnvironmentService = MockServerEnvironmentServicing()
     private let configLoader = MockConfigLoading()
     private let serverURL = URL(string: "https://test.tuist.dev")!
-    private let subject: ProjectTokensCreateService
 
     init() {
         given(configLoader)
@@ -21,14 +20,9 @@ struct ProjectTokensCreateServiceTests {
         given(serverEnvironmentService)
             .url(configServerURL: .value(serverURL))
             .willReturn(serverURL)
-        subject = ProjectTokensCreateService(
-            createProjectTokenService: createProjectTokenService,
-            serverEnvironmentService: serverEnvironmentService,
-            configLoader: configLoader
-        )
     }
 
-    @Test(.withMockedNoora) func create_project_token() async throws {
+    @Test(.withMockedNoora) func prints_the_token_without_logging_it() async throws {
         // Given
         given(createProjectTokenService)
             .createProjectToken(
@@ -36,11 +30,19 @@ struct ProjectTokensCreateServiceTests {
                 serverURL: .any
             )
             .willReturn("new-token")
+        var output: [String] = []
+        let subject = ProjectTokensCreateService(
+            createProjectTokenService: createProjectTokenService,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader,
+            write: { output.append($0) }
+        )
 
         // When
         try await subject.run(fullHandle: "tuist-org/tuist", directory: nil)
 
         // Then
-        #expect(logOutput().contains("new-token"))
+        #expect(output == ["new-token"])
+        #expect(!logOutput().contains("new-token"))
     }
 }

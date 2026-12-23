@@ -314,7 +314,12 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
                     effectiveError = error
                     isParsingError = false
                 }
-                try await withLoggerForNoora(logFilePath: logFilePath) {
+                // The error of a failed process holds its command line.
+                let redactor = CommandLineRedactor(processedArguments)
+                try await withLoggerForNoora(
+                    logFilePath: logFilePath,
+                    redact: { redactor.redact(logMessage: $0) }
+                ) {
                     await Noora.$current.withValue(initNoora()) {
                         await onError(
                             effectiveError,
@@ -579,7 +584,12 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
                     }
                 }
             } catch {
-                try await withLoggerForNoora(logFilePath: logFilePath) {
+                // The error of a failed process holds its command line.
+                let redactor = CommandLineRedactor(processedArguments)
+                try await withLoggerForNoora(
+                    logFilePath: logFilePath,
+                    redact: { redactor.redact(logMessage: $0) }
+                ) {
                     await Noora.$current.withValue(initNoora()) {
                         await onError(
                             error,

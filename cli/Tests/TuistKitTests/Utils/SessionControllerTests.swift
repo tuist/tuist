@@ -30,6 +30,8 @@ struct SessionControllerTests {
         )
         #expect(sessionPaths.logFilePath.pathString.hasSuffix("logs.txt"))
         #expect(sessionPaths.networkFilePath.pathString.hasSuffix("network.har"))
+        let attributes = try FileManager.default.attributesOfItem(atPath: sessionPaths.sessionDirectory.pathString)
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
     }
 
     @Test(.inTemporaryDirectory)

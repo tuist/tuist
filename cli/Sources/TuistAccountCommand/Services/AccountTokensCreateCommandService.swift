@@ -20,15 +20,18 @@ struct AccountTokensCreateCommandService {
     private let createAccountTokenService: CreateAccountTokenServicing
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let configLoader: ConfigLoading
+    private let write: (String) -> Void
 
     init(
         createAccountTokenService: CreateAccountTokenServicing = CreateAccountTokenService(),
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
-        configLoader: ConfigLoading = ConfigLoader()
+        configLoader: ConfigLoading = ConfigLoader(),
+        write: @escaping (String) -> Void = { print($0) }
     ) {
         self.createAccountTokenService = createAccountTokenService
         self.serverEnvironmentService = serverEnvironmentService
         self.configLoader = configLoader
+        self.write = write
     }
 
     func run(
@@ -65,7 +68,9 @@ struct AccountTokensCreateCommandService {
             return
         }
 
-        Noora.current.info(.init(stringLiteral: result.token))
+        // Print to stdout rather than show an alert: alerts are written to the session log, which is uploaded with
+        // the run, and everyone who can read the project's runs can download it.
+        write(result.token)
     }
 
     private func parseExpiresDuration(_ duration: String) throws -> Date {
