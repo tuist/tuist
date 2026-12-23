@@ -42,7 +42,11 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      serviceAccountName: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" "server") }}
+      # No token: the pod parses files customers upload and never calls the
+      # Kubernetes API. Without an account of its own it shares the server's,
+      # whose annotations may grant access to object storage.
+      serviceAccountName: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" (or .Values.processor.serviceAccount.create (not (empty .Values.processor.serviceAccount.name)) | ternary "processor" "server")) }}
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.processor.terminationGracePeriodSeconds }}
       {{- include "tuist.podScheduling" . | nindent 6 }}
       # Spread one replica per node. Default whenUnsatisfiable=ScheduleAnyway
@@ -149,7 +153,6 @@ spec:
                   key: processor-database-url
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
-            {{- include "tuist.githubEnv" . | nindent 12 }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
@@ -160,7 +163,6 @@ spec:
             # to come from the encrypted blob; with the blob gone it must be
             # wired like the server Deployment, or boot crashes "license missing".
             {{- include "tuist.licenseEnv" . | nindent 12 }}
-            {{- include "tuist.mailingEnv" . | nindent 12 }}
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             {{- include "tuist.serverObjectStorageEnv" . | nindent 12 }}
@@ -203,11 +205,14 @@ spec:
             {{- with .Values.processor.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
-          {{- if or $serverConfigEnvFrom .Values.server.extraEnvFrom }}
+          {{- $managedConfig := and .Values.server.enabled .Values.server.config.managedSecrets }}
+          {{- if or $managedConfig .Values.server.extraEnvFrom }}
           envFrom:
-            {{- with $serverConfigEnvFrom }}
-            {{- . | nindent 12 }}
+            {{- if $managedConfig }}
+            # A Secret of its own, never the server config Secret: this pod
+            # parses files customers upload.
+            - secretRef:
+                name: {{ include "tuist.componentName" (dict "root" . "component" "processor-config-external-secrets") }}
             {{- end }}
             {{- with .Values.server.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}

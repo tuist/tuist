@@ -222,7 +222,8 @@ server:
 
 The chart keeps service accounts scoped to the application workloads that need them:
 
-- `server.serviceAccount` applies to the Tuist server deployment and migration job.
+- `server.serviceAccount` applies to the Tuist server deployment and migration job, and to the build processor unless it has its own.
+- `processor.serviceAccount` gives the build processor its own account. It does not inherit the server's annotations, so repeat the ones that grant object storage access.
 
 Embedded PostgreSQL, ClickHouse, and MinIO continue to use the namespace default service account unless you customize them separately.
 

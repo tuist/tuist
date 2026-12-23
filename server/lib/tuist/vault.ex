@@ -15,8 +15,9 @@ defmodule Tuist.Vault do
 
   1. Generate a key (`openssl rand -base64 32`) and add `<id>:<key>` to the
      1Password field `SECRET_KEYS/encryption_keys` (`enabled: true` the first
-     time). Force a sync of the server config and xcresult processor
-     ExternalSecrets. Add the id to `keyIds` and pin `currentKeyId` to the key in use (`V1` for the
+     time). Force a sync of the ExternalSecrets that hold it: the server
+     config, build processor config and xcresult processor ones. Add the id
+     to `keyIds` and pin `currentKeyId` to the key in use (`V1` for the
      original single key), then deploy. Changing `keyIds` rolls every pod,
      and a pod whose synced Secret lacks a listed key refuses to boot until
      it has it, so after this deploy every running pod reads the new key.

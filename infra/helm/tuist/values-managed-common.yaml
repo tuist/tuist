@@ -383,6 +383,8 @@ registry:
 # 1P item, ESO syncs an empty password and processor pods crashloop.
 processor:
   enabled: true
+  serviceAccount:
+    create: true
   replicaCount: 2
   queueConcurrency: 5
   bazelTestQueueConcurrency: 1

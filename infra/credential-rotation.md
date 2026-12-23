@@ -220,14 +220,14 @@ hand-written Secret to the item's value.
 
 All in item `SECRET_KEYS` (vault `tuist-k8s-<env>`), synced into
 `<release>-server-config-external-secrets` and read through `envFrom` by the
-server, the migration Job, the processor and the registry sync
+server, the migration Job and the registry sync
 ([`helm/tuist/templates/server-config-external-secrets.yaml`](helm/tuist/templates/server-config-external-secrets.yaml)).
 **Every one needs a restart of all of those**, and a rolling restart mixes old
-and new pods for a few minutes. The xcresult processor parses customer uploads,
-so it has its own Secret, `<release>-xcresult-processor-external-secrets`, with
-the encryption keys, its error-reporting DSNs and, with an external ClickHouse,
-that URL. Force-sync and restart it for `encryption` and `encryption_keys`, not
-for the other fields. `MASTER_KEY` and the encrypted
+and new pods for a few minutes. The two processors parse customer uploads, so
+each has its own Secret, `<release>-processor-config-external-secrets` and
+`<release>-xcresult-processor-external-secrets`, with the encryption keys, its
+error-reporting DSNs and, with an external ClickHouse, that URL. Force-sync and
+restart them for `encryption` and `encryption_keys`, not for the other fields. `MASTER_KEY` and the encrypted
 `priv/secrets/<env>.yml.enc` blob are no longer used by the managed
 environments (`values-managed-common.yaml`); there is nothing to rotate there.
 
@@ -274,9 +274,9 @@ Other server keys:
 | MDM (`MDM` item: NanoMDM and NanoDEP API keys, webhook HMAC key, SCEP CA key, Apple assets) | `tuist-k8s-production` → `<release>-mdm-runtime`, `-scep-ca`, `-assets` | Restart MDM | API and HMAC keys rotate freely. Apple push and DEP material is renewed through Apple's portals ([`mdm/`](mdm/AGENTS.md)). Rotating the SCEP CA re-enrolls every Mac. |
 | Slack invite app (`SLACK_INVITATION_APP`) | → `slack-runtime` | Restart | |
 | Typesense (`TYPESENSE_API_KEY`, `SEARCH_GITHUB_TOKEN`) | → `typesense-runtime` | Restart Typesense and indexers | |
-| `PULSE_TOKEN/password` (all envs and mgmt) | → `observability/pulse-dashboard-auth` (`dashboard:ro` and `tuist:wo` share it), server `TUIST_PULSE_TOKEN` (production, staging), staging `pulse-grafana-staging` | Restart the Pulse frontends, then server and processors and pulse-grafana; Alloy reads it through the API | Hard cut: Pulse loads static users at startup. No `=` or newlines in the value. One password for a read user and a write user; give each its own field when next rotated. The symptoms evaluator does not hold it. |
+| `PULSE_TOKEN/password` (all envs and mgmt) | → `observability/pulse-dashboard-auth` (`dashboard:ro` and `tuist:wo` share it), server `TUIST_PULSE_TOKEN` (production, staging), staging `pulse-grafana-staging` | Restart the Pulse frontends, then server and pulse-grafana; Alloy reads it through the API | Hard cut: Pulse loads static users at startup. No `=` or newlines in the value. One password for a read user and a write user; give each its own field when next rotated. The symptoms evaluator does not hold it. |
 | `PULSE_SYMPTOMS_READER/password` (envs in the pulse chart's `symptomsReader.environments`) | → `pulse-dashboard-auth` (`symptoms:ro`), `symptoms-<env>/symptoms-runtime` | Restart the Pulse frontends, then symptoms | Hard cut. Letters and digits only. Read-only. |
-| `PULSE_SENTRY_WRITER/password` | → `pulse-dashboard-auth` (`sentry:wo`), server `TUIST_SENTRY_PULSE_DSN`, `tuist-tuist-registry-runtime`, `kura/kura-sentry-pulse-secrets` | Restart Pulse frontends, server and processors, registry; Kura rolls on the Secret change | Hard cut; only error reports are lost in between. Letters and digits only. |
+| `PULSE_SENTRY_WRITER/password` | → `pulse-dashboard-auth` (`sentry:wo`), `TUIST_SENTRY_PULSE_DSN` in the server config Secret and in `<release>-processor-config-external-secrets`, `tuist-tuist-registry-runtime`, `kura/kura-sentry-pulse-secrets` | Restart Pulse frontends, server and build processor, registry; Kura rolls on the Secret change | Hard cut; only error reports are lost in between. Letters and digits only. |
 | `PULSE_SENTRY_XCRESULT/token` (production, staging) | → `<release>-xcresult-processor-external-secrets` as `TUIST_SENTRY_PULSE_PUBLIC_DSN` | Restart `xcresult-processor` (Tart VMs) | A Tuist account token on the `tuist` account (`account:pulse:write`). Overlap: create a new token on that env's server, update, sync, restart, revoke the old one. |
 | `PULSE_S3_CREDENTIALS` (all envs and mgmt) | → `observability/pulse-credentials` | Rolling restart of `pulse-datanode` (standalone Pulse on mgmt) | Tigris key. Overlap: create a key, update, restart, revoke the old one. Staging also has an ExternalSecret `pulse-storage-44877167204-2` on this item that is not in the repository: find its owner before revoking. |
 | symptoms | No 1Password item of its own: API calls are authenticated with the server's ServiceAccount (TokenReview); Pulse reads use `PULSE_SYMPTOMS_READER` above; backups use `SYMPTOMS_PG_BACKUP` | | |
@@ -293,8 +293,7 @@ Other server keys:
 
 All synced into the server config Secret unless noted. Rotate at the issuer,
 update the item, force-sync, restart the server, migration Job and processors,
-then revoke the old value. Of these, the xcresult processor holds only the
-`SENTRY` DSN.
+then revoke the old value. Of these, the processors hold only the `SENTRY` DSN.
 
 | Item | Fields | Issuer | Notes |
 | --- | --- | --- | --- |

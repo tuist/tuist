@@ -71,8 +71,8 @@ workflow is not delivered here.
    and re-stage an existing disposable replica, preserving a healthy sibling.
    Check stored-object checksums, unchanged LUKS UUID and issuance version.
 7. Remove the old root from the item, deploy, and restart **all** consumers of
-   the shared server-config Secret (web, migration/processor workloads as
-   applicable). Removing a Secret entry does not erase a running process's
+   the shared server-config Secret (web, migration and registry sync
+   workloads as applicable). Removing a Secret entry does not erase a running process's
    environment. Verify references/rollout completion without printing
    environments or keys.
 8. Keep old roots in restricted offline recovery custody until every backup,

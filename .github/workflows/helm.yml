@@ -367,8 +367,8 @@ jobs:
         run: python3 infra/helm/tuist/test-clickhouse-tailnet.py
       - name: Test Pulse client TLS fails closed without the Pulse CA
         run: python3 infra/helm/tuist/test-pulse-tls.py
-      - name: Test the xcresult processor receives only the secrets it reads
-        run: python3 infra/helm/tuist/test-xcresult-processor-secrets.py
+      - name: Test the processors receive only the secrets they read
+        run: python3 infra/helm/tuist/test-processor-secrets.py
       - name: Test CNPG operator switches reject injected values
         run: python3 infra/helm/tuist/test-cnpg-operator-switch.py
       - name: CNPG promotion stays in the environment write tier

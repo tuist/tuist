@@ -1534,6 +1534,13 @@ processor:
   snapshotQueueConcurrency: 2
   resources: {}
   extraEnv: []
+  serviceAccount:
+    # Give the processor an account of its own, bound to no role, or name an
+    # existing one. With neither it uses the server's account. Its pods mount
+    # no token either way.
+    create: false
+    name: ""
+    annotations: {}
   # When true, the chart provisions an ExternalSecret that syncs the
   # `tuist_processor` role password from the configured store (1Password
   # by default) and composes DATABASE_URL from it + the non-secret
