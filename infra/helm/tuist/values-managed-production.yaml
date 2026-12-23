@@ -176,11 +176,17 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
-    # Cloak key rotation, step 3 of the Tuist.Vault moduledoc: every value was
-    # re-encrypted under k2026-11 (checked again on 2026-12-21), so V1
-    # (SECRET_KEYS/encryption) is retired. Keep it in 1Password until
-    # Postgres backups from before 2026-12-01 have expired; restoring one
-    # needs it back in keyIds.
+    # Cloak key rotation, step 3 of the Tuist.Vault moduledoc: every value the
+    # server reads was re-encrypted under k2026-11 (checked again on
+    # 2026-12-21), so V1 (SECRET_KEYS/encryption) is retired here.
+    # Do NOT delete V1 from 1Password until both hold:
+    # - The retained Thread history (thread_runs.checkpoint,
+    #   thread_tool_calls.result, agents/thread/ objects) was re-encrypted or
+    #   deleted. The runs up to 2026-12-21 did not cover it, and it was written
+    #   before k2026-11 was current. Re-encrypting it needs V1 back in keyIds
+    #   with legacyKey: true for one run of Tuist.Release.reencrypt_vault/2.
+    # - Postgres backups from before 2026-12-01 have expired; restoring one
+    #   needs V1 back in keyIds.
     encryptionKeys:
       enabled: true
       keyIds: [k2026-11]

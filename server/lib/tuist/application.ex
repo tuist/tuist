@@ -606,7 +606,8 @@ defmodule Tuist.Application do
     end
   end
 
-  defp finch_pools do
+  @doc false
+  def finch_pools do
     if Environment.test?() do
       %{:default => [size: 10]}
     else

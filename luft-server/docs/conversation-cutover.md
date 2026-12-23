@@ -217,6 +217,12 @@ Tuist snapshot and resume Tuist supervision after verifying that Luft stayed
 quiescent. After Luft accepts writes, rollback requires reconciling that new
 history; these tools do not implement reverse transfer or conflict merging.
 
+The history was written under Tuist's `V1` Vault key. An environment that has
+retired `V1` cannot export until `Tuist.Release.reencrypt_vault/2` has moved the
+history to the current key, which needs `V1` configured for that run
+(`Tuist.Vault.Reencryption`). Without it the export returns
+`{:error, :export_failed}`.
+
 Retain legacy tables, original encrypted journal objects, backup manifests, Vault
 key versions and this offline exporter until an operator approves deletion under
 the applicable retention policy. Keep Repo, Vault, the configured object-bucket

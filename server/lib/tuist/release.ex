@@ -395,8 +395,8 @@ defmodule Tuist.Release do
 
   @doc """
   Re-encrypts every stored `Tuist.Vault.Binary` value, and the ciphertexts
-  `Tuist.Vault.Reencryption.embedded_tables/0` lists, under `key_id`, which
-  must already be the current encryption key
+  `Tuist.Vault.Reencryption` lists in tables without a schema and in object
+  storage, under `key_id`, which must already be the current encryption key
   (`TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY`) on every node:
 
       bin/tuist eval 'Tuist.Release.reencrypt_vault("<key id>")'
@@ -413,7 +413,7 @@ defmodule Tuist.Release do
 
     {:ok, counts, _apps} =
       Ecto.Migrator.with_repo(Repo, fn _repo ->
-        with_vault(fn -> Reencryption.run(key_id, opts) end)
+        with_vault(fn -> with_object_storage(fn -> Reencryption.run(key_id, opts) end) end)
       end)
 
     failed = for {field, %{failed: failed}} <- counts, failed != 0, do: "#{field} (#{failed})"
@@ -435,6 +435,21 @@ defmodule Tuist.Release do
         fun.()
       after
         GenServer.stop(pid)
+      end
+    end
+  end
+
+  defp with_object_storage(fun) do
+    if Process.whereis(Tuist.Finch) do
+      fun.()
+    else
+      {:ok, _} = Application.ensure_all_started([:ex_aws, :req])
+      {:ok, pid} = Finch.start_link(name: Tuist.Finch, pools: Tuist.Application.finch_pools())
+
+      try do
+        fun.()
+      after
+        Supervisor.stop(pid)
       end
     end
   end

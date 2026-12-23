@@ -7,7 +7,15 @@ defmodule Tuist.Vault.Reencryption do
   field added later is covered without listing it here. Ciphertexts stored
   inside JSON, where a schema cannot declare them, are listed in
   `embedded_tables/0`: the Slack webhook URLs of automation actions
-  (`Tuist.Slack.encrypt_webhook_url/1`). Any new one has to be added there. Each table is walked
+  (`Tuist.Slack.encrypt_webhook_url/1`). Any new one has to be added there.
+
+  Removing a schema does not remove its ciphertexts. Encrypted columns that
+  outlive their schema are listed in `retired_tables/0`, and the Thread
+  journals retained in object storage under `agents/thread/` are rewritten
+  too: `Tuist.LuftConversationExport` still has to decrypt both. Drop an entry
+  only together with its data.
+
+  Each table is walked
   in primary key order, a bounded batch at a time, and a value already under
   the current key is left alone, so an interrupted run is resumed by running it
   again. Each value is rewritten only if it still holds what was read, so a
@@ -19,6 +27,7 @@ defmodule Tuist.Vault.Reencryption do
   require Logger
 
   @default_batch_size 500
+  @journal_prefix "agents/thread/"
 
   @doc """
   The Postgres tables that hold `Tuist.Vault.Binary` fields, with their
@@ -75,8 +84,20 @@ defmodule Tuist.Vault.Reencryption do
   end
 
   @doc """
+  Tables that still hold `Tuist.Vault` ciphertexts although their schemas are
+  gone: the Thread history kept for `Tuist.LuftConversationExport`.
+  """
+  def retired_tables do
+    [
+      %{prefix: nil, table: "thread_runs", primary_key: ["id"], columns: ["checkpoint"]},
+      %{prefix: nil, table: "thread_tool_calls", primary_key: ["id"], columns: ["result"]}
+    ]
+  end
+
+  @doc """
   Re-encrypts every value not under the current key, which must be `key_id`.
-  Returns the counts per `table.column`: `reencrypted` values, values a
+  Returns the counts per `table.column`, and for the retained journal objects
+  under `#{@journal_prefix}`: `reencrypted` values, values a
   concurrent write `changed` first, and values that `failed` to decrypt.
 
   Options: `:batch_size` (default #{@default_batch_size}).
@@ -93,11 +114,68 @@ defmodule Tuist.Vault.Reencryption do
     batch_size = Keyword.get(opts, :batch_size, @default_batch_size)
     current? = &current_ciphertext?(&1, cipher, cipher_opts)
 
-    Map.new(
-      for table <- tables() ++ embedded_tables(), {column, counts} <- reencrypt_table(table, current?, batch_size) do
+    tables = tables() ++ embedded_tables() ++ retired_tables()
+
+    counts =
+      for table <- tables, {column, counts} <- reencrypt_table(table, current?, batch_size), into: %{} do
         {"#{table.table}.#{column}", counts}
       end
+
+    # The journals were only ever written to S3.
+    if Environment.object_storage_provider() == :s3 do
+      Map.put(counts, @journal_prefix, reencrypt_journals(current?))
+    else
+      counts
+    end
+  end
+
+  defp reencrypt_journals(current?) do
+    bucket = Environment.s3_bucket_name()
+
+    counts =
+      bucket
+      |> ExAws.S3.list_objects_v2(prefix: @journal_prefix)
+      |> ExAws.stream!()
+      |> Enum.reduce(%{reencrypted: 0, changed: 0, failed: 0}, fn %{key: key}, counts ->
+        case reencrypt_object(bucket, key, current?) do
+          :current -> counts
+          outcome -> Map.update!(counts, outcome, &(&1 + 1))
+        end
+      end)
+
+    Logger.info(
+      "Re-encrypted #{@journal_prefix}: #{counts.reencrypted} objects, #{counts.changed} changed concurrently, #{counts.failed} failed"
     )
+
+    counts
+  end
+
+  # `If-Match` writes the object only if it still holds what was read, so an
+  # object deleted or replaced meanwhile is not brought back.
+  defp reencrypt_object(bucket, key, current?) do
+    with {:ok, %{body: body, headers: %{"etag" => [etag]}}} <-
+           bucket |> ExAws.S3.get_object(key) |> ExAws.request(),
+         false <- current?.(body),
+         {:ok, plaintext} <- decrypt(body),
+         {:ok, _response} <-
+           bucket |> ExAws.S3.put_object(key, Tuist.Vault.encrypt!(plaintext), if_match: etag) |> ExAws.request() do
+      :reencrypted
+    else
+      true ->
+        :current
+
+      {:error, {:http_error, status, _response}} when status in [404, 412] ->
+        :changed
+
+      :error ->
+        Logger.error("Cannot decrypt object #{key} with any configured key")
+        :failed
+
+      # Without the response, which can echo the object.
+      _error ->
+        Logger.error("Cannot read or write object #{key}")
+        :failed
+    end
   end
 
   defp reencrypt_table(%{primary_key: []} = table, _current?, _batch_size) do

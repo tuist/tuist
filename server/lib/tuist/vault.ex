@@ -25,7 +25,9 @@ defmodule Tuist.Vault do
   3. Run `bin/tuist eval 'Tuist.Release.reencrypt_vault("<id>")'` until it
      passes, wait for the Oban jobs queued before step 2 to run, then remove
      the old key from the 1Password field and `keyIds` (`legacyKey: false`
-     for `V1`) and deploy.
+     for `V1`) and deploy. Keep the old key in 1Password while anything can
+     still need it: a database backup from before the re-encryption, or data
+     `Tuist.Vault.Reencryption` did not cover at the time.
 
   When the old key is compromised, steps 1 and 2 can ship together: during
   that rollout, nodes still on the old configuration fail to read values the
