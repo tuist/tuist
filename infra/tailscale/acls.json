@@ -300,10 +300,12 @@
 		},
 		{
 			// Production's: the rented and rack Macs, and the rack image caches
-			// (zot on the storage nodes), which sync from it. A standalone proxy
+			// (zot on the storage nodes), which sync from it. Canary's rented Mac
+			// pulls its xcresult processor from it too: canary runs no registry,
+			// and the read instance cannot write. A standalone proxy
 			// device with its own tag, not a Tailscale Service: a Service needs
 			// a LoadBalancer, whose address the storage nodes' Cilium takes over.
-			"src": ["tag:tuist-macmini-production", "tag:tuist-runner-host-production", "tag:tuist-rack-node"],
+			"src": ["tag:tuist-macmini-production", "tag:tuist-macmini-canary", "tag:tuist-runner-host-production", "tag:tuist-rack-node"],
 			"dst": ["tag:tuist-vm-images-production"],
 			"ip":  ["tcp:5000"],
 		},
@@ -1095,10 +1097,12 @@
 				"tag:tuist-k8s-canary:8443",
 				"tag:tuist-k8s-canary:4317",
 				"tag:tuist-k8s-canary:3100",
+				"tag:tuist-vm-images-production:5000",
 			],
 			"deny": [
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-staging:5432",
+				"tag:tuist-vm-images-production:22",
 				"10.128.0.10:4000",
 			],
 		},
