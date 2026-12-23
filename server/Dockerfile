@@ -345,10 +345,12 @@ COPY --from=release-with-parser --chown=nobody:root /app/_build/${MIX_ENV}/rel/t
 # envs), not from a baked-in encrypted blob — there's nothing to copy here.
 
 # Optionally embed ClickHouse for environments without a separate ClickHouse service
-# (e.g. preview environments). Set EMBED_CLICKHOUSE=true to enable.
+# (e.g. preview environments). Set EMBED_CLICKHOUSE=true to enable. The build
+# fails unless the keyring holds exactly ClickHouse's signing key.
 RUN if [ "$EMBED_CLICKHOUSE" = "true" ]; then \
   echo "Installing embedded ClickHouse..."; \
   curl -fsSL 'https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key' | gpg --dearmor -o /usr/share/keyrings/clickhouse-keyring.gpg && \
+  [ "$(gpg --show-keys --with-colons /usr/share/keyrings/clickhouse-keyring.gpg | awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }')" = 3A9EA1193A97B548BE1457D48919F6BD2B48D754 ] && \
   echo "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg] https://packages.clickhouse.com/deb stable main" > /etc/apt/sources.list.d/clickhouse.list && \
   apt-get update && \
   DEBIAN_FRONTEND=noninteractive apt-get install -y clickhouse-server clickhouse-client && \
