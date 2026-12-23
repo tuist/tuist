@@ -13,7 +13,7 @@ Code coverage tells you which lines of your code your tests executed. Struo meas
 > **Requirements**
 >
 > - Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, with a Tuist project in `[infrastructures]`
-> - Struo 4.1.0 or later
+> - Struo 4.2.0 or later. A workspace with several hundred dependencies may need 4.3.0: earlier versions can stop `struo test --all` with `internal test snapshot exceeds size limit`
 > - A test target kind that supports per-test coverage (see [supported targets](#supported-targets))
 > - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root, which can be a subdirectory of the repository
 
@@ -84,8 +84,10 @@ Struo reports coverage only from runs that measured whole targets on a clean com
 
 - **Failed tests.** A run with failures doesn't publish coverage.
 - **Uncommitted changes.** A checkout with uncommitted changes to tracked files measured code that isn't the commit's, so nothing is reported.
-- **Partial runs.** A run narrowed to some tests, or a target whose collector couldn't attribute a test's coverage (a test that starts subprocesses Struo can't follow, for example), reports nothing for that target.
+- **Partial runs.** A run narrowed to some tests reports nothing for the targets it narrowed.
 - **Selective runs.** `--coverage-selection` runs report their tests and decision, but no coverage: Tuist carries the coverage of the tests they skipped forward from the baseline.
+
+A test that is ignored, or that starts processes Struo can't follow, has no coverage of its own. The rest of its target is still reported, but the lines only that test runs don't count as covered, and <.localized_link href="/guides/features/selective-testing/struo">test selection</.localized_link> always runs it. Struo prints how many tests that applies to. A target where no test could be measured reports nothing.
 
 ## Querying coverage {#querying}
 

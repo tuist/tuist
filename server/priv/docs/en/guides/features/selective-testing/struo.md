@@ -11,10 +11,11 @@ Struo already selects tests from its build graph: a change runs the test targets
 
 ## Requirements {#requirements}
 
+- Struo 4.2.0 or later, or 4.3.0 for a workspace with several hundred dependencies
 - <.localized_link href="/guides/features/test-code-coverage/struo">Code coverage</.localized_link> turned on for the test targets you want to narrow (`coverage_per_test = true`)
 - Test targets whose runner accepts one exact test at a time, which every target kind that supports per-test coverage does
 - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root on a clean checkout. The workspace can be a subdirectory of the repository, such as one product of a monorepo
-- **Full test runs, often enough.** A run of every test becomes a baseline, and a selective run compares against the nearest one in its commit's history, running every graph-selected test without one. With Struo 4.1.0 or later, your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide which CI runs those are: by default, every run on your default branch. With an earlier version, run them yourself with `--coverage-report`, as below.
+- **Full test runs, often enough.** A run of every test becomes a baseline, and a selective run compares against the nearest one in its commit's history, running every graph-selected test without one. Your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide which CI runs those are: by default, every run on your default branch.
 
 ## Setup {#setup}
 
@@ -26,20 +27,10 @@ struo test --all --coverage-selection
 
 Your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide whether each run narrows its targets or runs each of them whole, and whether it records what each test executed, which makes the run a baseline.
 
-With a Struo earlier than 4.1.0, record a full run on your default branch yourself, and select on every other commit:
-
-```sh
-# Default branch: run every test and record a baseline
-struo test --all --coverage-report
-
-# Pull requests and other branches: run only the affected tests
-struo test --all --coverage-selection
-```
-
 > [!WARNING]
 > **`--coverage-report` overrides the branch rules**
 >
-> A `--coverage-report` run always runs every test and records a baseline, whatever your project's branch rules say. Use it with an earlier Struo, which ignores the rules, or to make one job behave differently on purpose.
+> A `--coverage-report` run always runs every test and records a baseline, whatever your project's branch rules say. Use it to make one job behave differently on purpose.
 
 With `--all`, the change is everything since the baseline: Struo selects targets from its graph, then asks Tuist about the tests of each one. With `--changed-path`, the paths you pass must be that whole change, since Struo checks them against its own diff:
 
@@ -69,7 +60,7 @@ Struo: coverage-based test selection: 5 of 231 tests selected, 226 skipped
 ```
 
 - **Exact batches.** Struo runs the remaining tests of a target one exact test per batch, and drops a target whose every test was skipped. Its graph selection still decides which targets are candidates.
-- **What always runs.** New tests, tests that failed last time, and tests without recorded coverage always run. A changed test file runs the suites whose tests executed it, not its whole target. A Rust test's suite is its module path, as in `tuist cargo test`: `theme::tests::palette` is test `palette` in suite `theme::tests`.
+- **What always runs.** New tests, tests that failed last time, and tests without recorded coverage, such as ones that start processes Struo can't follow, always run. A changed test file runs the suites whose tests executed it, not its whole target. A Rust test's suite is its module path, as in `tuist cargo test`: `theme::tests::palette` is test `palette` in suite `theme::tests`.
 - **Scopes.** Each target is decided against runs of the same scope: its collector, toolchain and test configuration. A change to any of them starts from scratch, but editing your sources or adding tests doesn't.
 - **Reporting.** Each decided target is reported as its own test run, linked to its decision, so a run's **Selective Testing** tab shows each test's decision and why, and the project's **Test Selection** page shows the skip rate over time. A target skipped whole is reported as a run without tests.
 
@@ -119,4 +110,4 @@ Tuist takes at most 1,000 patterns for each list in a run. For tracked files, th
 > - A Rust test file only reaches a test's evidence through code the test ran. A test file holding only constants or `mod` declarations reaches none, so a change to it selects nothing; track it with `[test_selection] tracked_files` if it matters.
 > - Each test runs in a process of its own, as with an exact filter per test. A test that relies on state another test left in its process behaves as if it ran alone.
 > - A selective run never becomes a baseline and reports no coverage of its own. Tuist's <.localized_link href="/guides/features/test-code-coverage/struo">code coverage</.localized_link> carries the skipped tests' coverage forward from the baseline, so the commit's figure stays whole.
-> - **Est. time saved** on the Test Selection page stays at zero for Struo runs, which don't report per-test durations yet.
+> - **Est. time saved** on the Test Selection page adds up the durations of the skipped tests. Rust tests report theirs unless their target sets `report_time = false`; a test that reports none adds nothing.
