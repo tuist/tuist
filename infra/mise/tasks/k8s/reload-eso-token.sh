@@ -36,10 +36,12 @@ fi
 
 # ExternalSecrets that read the 1Password store, as `namespace/name ready
 # refreshTime`. Generators are left out, since a sync would replace what they
-# generated, and so is CreatedOnce, which never syncs again.
+# generated, and so are CreatedOnce and a periodic refreshInterval of 0, which
+# never sync again.
 synced_from_1password() {
   k get externalsecrets.external-secrets.io -A -o json | jq -r '.items[]
     | select(.spec.secretStoreRef.name == "onepassword" and .spec.refreshPolicy != "CreatedOnce")
+    | select(.spec.refreshPolicy == "OnChange" or ((.spec.refreshInterval // "1h") | test("^(0[a-z]*)+$") | not))
     | select([(.spec.dataFrom // [])[].sourceRef.generatorRef] | any | not)
     | [.metadata.namespace + "/" + .metadata.name,
        (((.status.conditions // [])[] | select(.type == "Ready") | .status) // "Unknown"),
