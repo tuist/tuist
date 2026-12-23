@@ -7,8 +7,16 @@ externalSecret:
 
 read:
   tailnet:
-    hostname: tuist-vm-images-production
-    tags: tag:tuist-k8s-production
+    # A standalone proxy device, not a Service on the tailnet-ingress
+    # ProxyGroup: on 2026-12-22 that ProxyGroup took the rack storage nodes'
+    # connections to svc:tuist-vm-images-production and dropped them ("The
+    # destination service doesn't have a TCP handler set"), even after a
+    # restart, while it served svc:tuist-clickhouse-production and staging's
+    # registry. A new hostname, so the device does not race the Service the
+    # operator cleans up for the old name.
+    proxyGroup: ""
+    hostname: tuist-vm-registry-production
+    tags: tag:tuist-vm-images-production
 
 nodeSelector:
   node.cluster.x-k8s.io/pool: general

@@ -32,9 +32,12 @@ read:
     # Exposes the read instance as its own tailnet device. The tailnet ACL
     # decides which devices reach it.
     enabled: true
-    proxyGroup: tailnet-ingress
     # The Tailscale Service is svc:<hostname>; infra/tailscale/acls.json
-    # auto-approves it and grants the Macs tcp:5000 on it.
+    # auto-approves it and grants the Macs tcp:5000 on it. Empty makes the
+    # operator run a standalone proxy device named <hostname> instead, which
+    # needs a tag of its own (owned by the operator's tag) for the ACL to
+    # grant this registry alone.
+    proxyGroup: tailnet-ingress
     hostname: ""
     tags: ""
   # Pods allowed to reach it inside the cluster, besides the tailnet proxy.

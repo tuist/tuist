@@ -10,10 +10,10 @@ import yaml
 CHART = Path(__file__).resolve().parent
 
 
-def render(*overrides):
+def render(*overrides, env="staging"):
     command = ["helm", "template", "vm-image-registry", str(CHART),
                "--namespace", "vm-image-registry",
-               "-f", str(CHART / "values-staging.yaml"), "-f", str(CHART / "values-ci.yaml")]
+               "-f", str(CHART / f"values-{env}.yaml"), "-f", str(CHART / "values-ci.yaml")]
     for override in overrides:
         command += ["--set", override]
     result = subprocess.run(command, capture_output=True, text=True)
@@ -41,6 +41,13 @@ class ChartTests(unittest.TestCase):
         purging = write["storage"]["maintenance"]["uploadpurging"]
         self.assertTrue(purging["enabled"])
         self.assertLessEqual({"age", "interval", "dryrun"}, purging.keys())
+
+    def test_staging_is_a_service_on_the_proxy_group_and_production_a_device_of_its_own_tag(self):
+        # Production's grant in acls.json targets the device's tag; a
+        # ProxyGroup annotation there would turn it back into a Service.
+        annotations = lambda env: find(render(env=env), "Service", "vm-image-registry-read")["metadata"]["annotations"]
+        self.assertEqual(annotations("staging")["tailscale.com/proxy-group"], "tailnet-ingress")
+        self.assertNotIn("tailscale.com/proxy-group", annotations("production"))
 
     def test_write_instance_has_room_for_parallel_uploads(self):
         docs = render()

@@ -9,8 +9,11 @@ can read.
 It runs [distribution](https://distribution.github.io/distribution/) on a
 private Tigris bucket, as two Deployments:
 
-- **read**: read-only, no authentication, exposed only as the Tailscale
-  Service `svc:<read.tailnet.hostname>`. The tailnet ACL
+- **read**: read-only, no authentication, exposed only on the tailnet: as
+  the Tailscale Service `svc:<read.tailnet.hostname>` on the `tailnet-ingress`
+  ProxyGroup (staging), or as a standalone proxy device with its own tag when
+  `read.tailnet.proxyGroup` is empty (production, whose ProxyGroup dropped
+  connections to the Service; see `values-production.yaml`). The tailnet ACL
   (`infra/tailscale/acls.json`) decides which hosts may pull. Blob requests
   get a 307 to a signed Tigris URL, so layers go from Tigris straight to the
   host; only manifests cross the tailnet. Tart and zot both follow the
@@ -36,7 +39,8 @@ Per environment, done once by a person:
    `ci-deployers-apply.yml`) and re-apply the `onepassword` ClusterSecretStore
    (`infra/k8s/mgmt/bootstrap/onepassword-secretstore.yaml`) so the namespace
    may read the vault.
-4. Merge the tailnet grant and Service auto-approval in
+4. Merge the tailnet grant and either the Service auto-approval or, for a
+   standalone device, the tag owned by the operator's tag in
    `infra/tailscale/acls.json` (`tailscale-policy.yml`).
 
 Then run `vm-registry-deployment.yml` for the env (a push to `main` deploys

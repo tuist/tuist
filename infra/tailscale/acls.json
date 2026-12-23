@@ -148,6 +148,10 @@
 		"tag:tuist-runner-host-production":  ["autogroup:admin"],
 		"tag:tuist-rack-edge":               ["autogroup:admin"],
 		"tag:tuist-rack-node":               ["autogroup:admin", "tag:tuist-rack-edge"],
+		// Production's VM image registry proxy device
+		// (infra/helm/vm-image-registry/values-production.yaml). Owned by the
+		// operator's tag so the production operator may create it.
+		"tag:tuist-vm-images-production":    ["autogroup:admin", "tag:tuist-k8s-production"],
 	},
 
 	"grants": [
@@ -296,9 +300,11 @@
 		},
 		{
 			// Production's: the rented and rack Macs, and the rack image caches
-			// (zot on the storage nodes), which sync from it.
+			// (zot on the storage nodes), which sync from it. A standalone proxy
+			// device with its own tag, not a Tailscale Service: the
+			// tailnet-ingress ProxyGroup dropped connections to its Service.
 			"src": ["tag:tuist-macmini-production", "tag:tuist-runner-host-production", "tag:tuist-rack-node"],
-			"dst": ["svc:tuist-vm-images-production"],
+			"dst": ["tag:tuist-vm-images-production"],
 			"ip":  ["tcp:5000"],
 		},
 		{
@@ -867,7 +873,6 @@
 			"svc:tuist-clickhouse-production": ["tag:tuist-k8s-production"],
 			"svc:tuist-clickhouse-staging":    ["tag:tuist-k8s-staging"],
 			"svc:tuist-vm-images-staging":     ["tag:tuist-k8s-staging"],
-			"svc:tuist-vm-images-production":  ["tag:tuist-k8s-production"],
 			"svc:tuist-clickhouse-canary":     ["tag:tuist-k8s-canary"],
 			"svc:tuist-pg-pooler-production": ["tag:tuist-k8s-production"],
 		},
@@ -1247,10 +1252,12 @@
 				"tag:tuist-k8s-production:3100",
 				"tag:tuist-k8s-production:9009",
 				"tag:tuist-k8s-production:4318",
+				"tag:tuist-vm-images-production:5000",
 			],
 			"deny": [
 				"tag:tuist-k8s-production:29811",
 				"tag:tuist-k8s-production:5432",
+				"tag:tuist-vm-images-production:22",
 				"tag:tuist-rack-edge:22",
 				"tag:tuist-macmini-production:9100",
 			],

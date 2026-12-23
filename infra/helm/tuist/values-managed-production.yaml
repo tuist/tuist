@@ -1878,7 +1878,7 @@ rackFleet:
     # tailnet name. zot falls back to ghcr.io (upstream) for what the registry
     # cannot serve, which works only while the package is public.
     syncFrom:
-      - http://tuist-vm-images-production.taild6d7bb.ts.net:5000
+      - http://tuist-vm-registry-production.taild6d7bb.ts.net:5000
     prewarm:
       - "bundle-27"
       - "bundle-27-macos-27"
