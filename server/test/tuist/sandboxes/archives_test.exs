@@ -3140,6 +3140,34 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:error, :not_found} = Archives.offload_archive(Ecto.UUID.generate())
     end
 
+    test "a store's budget counts its aliases' archives and offloads the oldest of them first", %{account: account} do
+      alias_store = Map.merge(@store, %{"private_network_ready" => false, "alias_of" => "gra-v1"})
+      store = Map.put(@store, "archive_budget_bytes", 4)
+      stub(Environment, :shard_storage_targets, fn -> %{"gra-v1" => store, "gra-old" => alias_store} end)
+
+      # Each store alone is within the four-byte budget; together they are two over.
+      old =
+        archived_orb(
+          account,
+          account
+          |> copy_metadata("old")
+          |> Keyword.put(:archive_store, "gra-old")
+          |> Keyword.put(:archived_at, hours_ago(30 * 24))
+        )
+
+      new = archived_orb(account, copy_metadata(account, "new") ++ [amp_orb_id: "newer"])
+      copy_storage(["old"])
+
+      assert :ok = perform_job(OffloadArchivesWorker, %{store: "gra-v1", max_bytes: 0})
+      assert Repo.reload!(old).archive_store == nil
+      assert Repo.reload!(new).archive_store == "gra-v1"
+
+      assert [rack_copy] =
+               Enum.filter(all_enqueued(worker: DeleteArchiveCopyWorker), &(&1.args["store"] == "gra-old"))
+
+      assert rack_copy.args["key"] == old.archive_key
+    end
+
     test "upload failure and worker death leave durable cleanup without changing the route", %{account: account} do
       original = archived_orb(account, copy_metadata(account, "original"))
       store = Map.put(@store, "archive_budget_bytes", 1)

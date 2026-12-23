@@ -239,7 +239,16 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   defp routed_bytes(store) do
-    archived_bytes(Sandbox, archive_store: store) + archived_bytes(DiskSnapshot, archive_store: store)
+    ids = store_ids(store)
+    filter = dynamic([s], s.archive_store in ^ids)
+    archived_bytes(Sandbox, filter) + archived_bytes(DiskSnapshot, filter)
+  end
+
+  # A retired store's ID (the chart's `target.aliases`) names the same
+  # buckets as the store it was copied into, so its rows share that store's
+  # disk: count them against its budget and offload them with it.
+  defp store_ids(store) do
+    [store | for({id, {%{"alias_of" => ^store}, _target}} <- stores(), do: id)]
   end
 
   # Switching the row does not reclaim disk: keep counting old copies until
@@ -250,7 +259,7 @@ defmodule Tuist.Sandboxes.Archives do
     Repo.one(
       from j in Oban.Job,
         where: j.worker == ^worker and j.state not in ["completed", "cancelled"],
-        where: fragment("? @> ?", j.args, ^%{"store" => store}),
+        where: fragment("?->>'store' = ANY(?)", j.args, ^store_ids(store)),
         select: fragment("COALESCE(SUM((?->>'bytes')::bigint), 0)::bigint", j.args)
     )
   end
@@ -2277,7 +2286,7 @@ defmodule Tuist.Sandboxes.Archives do
 
     Repo.all(
       from s in Sandbox,
-        where: s.persistent and s.state == :archived and s.archive_store == ^store,
+        where: s.persistent and s.state == :archived and s.archive_store in ^store_ids(store),
         where: s.archived_at < ^cold_before and is_nil(s.archive_upload_id),
         where: not is_nil(s.archive_key) and s.archive_bytes > 0 and not is_nil(s.archive_sha256),
         order_by: [asc: s.archived_at, asc: s.id],
@@ -2325,6 +2334,8 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   defp offload_candidates(store) do
+    ids = store_ids(store)
+
     for_result =
       for {schema, offloadable} <- [
             {Sandbox, dynamic([s], s.state == :archived or ^cached_condition())},
@@ -2334,7 +2345,7 @@ defmodule Tuist.Sandboxes.Archives do
             Repo.all(
               from s in schema,
                 where: ^offloadable,
-                where: s.archive_store == ^store and not is_nil(s.archived_at) and is_nil(s.archive_upload_id),
+                where: s.archive_store in ^ids and not is_nil(s.archived_at) and is_nil(s.archive_upload_id),
                 where: not is_nil(s.archive_key) and s.archive_bytes > 0 and not is_nil(s.archive_sha256),
                 order_by: [asc: s.archived_at, asc: s.id],
                 limit: @per_run

@@ -86,8 +86,9 @@
 {{- fail "target.aliases needs privateNetwork.enabled" }}
 {{- end }}
 {{- /* A retired store's ID, whose objects were copied here: rows that name it
-  resolve to the same buckets in-cluster, and it never takes placements. */}}
-{{- $alias := merge (dict "access" "private" "endpoint" $inCluster "private_network_ready" false) (omit $config "access" "endpoint" "private_endpoint" "private_network_ready") }}
+  resolve to the same buckets in-cluster, and it never takes placements.
+  `alias_of` lets the server count and offload those rows with this store. */}}
+{{- $alias := merge (dict "access" "private" "endpoint" $inCluster "private_network_ready" false "alias_of" $.Values.target.id) (omit $config "access" "endpoint" "private_endpoint" "private_network_ready") }}
 {{- $_ := set $targets . $alias }}
 {{- end }}
 # Publishes this store to the server as Secret <release>-targets (key
