@@ -23,7 +23,7 @@
 ARG OS_VERSION=ubuntu-24.04
 # The actions/runner release the `agent` and `runner` stages install.
 # renovate: datasource=github-releases depName=actions/runner
-ARG RUNNER_VERSION=2.337.0
+ARG RUNNER_VERSION=2.338.2
 ARG RUNNER_ARCH=x64
 # SHA-256 of actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz, from the
 # release notes (GitHub also records it as the asset's digest). A version
