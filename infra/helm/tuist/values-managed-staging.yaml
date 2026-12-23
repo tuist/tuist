@@ -1468,6 +1468,11 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b01
+  # Reports which VM each port of the shared network bridge belongs to, without
+  # changing anything. `enforce` comes next; see "VM network guard" in
+  # infra/tart-kubelet/AGENTS.md. Turn it off with `off`, not an older binary.
+  vmNetworkGuard:
+    ber1-runner-b01: observe
   # The lent hosts pull golden bases through staging's VM image registry
   # (infra/helm/vm-image-registry), the Tigris-backed replacement for pulling
   # Xcode images from ghcr.io. It serves only what the registry's copy job put
