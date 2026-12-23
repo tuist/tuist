@@ -171,7 +171,6 @@ spec:
             # It used to come from the encrypted blob; with the blob gone it must
             # be wired like the server Deployment, or boot crashes "license missing".
             {{- include "tuist.licenseEnv" . | nindent 12 }}
-            {{- include "tuist.mailingEnv" . | nindent 12 }}
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             - name: TUIST_PROCESS_XCRESULT_QUEUE_CONCURRENCY
@@ -301,14 +300,13 @@ spec:
             {{- with .Values.xcresultProcessor.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
-          {{- if $serverConfigEnvFrom }}
-          # Bulk runtime config (ClickHouse URL, Sentry, the Phoenix/Cloak/
-          # Guardian secret keys, etc.) from the consolidated config Secret —
-          # the kubelet resolves envFrom and inject-env.sh handles multi-line
-          # values, so this replaces what the removed MASTER_KEY blob unlocked.
+          {{- if and .Values.server.enabled .Values.server.config.managedSecrets }}
+          # A Secret of its own, never the server config Secret: this pod
+          # parses files customers upload, and its host may read every key of
+          # each Secret the pod names.
           envFrom:
-            {{- $serverConfigEnvFrom | nindent 12 }}
+            - secretRef:
+                name: {{ include "tuist.componentName" (dict "root" . "component" "xcresult-processor-external-secrets") }}
           {{- end }}
           resources:
             {{- toYaml .Values.xcresultProcessor.resources | nindent 12 }}

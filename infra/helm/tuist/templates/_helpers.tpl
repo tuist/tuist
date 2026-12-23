@@ -2837,8 +2837,9 @@ http://{{ $p.user }}:{{ printf "{{ .%s | trim }}" .key }}@{{ $p.host }}/v1/sentr
 
 {{/*
 Which keys Tuist.Vault holds and which one it encrypts new values with. Plain
-env vars on every workload that reads the server config Secret, rather than
-keys in that Secret, so changing either rolls the pods. A pod refuses to boot
+env vars on every workload that reads the server config Secret, and on the
+xcresult processor, which has a Secret of its own, rather than keys in those
+Secrets, so changing either rolls the pods. A pod refuses to boot
 while the synced Secret lacks a listed key, so no pod can be serving without a
 key another pod writes with.
 */}}

@@ -169,7 +169,9 @@ Helm-installed resource; publishing it is a separate rollout step.
   the tuist chart's processor templates (symlinked, with `tuistRelease` naming
   the tuist release) as the `tuist-xcresult-processor` release, installed with
   `--wait=hookOnly` and reported by a non-gating `kubectl rollout status`.
-  A new template the processor needs has to be symlinked into that chart too.
+  A new template the processor needs has to be symlinked into that chart too,
+  except `xcresult-processor-external-secrets.yaml`: the tuist release syncs
+  that Secret before the processor's release rolls the pods.
 - Nor is the CloudNativePG Cluster: Helm's wait reads its Ready condition,
   False through a whole rolling update, and a supervised one waits for a
   manual promote. Managed values set `postgresql.cnpg.ownRelease`, and
