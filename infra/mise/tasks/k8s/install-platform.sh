@@ -65,6 +65,18 @@ HELM_SET_ARGS=(
   --set "ingress-nginx.controller.service.annotations.load-balancer\.hetzner\.cloud/name=${CLUSTER_NAME}-ingress"
 )
 
+# External Secrets can sync its own token only through the store that token
+# opens, which bootstrap-workload creates after this install. Without the store
+# the sync never turns Ready and Helm waits for it until the timeout.
+ONEPASSWORD_STORE=""
+if KUBECONFIG="$WL_KUBECONFIG" kubectl get crd clustersecretstores.external-secrets.io >/dev/null 2>&1; then
+  ONEPASSWORD_STORE="$(KUBECONFIG="$WL_KUBECONFIG" kubectl get clustersecretstore onepassword --ignore-not-found -o name)"
+fi
+if [ -z "$ONEPASSWORD_STORE" ]; then
+  log "No onepassword ClusterSecretStore yet; the next platform install adds the token sync"
+  HELM_SET_ARGS+=(--set onepasswordTokenSync.enabled=false)
+fi
+
 # Resolve the stable-egress-controller image tag at deploy time, same as the
 # server deploy resolves fleet/runtime images: the highest
 # stable-egress-controller@<semver> tag reachable from the deployed commit, so a

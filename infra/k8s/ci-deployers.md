@@ -10,7 +10,7 @@ cluster-admin.
 | Before | After |
 | --- | --- |
 | Each deploy job read `kubeconfig: tuist-<env>`, an x509 cluster-admin certificate that cannot be revoked without rotating the cluster CA, from the `tuist-k8s-<env>` vault. | Deploy jobs present the job's GitHub OIDC token (valid for minutes). The admin kubeconfig moves to `tuist-k8s-<env>-admin`, which only people read. |
-| The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and in the `eso-token-<env>` GitHub environment, used only by `eso-token-refresh.yml`. `server-k8s-<env>` holds no 1Password token. |
+| The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and its own vault, which it syncs itself from ([Rotate an ESO token](../credential-rotation.md#rotate-an-eso-token)). GitHub holds no copy. |
 | The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Until commit 4 that list still includes the namespaces the scoped deployers write to (`observability`, `slack`, `typesense`, `mdm`, `tuist-ops`, `luft`), so the `tuist-ci-externalsecret-items` admission policy holds each of those deployers to the 1Password items its own chart names. Commit 4 moves those namespaces to their own vaults through a namespaced `SecretStore` (`mgmt/app-secret-stores*.yaml`) and drops them from the list. |
 | `github-actions-deployer` ServiceAccounts with long-lived token Secrets, bound to cluster-admin (workload clusters and Atlas). | No ServiceAccount. RBAC binds each workflow file; only workflows that own cluster-scoped objects keep cluster-admin. |
 | `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`, Atlas's ESO service account, was a repository secret for the inbox worker deploy. | The inbox worker reads one item from its own `atlas-inbox-worker` vault with its own service account, held by the `production` environment. |
@@ -91,7 +91,6 @@ first apply by hand.
 | `macos-xcode-image.yml` (`warm-set` job, a bundle build that warms simulators) | get only `tuist-runner-warm-simulators` in `tuist-runners`, on production | Read the simulators CI used on the bundle, which the server ranks from test analytics (`Tuist.Runners.WarmSimulators`), so the build warms those. Nothing else; a build falls back to its default set when the read fails. It signs in with GitHub OIDC on a GitHub-hosted runner. |
 | `linux-runner-image-release.yml` | read RunnerPools and nodes; list DaemonSets; manage DaemonSets and read pods in `tuist-linux-image-staging` (Pod Security `restricted`, no Secrets) | Stage images with pre-pull DaemonSets. |
 | `staging-sandbox-ownership.yml` | get and patch the sandboxd ServiceAccount, reader Role and RoleBinding and the two sandboxd DaemonSets in `tuist-sandboxes`; an admission policy allows only label and annotation changes | Metadata-only repair. `tuist-sandboxes` runs privileged DaemonSets and cannot enforce Pod Security, so `admin` there was node root. |
-| `eso-token-refresh.yml` | patch `onepassword/onepassword-sa-token`, delete pods in `platform`, force-sync ExternalSecrets | It cannot read Secrets or change a pod template, so it cannot run code as ESO. |
 
 The cluster-admin set is still most deploys by count. Narrowing
 `server-deployment.yml` means splitting its platform, observability and
@@ -162,13 +161,12 @@ What this change does not remove, so nobody relies on it doing so:
   access is what protects canary and production too.
 - **GitHub environment rules.** The API server checks the environment name,
   not its protection rules. Required reviewers and branch policies on
-  `server-k8s-*`, `eso-token-*` and `production` are what stop a job before
+  `server-k8s-*` and `production` are what stop a job before
   it gets a token; verify them after any change (`gh api
   repos/tuist/tuist/environments/<name>`). On 2026-12-02 (before the
   staging reviewers above) `server-k8s-staging`,
   `server-k8s-canary` and `production` had no rules, `server-k8s-production`
-  had a protected-branches policy but no reviewers, and no `eso-token-*`
-  environment existed.
+  had a protected-branches policy but no reviewers.
 - **`id-token: write` is job-wide.** Every step of a deploy job, including
   third-party actions, can mint a token for any audience. Keep deploy jobs
   to pinned actions.
@@ -282,7 +280,8 @@ Commit 1 changes `bootstrap-workload.sh`, `prepare-fleet-host.sh`,
 ### Namespace conditions on the stores
 
 Apply after checking that no ExternalSecret would fall outside the list
-(this was true for all three envs on 2026-11-16; `luft` was added since):
+(checked for all three envs on 2026-12-23, when no live store had the
+conditions yet):
 
 ```bash
 kubectl get externalsecrets -A -o json \
@@ -316,19 +315,12 @@ Only after staging rolled and authenticated a branch run.
 
 ### Commit 3: switch the workflows
 
-1. Create GitHub environments `eso-token-staging`, `eso-token-canary` and
-   `eso-token-production` **before** pushing: GitHub creates a missing
-   environment on first use with no protection rules, and the API server
-   checks only its name. Deployment branches main only, required reviewers,
-   secret `OP_SERVICE_ACCOUNT_TOKEN` = that env's ESO service-account token
-   (`op://Founders/<OP_TOKEN_ID>/credential`, IDs in
-   `infra/mise/tasks/k8s/bootstrap-workload.sh`).
-2. Set the deployment-branch policy of `server-k8s-canary`,
+1. Set the deployment-branch policy of `server-k8s-canary`,
    `server-k8s-production` and `production` to main only if it is not already;
    the API server checks the ref too, but the environment rule stops a branch
    job before it starts. Check all of them:
    `gh api repos/tuist/tuist/environments --jq '.environments[] | [.name, .deployment_branch_policy, ([.protection_rules[].type] | join(","))]'`.
-3. Push commit 3 to main. Watch the next staging, canary and production
+2. Push commit 3 to main. Watch the next staging, canary and production
    deploys; the first canary deploy exercises the cluster-admin path, the
    next Slack or Typesense deploy the namespace path, and the next Linux
    runner image release the `tuist-linux-image-staging` namespace. The first
@@ -406,9 +398,14 @@ Only after a full deploy cycle on OIDC and commit 4:
 
 1. Remove `OP_SERVICE_ACCOUNT_TOKEN` from the `server-k8s-<env>` GitHub
    environments, and the repository secret `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`.
-2. Delete the long-lived deployer identities, which revokes their tokens:
+2. Delete the long-lived deployer identities, which revokes their tokens, and
+   the grants of the removed `eso-token-refresh.yml`, which the RBAC apply
+   does not prune:
 
    ```bash
+   kubectl delete clusterrole,clusterrolebinding tuist-ci-eso-token-refresh
+   kubectl -n onepassword delete role,rolebinding tuist-ci-eso-token-refresh
+   kubectl -n platform delete role,rolebinding tuist-ci-eso-token-refresh
    kubectl -n <app ns> delete secret github-actions-deployer-token
    kubectl -n <app ns> delete serviceaccount github-actions-deployer
    kubectl delete clusterrolebinding github-actions-deployer-cluster
@@ -419,8 +416,8 @@ Only after a full deploy cycle on OIDC and commit 4:
    ```
 
 3. Rotate every 1Password service-account token CI held until now:
-   - each env's ESO token (staging, canary, production), then re-stamp it
-     with `eso-token-refresh.yml`;
+   - each env's ESO token (staging, canary, production), as in
+     [Rotate an ESO token](../credential-rotation.md#rotate-an-eso-token);
    - Atlas's ESO token (`atlas-k8s-production-sa`, formerly also
      `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`), re-stamped on Atlas as in
      `atlas/onboarding.md` §4;

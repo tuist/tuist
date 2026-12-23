@@ -954,6 +954,12 @@ cacheDNS:
     writerItem: ""
     solverItem: ""
 
+# Syncs External Secrets' own 1Password token from the env's vault (item
+# ESO_SERVICE_ACCOUNT_TOKEN, field credential). Enable only once the item
+# exists: Helm waits for the sync. See templates/onepassword-token-sync.yaml.
+onepasswordTokenSync:
+  enabled: false
+
 # external-dns for the luft.work zone (templates/luft-dns.yaml), kept apart from
 # the tuist.dev instance. Enable only on the cluster that runs infra/helm/luft-server.
 luftDNS:
