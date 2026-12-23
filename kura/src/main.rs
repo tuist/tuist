@@ -58,12 +58,18 @@ fn main() {
         }
     };
 
-    runtime.block_on(async {
-        if let Err(error) = kura::run().await {
-            report_fatal("kura.runtime.failed", "Kura stopped with an error", &error);
-            std::process::exit(1);
+    let stopped = runtime.block_on(async {
+        match kura::run().await {
+            Ok(stopped) => stopped,
+            Err(error) => {
+                report_fatal("kura.runtime.failed", "Kura stopped with an error", &error);
+                std::process::exit(1);
+            }
         }
     });
+    if let Some(stopped) = stopped {
+        stopped.finish(runtime);
+    }
 }
 
 #[cfg(target_os = "linux")]

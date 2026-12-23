@@ -92,6 +92,21 @@ impl CommitThreads {
             .await
             .map_err(|_| "metadata commit panicked".to_owned())
     }
+
+    /// Blocks until every commit queued so far has run. Must not be called
+    /// from async code.
+    pub fn wait_for_queued(&self) {
+        for lane in &self.lanes {
+            let (done, ran) = std::sync::mpsc::channel();
+            // A lane runs its jobs in order, so this one runs after the rest.
+            let job: Job = Box::new(move || {
+                let _ = done.send(());
+            });
+            if lane.sender.blocking_send(job).is_ok() {
+                let _ = ran.recv();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +155,26 @@ mod tests {
         first.await.unwrap();
         ran.recv_timeout(Duration::from_secs(5))
             .expect("the queued commit should still run");
+    }
+
+    #[test]
+    fn waiting_for_queued_commits_covers_one_behind_a_running_commit() {
+        let threads = CommitThreads::new(2, 4).unwrap();
+        let (ran_tx, ran) = std_mpsc::channel();
+        for index in 0..4 {
+            let ran_tx = ran_tx.clone();
+            let mut commit = Box::pin(threads.run(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                ran_tx.send(index).unwrap();
+            }));
+            // Queue the commit, then drop its caller as a stopped runtime does.
+            assert!(
+                futures_util::FutureExt::now_or_never(&mut commit).is_none(),
+                "the commit should still be running"
+            );
+        }
+        threads.wait_for_queued();
+        assert_eq!(ran.try_iter().count(), 4);
     }
 
     #[tokio::test]

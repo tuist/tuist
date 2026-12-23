@@ -83,7 +83,39 @@ impl ShutdownBudget {
     }
 }
 
-pub async fn run() -> Result<(), String> {
+/// A node that stopped serving but whose background tasks may still be
+/// writing. It keeps the store and its writer lock until they have stopped.
+pub struct StoppedNode {
+    state: SharedState,
+}
+
+impl std::fmt::Debug for StoppedNode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StoppedNode")
+            .finish_non_exhaustive()
+    }
+}
+
+impl StoppedNode {
+    /// Stops the runtime, then renews the clean-shutdown stamp over whatever
+    /// the last tasks wrote. Dropping the runtime cancels its tasks and waits
+    /// for the blocking ones, so afterwards only queued commits can write.
+    pub fn finish(self, runtime: tokio::runtime::Runtime) {
+        drop(runtime);
+        self.state.store.wait_for_queued_commits();
+        if let Err(error) = self
+            .state
+            .store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+        {
+            warn!("failed to renew backfill clean-shutdown stamp: {error}");
+        }
+    }
+}
+
+/// Serves until shutdown. Returns no node when shutdown interrupted startup.
+pub async fn run() -> Result<Option<StoppedNode>, String> {
     let _diagnostics = crate::connectivity::start_from_env();
     let nofile_raise_error = raise_nofile_soft_to_hard().err();
 
@@ -125,7 +157,7 @@ async fn run_with_config(
     config: Config,
     node_location: crate::node_location::NodeLocation,
     enrollment: Option<crate::enrollment::EnrollmentOutcome>,
-) -> Result<(), String> {
+) -> Result<Option<StoppedNode>, String> {
     let metrics = Metrics::new(config.region.clone(), config.tenant_id.clone());
     metrics.record_node_geo(&node_location);
     let runtime = RuntimeState::new();
@@ -144,15 +176,15 @@ async fn run_with_bootstrap(
     metrics: Metrics,
     runtime: Arc<RuntimeState>,
     bootstrap: &mut Bootstrap,
-) -> Result<(), String> {
+) -> Result<Option<StoppedNode>, String> {
     match initialize_and_serve(config, enrollment, metrics, runtime, bootstrap).await {
-        Ok(()) => Ok(()),
+        Ok(stopped) => Ok(Some(stopped)),
         Err(RecoveryError::Interrupted) => {
             info!(
                 event.name = "kura.startup.interrupted",
                 "startup recovery stopped after a shutdown request"
             );
-            Ok(())
+            Ok(None)
         }
         Err(RecoveryError::Failed(error)) => {
             bootstrap.recovery.set_phase(Phase::Failed);
@@ -167,7 +199,7 @@ async fn initialize_and_serve(
     metrics: Metrics,
     runtime: Arc<RuntimeState>,
     bootstrap: &mut Bootstrap,
-) -> Result<(), RecoveryError> {
+) -> Result<StoppedNode, RecoveryError> {
     config
         .ensure_data_dir_for_lock()
         .await
@@ -693,12 +725,13 @@ async fn initialize_and_serve(
     // Synchronous clean-shutdown stamp for backfill index staleness detection:
     // after it, any sequence gap the next boot observes means an index-unaware
     // binary wrote in between (the drain/roll-back/roll-forward shape) and the
-    // index is rebuilt.
+    // index is rebuilt. Tasks still running can write after it, so
+    // `StoppedNode::finish` renews it; this one covers a kill before then.
     if let Err(error) = state.store.stamp_backfill_maintained_seq_clean_shutdown() {
         warn!("failed to write backfill clean-shutdown stamp: {error}");
     }
 
-    Ok(())
+    Ok(StoppedNode { state })
 }
 
 // The co-hosted HTTP + gRPC router served on the plaintext and TLS listeners.
@@ -1841,6 +1874,58 @@ mod tests {
             assert!(!logs.contains("kura.runtime.failed"), "{logs}");
             assert!(!logs.contains("phase=Failed"), "{logs}");
         }
+    }
+
+    #[test]
+    fn a_write_that_outlives_the_drain_does_not_force_an_index_rebuild() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (_temp_dir, state) = runtime.block_on(async {
+            let crate::test_support::TestContext { _temp_dir, state } = test_context(|_| {}).await;
+            (_temp_dir, state)
+        });
+        let config = state.config.clone();
+        assert!(state.store.run_backfill_index_build().unwrap());
+        state
+            .store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .unwrap();
+
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (wrote_tx, wrote) = std::sync::mpsc::channel();
+        let store = state.store.clone();
+        runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            wrote_tx
+                .send(store.clear_sync_cursor("http://peer"))
+                .unwrap();
+        });
+        started.recv().unwrap();
+        StoppedNode { state }.finish(runtime);
+        wrote
+            .try_recv()
+            .expect("the late write should finish before the node does")
+            .expect("the late write should succeed");
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let metrics = Metrics::new(config.region.clone(), config.tenant_id.clone());
+        let io = IoController::new(
+            metrics.clone(),
+            config.file_descriptor_pool_size,
+            Duration::from_secs(5),
+            vec![config.tmp_dir.clone(), config.data_dir.clone()],
+        )
+        .unwrap();
+        let memory = MemoryController::with_anon_budget(
+            metrics,
+            config.memory_limit_bytes,
+            config.memory_soft_limit_bytes,
+            config.memory_hard_limit_bytes,
+            config.anon_admission_budget_bytes(),
+        );
+        let store = Store::open(&config, io, memory).unwrap();
+        assert!(store.backfill_index_built());
     }
 
     #[tokio::test]

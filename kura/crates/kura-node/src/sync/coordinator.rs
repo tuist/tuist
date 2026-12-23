@@ -166,6 +166,9 @@ struct Link {
 struct Links {
     replica: HashMap<String, Link>,
     region: HashMap<String, Link>,
+    /// Set at shutdown: membership keeps ticking until the process exits, and
+    /// its next evaluation would otherwise open every link again.
+    shut_down: bool,
 }
 
 pub struct SyncCoordinator {
@@ -276,6 +279,9 @@ impl SyncCoordinator {
             BTreeMap::new()
         };
         let mut links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
+        if links.shut_down {
+            return;
+        }
         reconcile(
             &mut links.replica,
             roles
@@ -480,8 +486,8 @@ impl SyncCoordinator {
         }
     }
 
-    /// Cancels every link; the drain path calls it so no pass keeps writing
-    /// while the process exits.
+    /// Cancels every link and opens no more; the drain path calls it so no
+    /// pass keeps writing while the process exits.
     pub fn shutdown(&self) {
         let mut links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
         for link in links.replica.values().chain(links.region.values()) {
@@ -489,6 +495,7 @@ impl SyncCoordinator {
         }
         links.replica.clear();
         links.region.clear();
+        links.shut_down = true;
     }
 }
 

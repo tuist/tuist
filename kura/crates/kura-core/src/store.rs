@@ -10975,6 +10975,12 @@ impl Store {
         Ok(())
     }
 
+    /// Blocks until the metadata commits queued so far have run, including
+    /// those whose callers are gone. Must not be called from async code.
+    pub fn wait_for_queued_commits(&self) {
+        self.commit_threads.wait_for_queued();
+    }
+
     /// The cumulative crash-forgiveness ledger (`backfill/meta/forgiven_seqs`):
     /// the sum of sub-slack sequence gaps forgiven across unclean-shutdown
     /// boots. Without it, every crash→foreign-window→reboot cycle would get a
