@@ -25,6 +25,8 @@ defmodule Tuist.Sandboxes.DevinIntegration do
     field :max_sessions, :integer, default: 10
     field :last_error, :string
     field :last_polled_at, :utc_datetime
+    # The policy its new Linux sandboxes get; nil is the account's default.
+    field :egress_policy_id, Ecto.UUID
     timestamps(type: :utc_datetime)
   end
 

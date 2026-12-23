@@ -17,6 +17,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Devin.Client
   alias Tuist.Sandboxes.DevinIntegration
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.DevinSessionWorker
   alias Tuist.Sandboxes.Xcode
@@ -107,6 +108,22 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
     end
   end
 
+  @doc "Sets the egress policy new Linux sandboxes get, nil for the account's default."
+  def choose_egress_policy(account_id, user, policy_id) do
+    mutate(account_id, user, fn account ->
+      case get(account.id) do
+        nil ->
+          {:error, :not_found}
+
+        integration ->
+          integration
+          |> Ecto.Changeset.cast(%{egress_policy_id: policy_id}, [:egress_policy_id])
+          |> EgressPolicies.validate_choice()
+          |> Repo.update()
+      end
+    end)
+  end
+
   @doc """
   The integration's sandboxes that still exist, running, paused or failed,
   for the cleanup after a disconnect.
@@ -192,6 +209,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
         :macos_outpost_id,
         :xcode_version,
         :max_sessions,
+        :egress_policy_id,
         :last_error,
         :last_polled_at,
         :updated_at

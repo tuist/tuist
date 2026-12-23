@@ -1541,7 +1541,7 @@ defmodule Tuist.MCP.Components.Tools.ListSandboxEgressPolicies do
   @impl EMCP.Tool
   def description,
     do:
-      "List the account's named egress policies, the default first. A Linux sandbox takes one with `egress_policy` on `create_sandbox` or `update_sandbox_egress` and copies its rules; the default one goes to Linux sandboxes created with the API, MCP or CLI that name no policy. Requires an account member."
+      "List the account's named egress policies, the default first. A Linux sandbox takes one with `egress_policy` on `create_sandbox` or `update_sandbox_egress` and copies its rules; the default one goes to new Linux sandboxes, those of agent sessions and Amp orbs included, that name no policy. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_egress_policies, conn, args)
 end
@@ -1576,7 +1576,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSandboxEgressPolicy do
   @impl EMCP.Tool
   def description,
     do:
-      "Create a named egress policy: `name` (lowercase letters, digits and dashes), `egress` (`cidrs`, `domains`, `mode` `enforce` or `observe`; `{}` is no internet) and optionally `default: true`, which makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none. Confirm with the user first. Requires an account administrator."
+      "Create a named egress policy: `name` (lowercase letters, digits and dashes), `egress` (`cidrs`, `domains`, `mode` `enforce` or `observe`; `{}` is no internet) and optionally `default: true`, which makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none. Confirm with the user first. Requires an account administrator."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_egress_policy, conn, args)
 end

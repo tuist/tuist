@@ -10,6 +10,8 @@ defmodule Tuist.Sandboxes.Workers.DevinWorkersTest do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Devin.Client
   alias Tuist.Sandboxes.DevinIntegration
+  alias Tuist.Sandboxes.EgressPolicies
+  alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Workers.DevinPollWorker
   alias Tuist.Sandboxes.Workers.DevinSessionWorker
 
@@ -43,9 +45,11 @@ defmodule Tuist.Sandboxes.Workers.DevinWorkersTest do
   defp claimed(session_id),
     do: entry(session_id, %{"status" => %{"connect_token" => "ct-#{session_id}", "gateway_url" => "wss://gw"}})
 
-  defp start_args(integration, session_id, platform) do
+  defp start_args(integration, session_id, platform, network_policy \\ nil) do
+    claimed = put_in(claimed(session_id), ["spec", "network_policy"], network_policy)
+
     integration
-    |> DevinSessionWorker.new_start(claimed(session_id), platform)
+    |> DevinSessionWorker.new_start(claimed, platform)
     |> Ecto.Changeset.get_change(:args)
   end
 
@@ -183,6 +187,115 @@ defmodule Tuist.Sandboxes.Workers.DevinWorkersTest do
       expect(Commands, :start, fn %{id: ^sandbox_id}, _ -> {:ok, %{id: Ecto.UUID.generate()}} end)
 
       assert :ok = perform_job(DevinSessionWorker, start_args(integration, "s1", :linux))
+    end
+
+    test "gives a new sandbox the session's network policy in place of the account's default", %{
+      account: account,
+      integration: integration
+    } do
+      {:ok, _} = EgressPolicies.create(account.id, %{name: "strict", egress: %{}, default: true})
+      test = self()
+
+      expect(Sandboxes, :create_sandbox, fn _account, attrs, _opts ->
+        send(test, {:attrs, attrs})
+        {:ok, sandbox_fixture(account: account)}
+      end)
+
+      expect(Commands, :start, fn _, _ -> {:ok, %{id: Ecto.UUID.generate()}} end)
+
+      # What Tuist can't match stays blocked, and the session is told.
+      expect(Client, :operator_message, fn _, "s1", message ->
+        assert message =~ "api-*.corp.com"
+        refute message =~ "registry.npmjs.org"
+        refute message =~ "2001:db8"
+      end)
+
+      policy = %{
+        "enabled" => true,
+        "allow" => [
+          %{"hostname" => "registry.npmjs.org"},
+          %{"hostname" => "*.corp.com"},
+          %{"hostname" => "api-*.corp.com"},
+          %{"ipv4" => "10.0.0.0/8"},
+          %{"ipv6" => "2001:db8::/32"}
+        ]
+      }
+
+      assert :ok = perform_job(DevinSessionWorker, start_args(integration, "s1", :linux, policy))
+      assert_received {:attrs, attrs}
+      assert attrs.egress == %{"cidrs" => ["10.0.0.0/8"], "domains" => ["registry.npmjs.org", "*.corp.com"]}
+      refute Map.has_key?(attrs, :egress_policy_id)
+      assert attrs.agent_hosts == ["*.devin.ai", "gw"]
+    end
+
+    test "a session without a network policy gets the account's default", %{
+      account: account,
+      integration: integration
+    } do
+      {:ok, default} = EgressPolicies.create(account.id, %{name: "strict", egress: %{}, default: true})
+      test = self()
+
+      expect(Sandboxes, :create_sandbox, fn _account, attrs, _opts ->
+        send(test, {:attrs, attrs})
+        {:ok, sandbox_fixture(account: account)}
+      end)
+
+      expect(Commands, :start, fn _, _ -> {:ok, %{id: Ecto.UUID.generate()}} end)
+
+      policy = %{"enabled" => false, "allow" => []}
+      assert :ok = perform_job(DevinSessionWorker, start_args(integration, "s1", :linux, policy))
+      assert_received {:attrs, %{egress_policy_id: id}}
+      assert id == default.id
+    end
+
+    test "applies the policy of a resumed session before its sandbox wakes, and doesn't wake it otherwise", %{
+      account: account,
+      integration: integration
+    } do
+      sandbox =
+        sandbox_fixture(account: account, state: :paused, devin_integration_id: integration.id, devin_session_id: "s1")
+
+      args = start_args(integration, "s1", :linux, %{"enabled" => true, "allow" => []})
+
+      # The fixture's node is not connected, so the policy can't reach it.
+      stub(Nodes, :lookup, fn _ -> {:error, :not_connected} end)
+      reject(&Sandboxes.ensure_running/1)
+      expect(Client, :operator_message, fn _, "s1", message -> assert message =~ "network policy" end)
+      expect(Client, :release, fn _, "s1", _ -> :ok end)
+      sandbox |> Ecto.Changeset.change(node_name: "node-a") |> Repo.update!()
+      assert :ok = perform_job(DevinSessionWorker, args)
+      assert Repo.reload!(sandbox).egress == nil
+    end
+
+    test "a resumed session wakes under its new policy", %{account: account, integration: integration} do
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          state: :paused,
+          node_name: "node-a",
+          devin_integration_id: integration.id,
+          devin_session_id: "s1"
+        )
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true, egress_changes: true}} end)
+
+      expect(Nodes, :call, fn "node-a", "set_egress", %{egress: egress}, _opts ->
+        assert "pypi.org" in egress.domains
+        assert "*.devin.ai" in egress.domains
+        {:ok, %{}}
+      end)
+
+      expect(Sandboxes, :ensure_running, fn s ->
+        assert s.egress["domains"] == ["pypi.org"]
+        {:ok, %{s | state: :running}}
+      end)
+
+      stub(Sandboxes, :extend, fn s, _ -> {:ok, s} end)
+      expect(Commands, :start, fn _, _ -> {:ok, %{id: Ecto.UUID.generate()}} end)
+      policy = %{"enabled" => true, "allow" => [%{"hostname" => "pypi.org"}]}
+
+      assert :ok = perform_job(DevinSessionWorker, start_args(integration, "s1", :linux, policy))
+      assert Repo.reload!(sandbox).egress["domains"] == ["pypi.org"]
     end
 
     test "a sandbox that cannot start tells the session why, then releases the claim", %{

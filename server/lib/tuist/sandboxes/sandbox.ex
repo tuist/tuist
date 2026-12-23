@@ -160,6 +160,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The named policy (`Tuist.Sandboxes.EgressPolicies`) `egress` was copied
     # from, nil for a policy of its own or a deleted one.
     field :egress_policy_id, Ecto.UUID
+    # Hosts the agent running in it needs, reached whatever `egress` says.
+    # Set by the integration that creates it, never by a caller's params.
+    field :agent_hosts, {:array, :string}
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
     # Set when a paused sandbox's archive was uploaded and its jail kept on
@@ -329,6 +332,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :guest_grant,
       :egress,
       :egress_policy_id,
+      :agent_hosts,
       :created_by_user_id,
       :created_by_account_token_id
     ])

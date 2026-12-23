@@ -21,6 +21,8 @@ defmodule Tuist.Sandboxes.Router do
   alias Tuist.Sandboxes.Anthropic.Client
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Egress
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Xcode
   alias Tuist.VCS
@@ -35,7 +37,8 @@ defmodule Tuist.Sandboxes.Router do
   def dispatch(%AgentEnvironment{} = connected, %{"id" => work_id, "data" => %{"id" => session_id}} = item)
       when is_binary(work_id) and is_binary(session_id) do
     with {:ok, agent_environment} <- session_environment(connected, item),
-         {:ok, sandbox, created?} <- find_or_create_sandbox(agent_environment, session_id),
+         {:ok, sandbox, created?} <-
+           find_or_create_sandbox(agent_environment, session_id, repository_url: repository_url(session_id, item)),
          {:ok, sandbox} <- Sandboxes.prepare_residency(sandbox, work_id, created: created?),
          :ok <- if(created?, do: prepare_workspace(agent_environment, sandbox, session_id, item), else: :ok),
          {:ok, _data} <-
@@ -204,7 +207,10 @@ defmodule Tuist.Sandboxes.Router do
   to the `prefer_nodes:` first when they have room
   (`Tuist.Sandboxes.create_sandbox/3`). A created Linux sandbox starts with
   the `cache:` (`Tuist.Runners.CacheVolumes.sandbox_cache/2`) when its node
-  can attach it.
+  can attach it. It follows the environment's egress policy, else the
+  account's default, and reaches
+  its agent's hosts whatever the policy says (`Egress.agent_hosts/2`), which
+  `repository_url:`, the repository cloned into it, can add to.
   """
   def find_or_create_sandbox(agent_environment, session_id, opts \\ []) do
     case Sandboxes.get_sandbox_for_session(agent_environment.id, session_id) do
@@ -246,7 +252,10 @@ defmodule Tuist.Sandboxes.Router do
          {:ok, sandbox} <-
            Sandboxes.create_sandbox(
              account,
-             %{
+             agent_environment
+             |> EgressPolicies.agent_attrs(agent_environment.platform)
+             |> Map.merge(%{
+               agent_hosts: Egress.agent_hosts(agent_environment.kind, Keyword.get(opts, :repository_url)),
                agent_environment_id: agent_environment.id,
                anthropic_session_id: session_id,
                platform: agent_environment.platform,
@@ -255,7 +264,7 @@ defmodule Tuist.Sandboxes.Router do
                memory_mb: agent_environment.memory_mb,
                workspace_gb: agent_environment.workspace_gb,
                created_by_user_id: session_creator_id(agent_environment, session_id)
-             },
+             }),
              Keyword.take(opts, [:from_disk_snapshot, :prefer_nodes, :cache])
            ) do
       {:ok, sandbox, true}
@@ -288,6 +297,11 @@ defmodule Tuist.Sandboxes.Router do
       {url, ref, trust} when is_binary(url) -> clone_repository(account, sandbox, url, ref, trust)
       _none -> :ok
     end
+  end
+
+  defp repository_url(session_id, item) do
+    {url, _ref, _trust} = session_id |> AgentSessions.get_agent_session_by_anthropic_session_id() |> repository(item)
+    url
   end
 
   # Only a repository an account member named when starting the session

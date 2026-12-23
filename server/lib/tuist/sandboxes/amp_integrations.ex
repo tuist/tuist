@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AmpIntegration
   alias Tuist.Sandboxes.AmpReconciler
+  alias Tuist.Sandboxes.EgressPolicies
 
   def get(account_id), do: Repo.get_by(AmpIntegration, account_id: account_id)
 
@@ -47,6 +48,22 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
     end
   end
 
+  @doc "Sets the egress policy new Linux sandboxes get, nil for the account's default."
+  def choose_egress_policy(account_id, user, policy_id) do
+    mutate(account_id, user, fn account ->
+      case get(account.id) do
+        nil ->
+          {:error, :not_found}
+
+        integration ->
+          integration
+          |> Ecto.Changeset.cast(%{egress_policy_id: policy_id}, [:egress_policy_id])
+          |> EgressPolicies.validate_choice()
+          |> Repo.update()
+      end
+    end)
+  end
+
   # Lifecycle writes must commit before commands reach the node: a transaction
   # spanning dispatch hides new rows from node reports and can roll back a VM's identity.
   def with_lock(account_id, fun) do
@@ -72,5 +89,7 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
   end
 
   def public_status(nil), do: nil
-  def public_status(integration), do: Map.take(integration, [:id, :enabled, :status, :updated_at, :last_checked_at])
+
+  def public_status(integration),
+    do: Map.take(integration, [:id, :enabled, :status, :egress_policy_id, :updated_at, :last_checked_at])
 end

@@ -188,6 +188,13 @@ defmodule TuistWeb.API.SandboxesController do
         description:
           "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
       },
+      egress_policy_id: %Schema{
+        type: :string,
+        format: :uuid,
+        nullable: true,
+        description:
+          "The egress policy the Linux sandboxes of new sessions get, on top of the hosts the agent needs. null is the account's default policy, if any."
+      },
       vcpus: %Schema{type: :integer},
       memory_mb: %Schema{type: :integer},
       workspace_gb: %Schema{type: :integer},
@@ -231,6 +238,7 @@ defmodule TuistWeb.API.SandboxesController do
       :template,
       :xcode_version,
       :account_image_id,
+      :egress_policy_id,
       :vcpus,
       :memory_mb,
       :workspace_gb,
@@ -255,6 +263,12 @@ defmodule TuistWeb.API.SandboxesController do
   }
 
   @agent_properties %{
+    egress_policy_id: %Schema{
+      type: :string,
+      nullable: true,
+      description:
+        "Linux environments: the ID of the account's egress policy that the sandboxes of new sessions get, on top of the hosts the agent needs. null uses the account's default policy, if any; requests can also send an empty string for it. Sessions that already have a sandbox keep their rules."
+    },
     account_image_id: %Schema{
       type: :string,
       nullable: true,
@@ -504,6 +518,7 @@ defmodule TuistWeb.API.SandboxesController do
         :template,
         :xcode_version,
         :account_image_id,
+        :egress_policy_id,
         :vcpus,
         :memory_mb,
         :workspace_gb,
@@ -593,10 +608,12 @@ defmodule TuistWeb.API.SandboxesController do
         :setup_script,
         :macos_setup_script,
         :account_image_id,
+        :egress_policy_id,
         :xcode_version | AgentEnvironment.federation_fields()
       ])
-      # Clients whose encoders drop nil fields, such as the generated Swift one, send "" to clear the image.
+      # Clients whose encoders drop nil fields, such as the generated Swift one, send "" to clear these.
       |> Map.replace_lazy(:account_image_id, &if(&1 == "", do: nil, else: &1))
+      |> Map.replace_lazy(:egress_policy_id, &if(&1 == "", do: nil, else: &1))
 
     with {:ok, agent_environment} <- Sandboxes.get_agent_environment(account, agent_environment_id),
          {:ok, agent_environment} <- Sandboxes.update_agent_environment(agent_environment, attrs) do
@@ -2645,7 +2662,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandboxes"],
     summary: "Create an egress policy.",
     description:
-      "Adds a named egress policy. `default: true` makes it the policy Linux sandboxes created with the API, MCP or CLI get when they name none, replacing the previous default. Requires an account admin.",
+      "Adds a named egress policy. `default: true` makes it the policy new Linux sandboxes, those of agent sessions and Amp orbs included, get when they name none, replacing the previous default. Requires an account admin.",
     operation_id: "createSandboxEgressPolicy",
     parameters: @account_parameters,
     request_body:
@@ -3040,6 +3057,7 @@ defmodule TuistWeb.API.SandboxesController do
       :template,
       :xcode_version,
       :account_image_id,
+      :egress_policy_id,
       :vcpus,
       :memory_mb,
       :workspace_gb,

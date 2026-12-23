@@ -12,6 +12,14 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
       paused, so its resume finds its files, and an ended one's is deleted.
       Then the claim is released.
     * `cleanup` deletes every sandbox a disconnected integration left.
+
+  Devin leaves enforcing a session's network policy to whoever runs its
+  outpost (`spec.network_policy` of the queue entry, from the session's
+  security profile). A Linux sandbox gets it as its egress policy, in place
+  of the integration's or the account's default, when it is created and again before each resume,
+  since Devin settles it anew each time a session wakes. A session without
+  one keeps what its sandbox has. macOS sandboxes can't follow one yet: they
+  start, and the session says so.
   """
   use Oban.Worker,
     queue: :devin,
@@ -31,6 +39,8 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   alias Tuist.Sandboxes.Devin.Client
   alias Tuist.Sandboxes.DevinIntegration
   alias Tuist.Sandboxes.DevinIntegrations
+  alias Tuist.Sandboxes.Egress
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Sandbox
 
   require Logger
@@ -102,6 +112,7 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
       platform: Atom.to_string(platform),
       kind: get_in(claimed, ["spec", "kind"]),
       remote_sha: get_in(claimed, ["spec", "remote_binary_sha"]),
+      network_policy: get_in(claimed, ["spec", "network_policy"]),
       gateway_url: claimed["status"]["gateway_url"],
       connect_token: Base.encode64(ciphertext)
     })
@@ -150,6 +161,8 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
           sandbox_id: sandbox.id,
           kind: args["kind"]
         )
+
+        report_network_policy(integration, args)
 
         {:ok, _job} =
           args
@@ -304,7 +317,9 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
         with {:ok, _deleted} <- Sandboxes.delete(sandbox), do: sandbox(integration, args)
 
       %Sandbox{} = sandbox ->
-        with {:ok, running} <- Sandboxes.ensure_running(sandbox) do
+        # Before it wakes, so the guest never runs under an outdated policy.
+        with {:ok, sandbox} <- apply_network_policy(sandbox, args),
+             {:ok, running} <- Sandboxes.ensure_running(sandbox) do
           _ = Sandboxes.extend(running, @lifetime_seconds)
           {:ok, running, false}
         end
@@ -312,13 +327,97 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
       nil ->
         account = Repo.get!(Account, integration.account_id)
 
+        attrs =
+          integration
+          |> create_attrs(session_id, platform)
+          |> Map.put(:agent_hosts, Egress.agent_hosts(:devin, args["gateway_url"]))
+          |> Map.merge(egress_attrs(integration, args))
+
         # A refused create leaves no error row behind for the next start.
         with {:ok, created} <-
-               Sandboxes.create_sandbox(account, create_attrs(integration, session_id, platform),
+               Sandboxes.create_sandbox(account, attrs,
                  capacity_wait_ms: 30_000,
                  discard_refused: true
                ),
              do: {:ok, created, true}
+    end
+  end
+
+  defp egress_attrs(_integration, %{"platform" => "darwin"}), do: %{}
+
+  defp egress_attrs(integration, args) do
+    case network_policy(args) do
+      nil -> EgressPolicies.agent_attrs(integration, :linux)
+      {egress, _unsupported} -> %{egress: egress}
+    end
+  end
+
+  defp apply_network_policy(%Sandbox{platform: :darwin} = sandbox, _args), do: {:ok, sandbox}
+
+  defp apply_network_policy(sandbox, args) do
+    case network_policy(args) do
+      nil ->
+        {:ok, sandbox}
+
+      {egress, _unsupported} ->
+        # A sandbox from before Tuist kept its agent's hosts has none.
+        with {:ok, sandbox} <-
+               sandbox
+               |> Ecto.Changeset.change(agent_hosts: Egress.agent_hosts(:devin, args["gateway_url"]))
+               |> Repo.update(),
+             do: Sandboxes.update_egress(sandbox, egress, nil)
+    end
+  end
+
+  # Devin's allowlist as an egress policy, with the entries an egress policy
+  # can't express, which stay blocked: a `*` anywhere but in front of a
+  # domain. Guests have no IPv6, so IPv6 entries need nothing. nil when the
+  # session is unrestricted. An `allow` Tuist can't read blocks everything.
+  defp network_policy(%{"network_policy" => %{"enabled" => true} = policy}) do
+    entries = if is_list(policy["allow"]), do: policy["allow"], else: []
+
+    {egress, unsupported} =
+      Enum.reduce(entries, {%{"cidrs" => [], "domains" => []}, []}, fn entry, {egress, unsupported} ->
+        case entry do
+          %{"ipv6" => _} -> {egress, unsupported}
+          %{"ipv4" => value} -> allow(egress, unsupported, "cidrs", value)
+          %{"hostname" => value} -> allow(egress, unsupported, "domains", value)
+          other -> {egress, [inspect(other) | unsupported]}
+        end
+      end)
+
+    {egress, Enum.reverse(unsupported)}
+  end
+
+  defp network_policy(_args), do: nil
+
+  defp allow(egress, unsupported, key, value) do
+    case Egress.normalize(%{key => [value]}) do
+      {:ok, _normalized} -> {Map.update!(egress, key, &(&1 ++ [value])), unsupported}
+      {:error, _message} -> {egress, [if(is_binary(value), do: value, else: inspect(value)) | unsupported]}
+    end
+  end
+
+  # Tells the session what of its network policy Tuist doesn't follow.
+  defp report_network_policy(integration, %{"session_id" => session_id} = args) do
+    message =
+      case {network_policy(args), args["platform"]} do
+        {nil, _platform} ->
+          nil
+
+        {_policy, "darwin"} ->
+          "Tuist can't enforce this session's network policy on macOS yet, so its sandbox can reach the internet."
+
+        {{_egress, []}, _platform} ->
+          nil
+
+        {{_egress, unsupported}, _platform} ->
+          "Tuist blocks these entries of the session's network policy because it can't match them: #{Enum.join(unsupported, ", ")}. It matches exact names and names that start with `*.`."
+      end
+
+    if message do
+      Logger.warning("sandboxes: devin network policy not followed in full", session_id: session_id, reason: message)
+      Client.operator_message(integration.api_token, session_id, message)
     end
   end
 
@@ -417,6 +516,13 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   defp describe(:no_capacity), do: "no machine is free right now."
   defp describe(:allowance_exhausted), do: "the account has used its free sandbox minutes."
   defp describe({:platform_not_enabled, platform}), do: "#{platform} sandboxes are not enabled for the account."
+
+  defp describe(reason) when reason in [:egress_unsupported, :egress_change_unsupported, :node_unavailable],
+    do: "the sandbox's host can't apply the session's network policy right now."
+
+  defp describe({:egress_change_limit, seconds}),
+    do: "the account changed network policies too often. Try again in #{seconds} seconds."
+
   defp describe({:unserved_xcode_version, version}), do: "Xcode #{version} is not available."
   defp describe(%Ecto.Changeset{} = changeset), do: inspect(changeset.errors)
   defp describe(reason), do: inspect(reason)

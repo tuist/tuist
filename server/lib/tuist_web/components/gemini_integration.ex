@@ -22,6 +22,7 @@ defmodule TuistWeb.Components.GeminiIntegration do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Sandbox
+  alias TuistWeb.Components.AgentEgressPolicy
   alias TuistWeb.Components.AgentEnvironmentImage
   alias TuistWeb.Errors.UnauthorizedError
 
@@ -115,6 +116,15 @@ defmodule TuistWeb.Components.GeminiIntegration do
     end
   end
 
+  def handle_event("select_egress_policy", %{"id" => id, "policy" => policy}, socket) do
+    account = authorized_account!(socket)
+
+    case AgentEgressPolicy.select(account, id, policy) do
+      :ok -> {:noreply, socket |> assign(policy_error: nil) |> load()}
+      {:error, message} -> {:noreply, socket |> assign(policy_error: message) |> load()}
+    end
+  end
+
   def handle_event("select_environment_image", %{"id" => id, "image" => image_id}, socket) do
     account = authorized_account!(socket)
 
@@ -183,6 +193,7 @@ defmodule TuistWeb.Components.GeminiIntegration do
       account: account,
       environments: environments,
       images: AgentEnvironmentImage.images(account),
+      policies: AgentEgressPolicy.policies(account),
       available: FeatureFlags.sandboxes_enabled?(account)
     )
   end
@@ -289,6 +300,14 @@ defmodule TuistWeb.Components.GeminiIntegration do
             images={@images}
             target={@myself}
           />
+          <AgentEgressPolicy.policy_dropdown
+            :if={environment.platform == :linux}
+            id={"environment-policy-#{environment.id}"}
+            selected={environment.egress_policy_id}
+            policies={@policies}
+            target={@myself}
+            environment_id={environment.id}
+          />
           <.button
             id={"gemini-env-disconnect-#{environment.id}"}
             variant="secondary"
@@ -301,6 +320,18 @@ defmodule TuistWeb.Components.GeminiIntegration do
           />
         </li>
       </ul>
+      <span
+        :if={@policies != [] and Enum.any?(@environments, &(&1.platform == :linux))}
+        data-part="policy-note"
+      >
+        {dgettext(
+          "dashboard_integrations",
+          "New Linux sessions follow the network policy you pick. They always reach Google's Gemini API."
+        )}
+      </span>
+      <span :if={assigns[:policy_error]} id={"#{@id}-policy-error"} data-part="form-error">
+        {@policy_error}
+      </span>
       <span :if={assigns[:image_error]} id={"#{@id}-image-error"} data-part="form-error">
         {@image_error}
       </span>

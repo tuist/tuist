@@ -8,6 +8,7 @@ defmodule TuistWeb.Components.DevinIntegration do
   alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Sandboxes.DevinIntegrations
+  alias TuistWeb.Components.AgentEgressPolicy
   alias TuistWeb.Errors.UnauthorizedError
 
   @impl true
@@ -35,6 +36,18 @@ defmodule TuistWeb.Components.DevinIntegration do
       {:error, reason} ->
         {:noreply, assign(socket, error: error_message(reason))}
     end
+  end
+
+  def handle_event("select_egress_policy", %{"policy" => policy}, socket) do
+    result =
+      DevinIntegrations.choose_egress_policy(
+        socket.assigns.account.id,
+        socket.assigns.current_user,
+        AgentEgressPolicy.policy_id(policy)
+      )
+
+    error = if match?({:ok, _}, result), do: nil, else: AgentEgressPolicy.error_message()
+    {:noreply, socket |> load() |> assign(policy_error: error)}
   end
 
   def handle_event("disconnect", _, socket) do
@@ -83,6 +96,7 @@ defmodule TuistWeb.Components.DevinIntegration do
     assign(socket,
       account: account,
       integration: integration && integration.enabled && integration,
+      policies: AgentEgressPolicy.policies(account),
       available: FeatureFlags.devin_integration_enabled?(account)
     )
   end
@@ -151,8 +165,23 @@ defmodule TuistWeb.Components.DevinIntegration do
         <li>
           <span data-part="name">tuist-linux</span>
           <span data-part="meta">{dgettext("dashboard_integrations", "Linux sandboxes")}</span>
+          <AgentEgressPolicy.policy_dropdown
+            id="devin-policy"
+            selected={@integration.egress_policy_id}
+            policies={@policies}
+            target={@myself}
+          />
         </li>
       </ul>
+      <span :if={@integration && @policies != []} data-part="policy-note">
+        {dgettext(
+          "dashboard_integrations",
+          "New Linux sessions follow the network policy you pick, unless Devin restricts the session's network itself. They always reach Devin."
+        )}
+      </span>
+      <span :if={assigns[:policy_error]} id="devin-policy-error" data-part="form-error">
+        {@policy_error}
+      </span>
       <.modal
         :if={@available}
         id="connect-devin-modal"

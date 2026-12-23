@@ -4971,7 +4971,7 @@ defmodule Tuist.Sandboxes do
   defp node_egress(sandbox, egress) do
     sandbox = Repo.preload(sandbox, :account)
     urls = sandbox.account |> tuist_env(sandbox) |> Map.values()
-    Egress.node_policy(egress, urls)
+    Egress.node_policy(egress, urls, sandbox.agent_hosts || [])
   end
 
   @doc """

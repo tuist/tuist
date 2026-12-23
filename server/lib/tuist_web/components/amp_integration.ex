@@ -8,6 +8,7 @@ defmodule TuistWeb.Components.AmpIntegration do
   alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Sandboxes.AmpIntegrations
+  alias TuistWeb.Components.AgentEgressPolicy
   alias TuistWeb.Errors.UnauthorizedError
 
   @impl true
@@ -56,6 +57,18 @@ defmodule TuistWeb.Components.AmpIntegration do
     end
   end
 
+  def handle_event("select_egress_policy", %{"policy" => policy}, socket) do
+    result =
+      AmpIntegrations.choose_egress_policy(
+        socket.assigns.account.id,
+        socket.assigns.current_user,
+        AgentEgressPolicy.policy_id(policy)
+      )
+
+    error = if match?({:ok, _}, result), do: nil, else: AgentEgressPolicy.error_message()
+    {:noreply, socket |> load() |> assign(policy_error: error)}
+  end
+
   def handle_event("disconnect", _, socket) do
     case AmpIntegrations.disconnect(socket.assigns.account.id, socket.assigns.current_user) do
       {:ok, _} ->
@@ -88,7 +101,13 @@ defmodule TuistWeb.Components.AmpIntegration do
     end
 
     integration = account.id |> AmpIntegrations.get() |> AmpIntegrations.public_status()
-    assign(socket, account: account, integration: integration, available: FeatureFlags.sandboxes_enabled?(account))
+
+    assign(socket,
+      account: account,
+      integration: integration,
+      policies: AgentEgressPolicy.policies(account),
+      available: FeatureFlags.sandboxes_enabled?(account)
+    )
   end
 
   @impl true
@@ -167,6 +186,26 @@ defmodule TuistWeb.Components.AmpIntegration do
           />
         </div>
       </form>
+      <div
+        :if={@integration && @integration.enabled && @policies != []}
+        data-part="policy-row"
+      >
+        <span data-part="policy-note">
+          {dgettext(
+            "dashboard_integrations",
+            "New Linux orbs follow the network policy you pick. They always reach Amp and all of github.com, because Amp doesn't tell Tuist which repository it clones."
+          )}
+        </span>
+        <AgentEgressPolicy.policy_dropdown
+          id="amp-policy"
+          selected={@integration.egress_policy_id}
+          policies={@policies}
+          target={@myself}
+        />
+      </div>
+      <span :if={assigns[:policy_error]} id="amp-policy-error" data-part="form-error">
+        {@policy_error}
+      </span>
       <.modal
         :if={@available}
         id="connect-amp-modal"

@@ -893,6 +893,21 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "does not name a claude_code environment"
     end
 
+    test "sets the egress policy of a Claude Code environment", %{conn: conn, account: account} do
+      {:ok, policy} = EgressPolicies.create(account.id, %{name: "strict", egress: %{}})
+      path = ~p"/api/accounts/#{account.name}/sandboxes/agent-environments"
+
+      assert %{"id" => id, "egress_policy_id" => nil} =
+               conn
+               |> post(path, %{kind: "claude_code", anthropic_environment_id: "ccpool_01policy", environment_key: "s"})
+               |> json_response(:created)
+
+      update = &(conn |> patch("#{path}/#{id}", %{egress_policy_id: &1}) |> json_response(&2))
+      assert update.(policy.id, :ok)["egress_policy_id"] == policy.id
+      assert update.(Ecto.UUID.generate(), :bad_request)["message"] =~ "egress policies"
+      assert update.("", :ok)["egress_policy_id"] == nil
+    end
+
     test "connects a Gemini Managed Agents environment with environment_id and rejects invalid ids", %{
       conn: conn,
       account: account

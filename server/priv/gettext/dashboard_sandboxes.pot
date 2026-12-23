@@ -1825,11 +1825,6 @@ msgstr ""
 msgid "Last seen"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:382
-#, elixir-autogen, elixir-format
-msgid "Linux sandboxes created with the API, MCP or CLI get this policy unless they set their own. Agent sessions don't."
-msgstr ""
-
 #: lib/tuist_web/live/sandbox_live.ex:394
 #, elixir-autogen, elixir-format
 msgid "Logging all traffic (no internet once enforced)"
@@ -2476,4 +2471,9 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live.html.heex:854
 #, elixir-autogen, elixir-format
 msgid "The link you opened installs and launches %{name} from %{project} on this simulator. You did not create the simulator, so this may interrupt what someone else is doing on it."
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:382
+#, elixir-autogen, elixir-format
+msgid "New Linux sandboxes get this policy unless they set their own. Agent sessions and Amp orbs also reach the hosts their agent needs."
 msgstr ""
