@@ -267,6 +267,7 @@ func main() {
 	}
 
 	netManager := network.NewManager(logger)
+	netManager.UIDBase = uidBase
 	netManager.PodInterface = os.Getenv("POD_INTERFACE")
 	netManager.DaemonOnlyTCPPorts = tcpPortsEnv(logger, "DAEMON_ONLY_TCP_PORTS")
 	// The single-port variable an older chart sets.

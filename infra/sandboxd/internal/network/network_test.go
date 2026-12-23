@@ -161,13 +161,14 @@ func (f *fakeRunner) run(ctx context.Context, name string, args ...string) ([]by
 
 func TestSetupIsIdempotentAndUsesSlotAddresses(t *testing.T) {
 	f := &fakeRunner{fail: map[string]string{"ip netns add sbx-abc": "Cannot create namespace file \"/var/run/netns/sbx-abc\": File exists"}}
-	m := &Manager{Run: f.run, Log: slog.Default()}
+	m := &Manager{Run: f.run, Log: slog.Default(), UIDBase: 10000}
 	if err := m.Setup(context.Background(), "sbx-abc", 5); err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(f.calls, "\n")
 	for _, want := range []string{
-		"ip -n sbx-abc tuntap add name tap0 mode tap",
+		// The slot's jailed Firecracker (uid 10005) must own the tap.
+		"ip -n sbx-abc tuntap add name tap0 mode tap user 10005\n",
 		"ip -n sbx-abc addr replace 10.0.0.1/30 dev tap0",
 		"ip link add name vh5 type veth peer name veth0 netns sbx-abc",
 		"ip addr replace 172.31.0.21/30 dev vh5",

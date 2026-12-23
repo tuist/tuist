@@ -78,7 +78,11 @@ type Manager struct {
 	// chains log to EgressLogGroup; nil logs none.
 	Traffic *egress.Log
 	// RunInput runs iptables-restore; nil is ExecInputRunner.
-	RunInput       InputRunner
+	RunInput InputRunner
+	// UIDBase is the jail uid base: slot n's tap0 is owned by UIDBase+n, the
+	// uid its jailed Firecracker runs as. Kernels with CVE-2026-99281's fix
+	// refuse an unprivileged attach to a tap that has no owner.
+	UIDBase        int
 	configureLinks func(context.Context, string, Addresses) error
 	// nflogOff is set once the node failed to build logged chains.
 	nflogOff atomic.Bool
@@ -239,6 +243,11 @@ func (m *Manager) Setup(ctx context.Context, ns string, slot int) error {
 	return m.ensureRule(ctx, prefix, "mangle", "FORWARD", "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu")
 }
 
+// tapOwner is the uid the slot's jailed Firecracker runs as.
+func (m *Manager) tapOwner(addrs Addresses) string {
+	return strconv.Itoa(m.UIDBase + addrs.Slot)
+}
+
 func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) error {
 	host := VethHostName(addrs.Slot)
 	exists := []string{"File exists", "already exists"}
@@ -251,7 +260,7 @@ func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) 
 			return err
 		}
 	}
-	if err := m.runTolerant(ctx, exists, "ip", "-n", ns, "tuntap", "add", "name", TapName, "mode", "tap"); err != nil {
+	if err := m.runTolerant(ctx, exists, "ip", "-n", ns, "tuntap", "add", "name", TapName, "mode", "tap", "user", m.tapOwner(addrs)); err != nil {
 		return err
 	}
 	// The veth pair is recreated from scratch so its peer is guaranteed to
