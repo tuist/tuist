@@ -86,6 +86,65 @@ defmodule Tuist.CommandEvents.CommandLineTest do
     assert CommandLine.redact(<<"generate ", 255, " App">>) == <<"generate ", 255, " App">>
   end
 
+  test "hides secrets a tool printed" do
+    for {message, expected} <- [
+          {"fatal: unable to access 'https://user:S3CRET@github.com/a/b/': 403",
+           "fatal: unable to access 'https://[REDACTED]@github.com/a/b/': 403"},
+          {"fatal: unable to access 'https://user:S3CRETS3C... (truncated)",
+           "fatal: unable to access 'https://user:[REDACTED] (truncated)"},
+          {"remote: gh" <> "p_S3CRETS3CRET is expired", "remote: [REDACTED] is expired"},
+          {"Request failed: Bearer ey" <> "JS3CRETS3.eyJS3CRET.S3CRET", "Request failed: Bearer [REDACTED]"},
+          {"export VERCEL_BYPASS_TOKEN=S3CRET done", "export VERCEL_BYPASS_TOKEN=[REDACTED] done"},
+          {"export API_KEY=\"S3CRET two\" done", "export API_KEY=[REDACTED] done"},
+          {~s({"access_token": "S3CRET", "id": 1}), ~s({"access_token": [REDACTED], "id": 1})},
+          {"X-Api-Key: S3CRETS3CRETS3CRET", "X-Api-Key: [REDACTED]"},
+          {"usage: login --password S3CRET --verbose", "usage: login --password [REDACTED] --verbose"},
+          {"Authorization: token S3CRETS3CRET", "Authorization: token [REDACTED]"},
+          {"> Authorization: Bearer SECRETSECRET", "> Authorization: Bearer [REDACTED]"},
+          {"clone 'https://user:1234-S3CRET... (truncated)", "clone 'https://user:[REDACTED] (truncated)"},
+          {"export API_TOKEN\\=S3CRET done", "export API_TOKEN\\=[REDACTED] done"},
+          {"    API_TOKEN = S3CRET", "    API_TOKEN = [REDACTED]"},
+          {"https%3A%2F%2Fuser%3Agh" <> "p_S3CRETS3CRET%40github.com", "https%3A%2F%2Fuser%3A[REDACTED]%40github.com"},
+          {~s({"password":"ab\\"cd S3CRET"}), "{\"password\":[REDACTED]}"},
+          {"The command 'xcodebuild test API_TOKEN=S3CRET' terminated with the code 65",
+           "The command 'xcodebuild test [REDACTED]' terminated with the code 65"}
+        ] do
+      assert CommandLine.redact_error_message(message, "install") == expected
+      assert CommandLine.redact_error_message(expected, "install") == expected
+    end
+
+    for message <- [
+          "Could not connect to https://tuist.dev:8080/api: timed out",
+          "Failed to clone ssh://git@github.com/tuist/tuist.git",
+          "error: unexpected token: expected '}'",
+          "The token is invalid or expired. Run tuist auth login",
+          "Unknown option '--token'",
+          "Couldn't resolve https://github.com: basic authentication required",
+          "Target App-3 has 12 duplicated keys in Sources/TokenStore.swift:42:10",
+          "Missing expected argument '--token <token>'",
+          "The option --token is required",
+          ~s({"token": null, "id": 1})
+        ] do
+      assert CommandLine.redact_error_message(message, "install") == message
+    end
+
+    huge = String.duplicate("token:token=S3CRET\"://a:", 200_000)
+    refute CommandLine.redact_error_message(huge, "install") =~ "S3CRET"
+  end
+
+  test "hides an environment variable's value that a tool printed alone" do
+    for command_line <- ["sandbox exec id --env A=S3CRET --env B=true", ~w(sandbox exec id --env A=S3CRET --env B=true)] do
+      assert CommandLine.redact_error_message("bad S3CRET, true", command_line) == "bad [REDACTED], true"
+    end
+  end
+
+  test "redacting an error message again changes nothing" do
+    message = "The command 'xcodebuild test DIR=build' terminated with the code 65:\nbuild/build failed"
+    redacted = CommandLine.redact_error_message(message, "xcodebuild test DIR=build")
+
+    assert CommandLine.redact_error_message(redacted, "xcodebuild test DIR=[REDACTED]") == redacted
+  end
+
   test "hides secrets in error messages" do
     arguments = ["xcodebuild", "build", "-scheme", "App", "API_KEY=S3CRET one"]
 

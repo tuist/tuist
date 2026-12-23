@@ -66,6 +66,27 @@ defmodule Tuist.CommandEvents.CommandLine do
 
   @harmless_values ~w(YES NO true false)
 
+  # Secrets in what a tool printed, which the command line says nothing about: a
+  # private key, a URL's userinfo (also when the message was cut inside it), known
+  # token formats, an authorization header, and values with a secret's name. The
+  # first group stays. Quantifiers are possessive or bounded, because a regex that
+  # reaches its backtracking limit raises.
+  @secret_names "password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential"
+  @secrets_in_output ~S"""
+                     (-----BEGIN [A-Z ]{0,40}PRIVATE KEY).*+
+                     (://)(?!git@)[^/\s@"]++(?=@)
+                     (://[^/\s:@\["]{1,255}:)(?![0-9]{1,5}\.{0,3}(?:[^\w.~%!$&*+=-]|$))[^/\s@"]++(?!@)
+                     ()(?:\b|(?<=_)|(?<=%[0-9A-Fa-f]{2}))(?:gh[pousr]_|github_pat_|glpat-|npm_(?!config|lifecycle|package|node|execpath|command)|xox[abeprs]-|xapp-|sk-|[rs]k_live_|[rs]k_test_|AKIA|ASIA|AIza|ATATT|ATCTT|ATBB|tuist_[0-9a-f]{8}-)[A-Za-z0-9_-]{8,}+
+                     ()(?:\b|(?<=_)|(?<=%[0-9A-Fa-f]{2}))eyJ[A-Za-z0-9_-]{8,}+[A-Za-z0-9_.-]*+
+                     (?i)(\bauthorization: ?(?:bearer|basic|token) )[^\s"\x27]++
+                     (?i)(\b(?:bearer|basic) )(?=\S{0,200}[0-9])[A-Za-z0-9._~+/=-]{8,}+
+                     (?i)((?:KEYS)[a-z0-9_-]{0,40}(?:\\?=| = |\\?"\s?:\s?))(?=\S)(?!\[REDACTED\])(?!(?:null|nil|true|false)(?![^\s,}\])]))(?:\\"(?:[^"\\]++|\\(?!"))*+(?:\\")?|"(?:[^"\\]++|\\.)*+"?|\x27[^\x27]*+\x27?|\S++)
+                     (?i)((?:KEYS)[a-z0-9_-]{0,40}: ?)(?!\S{0,200}(?:://|\.[a-z]{1,10}(?::|\s|$)))(?=\S{0,200}[0-9])\S{16,}+
+                     (?i)(--[a-z-]{0,40}(?:KEYS)[a-z-]{0,40} )(?=[^\s<\[-])(?!(?:is|to|or|and|must|was|with|for|requires?|option|flag|argument|cannot)(?=[\s.,;:]|$))\S++
+                     """
+                     |> String.split("\n", trim: true)
+                     |> Enum.map(&(&1 |> String.replace("KEYS", @secret_names) |> Regex.compile!("s")))
+
   # Shorter values would mangle an error message without hiding anything.
   @minimum_hidden_length 4
 
@@ -82,22 +103,29 @@ defmodule Tuist.CommandEvents.CommandLine do
   end
 
   @doc """
-  Replaces the secrets of `command_line` in the error message of its run, and any
-  child command line in it: a failed process reports its own arguments.
+  Replaces the secrets of `command_line` in the error message of its run, any
+  child command line in it (a failed process reports its own arguments), and what
+  looks like a secret in the output of a tool.
   """
   def redact_error_message(message, command_line) when is_binary(message) do
     {_redacted, hidden} = split(command_line)
 
-    # The output of an app started by `tuist run` can hold this text as well.
     run? = run?(command_line)
-    [before | commands] = String.split(message, "The command '", if(run?, do: [parts: 2], else: []))
-    message = Enum.join([before | Enum.map(commands, &hide_child_command(&1, run?))], "The command '")
 
-    hidden
-    |> Enum.filter(&(byte_size(&1) >= @minimum_hidden_length))
-    |> Enum.uniq()
-    |> Enum.sort_by(&byte_size/1, :desc)
-    |> Enum.reduce(message, &String.replace(&2, &1, @placeholder))
+    message =
+      hidden
+      # A tool can print the value of `--env NAME=VALUE` alone.
+      |> Enum.flat_map(&[&1 | &1 |> String.split("=", parts: 2) |> tl()])
+      |> Enum.reject(&(byte_size(&1) < @minimum_hidden_length or &1 in @harmless_values))
+      |> Enum.uniq()
+      |> Enum.sort_by(&byte_size/1, :desc)
+      |> Enum.reduce(hide_child_commands(message, run?), &String.replace(&2, &1, @placeholder))
+
+    @secrets_in_output
+    |> Enum.reduce(message, &Regex.replace(&1, &2, "\\1#{@placeholder}"))
+    # A placeholder in a child command's name ends the name, so that redacting the
+    # result again changes nothing.
+    |> hide_child_commands(run?)
   end
 
   def redact_error_message(message, _command_line), do: message
@@ -105,6 +133,12 @@ defmodule Tuist.CommandEvents.CommandLine do
   defp run?(["run" | _]), do: true
   defp run?(command_line) when is_binary(command_line), do: command_line |> String.split() |> run?()
   defp run?(_command_line), do: false
+
+  defp hide_child_commands(message, run?) do
+    # The output of an app started by `tuist run` can hold this text as well.
+    [before | commands] = String.split(message, "The command '", if(run?, do: [parts: 2], else: []))
+    Enum.join([before | Enum.map(commands, &hide_child_command(&1, run?))], "The command '")
+  end
 
   # CLIs since 4.216.0 report `tuist run` without the app's arguments, so nothing
   # says which words of the app's command line and output are secrets.
