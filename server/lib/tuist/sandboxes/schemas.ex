@@ -1892,8 +1892,10 @@ defmodule Tuist.Sandboxes.Schemas do
   def parameters(action) do
     schema = inputs(action)
 
+    # By name, which is also the order paths name their parameters in, except a
+    # request's: it comes last, after its simulator.
     schema.properties
-    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.sort_by(fn {key, _type} -> {key == :request_id, key} end)
     |> Enum.map(fn {key, type} ->
       location =
         if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id, :snapshot_id, :request_id],

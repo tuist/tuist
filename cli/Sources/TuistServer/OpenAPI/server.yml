@@ -98060,21 +98060,21 @@ paths:
             x-validate:
         - description: ''
           in: path
+          name: simulator_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
           name: request_id
           required: true
           schema:
             description: The request's `id` from the list.
             maxLength: 64
             minLength: 1
-            type: string
-            x-struct:
-            x-validate:
-        - description: ''
-          in: path
-          name: simulator_id
-          required: true
-          schema:
-            format: uuid
             type: string
             x-struct:
             x-validate:

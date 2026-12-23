@@ -844,7 +844,7 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
     ) async throws -> ServerSimulatorNetworkRequest {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).getSimulatorNetworkRequest(.init(
-                path: .init(account_handle: accountHandle, request_id: requestID, simulator_id: simulatorID)
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID, request_id: requestID)
             ))
         }
         switch response {

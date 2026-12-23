@@ -257920,26 +257920,26 @@ public enum Operations {
                 public var account_handle: Swift.String
                 ///
                 ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network/requests/{request_id}/GET/path/request_id`.
-                public var request_id: Swift.String
-                ///
-                ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network/requests/{request_id}/GET/path/simulator_id`.
                 public var simulator_id: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/network/requests/{request_id}/GET/path/request_id`.
+                public var request_id: Swift.String
                 /// Creates a new `Path`.
                 ///
                 /// - Parameters:
                 ///   - account_handle:
-                ///   - request_id:
                 ///   - simulator_id:
+                ///   - request_id:
                 public init(
                     account_handle: Swift.String,
-                    request_id: Swift.String,
-                    simulator_id: Swift.String
+                    simulator_id: Swift.String,
+                    request_id: Swift.String
                 ) {
                     self.account_handle = account_handle
-                    self.request_id = request_id
                     self.simulator_id = simulator_id
+                    self.request_id = request_id
                 }
             }
             public var path: Operations.getSimulatorNetworkRequest.Input.Path
