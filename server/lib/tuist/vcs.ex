@@ -36,6 +36,7 @@ defmodule Tuist.VCS do
   alias Tuist.Utilities.DateFormatter
   alias Tuist.VCS.GitHubAppInstallation
   alias Tuist.VCS.RemoteURL
+  alias Tuist.VCS.RunReportArtifact
   alias Tuist.VCS.Workers.CommentWorker
 
   @tuist_run_report_prefix "### 🛠️ Tuist Run Report 🛠️"
@@ -689,8 +690,8 @@ defmodule Tuist.VCS do
              issue_id: issue_id,
              installation: installation
            }) do
-      vcs_comment_body =
-        %{
+      report =
+        get_run_report_sections(%{
           git_ref: git_ref,
           git_remote_url_origin: Projects.get_repository_url(project),
           preview_url: preview_url,
@@ -700,18 +701,30 @@ defmodule Tuist.VCS do
           bundle_url: bundle_url,
           coverage_url: Map.get(params, :coverage_url),
           project: project
-        }
-        |> get_run_report()
-        |> with_run_report_footer()
+        })
 
-      update_or_create_vcs_comment(%{
-        vcs_comment_body: vcs_comment_body,
-        repository: repository_full_handle,
-        issue_id: issue_id,
-        existing_comment: existing_comment,
-        client: client,
-        installation: installation
-      })
+      result =
+        update_or_create_vcs_comment(%{
+          vcs_comment_body: with_run_report_footer(report && report.summary),
+          repository: repository_full_handle,
+          issue_id: issue_id,
+          existing_comment: existing_comment,
+          client: client,
+          installation: installation
+        })
+
+      if report do
+        RunReportArtifact.publish(%{
+          installation: installation,
+          repository_full_handle: repository_full_handle,
+          pull_request_number: issue_id,
+          project: project,
+          insights: report.insights,
+          urls: Map.take(params, [:preview_url, :test_run_url, :build_url, :bundle_url, :coverage_url])
+        })
+      end
+
+      result
     else
       {:error, reason} when reason in [:not_found, :not_pull_request, :invalid_repository_url] ->
         :ok
@@ -830,6 +843,11 @@ defmodule Tuist.VCS do
     test_runs = get_latest_test_runs(query_params)
     builds = get_latest_builds(query_params)
     gradle_builds = get_latest_gradle_builds(query_params)
+    flaky_tests_by_run = flaky_tests_by_run(test_runs)
+    failed_tests_by_run = failed_tests_by_run(test_runs)
+    bundles = latest_bundles(project, query_params)
+    coverage_sha = Map.get(params, :git_commit_sha) || newest_test_run_commit_sha(test_runs)
+    coverage = coverage_comparison(project, coverage_sha)
 
     previews_body =
       get_previews_body(%{
@@ -849,12 +867,12 @@ defmodule Tuist.VCS do
       })
 
     bundles_body =
-      bundles_body(
-        Map.merge(query_params, %{
-          git_remote_url_origin: git_remote_url_origin,
-          bundle_url: bundle_url
-        })
-      )
+      bundles_body(%{
+        bundles: bundles,
+        project: project,
+        git_remote_url_origin: git_remote_url_origin,
+        bundle_url: bundle_url
+      })
 
     builds_body =
       get_builds_body(%{
@@ -867,20 +885,21 @@ defmodule Tuist.VCS do
 
     flaky_tests_body =
       get_flaky_tests_body(%{
-        test_runs: test_runs,
+        flaky_tests_by_run: flaky_tests_by_run,
         project: project
       })
 
     failed_tests_body =
       get_failed_tests_body(%{
-        test_runs: test_runs,
+        failed_tests_by_run: failed_tests_by_run,
         project: project
       })
 
     coverage_body =
       get_coverage_body(%{
+        comparison: coverage,
         project: project,
-        sha: Map.get(params, :git_commit_sha) || newest_test_run_commit_sha(test_runs),
+        sha: coverage_sha,
         pull_request_number: pull_request_number_from_git_ref(Map.get(params, :git_ref)),
         git_remote_url_origin: git_remote_url_origin,
         coverage_url: Map.get(params, :coverage_url)
@@ -905,24 +924,44 @@ defmodule Tuist.VCS do
           #{@tuist_run_report_prefix}
           """ <> Enum.map_join(bodies, "", &(&1 || "")),
         failed_tests: failed_tests_body,
-        flaky_tests: flaky_tests_body
+        flaky_tests: flaky_tests_body,
+        insights: %{
+          previews: previews,
+          test_runs: test_runs,
+          builds: builds,
+          gradle_builds: gradle_builds,
+          flaky_tests_by_run: flaky_tests_by_run,
+          failed_tests_by_run: failed_tests_by_run,
+          bundles: bundles,
+          coverage: coverage,
+          coverage_sha: coverage_sha
+        }
       }
     end
   end
 
-  defp bundles_body(%{project: project, git_remote_url_origin: git_remote_url_origin, bundle_url: bundle_url} = params) do
+  # The newest bundle of each name, each with the default branch's latest one it
+  # is compared with.
+  defp latest_bundles(project, params) do
     # ClickHouse runs `DISTINCT` before `ORDER BY`, so deduping against
     # `b.name` in the query would pick an arbitrary row per name and
     # report stale bundle sizes. Fetch rows ordered by `inserted_at`
     # first and keep the newest per name in Elixir. Bounded by the
     # commit or `git_ref` pattern so the scan stays small.
-    bundles =
-      from(b in Bundle)
-      |> filter_run_report_query(params)
-      |> order_by([b], desc: b.inserted_at)
-      |> ClickHouseRepo.all()
-      |> Enum.uniq_by(& &1.name)
+    from(b in Bundle)
+    |> filter_run_report_query(params)
+    |> order_by([b], desc: b.inserted_at)
+    |> ClickHouseRepo.all()
+    |> Enum.uniq_by(& &1.name)
+    |> Enum.map(&{&1, Bundles.last_project_bundle(project, git_branch: project.default_branch, bundle: &1)})
+  end
 
+  defp bundles_body(%{
+         bundles: bundles,
+         project: project,
+         git_remote_url_origin: git_remote_url_origin,
+         bundle_url: bundle_url
+       }) do
     if Enum.empty?(bundles) do
       nil
     else
@@ -932,8 +971,8 @@ defmodule Tuist.VCS do
 
       | Bundle | Commit | Install size | Download size |
       | - | - | - | - |
-      #{Enum.map(bundles, fn bundle ->
-        {install_size_deviation, download_size_deviation} = project_bundle_size_deviations(project, bundle)
+      #{Enum.map(bundles, fn {bundle, last_bundle} ->
+        {install_size_deviation, download_size_deviation} = bundle_size_deviations(bundle, last_bundle)
         """
         | [#{bundle.name}](#{bundle_url.(%{project: project, bundle: bundle})}) | #{commit_link(bundle.git_commit_sha, git_remote_url_origin)} | <div align="center">#{ByteFormatter.format_bytes(bundle.install_size)}#{install_size_deviation}</div> | <div align="center">#{format_bundle_download_size(bundle.download_size)}#{download_size_deviation}</div> |
         """
@@ -942,10 +981,7 @@ defmodule Tuist.VCS do
     end
   end
 
-  defp project_bundle_size_deviations(project, bundle) do
-    last_bundle =
-      Bundles.last_project_bundle(project, git_branch: project.default_branch, bundle: bundle)
-
+  defp bundle_size_deviations(bundle, last_bundle) do
     if is_nil(last_bundle) do
       {"", ""}
     else
@@ -994,17 +1030,19 @@ defmodule Tuist.VCS do
   # section says it is in progress rather than showing a figure that may
   # move. An incomplete figure is a lower bound, shown as such without a
   # change.
-  defp get_coverage_body(%{sha: sha}) when sha in [nil, ""], do: nil
+  defp get_coverage_body(%{comparison: nil}), do: nil
 
-  defp get_coverage_body(%{project: project, sha: sha} = args) do
+  defp get_coverage_body(%{comparison: comparison, project: project} = args),
+    do: coverage_section(comparison, %{args | project: Repo.preload(project, :account)})
+
+  defp coverage_comparison(_project, sha) when sha in [nil, ""], do: nil
+
+  defp coverage_comparison(project, sha) do
     if Coverage.supported?(project) do
-      case Comparison.compare(project, sha,
-             files: @max_coverage_rows_in_comment,
-             diff: &changed_lines(project, &1, &2)
-           ) do
-        nil -> nil
-        comparison -> coverage_section(comparison, %{args | project: Repo.preload(project, :account)})
-      end
+      Comparison.compare(project, sha,
+        files: @max_coverage_rows_in_comment,
+        diff: &changed_lines(project, &1, &2)
+      )
     end
   end
 
@@ -1590,7 +1628,7 @@ defmodule Tuist.VCS do
     end
   end
 
-  defp get_flaky_tests_body(%{test_runs: test_runs, project: project}) do
+  defp flaky_tests_by_run(test_runs) do
     # Batched lookup: one round-trip against `test_case_runs_by_test_run` for
     # every test run on the PR instead of N. This is the dominant query in the
     # post-CI burst when several schemes report at once. The comment only lists
@@ -1598,14 +1636,15 @@ defmodule Tuist.VCS do
     flaky_runs_by_test_run_id =
       test_runs |> Enum.map(& &1.id) |> Tests.get_flaky_runs_for_test_runs(details: false)
 
-    flaky_tests_by_run =
-      test_runs
-      |> Enum.map(fn test_run ->
-        flaky_tests = Map.get(flaky_runs_by_test_run_id, test_run.id, [])
-        {test_run, flaky_tests}
-      end)
-      |> Enum.filter(fn {_test_run, flaky_tests} -> Enum.any?(flaky_tests) end)
+    test_runs
+    |> Enum.map(fn test_run ->
+      flaky_tests = Map.get(flaky_runs_by_test_run_id, test_run.id, [])
+      {test_run, flaky_tests}
+    end)
+    |> Enum.filter(fn {_test_run, flaky_tests} -> Enum.any?(flaky_tests) end)
+  end
 
+  defp get_flaky_tests_body(%{flaky_tests_by_run: flaky_tests_by_run, project: project}) do
     if Enum.empty?(flaky_tests_by_run) do
       nil
     else
@@ -1657,33 +1696,35 @@ defmodule Tuist.VCS do
     end
   end
 
-  defp get_failed_tests_body(%{test_runs: test_runs, project: project}) do
-    failed_runs_with_counts =
-      test_runs
-      |> Enum.filter(&(&1.status == "failure"))
-      |> Enum.map(fn test_run ->
-        filters = [
-          %{field: :test_run_id, op: :==, value: test_run.id},
-          %{field: :status, op: :==, value: "failure"},
-          %{field: :is_flaky, op: :==, value: false}
-        ]
+  # Each failed run with its newest failed test case runs and how many failed.
+  defp failed_tests_by_run(test_runs) do
+    test_runs
+    |> Enum.filter(&(&1.status == "failure"))
+    |> Enum.map(fn test_run ->
+      filters = [
+        %{field: :test_run_id, op: :==, value: test_run.id},
+        %{field: :status, op: :==, value: "failure"},
+        %{field: :is_flaky, op: :==, value: false}
+      ]
 
-        {failed_test_case_runs, meta} =
-          Tests.list_test_case_runs(
-            %{
-              filters: filters,
-              page: 1,
-              page_size: @max_failed_tests_in_comment,
-              order_by: [:ran_at],
-              order_directions: [:desc]
-            },
-            preload: [:failures]
-          )
+      {failed_test_case_runs, meta} =
+        Tests.list_test_case_runs(
+          %{
+            filters: filters,
+            page: 1,
+            page_size: @max_failed_tests_in_comment,
+            order_by: [:ran_at],
+            order_directions: [:desc]
+          },
+          preload: [:failures]
+        )
 
-        {test_run, failed_test_case_runs, meta.total_count}
-      end)
-      |> Enum.filter(fn {_test_run, _runs, total_count} -> total_count > 0 end)
+      {test_run, failed_test_case_runs, meta.total_count}
+    end)
+    |> Enum.filter(fn {_test_run, _runs, total_count} -> total_count > 0 end)
+  end
 
+  defp get_failed_tests_body(%{failed_tests_by_run: failed_runs_with_counts, project: project}) do
     if Enum.empty?(failed_runs_with_counts) do
       nil
     else

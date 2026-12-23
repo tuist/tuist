@@ -390,6 +390,16 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account's run reports are also published as GitHub pull request
+  artifacts (`Tuist.VCS.RunReportArtifact`). Development, staging and canary
+  default to enabled; production requires the `:pull_request_artifacts` flag
+  for the account during the rollout, since GitHub's API is in public preview.
+  """
+  def pull_request_artifacts_enabled?(account) do
+    Environment.env() in [:dev, :stag, :can] or FunWithFlags.enabled?(:pull_request_artifacts, for: account)
+  end
+
+  @doc """
   Whether a new Linux sandbox of the account's Claude Code sessions starts with
   a copy of its repository's CI cache volume
   (`Tuist.Runners.CacheVolumes.sandbox_cache/2`). Production requires the

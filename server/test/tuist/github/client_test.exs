@@ -556,6 +556,30 @@ defmodule Tuist.GitHub.ClientTest do
     end
   end
 
+  describe "put_pull_request_artifact/1" do
+    test "writes the HTML under the artifact's name" do
+      expect(Req, :put, fn opts ->
+        assert opts[:headers] == @default_headers
+        # GitHub reads an omitted type as Markdown and refuses to change it later.
+        assert opts[:json] == %{type: "embedded_html", body: "<p>Report</p>"}
+
+        assert opts[:url] ==
+                 "https://api.github.com/repos/tuist/tuist/pulls/7/artifacts/Tuist%20run%20report%20-%20tuist.ios"
+
+        {:ok, %Req.Response{status: 200, body: %{"number" => 1}}}
+      end)
+
+      assert {:ok, %{"number" => 1}} =
+               Client.put_pull_request_artifact(%{
+                 repository_full_handle: "tuist/tuist",
+                 pull_request_number: 7,
+                 name: "Tuist run report - tuist.ios",
+                 html: "<p>Report</p>",
+                 installation: %{installation_id: "installation-id"}
+               })
+    end
+  end
+
   describe "get_user_by_id/1" do
     test "returns user" do
       # Given

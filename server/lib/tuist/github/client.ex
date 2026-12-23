@@ -239,6 +239,32 @@ defmodule Tuist.GitHub.Client do
     )
   end
 
+  @doc """
+  Creates or replaces the App's HTML artifact called `name` on a pull request,
+  shown in its Artifacts tab. GitHub offers this in public preview on
+  github.com only. The type has to be sent on every write: an omitted one
+  means Markdown, and an artifact can't change type.
+
+  See: https://docs.github.com/en/rest/pulls/artifacts
+  """
+  def put_pull_request_artifact(%{
+        repository_full_handle: repository_full_handle,
+        pull_request_number: pull_request_number,
+        name: name,
+        html: html,
+        installation: installation
+      }) do
+    api_url = installation_api_url(installation)
+    artifact = URI.encode(name, &URI.char_unreserved?/1)
+
+    github_request(&Req.put/1,
+      url: "#{api_url}/repos/#{repository_full_handle}/pulls/#{pull_request_number}/artifacts/#{artifact}",
+      installation: installation,
+      api_url: api_url,
+      json: %{type: "embedded_html", body: html}
+    )
+  end
+
   def get_source_archive_by_tag_and_repository_full_handle(%{
         repository_full_handle: repository_full_handle,
         tag: tag,

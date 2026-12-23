@@ -231,12 +231,14 @@ config :esbuild,
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{Path.expand("../deps", __DIR__)}:#{node_modules_path}"}
   ],
-  # MCP Apps views (`Tuist.MCP.Components.Resources`). Hosts render them in a
-  # sandbox that blocks outside origins, so fonts, icons and images are inlined
-  # and the server serves the bundle as one HTML document. Output stays out of
-  # priv/static: it is served as an MCP resource, not over HTTP.
+  # MCP Apps views (`Tuist.MCP.Components.Resources`) and the stylesheet of the
+  # run report GitHub hosts (`Tuist.VCS.RunReportArtifact.Document`). Hosts
+  # render them in a sandbox that blocks outside origins, so fonts, icons and
+  # images are inlined and each becomes one HTML document. Output stays out of
+  # priv/static: it is not served over HTTP.
   mcp_apps: [
     args: [
+      "run_report.css",
       "preview.ts",
       "test_run.ts",
       "test_case.ts",

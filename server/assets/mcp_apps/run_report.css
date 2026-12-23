@@ -1,0 +1,362 @@
+/* The run report GitHub shows in a pull request's Artifacts tab
+   (`Tuist.VCS.RunReportArtifact.Document`): the dashboard's test run page in one
+   script-free document. Only the components it uses are imported, to keep the
+   document small. */
+@import "../../../noora/css/tokens.css";
+@import "../../../noora/css/card.css";
+@import "../../../noora/css/badge.css";
+@import "../../../noora/css/button.css";
+@import "../../../noora/css/table.css";
+@import "../../../noora/css/progress_bar.css";
+@import "../../../noora/css/brand.css";
+@import "../app/css/components/widget.css";
+@import "../app/css/components/terminal.css";
+@import "../app/css/components/previews/app_preview.css";
+@import "../app/css/pages/test_run.css";
+
+/* The dashboard's fonts, subset with fontTools to Basic Latin, Latin-1 and the
+   punctuation the report uses, at the weights it uses: other characters fall
+   back to the reader's own fonts. */
+@font-face {
+  font-weight: 400 600;
+  src: url("./fonts/InterVariable-run-report.woff2") format("woff2");
+  font-family: "Inter Variable";
+  font-optical-sizing: auto;
+}
+
+@font-face {
+  font-weight: 400;
+  src: url("./fonts/GeistMono-run-report.woff2") format("woff2");
+  font-family: "Geist Mono";
+}
+
+/* Page frame, and what the dashboard does with scripts or its app shell. Everything else is Noora's or the dashboard's own CSS. */
+:root {
+  color-scheme: light dark;
+}
+:root * {
+  --tuist-app-icon-radius: calc(var(--size) / 2 * 0.4453125);
+}
+body {
+  margin: 0;
+  background: var(--noora-surface-background-primary);
+  color: var(--noora-surface-label-primary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  -webkit-font-smoothing: antialiased;
+}
+h2,
+h3 {
+  margin: 0;
+}
+h1 {
+  text-wrap: balance;
+}
+#test-run-detail {
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: var(--noora-spacing-9) var(--noora-spacing-7);
+  max-width: 64rem;
+}
+#test-run-detail > * {
+  min-width: 0;
+}
+[data-part="brand"] {
+  display: flex;
+  align-items: center;
+  gap: var(--noora-spacing-3);
+  font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+}
+footer {
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-body-small);
+}
+[data-part="test-case-link"] {
+  color: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+:is([data-part="test-case-link"], summary, [data-part="code"]):focus-visible {
+  outline: var(--noora-focus-ring-width) solid var(--noora-focus-ring-color);
+  outline-offset: var(--noora-focus-ring-offset);
+  border-radius: var(--noora-radius-2);
+}
+
+/* Widgets share the row equally, as on the analytics pages. */
+[data-part="widgets"] {
+  display: flex;
+  gap: var(--noora-spacing-4);
+}
+#test-run-detail [data-part="widgets"] > .tuist-widget {
+  flex: 1 1 0;
+  min-height: unset;
+}
+#test-run-detail [data-part="trend"] {
+  flex-wrap: wrap;
+}
+
+/* <details> stands in for the NooraCollapsible hook. */
+summary {
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary > .noora-ghost-button,
+summary [data-part="actions"] > .noora-ghost-button {
+  flex: none;
+}
+:is([data-part="icon-closed"], [data-part="icon-open"]) {
+  display: flex;
+}
+#test-run-detail details[open] > summary [data-part="icon-closed"],
+#test-run-detail details:not([open]) > summary [data-part="icon-open"] {
+  display: none !important;
+}
+.test-failure-card [data-part="title-and-subtitle"],
+[data-part="collapsible"] [data-part="title-and-subtitle"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.test-failure-card [data-part="header"] > [data-part="icon"] {
+  flex: none;
+}
+#test-run-detail [data-part="failures-list"],
+#test-run-detail [data-part="flaky-runs-list"] {
+  padding-bottom: 0 !important;
+}
+
+/* A card that starts folded: Noora has no such component, so this is a card with a summary for its header. */
+[data-part="folded-card"] {
+  display: block;
+}
+#test-run-detail [data-part="folded-card"] > summary {
+  flex-direction: row;
+  align-items: center;
+  padding: var(--noora-spacing-2) var(--noora-spacing-4);
+}
+#test-run-detail [data-part="folded-card"] [data-part="actions"] {
+  flex-direction: row;
+  align-items: center;
+}
+[data-part="folded-card"] > .noora-card__section {
+  margin-top: var(--noora-spacing-4);
+}
+[data-part="note"] {
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-body-small);
+  text-align: end;
+}
+[data-part="group-title"] {
+  font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+}
+/* Both tables in a coverage card share column positions. */
+[data-part="group-title"] + .noora-table table {
+  min-width: 36rem;
+  table-layout: fixed;
+}
+[data-part="group-title"] + .noora-table th:first-child {
+  width: 32%;
+}
+[data-part="group-title"] + .noora-table th:nth-child(2) {
+  width: 28%;
+}
+[data-part="group-title"] + .noora-table th:nth-child(3):not(:last-child) {
+  width: 16%;
+}
+[data-part="group-title"] + .noora-table:has([data-type="text_and_description"]) th:first-child {
+  width: 52%;
+}
+.noora-table + [data-part="group-title"] {
+  margin-top: var(--noora-spacing-5);
+}
+
+/* Static stand-in for the dashboard's bar chart, in its series colors. */
+[data-part="history"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-5);
+}
+[data-part="history-header"],
+[data-part="axis"] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--noora-spacing-3);
+}
+[data-part="history-header"] [data-part="title"] {
+  font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+}
+#test-run-detail [data-part="legend"] {
+  display: flex;
+  gap: var(--noora-spacing-5);
+  min-height: 0;
+}
+[data-part="history"] svg {
+  width: 100%;
+  height: 32px;
+}
+[data-part="history"] rect[data-color="success"] {
+  fill: var(--noora-chart-primary);
+}
+[data-part="history"] rect[data-color="flaky"] {
+  fill: var(--noora-chart-flaky);
+}
+[data-part="history"] rect[data-color="failure"] {
+  fill: var(--noora-chart-destructive);
+}
+[data-part="history"] rect[data-color="skipped"] {
+  fill: var(--noora-surface-border-primary);
+}
+#test-run-detail [data-part="dot"][data-color="success"] {
+  background: var(--noora-chart-primary);
+}
+#test-run-detail [data-part="dot"][data-color="flaky"] {
+  background: var(--noora-chart-flaky);
+}
+#test-run-detail [data-part="dot"][data-color="failure"] {
+  background: var(--noora-chart-destructive);
+}
+#test-run-detail [data-part="dot"][data-color="skipped"] {
+  background: var(--noora-surface-border-primary);
+}
+[data-part="axis"] {
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-body-small);
+}
+
+/* Source lines, on the surface the dashboard uses for failure messages. */
+[data-part="reason"] {
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-body-small);
+}
+[data-part="reason"] code {
+  font: var(--noora-font-code-medium);
+}
+[data-part="code"] {
+  margin: 1px;
+  box-shadow: var(--noora-border-section);
+  border-radius: var(--noora-radius-3);
+  background: var(--noora-surface-background-tertiary);
+  padding: var(--noora-spacing-4) 0;
+  overflow-x: auto;
+  font: var(--noora-font-weight-regular) var(--noora-font-code-large);
+  white-space: pre;
+}
+[data-part="line"] {
+  display: flex;
+  box-sizing: border-box;
+  padding-inline-end: var(--noora-spacing-5);
+  width: max-content;
+  min-width: 100%;
+}
+[data-part="line"] [data-part="number"] {
+  flex: none;
+  padding-inline-end: var(--noora-spacing-5);
+  width: 2.5rem;
+  color: var(--noora-surface-label-secondary);
+  user-select: none;
+  text-align: end;
+}
+[data-part="line"][data-uncovered] {
+  background: var(--noora-badge-light-fill-warning-background);
+}
+
+[data-part="previews"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--noora-spacing-4);
+}
+/* The dashboard's copy button sets this height. */
+.tuist-terminal > [data-part="header"] {
+  min-height: var(--noora-spacing-8);
+}
+.tuist-app-preview > [data-part="run-button"] {
+  margin-inline-start: auto;
+}
+[data-part="repetition-item"] > .noora-badge,
+[data-part="note"] {
+  flex: none;
+  white-space: nowrap;
+}
+[data-part="metadata"] > [data-part="value"] > svg {
+  flex: none;
+}
+[data-part="metadata"] > [data-part="value"] > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Branch names are the longest value here, so they get a double column. */
+@media (min-width: 769px) {
+  #test-run-detail [data-part="test-details"] [data-part="metadata-row"] {
+    grid-template-columns: 2fr repeat(3, 1fr) !important;
+  }
+}
+@media (max-width: 768px) {
+  #test-run-detail .noora-card > [data-part="header"] {
+    flex-direction: row;
+    align-items: center;
+  }
+  [data-part="widgets"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  #test-run-detail {
+    padding-inline: var(--noora-spacing-5);
+  }
+  #test-run-detail [data-part="test-details-section"],
+  #test-run-detail .noora-card__section:not(.tuist-widget) {
+    padding: var(--noora-spacing-5);
+  }
+  #test-run-detail [data-part="widgets"] > .tuist-widget {
+    padding: var(--noora-spacing-5);
+  }
+  #test-run-detail [data-part="repetition-item"] {
+    flex-wrap: wrap;
+  }
+  #test-run-detail [data-part="header-row"] {
+    flex-wrap: wrap;
+  }
+  #test-run-detail [data-part="header-row"] > [data-part="title-and-subtitle"] {
+    flex-basis: 100% !important;
+  }
+  #test-run-detail [data-part="stats"] {
+    flex: 1;
+  }
+  #test-run-detail [data-part="run-header"] {
+    flex-wrap: wrap;
+  }
+  #test-run-detail [data-part="run-metadata"] {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+}
+
+[data-part="coverage-cell"] {
+  display: flex;
+  flex-grow: 1;
+  align-items: center;
+  gap: var(--noora-spacing-3);
+  min-width: 160px;
+}
+[data-part="coverage-cell"] > .noora-progress-bar {
+  flex-grow: 1;
+}
+[data-part="coverage-cell"] > [data-part="percentage"] {
+  min-width: 48px;
+  font: var(--noora-font-body-medium);
+  text-align: end;
+}
+
+/* Nothing sets data-theme without scripts. Most tokens follow color-scheme; these are the ones Noora switches by attribute. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --noora-badge-light-fill-blend-mode: screen;
+  }
+}
+[data-part="collapsible"] [data-part="content"] > [data-part="reason"] {
+  display: block;
+  padding: var(--noora-spacing-4) var(--noora-spacing-5);
+}
