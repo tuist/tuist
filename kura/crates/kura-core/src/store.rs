@@ -26089,19 +26089,19 @@ mod tests {
     #[tokio::test]
     async fn disk_pressure_stops_after_no_progress_until_available_space_increases() {
         let (_temp, _config, mut store) = temp_store_with(|config| {
-            config.cas_capacity_bytes = Some(20 * MAX_SEGMENT_BYTES);
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
         });
-        let manifests = seed_pressure_segments(&store, 16).await;
+        let manifests = seed_pressure_segments(&store, 8).await;
         let free = Arc::new(AtomicU64::new(0));
         let observed = free.clone();
         store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
         for _ in 0..10 {
             assert!(!store.reclaim_segment_headroom(1).await.unwrap());
         }
-        assert_eq!(store.segment_state_snapshot().generations.len(), 15);
+        assert_eq!(store.segment_state_snapshot().generations.len(), 7);
         free.store(MAX_SEGMENT_BYTES, Ordering::Release);
         assert!(!store.reclaim_segment_headroom(1).await.unwrap());
-        assert_eq!(store.segment_state_snapshot().generations.len(), 14);
+        assert_eq!(store.segment_state_snapshot().generations.len(), 6);
         assert_eq!(
             read_manifest_bytes(&store, manifests.last().unwrap()).await,
             b"payload"
