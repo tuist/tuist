@@ -55,6 +55,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   setup do
@@ -764,7 +766,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       udid = "7D2C1E40-5A3B-4C6D-8E9F-0A1B2C3D4E5F"
 
       simulator =
-        Repo.insert!(%Tuist.Sandboxes.Simulator{
+        Repo.insert!(%Simulator{
           account_id: account.id,
           sandbox_id: sandbox_id,
           device_type: "iPhone 18 Pro",
@@ -785,10 +787,45 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       # Another session on the same Mac is not the simulator.
       SendSandboxDeviceInput.call(conn, Map.merge(args, %{"session" => "T-0192abc", "input" => "key", "key" => 40}))
 
-      assert [opened, fill] = Tuist.Sandboxes.Simulators.activity(simulator)
+      assert [opened, fill] = Simulators.activity(simulator)
       assert {opened.action, opened.source, opened.details} == {"opened_url", :mcp, %{"url" => "myapp://reset"}}
       assert {fill.action, fill.source, fill.details} == {"fill", :mcp, %{"label" => "Email"}}
       assert {fill.user_id, fill.actor.kind} == {user.id, :user}
+    end
+
+    test "a device tool still naming the Mac a simulator had before its pause drives it on the Mac it was restored on",
+         %{conn: conn, account: account, args: args, sandbox_id: sandbox_id} do
+      udid = "7D2C1E40-5A3B-4C6D-8E9F-0A1B2C3D4E5F"
+
+      simulator =
+        Repo.insert!(%Simulator{
+          account_id: account.id,
+          device_type: "iPhone 18 Pro",
+          device_id: udid,
+          state: :paused,
+          last_active_at: DateTime.utc_now(:second)
+        })
+
+      before_pause = Map.merge(args, %{"sandbox_id" => Ecto.UUID.generate(), "session" => simulator.id, "device" => udid})
+
+      expect(Simulators, :wake, fn %{id: id} ->
+        assert id == simulator.id
+        {:error, :simulator_resuming}
+      end)
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: invalid_state\n" <> hint}]} =
+               GetSandboxDeviceUI.call(conn, before_pause)
+
+      assert hint =~ "about 2 minutes"
+
+      expect(Simulators, :wake, fn found -> {:ok, %{found | state: :ready, sandbox_id: sandbox_id}} end)
+
+      expect(Sandboxes, :exec, fn %{id: id}, _cmd, _opts ->
+        assert id == sandbox_id
+        {:ok, %{exit_code: 0, stdout: udid <> "\n[]", stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"device" => ^udid}} = GetSandboxDeviceUI.call(conn, before_pause)
     end
 
     test "a session that could name a path is refused before anything runs", %{conn: conn, args: args} do

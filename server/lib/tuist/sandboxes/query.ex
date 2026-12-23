@@ -1203,7 +1203,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:simulator_resuming),
     do:
       {:conflict, "invalid_state",
-       "The simulator was paused while unused and is being restored on a Mac. Retry in a few seconds; it keeps its apps, their data and its settings."}
+       "The simulator was paused while unused and is still being restored on a Mac, which can take about 2 minutes. Repeat the same call: each one waits up to 45 seconds for it. It keeps its apps, their data and its settings."}
 
   defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
 

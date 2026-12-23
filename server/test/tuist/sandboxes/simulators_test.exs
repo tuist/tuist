@@ -2087,6 +2087,18 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
              ) == ["simulator_started"]
     end
 
+    test "a Mac boots no spare beside a simulator being saved or restored", %{simulator: simulator} do
+      stub(Tuist.Environment, :simulators_ios_warm, fn -> 1 end)
+      stub(Tuist.Environment, :simulators_mac_cap, fn -> 1 end)
+
+      for state <- [:pausing, :resuming] do
+        Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: state])
+        Simulators.refill_warm()
+        assert [%{id: id}] = on_mac(simulator.sandbox_id)
+        assert id == simulator.id
+      end
+    end
+
     test "without the account's pausing flag, idle and expired simulators are deleted, while paused ones still restore",
          %{account: account, simulator: simulator} do
       Simulators.reap()

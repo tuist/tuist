@@ -625,13 +625,13 @@ defmodule Tuist.Sandboxes.Simulators do
          %{
            owned: filter(count(s.id), not is_nil(s.account_id)),
            spares: filter(count(s.id), is_nil(s.account_id)),
-           creating: filter(count(s.id), s.state == :creating),
+           busy: filter(count(s.id), s.state in [:creating, :pausing, :resuming]),
            watched: filter(count(s.id), not is_nil(s.view_port) and s.last_active_at > ^watched_since)
          }}
     )
     |> Repo.all()
     |> Enum.each(fn
-      {%Sandbox{account_id: nil} = host, %{creating: 0, spares: held}} ->
+      {%Sandbox{account_id: nil} = host, %{busy: 0, spares: held}} ->
         for _ <- 1..(@max_ios - held)//1, do: boot_spare(host, @warm_mix)
 
       {%Sandbox{account_id: nil}, _booting} ->
@@ -640,7 +640,7 @@ defmodule Tuist.Sandboxes.Simulators do
       {host, %{owned: owned, spares: spares}} when owned + spares > @max_ios ->
         drop_crowding_spare(host.id)
 
-      {host, %{creating: 0, watched: 0, owned: owned, spares: spares}} when owned in 1..(@max_ios - 1)//1 ->
+      {host, %{busy: 0, watched: 0, owned: owned, spares: spares}} when owned in 1..(@max_ios - 1)//1 ->
         wanted = account_devices(host.account_id)
         if owned + spares == @max_ios, do: drop_unwanted_spare(host, wanted)
         boot_spare(host, wanted)

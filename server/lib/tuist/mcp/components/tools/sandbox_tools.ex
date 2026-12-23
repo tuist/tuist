@@ -115,6 +115,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # admins reach inside one that serves an integration.
   def execute(action, conn, args) do
     with {:ok, account} <- authorize_account(action, args, conn.assigns),
+         {:ok, args} <- on_simulator_mac(action, account, args),
          {:enabled, true} <- {:enabled, enabled?(action, account, args)},
          :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
@@ -135,6 +136,22 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       {:error, _message} = error -> error
     end
   end
+
+  # A simulator paused since the agent last used it has lost the Mac its
+  # `sandbox_id` names, and comes back on another: `session` finds it, restores
+  # it, and drives it there.
+  defp on_simulator_mac(action, account, %{"session" => session} = args) when action in @simulator_device_tools do
+    with {:ok, found} <- Simulators.get(account, session),
+         {:ok, %{sandbox_id: sandbox_id}} when not is_nil(sandbox_id) <- Simulators.wake(found) do
+      {:ok, Map.put(args, "sandbox_id", sandbox_id)}
+    else
+      {:error, :simulator_not_found} -> {:ok, args}
+      {:error, reason} -> {:error, error_text(Query.error(reason))}
+      {:ok, _no_mac} -> {:ok, args}
+    end
+  end
+
+  defp on_simulator_mac(_action, _account, args), do: {:ok, args}
 
   # Account tokens hold `account:sandboxes:write` but no read grant, so the
   # write check stays first.

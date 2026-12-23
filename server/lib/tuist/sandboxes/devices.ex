@@ -471,7 +471,9 @@ defmodule Tuist.Sandboxes.Devices do
   # and boots it as a create does. Any failure removes what it unpacked, so
   # the Mac is left without the device and the saved copy stays the only one.
   # A Mac without the device's runtime cannot boot it, now or on a retry, and
-  # exits `@saved_runtime_gone`.
+  # exits `@saved_runtime_gone`. The copy comes in 8 ranges at once: over one
+  # connection the same storage took 6 to 148 s for 400 MB, in ranges 2 to
+  # 18 s (production, 2026-12-23). Storage that ignores ranges is streamed.
   @restore_script @prelude <>
                     @helper <>
                     @network <>
@@ -479,12 +481,27 @@ defmodule Tuist.Sandboxes.Devices do
                     [ -n "$set_dir" ] || exit 1
                     udid="$TUIST_DEVICE"
                     case "$udid" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
-                    trap 'status=$?; if [ "$status" -ne 0 ]; then remove_helper; sim shutdown "$udid" >/dev/null 2>&1; rm -rf "$set_dir/$udid" "$set_dir/$TUIST_SESSION" "$netdir"; fi' EXIT
+                    work="$(mktemp -d /tmp/tuist-restore.XXXXXX)" || exit 1
+                    trap 'status=$?; rm -rf "$work"; if [ "$status" -ne 0 ]; then remove_helper; sim shutdown "$udid" >/dev/null 2>&1; rm -rf "$set_dir/$udid" "$set_dir/$TUIST_SESSION" "$netdir"; fi' EXIT
                     rm -rf "$set_dir/$udid" "$netdir"
+                    size="$(curl -gfsS --retry 3 -r 0-0 -D - -o /dev/null "$TUIST_DOWNLOAD_URL" | tr -d '\\r' |
+                      awk -F/ 'tolower($1) ~ /^content-range:/ { print $2 }')"
+                    saved_copy() {
+                      case "$size" in "" | *[!0-9]*) curl -gfsS --retry 3 "$TUIST_DOWNLOAD_URL"; return ;; esac
+                      local chunk=$((size / 8 + 1)) i pids=""
+                      for i in 0 1 2 3 4 5 6 7; do
+                        [ $((i * chunk)) -lt "$size" ] || break
+                        curl -gfsS --retry 3 -r "$((i * chunk))-$(((i + 1) * chunk - 1))" -o "$work/$i" "$TUIST_DOWNLOAD_URL" &
+                        pids="$pids $!"
+                      done
+                      for i in $pids; do wait "$i" || return 1; done
+                      cat "$work"/[0-7]
+                    }
                     ( set -o pipefail
-                      curl -gfsS --retry 3 "$TUIST_DOWNLOAD_URL" | /opt/homebrew/bin/zstd -d -q -c | tar -xf - -C "$set_dir" ) ||
+                      saved_copy | /opt/homebrew/bin/zstd -d -q -c | tar -xf - -C "$set_dir" ) ||
                       { echo "Downloading the saved device failed." >&2; exit 1; }
                     [ -f "$set_dir/$udid/device.plist" ] || { echo "The saved copy holds no device." >&2; exit 1; }
+                    rm -rf "$work"
                     # Its capture, with the switches that say what it records.
                     if [ -d "$set_dir/$TUIST_SESSION" ]; then
                       mkdir -p "$HOME/.tuist/network" && mv "$set_dir/$TUIST_SESSION" "$netdir" || exit 1
