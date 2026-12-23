@@ -10,6 +10,9 @@ clusterIssuer:
 disableMultipathTCP:
   enabled: true
 
+onepasswordTokenSync:
+  enabled: true
+
 cacheDNS:
   enabled: true
   activationIngressClass: nginx-grpc
