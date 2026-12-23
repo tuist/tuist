@@ -2092,6 +2092,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.logging.targetName),
                     .target(name: Module.versionCommand.targetName),
                     .target(name: Module.opener.targetName),
+                    .target(name: Module.threadSafe.targetName),
                     .target(name: Module.userInputReader.targetName),
                     .target(name: Module.uniqueIDGenerator.targetName),
                     .target(name: Module.alert.targetName),
