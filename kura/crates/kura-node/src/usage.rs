@@ -881,7 +881,7 @@ mod tests {
         );
         state
             .store
-            .append_usage_rollups(&[existing.clone()])
+            .append_usage_rollups(std::slice::from_ref(&existing))
             .unwrap();
         usage.inner.buckets.lock().unwrap().insert(
             bucket_key("closed", "ios", 0),

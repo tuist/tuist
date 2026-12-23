@@ -785,18 +785,18 @@ async fn https_connect_protects_both_pkis_and_keeps_credentials_on_their_leg() {
         let proxy_acceptor = make_server(&proxy);
         let target_task = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            if let Ok(mut tls) = target_acceptor.accept(stream).await {
-                if let Some(headers) = read_headers(&mut tls).await {
-                    let headers = headers.to_lowercase();
-                    assert!(headers.contains("authorization: bearer fixture-origin-only"));
-                    assert!(!headers.contains("proxy-authorization"));
-                    target_observed.store(true, std::sync::atomic::Ordering::SeqCst);
-                    tls.write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                    )
-                    .await
-                    .unwrap();
-                }
+            if let Ok(mut tls) = target_acceptor.accept(stream).await
+                && let Some(headers) = read_headers(&mut tls).await
+            {
+                let headers = headers.to_lowercase();
+                assert!(headers.contains("authorization: bearer fixture-origin-only"));
+                assert!(!headers.contains("proxy-authorization"));
+                target_observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                tls.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .await
+                .unwrap();
             }
         });
         let proxy_observed = reached_proxy.clone();
@@ -938,11 +938,15 @@ async fn actual_https_preserves_private_trust_and_denies_before_request_delivery
             tokio::spawn(async move {
                 if let Ok(mut tls) = acceptor.accept(stream).await {
                     let mut request = [0; 4096];
-                    if let Ok(count) = tls.read(&mut request).await {
-                        if count > 0 {
-                            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await.unwrap();
-                        }
+                    if let Ok(count) = tls.read(&mut request).await
+                        && count > 0
+                    {
+                        observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        tls.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await
+                        .unwrap();
                     }
                 }
             });
