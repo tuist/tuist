@@ -110,7 +110,7 @@ jobs:
           ref: ${{ needs.check.outputs.source-sha }}
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff helm jq 1password-cli"
+          install_args: "--locked git-cliff helm jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 

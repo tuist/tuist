@@ -131,12 +131,6 @@ jobs:
           git cliff --include-path 'e2e/**/*' --config cliff.toml --repository .. \
             --tag "$RELEASE_TAG" -- "${range[@]}" > "$RUNNER_TEMP/e2e-release.md"
           test -s "$RUNNER_TEMP/e2e-release.md"
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked 1password-cli"
-          cache: "false"
-          # Only for the App token below; keep this job's toolchain env.
-          env: "false"
       # The tag points at the event SHA, which main may have moved past by
       # now; tagging a commit whose workflow files differ from main's needs the
       # workflows permission, which GITHUB_TOKEN never has.
