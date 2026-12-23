@@ -12,6 +12,7 @@ import TuistLogging
 import TuistProcess
 import TuistServer
 import TuistSupport
+import TuistThreadSafe
 import XCTest
 
 @testable import TuistKit
@@ -396,6 +397,41 @@ final class TrackableCommandTests: TuistTestCase {
             .called(1)
     }
 
+    func test_whenArgumentsCarrySecrets_doesNotUploadThem() async throws {
+        let commands = [
+            ["auth", "login", "--email", "a@tuist.dev", "--password", "S3CRET one"],
+            ["sandbox", "exec", "id", "--env", "NPM_TOKEN=S3CRET", "--", "curl", "-H", "S3CRET"],
+            ["xcodebuild", "build", "-scheme", "App", "API_KEY=S3CRET"],
+        ]
+        for arguments in commands {
+            // Given
+            let uploads = MockUploadAnalyticsServicing()
+            let uploaded = ThreadSafe<[TuistCore.CommandEvent]>([])
+            given(uploads)
+                .upload(commandEvent: .any, fullHandle: .any, serverURL: .any, sessionDirectory: .any)
+                .willProduce { event, _, _, _ in
+                    uploaded.mutate { $0.append(event) }
+                    return .test()
+                }
+            try makeSubject(
+                command: FailingProcessCommand(arguments: arguments),
+                commandArguments: arguments,
+                uploadAnalyticsService: uploads
+            )
+
+            // When
+            try? await subject.run(fullHandle: "tuist/tuist", serverURL: .test(), shouldTrackAnalytics: true)
+
+            // Then
+            let event = try XCTUnwrap(uploaded.value.first)
+            XCTAssertEqual(event.commandArguments.first, arguments.first)
+            XCTAssertFalse(
+                "\(event.commandArguments) \(event.status)".contains("S3CRET"),
+                "\(event.commandArguments) \(event.status)"
+            )
+        }
+    }
+
     func test_whenCommandStoresResolvedAnalyticsMetadata_uploadsCanonicalValues() async throws {
         // Given
         try makeSubject(
@@ -714,5 +750,26 @@ private struct ResolvedMetadataCommand: TrackableParsableCommand, AsyncParsableC
                 commandArguments: ["xcodebuild", "build", "-workspace", "App.xcworkspace"]
             )
         )
+    }
+}
+
+private struct FailingProcessCommand: TrackableParsableCommand, AsyncParsableCommand {
+    static var configuration: CommandConfiguration {
+        CommandConfiguration(commandName: "failing")
+    }
+
+    var analyticsRequired: Bool { true }
+    var arguments: [String] = []
+
+    enum CodingKeys: CodingKey {}
+
+    init() {}
+
+    init(arguments: [String]) {
+        self.arguments = arguments
+    }
+
+    func run() async throws {
+        throw CommandError.terminated(65, stderr: "", command: ["/usr/bin/xcrun"] + arguments)
     }
 }

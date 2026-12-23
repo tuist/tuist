@@ -160,13 +160,18 @@ public class TrackableCommand {
                 from: configuration,
                 runMetadataStorage: runMetadataStorage
             )
+            let reportedStatus: TuistCore.CommandEvent.Status = switch status {
+            case .success: .success
+            case let .failure(message):
+                .failure(CommandLineRedactor(commandArguments).redact(errorMessage: message))
+            }
             let info = await TrackableCommandInfo(
                 runId: runId,
                 name: commandMetadata.name,
                 subcommand: commandMetadata.subcommand,
-                commandArguments: commandMetadata.commandArguments,
+                commandArguments: CommandLineRedactor(commandMetadata.commandArguments).arguments,
                 durationInMs: durationInMs,
-                status: status,
+                status: reportedStatus,
                 graph: runMetadataStorage.graph,
                 graphBinaryBuildDuration: runMetadataStorage.graphBinaryBuildDuration,
                 binaryCacheItems: runMetadataStorage.binaryCacheItems,
