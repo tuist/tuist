@@ -200,16 +200,25 @@ public class CachedManifestLoader: ManifestLoading {
         disableSandbox: Bool
     ) async throws -> Hashes {
         let manifestHash = try calculateManifestHash(for: manifest, at: manifestPath)
-        let helpersHash = try await calculateHelpersHash(at: path)
         let environmentHash = calculateEnvironmentHash()
         let disableSandboxHash = "\(disableSandbox)".md5
-        // `ManifestLoader` compiles these without any helpers module, so plugins can't change them.
-        // Keying them on plugins split one cache entry between commands that register plugins
-        // before loading the config (`tuist generate`) and those that don't (`tuist inspect build`),
-        // so each evicted the other's.
-        let pluginsHash: String? = switch manifest {
-        case .config, .plugin, .package: nil
-        case .project, .template, .workspace, .packageSettings: try await pluginsHashCache.value?.value
+        let helpersHash: String?
+        let pluginsHash: String?
+        switch manifest {
+        case .config, .plugin, .package:
+            // `ManifestLoader` compiles these without any helpers module, so helpers and plugins can't change them.
+            // Keying them on helpers re-evaluated every local package after each helpers edit. The Swift version, which
+            // the helpers hash includes, can still change them.
+            // Keying them on plugins split one cache entry between commands that register plugins
+            // before loading the config (`tuist generate`) and those that don't (`tuist inspect build`),
+            // so each evicted the other's.
+            helpersHash = try await helpersDirectoryLocator.locate(at: path) == nil
+                ? nil
+                : try await SwiftVersionProvider.current.swiftlangVersion()
+            pluginsHash = nil
+        case .project, .template, .workspace, .packageSettings:
+            helpersHash = try await calculateHelpersHash(at: path)
+            pluginsHash = try await pluginsHashCache.value?.value
         }
 
         return Hashes(

@@ -244,6 +244,35 @@ class CachedManifestLoaderTests {
         #expect(recordedLoadConfigCalls == 1)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedSwiftVersionProvider)
+    func loadPackage_reloadsWhenSwiftVersionChanges_butNotWhenHelpersChange() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "Package")
+        try await fileSystem.makeDirectory(at: path)
+        try await fileSystem.writeText("// swift-tools-version: 6.0", at: path.appending(component: "Package.swift"))
+        let swiftVersionProvider = try #require(SwiftVersionProvider.mocked)
+        var swiftVersion = "6.0"
+        given(swiftVersionProvider).swiftlangVersion().willProduce { swiftVersion }
+        given(manifestLoader)
+            .loadPackage(at: .any, disableSandbox: .any)
+            .willProduce { [unowned self] _, _ in
+                recordedLoadPackageCalls += 1
+                return .test()
+            }
+        try stubHelpers(withHash: "hash")
+        _ = try await subject.loadPackage(at: path, disableSandbox: false)
+
+        // When / Then
+        try stubHelpers(withHash: "updatedHash")
+        subject = try createSubject() // we need to re-create the subject as it internally caches hashes
+        _ = try await subject.loadPackage(at: path, disableSandbox: false)
+        #expect(recordedLoadPackageCalls == 1)
+
+        swiftVersion = "6.1"
+        _ = try await subject.loadPackage(at: path, disableSandbox: false)
+        #expect(recordedLoadPackageCalls == 2)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_environmentVariablesRemainTheSame() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
