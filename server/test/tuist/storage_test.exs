@@ -394,13 +394,19 @@ defmodule Tuist.StorageTest do
       expect(Environment, :s3_bucket_name, fn -> bucket_name end)
       expect(ExAws.Config, :new, fn :s3 -> config end)
 
-      expect(ExAws.S3, :download_file, fn ^bucket_name, ^object_key, :memory ->
+      test_pid = self()
+
+      expect(ExAws.S3, :download_file, fn ^bucket_name, ^object_key, :memory, opts ->
+        send(test_pid, {:download_opts, opts})
         {:ok, url}
       end)
 
       stream = %Stream{}
 
-      expect(ExAws, :stream!, fn _, ^config -> stream end)
+      expect(ExAws, :stream!, fn _, %{test: :config, http_opts: http_opts} ->
+        send(test_pid, {:http_opts, http_opts})
+        stream
+      end)
 
       # When
       got = Storage.stream_object(object_key, :test)
@@ -408,6 +414,11 @@ defmodule Tuist.StorageTest do
       # Then
       assert got == stream
       assert_received {^event_name, ^event_ref, %{}, %{object_key: ^object_key}}
+
+      # A chunk that stalls has to time out and be retried within its task.
+      assert_received {:download_opts, download_opts}
+      assert_received {:http_opts, http_opts}
+      assert Keyword.fetch!(download_opts, :timeout) >= 2 * Keyword.fetch!(http_opts, :receive_timeout)
     end
   end
 
@@ -1871,6 +1882,11 @@ defmodule Tuist.StorageTest do
         end
       end)
 
+      expect(ExAws.S3, :upload, fn source, bucket, key, opts ->
+        send(test_pid, {:upload_opts, opts})
+        Mimic.call_original(ExAws.S3, :upload, [source, bucket, key, opts])
+      end)
+
       # When
       Storage.upload([String.duplicate("a", 5 * 1024 * 1024)], "key", :test)
 
@@ -1879,6 +1895,10 @@ defmodule Tuist.StorageTest do
         assert_received {:http_request, ^expected_method, http_opts}
         assert Keyword.fetch!(http_opts, :finch) == Tuist.TransferFinch
       end
+
+      # A part that stalls for the whole receive timeout is retried within its task.
+      assert_received {:upload_opts, upload_opts}
+      assert Keyword.fetch!(upload_opts, :timeout) >= 2 * Environment.s3_receive_timeout(%{})
     end
 
     test "keeps HTTP options already present in the ExAws config" do

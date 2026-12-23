@@ -35,6 +35,11 @@ defmodule Tuist.Storage.ExpiredArtifacts do
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRunAttachment
 
+  # The store can take longer to remove a batch than the few seconds
+  # `Tuist.Storage` allows a delete by default. The task has time for a second
+  # attempt after one that stalled.
+  @delete_opts [receive_timeout: 30_000, task_timeout: 75_000]
+
   def delete_previews(%Account{} = account, batch_size, opts \\ []) do
     plan = RetentionPolicy.current_plan(account)
     cutoff = RetentionPolicy.cutoff(:preview_app_build, plan, Keyword.get(opts, :retention_days))
@@ -253,7 +258,7 @@ defmodule Tuist.Storage.ExpiredArtifacts do
   end
 
   defp delete_and_continue(%Account{} = account, object_keys, next_cursor, progress_cursor) do
-    case object_keys |> Enum.uniq() |> Storage.delete_objects(account) do
+    case object_keys |> Enum.uniq() |> Storage.delete_objects(account, @delete_opts) do
       :ok ->
         with :ok <- persist_progress_cursor(account, progress_cursor) do
           {:ok, next_cursor}

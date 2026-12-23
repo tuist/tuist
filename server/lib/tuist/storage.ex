@@ -21,6 +21,9 @@ defmodule Tuist.Storage do
   # single stall killed the whole download before any retry could run.
   @file_download_chunk_timeout to_timeout(minute: 3)
   @file_download_http_opts [receive_timeout: 15_000, pool_timeout: 5_000]
+  # The same holds for a streamed upload's parts, up to 32 MiB each: ExAws'
+  # default of 30s per part is less than one HTTP attempt may take.
+  @upload_part_timeout to_timeout(minute: 3)
   # `object_exists?/2` collapses every error into `false`, so the pool timeout
   # stays at the global default rather than turning pool contention into
   # "object not found".
@@ -248,8 +251,8 @@ defmodule Tuist.Storage do
           {config, bucket_name} = s3_config_and_bucket(actor)
 
           bucket_name
-          |> ExAws.S3.download_file(object_key, :memory)
-          |> ExAws.stream!(config)
+          |> ExAws.S3.download_file(object_key, :memory, timeout: @file_download_chunk_timeout)
+          |> ExAws.stream!(with_http_opts(config, @file_download_http_opts))
       end
 
     :telemetry.execute(
@@ -272,7 +275,7 @@ defmodule Tuist.Storage do
         # Its parts go through their own pool (`Tuist.Application`'s
         # `transfer_finch_pools/0`), so the connections that keep them stay few.
         source
-        |> ExAws.S3.upload(bucket_name, object_key)
+        |> ExAws.S3.upload(bucket_name, object_key, timeout: @upload_part_timeout)
         |> ExAws.request!(with_http_opts(config, finch: Tuist.TransferFinch))
     end
   end

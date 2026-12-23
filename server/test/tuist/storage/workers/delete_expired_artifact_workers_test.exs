@@ -61,7 +61,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
           app_build: retained_app_build
         })
 
-      stub(Storage, :delete_objects, fn object_keys, %{id: account_id} ->
+      stub(Storage, :delete_objects, fn object_keys, %{id: account_id}, _opts ->
         assert account_id == account.id
         send(self(), {:deleted, object_keys})
         :ok
@@ -97,7 +97,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
 
       expired_app_build_id = expired_app_build.id
 
-      stub(Storage, :delete_objects, fn object_keys, %{id: account_id} ->
+      stub(Storage, :delete_objects, fn object_keys, %{id: account_id}, _opts ->
         assert account_id == account.id
         send(self(), {:deleted, object_keys})
         :ok
@@ -150,7 +150,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
       newer_key =
         AppBuilds.storage_key(%{account_handle: account.name, project_handle: project.name, app_build: newer})
 
-      stub(Storage, :delete_objects, fn object_keys, _account ->
+      stub(Storage, :delete_objects, fn object_keys, _account, _opts ->
         send(self(), {:deleted, object_keys})
         :ok
       end)
@@ -217,7 +217,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
       })
       |> Repo.insert!()
 
-      stub(Storage, :delete_objects, fn object_keys, _account ->
+      stub(Storage, :delete_objects, fn object_keys, _account, _opts ->
         send(self(), {:deleted, object_keys})
         :ok
       end)
@@ -264,7 +264,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
 
       expired_build_key = Builds.build_storage_key(account.name, project.name, expired_build.id)
 
-      stub(Storage, :delete_objects, fn object_keys, %{id: account_id} ->
+      stub(Storage, :delete_objects, fn object_keys, %{id: account_id}, _opts ->
         assert account_id == account.id
         send(self(), {:deleted, object_keys})
         :ok
@@ -294,7 +294,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
       expired_build_key = Builds.build_storage_key(account.name, project.name, expired_build.id)
       expired_build_id = expired_build.id
 
-      stub(Storage, :delete_objects, fn object_keys, %{id: account_id} ->
+      stub(Storage, :delete_objects, fn object_keys, %{id: account_id}, _opts ->
         assert account_id == account.id
         send(self(), {:deleted, object_keys})
         :ok
@@ -550,8 +550,11 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
           file_name: other_attachment.file_name
         })
 
-      stub(Storage, :delete_objects, fn object_keys, %{id: account_id} ->
+      stub(Storage, :delete_objects, fn object_keys, %{id: account_id}, opts ->
         assert account_id == account.id
+        # A batch that stalls has to time out and be retried within its task.
+        assert opts[:task_timeout] >= 2 * opts[:receive_timeout]
+        assert opts[:receive_timeout] >= 30_000
         send(self(), {:deleted, object_keys})
         :ok
       end)
@@ -588,7 +591,7 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
         inserted_at: DateTime.utc_now() |> DateTime.add(-31, :day) |> DateTime.to_naive()
       )
 
-      stub(Storage, :delete_objects, fn object_keys, %{id: account_id} ->
+      stub(Storage, :delete_objects, fn object_keys, %{id: account_id}, _opts ->
         assert account_id == account.id
         assert object_keys == []
         :ok
