@@ -6,12 +6,60 @@ import { SandboxAPI, SandboxAPIError, type ExposedPort, type Sandbox } from './a
 const execFileAsync = promisify(execFile);
 
 export const T3_PORT = 3773;
-export const DEFAULT_NAME = 't3-code';
 
-export type OpenOptions = { server: string; account: string; name: string; retentionDays?: number };
-export type Opened = { sandboxId: string; url: string; pairingUrl: string; appLink: string; created: boolean };
+export type Platform = 'linux' | 'macos';
+export const PLATFORMS: readonly Platform[] = ['linux', 'macos'];
 
-// The image runs commands as root, where T3's own browser sandbox refuses to start.
+/** The sandbox a platform uses unless `--name` picks another. */
+export const defaultName = (platform: Platform) => (platform === 'linux' ? 't3-code' : 't3-code-macos');
+
+/** The environment name T3 Code shows for the sandbox: the platform, plus the name when it isn't the default. */
+export function environmentLabel(platform: Platform, name: string): string {
+  const label = platform === 'linux' ? 'Tuist Linux' : 'Tuist macOS';
+  return name === defaultName(platform) ? label : `${label} (${name})`;
+}
+
+/**
+ * How long a Mac runs T3 Code per `open`: the longest a command runs, and the lifetime the Mac gets
+ * to match. Macs aren't persistent, so the server is an ordinary command that keeps the Mac awake;
+ * once it ends the Mac pauses and archives with its files, and the next `open` resumes it.
+ */
+export const MAC_SESSION_SECONDS = 6 * 60 * 60;
+
+/**
+ * Agent credentials `open` hands the T3 server when they are set locally, so Claude needs no
+ * sign-in: an Anthropic API key, or the token `claude setup-token` prints for a subscription.
+ * Codex isn't among them: T3 runs its own Codex, which drops `OPENAI_API_KEY`, so it signs in
+ * from T3 Code's provider settings.
+ */
+export const FORWARDED_ENV = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] as const;
+
+export function forwardedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(FORWARDED_ENV.flatMap(name => (env[name]?.trim() ? [[name, env[name]!.trim()]] : [])));
+}
+
+export type OpenOptions = {
+  server: string;
+  account: string;
+  name: string;
+  platform: Platform;
+  retentionDays?: number;
+  /** Variables for the T3 server; used only when `open` starts it. */
+  env?: Record<string, string>;
+  /** Stop a running T3 server and start it again, to take a new label or credentials. */
+  restart?: boolean;
+};
+export type Opened = {
+  platform: Platform;
+  sandboxId: string;
+  label: string;
+  url: string;
+  pairingUrl: string;
+  appLink: string;
+  created: boolean;
+};
+
+// Linux images run commands as root, where T3's own browser sandbox refuses to start.
 const T3_ENV = 'export PATH="$HOME/.local/bin:$PATH" T3CODE_SERVER_BROWSER_SANDBOX=0';
 
 // Installs T3 Code once. The installer is the one t3.codes publishes; there is no npm package.
@@ -25,9 +73,16 @@ fi
 t3 --version`;
 
 // \`[t]3\` keeps pgrep from matching this script's own command line.
-export const serverRunningScript = `pgrep -f '[t]3 serve --host 0.0.0.0 --port ${T3_PORT}' >/dev/null && echo running || echo stopped`;
+const SERVER_PATTERN = `'[t]3 serve --host 0.0.0.0 --port ${T3_PORT}'`;
+export const serverRunningScript = `pgrep -f ${SERVER_PATTERN} >/dev/null && echo running || echo stopped`;
 
-export const serveCommand = `${T3_ENV}; exec t3 serve --host 0.0.0.0 --port ${T3_PORT}`;
+/** Stops the server and waits for its port to free up. */
+export const stopServerScript = `pkill -f ${SERVER_PATTERN} || true
+for attempt in $(seq 20); do pgrep -f ${SERVER_PATTERN} >/dev/null || exit 0; sleep 0.5; done
+pkill -9 -f ${SERVER_PATTERN} || true`;
+
+export const serveCommand = (label: string) =>
+  `${T3_ENV} T3CODE_ENVIRONMENT_LABEL=${shellQuote(label)}; exec t3 serve --host 0.0.0.0 --port ${T3_PORT}`;
 
 /** Mints a pairing token, waiting for a server that just started to answer. */
 export const pairScript = (label: string) => `${T3_ENV}
@@ -63,43 +118,66 @@ export function pairingURL(baseURL: string, token: string): string {
 export const appLink = (pairingUrl: string) => `t3code://pair?${new URLSearchParams([['pairingUrl', pairingUrl]])}`;
 
 /**
- * Finds or creates the persistent sandbox, installs T3 Code, starts `t3 serve` as a background
- * command, exposes its port with `wake`, and mints a pairing link. Running it again reuses the
- * sandbox and the server and only pairs another client.
+ * Finds or creates the sandbox, installs T3 Code, starts `t3 serve` and exposes its port, then
+ * mints a pairing link. On Linux the sandbox is persistent, the server a background command and
+ * the port wakes it, so it sleeps and wakes around T3 Code. A Mac can't be persistent, so its
+ * server runs for `MAC_SESSION_SECONDS` and the next `open` resumes the Mac and starts it again.
+ * Running it again reuses the sandbox and a running server and only pairs another client.
  */
 export async function open(options: OpenOptions, log: (message: string) => void): Promise<Opened> {
   const api = new SandboxAPI(options.server, options.account);
+  const macos = options.platform === 'macos';
+  const label = environmentLabel(options.platform, options.name);
   let sandbox = await api.find(options.name);
   const created = !sandbox;
   if (!sandbox) {
-    log(`Creating persistent Linux sandbox ${options.name} in ${options.account}...`);
-    sandbox = await api.request<Sandbox>('POST', '', {
-      name: options.name,
-      platform: 'linux',
-      persistent: true,
-      ...(options.retentionDays ? { retention_days: options.retentionDays } : {}),
-    });
-  } else if (!sandbox.persistent || sandbox.platform !== 'linux') {
+    log(`Creating ${macos ? 'macOS' : 'persistent Linux'} sandbox ${options.name} in ${options.account}...`);
+    sandbox = await api.request<Sandbox>(
+      'POST',
+      '',
+      macos
+        ? { name: options.name, platform: 'darwin', lifetime_seconds: MAC_SESSION_SECONDS }
+        : {
+            name: options.name,
+            platform: 'linux',
+            persistent: true,
+            ...(options.retentionDays ? { retention_days: options.retentionDays } : {}),
+          },
+    );
+  } else if (macos ? sandbox.platform !== 'darwin' : !sandbox.persistent || sandbox.platform !== 'linux') {
     throw new Error(
-      `Sandbox ${options.name} (${sandbox.id}) is not a persistent Linux sandbox, so it can't sleep and wake for T3 Code. Pick another --name.`,
+      macos
+        ? `Sandbox ${options.name} (${sandbox.id}) is not a macOS sandbox. Pick another --name.`
+        : `Sandbox ${options.name} (${sandbox.id}) is not a persistent Linux sandbox, so it can't sleep and wake for T3 Code. Pick another --name.`,
     );
   }
 
-  log('Installing T3 Code...');
+  // The exec resumes a sleeping sandbox, which on a Mac restores its files but not its processes.
+  log(`Installing T3 Code${macos && !created ? ' (resuming the Mac first)' : ''}...`);
   const installed = await api.exec(sandbox.id, installScript, 300_000);
   if (installed.exitCode !== 0) throw new Error(`Installing T3 Code failed:\n${installed.stderr.trim()}`);
   log(`T3 Code ${installed.stdout.trim().split('\n').pop()}`);
 
+  if (options.restart) await api.exec(sandbox.id, stopServerScript);
   const running = await api.exec(sandbox.id, serverRunningScript);
   if (running.stdout.trim() !== 'running') {
     log('Starting the T3 Code server...');
-    // Background: no timeout, and it lets the sandbox sleep; the server carries on when it wakes.
-    await api.request('POST', `/${sandbox.id}/commands`, { id: crypto.randomUUID(), command: serveCommand, background: true });
+    const command = { id: crypto.randomUUID(), command: serveCommand(label), ...(options.env ? { env: options.env } : {}) };
+    if (macos) {
+      // An ordinary command keeps the Mac awake; the lifetime ends with it.
+      await api.request('POST', `/${sandbox.id}/extend`, { lifetime_seconds: MAC_SESSION_SECONDS });
+      await api.request('POST', `/${sandbox.id}/commands`, { ...command, timeout_ms: MAC_SESSION_SECONDS * 1000 });
+    } else {
+      // Background: no timeout, and it lets the sandbox sleep; the server carries on when it wakes.
+      await api.request('POST', `/${sandbox.id}/commands`, { ...command, background: true });
+    }
+  } else if (options.env && Object.keys(options.env).length > 0) {
+    log('The T3 Code server was already running, so it keeps the credentials it started with. --restart hands it yours.');
   }
 
   // Public, because the T3 Code app can't sign in to Tuist; T3's pairing guards the server.
-  // `cross_origin`, because the app connects from its own window.
-  const exposePath = `/${sandbox.id}/ports/${T3_PORT}?visibility=public&wake=true`;
+  // `cross_origin`, because the app connects from its own window. Only a persistent sandbox wakes.
+  const exposePath = `/${sandbox.id}/ports/${T3_PORT}?visibility=public${macos ? '' : '&wake=true'}`;
   let port: ExposedPort;
   try {
     port = await api.request<ExposedPort>('PUT', `${exposePath}&cross_origin=true`);
@@ -114,11 +192,11 @@ export async function open(options: OpenOptions, log: (message: string) => void)
   const paired = await api.exec(sandbox.id, pairScript(`Tuist (${hostname()})`), 120_000);
   if (paired.exitCode !== 0) throw new Error(`T3 Code didn't pair:\n${(paired.stderr || paired.stdout).trim()}`);
   const pairingUrl = pairingURL(port.url, pairingToken(paired.stdout));
-  return { sandboxId: sandbox.id, url: port.url, pairingUrl, appLink: appLink(pairingUrl), created };
+  return { platform: options.platform, sandboxId: sandbox.id, label, url: port.url, pairingUrl, appLink: appLink(pairingUrl), created };
 }
 
 /** Deletes the named sandbox, with T3 Code's threads and the repositories in it. */
-export async function remove(options: OpenOptions): Promise<string | undefined> {
+export async function remove(options: Pick<OpenOptions, 'server' | 'account' | 'name'>): Promise<string | undefined> {
   const api = new SandboxAPI(options.server, options.account);
   const sandbox = await api.find(options.name);
   if (!sandbox) return undefined;

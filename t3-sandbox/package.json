@@ -1,7 +1,7 @@
 {
   "name": "@tuist/t3-sandbox",
   "version": "0.0.0",
-  "description": "Run T3 Code on a persistent Tuist Linux sandbox that sleeps when idle and wakes when T3 Code reconnects",
+  "description": "Run T3 Code on Tuist Linux and macOS sandboxes: a persistent Linux sandbox that sleeps and wakes with T3 Code, and a Mac for Xcode work",
   "type": "module",
   "license": "MIT",
   "engines": {
