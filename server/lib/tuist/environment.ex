@@ -758,6 +758,18 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  How many actions a macOS execution VM runs at once
+  (`TUIST_REMOTE_EXECUTION_MACOS_SLOTS`, 2 to 8: an 8 GB action takes two),
+  3 when unset or invalid.
+  """
+  def remote_execution_macos_slots do
+    case Integer.parse(System.get_env("TUIST_REMOTE_EXECUTION_MACOS_SLOTS", "")) do
+      {slots, ""} when slots in 2..8 -> slots
+      _ -> 3
+    end
+  end
+
+  @doc """
   The placement apply budgets an operator has written, as counts keyed by the
   name of the proposal kind they were written for.
 

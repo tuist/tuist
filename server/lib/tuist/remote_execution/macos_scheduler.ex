@@ -6,7 +6,8 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
 
   A Mac runs at most two macOS VMs and takes tens of seconds to boot one, so
   a macOS execution VM is not single-use. It belongs to one project and one
-  Xcode, runs up to three actions at a time (an 8 GB action takes two of its
+  Xcode, runs up to three actions at a time by default
+  (`Environment.remote_execution_macos_slots/0`; an 8 GB action takes two of its
   slots), and is retired when it has been idle for two minutes, after an
   hour, after 1,000 actions, or as soon as its executor asks to be drained.
   Each action runs as its own user inside the VM
@@ -23,6 +24,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   """
   use GenServer, restart: :temporary
 
+  alias Tuist.Environment
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.VMs
   alias Tuist.Sandboxes.Xcode
@@ -31,7 +33,6 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
 
   @supervisor Tuist.RemoteExecution.Schedulers
   @tasks Tuist.RemoteExecution.Tasks
-  @slots 3
   @slot_memory_gb 4
   @idle_retire_ms 120_000
   @max_age_ms 3_600_000
@@ -321,14 +322,16 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   defp free_vm(state, op) do
     state.vms
     |> Map.values()
-    |> Enum.filter(&(&1.state == :ready and &1.key == vm_key(op) and &1.busy + op.slots <= @slots))
+    |> Enum.filter(&(&1.state == :ready and &1.key == vm_key(op) and &1.busy + op.slots <= vm_slots()))
     # The busiest VM first, so the others go idle and retire.
     |> Enum.max_by(& &1.busy, fn -> nil end)
   end
 
   defp vm_key(op), do: {op.project_id, op.template}
 
-  # One VM is prepared per three waiting slots of a key, less those its
+  defp vm_slots, do: Environment.remote_execution_macos_slots()
+
+  # One VM is prepared per VM's worth of waiting slots of a key, less those its
   # preparing VMs will bring, a few at a time.
   defp prepare(state) do
     preparing = Enum.count(state.vms, fn {_id, vm} -> vm.state == :creating end)
@@ -339,7 +342,8 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
       |> Enum.group_by(&vm_key/1)
       |> Enum.flat_map(fn {key, ops} ->
         coming = Enum.count(state.vms, fn {_id, vm} -> vm.key == key and vm.state == :creating end)
-        missing = div(Enum.sum_by(ops, & &1.slots) + @slots - 1, @slots) - coming
+        slots = vm_slots()
+        missing = div(Enum.sum_by(ops, & &1.slots) + slots - 1, slots) - coming
         List.duplicate(hd(ops), max(missing, 0))
       end)
       |> Enum.take(max(@max_preparing - preparing, 0))
@@ -542,7 +546,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
       lifetime_ms: now_ms() - vm.started_mono,
       actions: vm.actions,
       slot_ms: vm.slot_ms,
-      slots: @slots,
+      slots: vm_slots(),
       drained: vm.state == :draining
     )
 
