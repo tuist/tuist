@@ -4,6 +4,7 @@ defmodule TuistWeb.API.CacheController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Accounts
+  alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.API.Pipeline
@@ -387,6 +388,7 @@ defmodule TuistWeb.API.CacheController do
            }
          }},
       unauthorized: {"You need to be authenticated to access this resource", "application/json", Error},
+      forbidden: {"The credential has no cache access", "application/json", Error},
       payment_required: {"The account has exhausted its plan's free tier", "application/json", Error}
     }
   )
@@ -406,18 +408,58 @@ defmodule TuistWeb.API.CacheController do
         {:ok, token, claims} =
           Cache.issue_cache_token(subject, scope: params[:full_handle], origin: RemoteIp.origin(conn), ttl: ttl)
 
-        json(
-          conn,
-          Map.merge(
-            %{token: token, expires_in: ttl},
-            writable(params[:full_handle], claims)
+        if grants_nothing?(claims, params[:full_handle]) do
+          conn
+          |> put_status(:forbidden)
+          |> json(%{message: no_cache_access_message(subject, params[:full_handle])})
+        else
+          json(
+            conn,
+            Map.merge(
+              %{token: token, expires_in: ttl},
+              writable(params[:full_handle], claims)
+            )
           )
-        )
+        end
 
       account ->
         render_free_tier_exhausted(conn, account)
     end
   end
+
+  # A token without grants only fails later, on the cache node, which can't say
+  # what the credential lacks. An unscoped token whose accounts are all over the
+  # free tier is still minted: it carries the billing refusal nodes answer with.
+  defp grants_nothing?(%{"cache_grants" => grants} = claims, full_handle) do
+    no_grants? =
+      Enum.all?(grants, fn {_kind, actions} -> Enum.all?(actions, fn {_action, handles} -> handles == [] end) end)
+
+    no_grants? and (scoped?(full_handle) or claims["cache_payment_required"] == [])
+  end
+
+  # Answers the same for a project the credential can't reach and one that
+  # doesn't exist, because `full_handle` is caller-controlled.
+  defp no_cache_access_message(subject, full_handle) do
+    cond do
+      lacks_project_cache_scopes?(subject) ->
+        "The token in use has no access to the project cache. It needs the scopes 'project:cache:read' and 'project:cache:write', or the 'ci' scope. Create a token with those scopes and try again."
+
+      scoped?(full_handle) ->
+        "The credentials in use can't access the cache of '#{full_handle}', or the project doesn't exist."
+
+      true ->
+        "The credentials in use can't access any cache."
+    end
+  end
+
+  defp lacks_project_cache_scopes?(%AuthenticatedAccount{scopes: scopes}) do
+    expanded = AccountToken.expand_scopes(scopes)
+    "project:cache:read" not in expanded and "project:cache:write" not in expanded
+  end
+
+  defp lacks_project_cache_scopes?(_subject), do: false
+
+  defp scoped?(full_handle), do: is_binary(full_handle) and String.trim(full_handle) != ""
 
   # A cache token minted with an account token that cannot be refreshed, such
   # as one exchanged for a workload identity or a sandbox command (five

@@ -825,6 +825,52 @@ defmodule TuistWeb.API.CacheControllerTest do
       assert claims["cache_grants"]["project"]["write"] == []
     end
 
+    test "names the missing scopes when an account token has no project cache access", %{conn: conn} do
+      # Given
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account: organization.account, preload: [:account])
+
+      conn =
+        Plug.Conn.assign(conn, :current_subject, %AuthenticatedAccount{
+          account: organization.account,
+          scopes: ["account:cache:read", "account:cache:write"],
+          all_projects: true
+        })
+
+      # When
+      conn = post(conn, ~p"/api/cache/token?full_handle=#{"#{project.account.name}/#{project.name}"}")
+
+      # Then
+      message = json_response(conn, 403)["message"]
+      assert message =~ "project:cache:read"
+      assert message =~ "project:cache:write"
+    end
+
+    test "names the project when an account token with cache scopes is restricted to another one", %{conn: conn} do
+      # Given
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      allowed = ProjectsFixtures.project_fixture(account: organization.account, preload: [:account])
+      other = ProjectsFixtures.project_fixture(account: organization.account, preload: [:account])
+
+      conn =
+        Plug.Conn.assign(conn, :current_subject, %AuthenticatedAccount{
+          account: organization.account,
+          scopes: ["ci"],
+          all_projects: false,
+          project_ids: [allowed.id]
+        })
+
+      handle = "#{other.account.name}/#{other.name}"
+
+      # When
+      conn = post(conn, ~p"/api/cache/token?full_handle=#{handle}")
+
+      # Then
+      message = json_response(conn, 403)["message"]
+      assert message =~ handle
+      refute message =~ "scope"
+    end
+
     test "omits writability from a token that is not scoped to one project", %{conn: conn} do
       # Given
       organization = AccountsFixtures.organization_fixture()
@@ -920,12 +966,31 @@ defmodule TuistWeb.API.CacheControllerTest do
       outsider = AccountsFixtures.user_fixture(preload: [:account])
       conn = Authentication.put_current_user(conn, outsider)
 
-      # When
-      conn =
-        post(conn, ~p"/api/cache/token?#{[full_handle: "#{blocked.account.name}/#{project.name}"]}")
+      refusal = fn full_handle ->
+        message = conn |> post(~p"/api/cache/token?#{[full_handle: full_handle]}") |> json_response(403)
+        String.replace(message["message"], full_handle, "HANDLE")
+      end
 
       # Then
-      assert json_response(conn, 200)["token"]
+      assert refusal.("#{blocked.account.name}/#{project.name}") == refusal.("missing-account/missing-project")
+    end
+
+    test "still mints an unscoped token carrying the refusal when every account is over the free tier", %{conn: conn} do
+      # Given
+      user =
+        AccountsFixtures.user_fixture(
+          current_month_cache_requests: UsagePricing.included_requests(),
+          preload: [:account]
+        )
+
+      conn = Authentication.put_current_user(conn, user)
+
+      # When
+      conn = post(conn, ~p"/api/cache/token")
+
+      # Then
+      {:ok, claims} = Tuist.CacheGuardian.decode_and_verify(json_response(conn, 200)["token"])
+      assert claims["cache_payment_required"] == [user.account.name]
     end
 
     test "still mints a token while the account is under the free tier", %{conn: conn} do
