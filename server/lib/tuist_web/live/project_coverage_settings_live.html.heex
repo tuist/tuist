@@ -1,0 +1,356 @@
+<div id="project-coverage-settings">
+  <h1 data-part="title">
+    {@selected_project.name}
+  </h1>
+
+  <.tab_menu_horizontal>
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_projects", "General")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings"}
+    />
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_projects", "Integrations")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/integrations"}
+    />
+    <.tab_menu_horizontal_item
+      :if={Tuist.Projects.Project.xcode_project?(@selected_project)}
+      label={dgettext("dashboard_projects", "Notifications")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/notifications"}
+    />
+    <.tab_menu_horizontal_item
+      :if={Tuist.Projects.Project.supports_bundles?(@selected_project)}
+      label={dgettext("dashboard_projects", "Bundles")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/bundles"}
+    />
+    <.tab_menu_horizontal_item
+      :if={TuistWeb.ProjectTestSelectionSettingsLive.enabled?(@selected_project)}
+      label={dgettext("dashboard_projects", "Test selection")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/test-selection"}
+    />
+    <.tab_menu_horizontal_item
+      :if={Tuist.Tests.Coverage.Gates.available?(@selected_project)}
+      label={dgettext("dashboard_projects", "Code coverage")}
+      selected={true}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/coverage"}
+    />
+  </.tab_menu_horizontal>
+
+  <h2 data-part="subtitle">
+    {dgettext("dashboard_projects", "Code coverage")}
+  </h2>
+
+  <.alert
+    :if={!@has_vcs_connection}
+    status="information"
+    type="secondary"
+    size="medium"
+    data-part="github-connect-alert"
+    title={
+      dgettext(
+        "dashboard_projects",
+        "Connect the Tuist GitHub App to enable coverage check runs on PRs."
+      )
+    }
+  >
+    <:action>
+      <.link_button
+        href={~p"/#{@selected_account.name}/settings/integrations"}
+        target="_blank"
+        label={dgettext("dashboard_projects", "Connect GitHub")}
+        variant="secondary"
+      >
+        <:icon_right><.external_link /></:icon_right>
+      </.link_button>
+    </:action>
+  </.alert>
+
+  <.toggle
+    id="coverage-gate-toggle"
+    label={dgettext("dashboard_projects", "Code coverage gate")}
+    description={
+      dgettext(
+        "dashboard_projects",
+        "Check the coverage of every pull request. While off, pull requests get no coverage check and your rules are kept. If the check is required in GitHub, remove that requirement before turning this off."
+      )
+    }
+    checked={@enabled}
+    data-on-checked-change="toggle_gate"
+  />
+
+  <.card_section :if={@enabled} data-part="coverage-rules-card-section">
+    <div data-part="header">
+      <div data-part="title-group">
+        <span data-part="title">
+          {dgettext("dashboard_projects", "Pull request gate rules")}
+        </span>
+        <span data-part="subtitle">
+          {dgettext(
+            "dashboard_projects",
+            "Tuist checks these rules on every pull request and reports them as the %{check} check on GitHub. A module's rule applies when the pull request touches the module.",
+            check: @check_name
+          )}
+        </span>
+      </div>
+    </div>
+    <div data-part="content">
+      <div data-part="alert-section">
+        <div data-part="subsection-header">
+          <h3 data-part="subsection-title">{dgettext("dashboard_projects", "Rules")}</h3>
+          <.rule_modal
+            rule={%Rule{}}
+            edited_rule={@edited_rule}
+            form={@rule_form}
+            errors={@rule_errors}
+            target={@rule_target}
+          >
+            <:trigger :let={attrs}>
+              <.button
+                label={dgettext("dashboard_projects", "Add rule")}
+                variant="secondary"
+                size="medium"
+                phx-click="open_rule_modal"
+                {attrs}
+              />
+            </:trigger>
+          </.rule_modal>
+        </div>
+        <.table
+          id="coverage-rules-table"
+          rows={@rules}
+          row_key={fn rule -> "coverage-rule-#{rule.id}" end}
+        >
+          <:col :let={rule} label={dgettext("dashboard_projects", "Applies to")}>
+            <.text_cell
+              :if={rule.module == ""}
+              label={dgettext("dashboard_projects", "The project")}
+            />
+            <.badge_cell
+              :if={rule.module != ""}
+              label={rule.module}
+              color="information"
+              style="light-fill"
+            />
+          </:col>
+          <:col :let={rule} label={dgettext("dashboard_projects", "Minimum coverage")}>
+            <.text_cell label={
+              levels_label(rule.total_minimum_fail, rule.total_minimum_warn, "%")
+            } />
+          </:col>
+          <:col :let={rule} label={dgettext("dashboard_projects", "Coverage drop (points)")}>
+            <.text_cell label={levels_label(rule.total_drop_fail, rule.total_drop_warn, "")} />
+          </:col>
+          <:col :let={rule} label={dgettext("dashboard_projects", "Minimum patch coverage")}>
+            <.text_cell label={
+              levels_label(rule.patch_minimum_fail, rule.patch_minimum_warn, "%")
+            } />
+          </:col>
+          <:col :let={rule} label="">
+            <.button_cell>
+              <:button>
+                <.rule_modal
+                  rule={rule}
+                  edited_rule={@edited_rule}
+                  form={@rule_form}
+                  errors={@rule_errors}
+                  target={@rule_target}
+                >
+                  <:trigger :let={attrs}>
+                    <.button
+                      icon_only
+                      size="small"
+                      variant="secondary"
+                      aria-label={dgettext("dashboard_projects", "Edit rule")}
+                      phx-click="open_rule_modal"
+                      phx-value-id={rule.id}
+                      {attrs}
+                    >
+                      <.icon name="pencil" />
+                    </.button>
+                  </:trigger>
+                </.rule_modal>
+              </:button>
+              <:button>
+                <.button
+                  icon_only
+                  size="small"
+                  variant="secondary"
+                  aria-label={dgettext("dashboard_projects", "Remove rule")}
+                  phx-click="delete_rule"
+                  phx-value-id={rule.id}
+                >
+                  <.icon name="trash" />
+                </.button>
+              </:button>
+            </.button_cell>
+          </:col>
+          <:empty_state>
+            <.table_empty_state
+              icon="bell"
+              title={dgettext("dashboard_projects", "No coverage rules")}
+              subtitle={
+                dgettext(
+                  "dashboard_projects",
+                  "Pull requests get no coverage check until you add a rule for the project or a module"
+                )
+              }
+            />
+          </:empty_state>
+        </.table>
+      </div>
+    </div>
+  </.card_section>
+
+  <.card_section :if={@enabled} data-part="coverage-approvals-card-section">
+    <div data-part="header">
+      <div data-part="title-group">
+        <span data-part="title">{dgettext("dashboard_projects", "Approvals")}</span>
+        <span data-part="subtitle">
+          {dgettext(
+            "dashboard_projects",
+            "Choose who can accept a pull request whose coverage check failed."
+          )}
+        </span>
+      </div>
+    </div>
+    <div
+      class="policy-options"
+      data-part="policy-options"
+      role="radiogroup"
+      aria-label={dgettext("dashboard_projects", "Who can accept")}
+    >
+      <button
+        :for={policy <- [:everyone, :selected]}
+        id={"coverage-approval-policy-#{policy}"}
+        type="button"
+        data-part="policy-option"
+        data-selected={to_string(@approval_policy == policy)}
+        role="radio"
+        aria-checked={to_string(@approval_policy == policy)}
+        phx-click="select_approval_policy"
+        phx-value-policy={policy}
+      >
+        <span data-part="option-header">
+          <span data-part="control" aria-hidden="true"></span>
+          <span data-part="body">
+            <span data-part="label">{approval_policy_label(policy)}</span>
+            <span data-part="description">{approval_policy_description(policy)}</span>
+          </span>
+        </span>
+      </button>
+    </div>
+
+    <div
+      :if={@approval_policy == :selected}
+      data-part="approvers-section"
+    >
+      <div data-part="approvers-header">
+        <h3 data-part="approvers-title">{dgettext("dashboard_projects", "Approvers")}</h3>
+        <.modal
+          id="add-approver-modal"
+          title={dgettext("dashboard_projects", "Add approver")}
+          description={
+            dgettext(
+              "dashboard_projects",
+              "This person can accept a failed coverage check, from the check run on a pull request."
+            )
+          }
+          header_size="large"
+          on_dismiss="close_add_approver_modal"
+        >
+          <:trigger :let={attrs}>
+            <.button
+              label={dgettext("dashboard_projects", "Add approver")}
+              variant="secondary"
+              size="medium"
+              disabled={!@has_vcs_connection}
+              phx-click="open_add_approver_modal"
+              {attrs}
+            />
+          </:trigger>
+          <.content_divider />
+          <div data-part="alert-form">
+            <div data-part="schedule-row">
+              <label data-part="schedule-label">
+                {dgettext("dashboard_projects", "GitHub username")}
+              </label>
+              <.text_input
+                type="basic"
+                id="add-approver-handle"
+                name="github_handle"
+                value={@approver_handle}
+                placeholder="octocat"
+                phx-keyup="update_approver_handle"
+                phx-debounce="300"
+              />
+            </div>
+            <.hint_text :if={@approver_error} label={@approver_error} variant="destructive" />
+          </div>
+          <.content_divider />
+          <:footer>
+            <.modal_footer>
+              <:action>
+                <.button
+                  type="button"
+                  label={dgettext("dashboard_projects", "Cancel")}
+                  variant="secondary"
+                  phx-click="close_add_approver_modal"
+                />
+              </:action>
+              <:action>
+                <.button
+                  type="button"
+                  label={dgettext("dashboard_projects", "Add")}
+                  variant="primary"
+                  disabled={String.trim(@approver_handle) == ""}
+                  phx-click="add_approver"
+                />
+              </:action>
+            </.modal_footer>
+          </:footer>
+        </.modal>
+      </div>
+      <.table
+        id="coverage-approvers-table"
+        rows={@approvers}
+        row_key={fn approver -> "coverage-approver-#{approver.id}" end}
+      >
+        <:col :let={approver} label={dgettext("dashboard_projects", "GitHub username")}>
+          <.text_cell label={"@#{approver.github_handle}"} />
+        </:col>
+        <:col :let={approver}>
+          <.button_cell>
+            <:button>
+              <.button
+                icon_only
+                size="small"
+                variant="secondary"
+                aria-label={dgettext("dashboard_projects", "Remove approver")}
+                phx-click="delete_approver"
+                phx-value-id={approver.id}
+              >
+                <.icon name="trash" />
+              </.button>
+            </:button>
+          </.button_cell>
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            icon="users"
+            title={dgettext("dashboard_projects", "No approvers")}
+            subtitle={
+              dgettext(
+                "dashboard_projects",
+                "Nobody can accept a failed coverage check until a GitHub username is added"
+              )
+            }
+          />
+        </:empty_state>
+      </.table>
+    </div>
+  </.card_section>
+</div>

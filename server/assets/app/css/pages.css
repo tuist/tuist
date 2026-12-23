@@ -47,6 +47,7 @@
 @import "./pages/project_notifications.css";
 @import "./pages/project_settings.css";
 @import "./pages/project_test_selection_settings.css";
+@import "./pages/project_coverage_settings.css";
 @import "./pages/account_workload_identities.css";
 @import "./pages/run_detail.css";
 @import "./pages/runner_job.css";

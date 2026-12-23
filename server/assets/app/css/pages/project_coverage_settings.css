@@ -1,0 +1,48 @@
+/* The page's layout, notice, cards and approvals are the Bundles tab's
+   (project_bundle_settings.css). Only the checks in a rule's dialog are its own. */
+#project-coverage-settings {
+  /* The Bundles dialog spaces its form with a description this one doesn't have. */
+  & .noora-modal[data-threshold-modal] [data-part="alert-form"] {
+    padding-top: var(--noora-spacing-9);
+  }
+
+  & [data-part="rule"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-5);
+  }
+
+  & [data-part="rule-text"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="rule-title"] {
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-large);
+  }
+
+  & [data-part="rule-description"] {
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  }
+
+  & [data-part="rule-fields"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--noora-spacing-5);
+
+    & > [data-part="rule-field"] {
+      flex: 1 1 0;
+      min-width: 120px;
+
+      & .noora-text-input,
+      & .noora-text-input input {
+        width: 100%;
+        min-width: 0;
+      }
+    }
+  }
+}

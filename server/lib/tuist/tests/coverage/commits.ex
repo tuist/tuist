@@ -39,6 +39,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.ExcludedPaths
   alias Tuist.Tests.Coverage.GapReasons
+  alias Tuist.Tests.Coverage.Gates
   alias Tuist.Tests.Coverage.Instrumentation
   alias Tuist.Tests.Coverage.Reported
   alias Tuist.Tests.Coverage.RunInputs
@@ -221,6 +222,7 @@ defmodule Tuist.Tests.Coverage.Commits do
 
       # The pull request comment reports a commit's coverage once complete.
       VCS.enqueue_coverage_pull_request_comment(project, summary)
+      Gates.enqueue(project, summary)
 
       summary
     end
@@ -675,11 +677,14 @@ defmodule Tuist.Tests.Coverage.Commits do
          ],
          summary when summary != :wait <- recompute(project, sha, opts) do
       with {:incomplete, missing} <- status, do: CommitWorker.enqueue_follow_up(project.id, sha, missing)
+      # No run measured the commit so far. Its check still has to report.
+      if is_nil(summary), do: Gates.enqueue_unmeasured(project, sha)
       summary
     else
       :wait ->
         write(project, sha, nil, complete: true)
         CommitWorker.enqueue(project.id, sha)
+        Gates.enqueue_unmeasured(project, sha)
         nil
     end
   end
@@ -705,8 +710,9 @@ defmodule Tuist.Tests.Coverage.Commits do
   run that reports later joins the figure and the commit stays complete, and a
   signal that arrives later replaces `inferred`.
 
-  The pull request comment is only updated for a commit that ran in the last
-  day, so completing older ones comments on no pull request long finished.
+  The pull request comment and check are only updated for a commit that ran in
+  the last day, so completing older ones reports on no pull request long
+  finished.
   """
   def complete_quiet(opts \\ []) do
     opts
@@ -760,8 +766,11 @@ defmodule Tuist.Tests.Coverage.Commits do
     summary = summary(project_id, sha)
     if Deltas.complete?(summary), do: Deltas.enqueue(project_id, sha)
 
-    if DateTime.diff(DateTime.utc_now(), summary.ran_at) < @quiet_comment_seconds,
-      do: project_id |> Tuist.Projects.get_project_by_id() |> VCS.enqueue_coverage_pull_request_comment(summary)
+    if DateTime.diff(DateTime.utc_now(), summary.ran_at) < @quiet_comment_seconds do
+      project = Tuist.Projects.get_project_by_id(project_id)
+      VCS.enqueue_coverage_pull_request_comment(project, summary)
+      Gates.enqueue(project, summary)
+    end
   end
 
   @compared_commits 20
@@ -980,7 +989,8 @@ defmodule Tuist.Tests.Coverage.Commits do
   (`Tuist.Environment.coverage_commit_retention_days/1`), by when the commit
   was made: a pull request's own commits after `pull_requests` days, every
   other commit after `commits` days, and completion signals no run ever
-  followed after `pull_requests` days. Returns how many commits went.
+  followed and the pull requests' checks (`Gates.prune_checks/1`) after
+  `pull_requests` days. Returns how many commits went.
   """
   def prune(retention \\ Tuist.Environment.coverage_commit_retention_days()) do
     now = DateTime.utc_now()
@@ -1004,6 +1014,7 @@ defmodule Tuist.Tests.Coverage.Commits do
       )
 
     Repo.delete_all(from(c in @pending_completions, where: c.inserted_at < ^pull_requests_cutoff))
+    Gates.prune_checks(pull_requests_cutoff)
 
     count
   end
@@ -1510,28 +1521,45 @@ defmodule Tuist.Tests.Coverage.Commits do
       measured = project.id |> report_paths(commit.test_run_ids) |> MapSet.new()
       measured = MapSet.union(measured, MapSet.new(Reported.unbuilt_paths(project, commit, measured, excluded)))
 
-      extensions =
-        measured
-        |> Enum.map(&Path.extname/1)
-        |> Enum.reject(&(&1 == ""))
-        |> Enum.uniq()
+      case extensions(measured) do
+        [] ->
+          []
 
-      if extensions == [] do
-        []
-      else
-        pattern = ExcludedPaths.pattern(Enum.map(extensions, &("**/*" <> &1)))
-        listed = repository_id |> GitHistory.commit_files(sha, match: pattern) |> Enum.map(& &1.path)
-        excluded_regex = ExcludedPaths.compile(excluded)
-        manifests = ExcludedPaths.compile(ExcludedPaths.pattern(@manifest_globs))
-
-        Enum.filter(listed, fn path ->
-          not MapSet.member?(measured, path) and not ExcludedPaths.excluded?(manifests, path) and
-            not ExcludedPaths.excluded?(excluded_regex, path)
-        end)
+        extensions ->
+          pattern = ExcludedPaths.pattern(Enum.map(extensions, &("**/*" <> &1)))
+          listed = repository_id |> GitHistory.commit_files(sha, match: pattern) |> Enum.map(& &1.path)
+          without_coverage(listed, measured, excluded)
       end
     else
       []
     end
+  end
+
+  @doc """
+  The source files among `paths` that no run of the published commit
+  (`summary/2`) reported, by the rules `unmeasured_files_count` follows:
+  files that share an extension with something the runs did report, less
+  build manifests and the project's excluded paths.
+  """
+  def unmeasured_among(project_id, summary, paths) do
+    measured = project_id |> report_paths(summary.test_run_ids) |> MapSet.new()
+    extensions = extensions(measured)
+
+    paths
+    |> Enum.filter(&(Path.extname(&1) in extensions))
+    |> without_coverage(measured, Coverage.excluded(project_id, []))
+  end
+
+  defp extensions(paths), do: paths |> Enum.map(&Path.extname/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
+
+  defp without_coverage(paths, measured, excluded) do
+    excluded = ExcludedPaths.compile(excluded)
+    manifests = ExcludedPaths.compile(ExcludedPaths.pattern(@manifest_globs))
+
+    Enum.reject(paths, fn path ->
+      MapSet.member?(measured, path) or ExcludedPaths.excluded?(manifests, path) or
+        ExcludedPaths.excluded?(excluded, path)
+    end)
   end
 
   # Every path the runs reported, product and test code alike: a test file

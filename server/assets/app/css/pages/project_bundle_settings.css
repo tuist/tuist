@@ -1,4 +1,5 @@
-#project-bundle-settings {
+#project-bundle-settings,
+#project-coverage-settings {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-9);
@@ -21,7 +22,9 @@
   }
 
   & > [data-part="bundle-thresholds-card-section"],
-  & > [data-part="bundle-approvals-card-section"] {
+  & > [data-part="bundle-approvals-card-section"],
+  & > [data-part="coverage-rules-card-section"],
+  & > [data-part="coverage-approvals-card-section"] {
     display: flex;
     flex-direction: column;
     gap: var(--noora-spacing-6);
@@ -194,7 +197,8 @@
     padding-top: var(--noora-spacing-9);
   }
 
-  & #thresholds-table {
+  & #thresholds-table,
+  & #coverage-rules-table {
     margin-top: var(--noora-spacing-4);
 
     & [data-part="cell"][data-type="button"] {
@@ -203,7 +207,9 @@
       justify-content: flex-end;
       gap: var(--noora-spacing-2);
     }
+  }
 
+  & #thresholds-table {
     & th:first-child {
       width: 20%;
     }
@@ -213,7 +219,8 @@
     }
   }
 
-  & > [data-part="bundle-approvals-card-section"] {
+  & > [data-part="bundle-approvals-card-section"],
+  & > [data-part="coverage-approvals-card-section"] {
     /* The card is already a flex column with a gap, so the shared header
        padding would double the space under this card's header. */
     & > [data-part="header"] {
@@ -241,7 +248,8 @@
     }
   }
 
-  & #bundle-size-approvers-table {
+  & #bundle-size-approvers-table,
+  & #coverage-approvers-table {
     & [data-part="cell"][data-type="button"] {
       display: flex;
       flex-direction: row;

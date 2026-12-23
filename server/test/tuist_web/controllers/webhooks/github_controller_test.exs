@@ -12,6 +12,8 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
   alias Tuist.Snapshots.Build
+  alias Tuist.Tests.Coverage.Gates
+  alias Tuist.Tests.Coverage.Gates.Approver
   alias Tuist.VCS
   alias Tuist.VCS.GitHubAppInstallation
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -1750,6 +1752,80 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       assert approved_by(github_com_build) == "trusted-reviewer"
       assert approved_by(ghes_build) == "trusted-reviewer"
+    end
+
+    test "accepts a failed coverage check only for its own installation, repository and approvers",
+         %{conn: conn, attacker: attacker, victim: victim, victim_installation_id: victim_installation_id} do
+      test_pid = self()
+
+      stub(VCS, :update_check_run, fn params ->
+        send(test_pid, {:check_run, params})
+        {:ok, %{}}
+      end)
+
+      attacker_installation = ghes_installation_fixture(attacker, "1011")
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: victim.id,
+          vcs_connection: [repository_full_handle: "victim/repo", provider: :github]
+        )
+
+      {:ok, _} = Gates.update_policy(project, %{approval_policy: :selected})
+      Repo.insert!(%Approver{project_id: project.id, github_handle: "lead", github_id: "1"})
+
+      check =
+        project
+        |> Gates.ensure_check("head", "head")
+        |> Gates.update_check(%{github_check_run_id: 77, conclusion: "action_required"})
+
+      press = fn installation, repository, sender ->
+        %{
+          "action" => "requested_action",
+          "installation" => installation,
+          "check_run" => %{
+            "id" => 77,
+            "name" => "tuist/coverage",
+            "external_id" => check.id,
+            "output" => %{"title" => "1 coverage rule failed", "summary" => "The report"}
+          },
+          "requested_action" => %{"identifier" => "accept_coverage"},
+          "repository" => %{"full_name" => repository},
+          "sender" => sender
+        }
+      end
+
+      accepted_by = fn -> Gates.get_check(project, "head").accepted_by_handle end
+      own = %{"id" => victim_installation_id, "app_id" => 1}
+      lead = %{"id" => 1, "login" => "lead"}
+
+      foreign = %{"id" => 1011, "app_id" => String.to_integer(attacker_installation.app_id)}
+      conn |> post_signed_webhook("check_run", press.(foreign, "victim/repo", lead), "s") |> assert_signature_accepted()
+      refute_received {:check_run, _}
+
+      build_conn()
+      |> post_signed_webhook("check_run", press.(own, "victim/other", lead), "github-com-env-secret")
+      |> assert_signature_accepted()
+
+      assert_received {:check_run, %{conclusion: "action_required"}}
+
+      # Holding an approver's username isn't enough.
+      impostor = %{"id" => 2, "login" => "lead"}
+
+      build_conn()
+      |> post_signed_webhook("check_run", press.(own, "victim/repo", impostor), "github-com-env-secret")
+      |> assert_signature_accepted()
+
+      assert_received {:check_run, %{conclusion: "action_required", actions: [_], output: %{summary: summary}}}
+      assert summary =~ "The report"
+      assert summary =~ "@lead is not allowed to accept"
+      assert accepted_by.() == nil
+
+      build_conn()
+      |> post_signed_webhook("check_run", press.(own, "victim/repo", lead), "github-com-env-secret")
+      |> assert_signature_accepted()
+
+      assert accepted_by.() == "lead"
     end
 
     test "a GHES tenant cannot record a bundle size approval for another tenant's bundle",

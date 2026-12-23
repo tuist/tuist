@@ -436,6 +436,17 @@ defmodule Tuist.GitHub.Client do
     )
   end
 
+  @doc "The pull requests GitHub associates with a commit, open and closed."
+  def list_commit_pull_requests(%{repository_full_handle: repository_full_handle, installation: installation, sha: sha}) do
+    api_url = installation_api_url(installation)
+
+    github_request(&Req.get/1,
+      url: "#{api_url}/repos/#{repository_full_handle}/commits/#{sha}/pulls",
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
   @doc """
   The files that differ between two commits, as GitHub's compare
   (`base...head`) lists them: at most 300, each with its `patch` (the

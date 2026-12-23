@@ -32,6 +32,7 @@ defmodule Tuist.VCS do
   alias Tuist.Tests.Analytics, as: TestsAnalytics
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Comparison
+  alias Tuist.Tests.Coverage.Gates
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
   alias Tuist.VCS.GitHubAppInstallation
@@ -1050,8 +1051,10 @@ defmodule Tuist.VCS do
   The lines the diff from `base_sha` to `head_sha` adds or modifies in the
   project's connected GitHub repository, per file
   (`Tuist.Tests.Coverage.Patch.added_lines/1` over GitHub's compare), as
-  `{:ok, %{files: [%{path:, added_lines:}], truncated:}}`: what the pull
-  request comment's patch coverage reads. `truncated` says GitHub listed
+  `{:ok, %{files: [%{path:, added_lines:}], removed_paths:, truncated:}}`:
+  what the pull request comment's patch coverage and the coverage gates
+  read. `removed_paths` are the paths the head no longer has, a renamed
+  file's earlier path included. `truncated` says GitHub listed
   only part of the diff (300 files) or left out a file's hunks. A diff
   between two commits never changes, so its line numbers (no contents) are
   cached for a day; a failure isn't.
@@ -1066,7 +1069,7 @@ defmodule Tuist.VCS do
         github_app_installation: %GitHubAppInstallation{} = installation
       } ->
         KeyValueStore.get_or_update(
-          [:vcs_changed_lines, installation.id, String.downcase(handle), base_sha, head_sha],
+          [:vcs_changed_lines_and_removed_paths, installation.id, String.downcase(handle), base_sha, head_sha],
           [ttl: to_timeout(day: 1), cache_errors: false, persist_across_deployments: true],
           fn -> compare_changed_lines(installation, handle, base_sha, head_sha) end
         )
@@ -1089,9 +1092,18 @@ defmodule Tuist.VCS do
       {:ok,
        %{
          files: Enum.map(changed, &%{path: &1["filename"], added_lines: Coverage.Patch.added_lines(&1["patch"])}),
+         removed_paths: removed_paths(files),
          truncated: length(files) >= 300 or Enum.any?(changed, &(is_nil(&1["patch"]) and &1["changes"] > 0))
        }}
     end
+  end
+
+  defp removed_paths(files) do
+    Enum.flat_map(files, fn
+      %{"status" => "removed", "filename" => path} -> [path]
+      %{"status" => "renamed", "previous_filename" => path} -> [path]
+      _file -> []
+    end)
   end
 
   defp coverage_section(%{status: :in_progress}, %{sha: sha, git_remote_url_origin: remote} = args) do
@@ -1103,12 +1115,15 @@ defmodule Tuist.VCS do
     """
   end
 
-  defp coverage_section(%{status: :incomplete, head: head}, %{sha: sha, git_remote_url_origin: remote} = args) do
+  defp coverage_section(
+         %{status: :incomplete, head: head} = comparison,
+         %{sha: sha, git_remote_url_origin: remote} = args
+       ) do
     """
 
     #### Coverage ☂️
 
-    ⚠️ Coverage for #{commit_link(sha, remote)} is incomplete: **#{head.coverage}%** is a lower bound, since #{incomplete_reason(head)}, so it isn't compared with the base.#{coverage_details_link(args)}
+    ⚠️ Coverage for #{commit_link(sha, remote)} is incomplete: **#{head.coverage}%** is a lower bound, since #{incomplete_reason(head)}, so it isn't compared with the base.#{coverage_details_link(args)}#{coverage_gates_section(comparison, args)}
     """
   end
 
@@ -1119,9 +1134,32 @@ defmodule Tuist.VCS do
 
     #{coverage_summary_table(comparison)}
 
-    Coverage at #{commit_link(sha, remote)}. #{coverage_base_text(comparison, args)}#{patch_truncated_text(comparison)}#{coverage_details_link(args)}
+    Coverage at #{commit_link(sha, remote)}. #{coverage_base_text(comparison, args)}#{patch_truncated_text(comparison)}#{coverage_details_link(args)}#{coverage_gates_section(comparison, args)}
     #{coverage_targets_table(comparison, args.project)}#{patch_files_table(comparison)}#{coverage_files_table(comparison)}
     """
+  end
+
+  # The coverage rules the commit fails or is warned about, as its
+  # `tuist/coverage` check run lists them.
+  defp coverage_gates_section(comparison, %{project: project, sha: sha}) do
+    violated =
+      case Gates.active_rules(project) do
+        [] -> []
+        rules -> project |> Gates.evaluate(rules, comparison) |> Enum.filter(&(&1.status in [:fail, :warn]))
+      end
+
+    accepted_by = if Gates.status(violated) == :fail, do: Gates.accepted_by(project, sha)
+
+    cond do
+      violated == [] ->
+        ""
+
+      accepted_by ->
+        "\n\n**Coverage rules** (accepted by @#{accepted_by})\n\n" <> Gates.table(violated, limit: 10) <> "\n"
+
+      true ->
+        "\n\n**Coverage rules**\n\n" <> Gates.table(violated, limit: 10) <> "\n"
+    end
   end
 
   # The commit's total and, when the diff was read, its patch coverage: the

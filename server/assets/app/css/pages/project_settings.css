@@ -263,7 +263,13 @@
   }
 }
 
-:is(#project-settings, #project-integrations, #project-notifications, #project-bundle-settings)
+:is(
+    #project-settings,
+    #project-integrations,
+    #project-notifications,
+    #project-bundle-settings,
+    #project-coverage-settings
+  )
   > .noora-tab-menu-horizontal {
   row-gap: 0;
   flex-wrap: wrap;

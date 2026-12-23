@@ -76,7 +76,7 @@ msgstr ""
 #: lib/tuist_web/components/app_layout_components.ex:62
 #: lib/tuist_web/components/app_layout_components.ex:328
 #: lib/tuist_web/components/dashboard_navigation.ex:160
-#: lib/tuist_web/components/dashboard_navigation.ex:327
+#: lib/tuist_web/components/dashboard_navigation.ex:328
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr ""
@@ -196,7 +196,7 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:262
 #: lib/tuist_web/components/dashboard_navigation.ex:216
-#: lib/tuist_web/components/dashboard_navigation.ex:328
+#: lib/tuist_web/components/dashboard_navigation.ex:329
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
 msgstr ""
@@ -312,7 +312,7 @@ msgid "Settings"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:512
-#: lib/tuist_web/components/dashboard_navigation.ex:340
+#: lib/tuist_web/components/dashboard_navigation.ex:341
 #, elixir-autogen, elixir-format
 msgid "Project Settings"
 msgstr ""
@@ -361,7 +361,7 @@ msgstr ""
 #: lib/tuist_web/components/app_layout_components.ex:104
 #: lib/tuist_web/components/app_layout_components.ex:370
 #: lib/tuist_web/components/dashboard_navigation.ex:166
-#: lib/tuist_web/components/dashboard_navigation.ex:326
+#: lib/tuist_web/components/dashboard_navigation.ex:327
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr ""
@@ -3238,13 +3238,13 @@ msgstr ""
 msgid "Account: %{name}"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:329
+#: lib/tuist_web/components/dashboard_navigation.ex:330
 #: lib/tuist_web/controllers/dashboard_search_controller.ex:139
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:330
+#: lib/tuist_web/components/dashboard_navigation.ex:331
 #, elixir-autogen, elixir-format
 msgid "App size analysis"
 msgstr ""
@@ -3259,7 +3259,7 @@ msgstr ""
 msgid "Back to search"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:320
+#: lib/tuist_web/components/dashboard_navigation.ex:321
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr ""
@@ -3269,7 +3269,7 @@ msgstr ""
 msgid "Builds and test runs appear when you search by ID or link, or with a filter like is:test-run."
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:349
+#: lib/tuist_web/components/dashboard_navigation.ex:350
 #, elixir-autogen, elixir-format
 msgid "Bundle Settings"
 msgstr ""
@@ -3284,22 +3284,22 @@ msgstr ""
 msgid "Commit SHA or prefix"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:331
+#: lib/tuist_web/components/dashboard_navigation.ex:332
 #, elixir-autogen, elixir-format
 msgid "Compilation cache"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:324
+#: lib/tuist_web/components/dashboard_navigation.ex:325
 #, elixir-autogen, elixir-format
 msgid "Configure app bundle analysis"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:323
+#: lib/tuist_web/components/dashboard_navigation.ex:324
 #, elixir-autogen, elixir-format
 msgid "Configure automated project workflows"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:322
+#: lib/tuist_web/components/dashboard_navigation.ex:323
 #, elixir-autogen, elixir-format
 msgid "Configure project notifications"
 msgstr ""
@@ -3309,7 +3309,7 @@ msgstr ""
 msgid "Connect repositories and CI providers"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:321
+#: lib/tuist_web/components/dashboard_navigation.ex:322
 #, elixir-autogen, elixir-format
 msgid "Connect this project to a repository"
 msgstr ""
@@ -3384,12 +3384,12 @@ msgstr ""
 msgid "Pages"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:341
+#: lib/tuist_web/components/dashboard_navigation.ex:342
 #, elixir-autogen, elixir-format
 msgid "Project Integrations"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:343
+#: lib/tuist_web/components/dashboard_navigation.ex:344
 #, elixir-autogen, elixir-format
 msgid "Project Notifications"
 msgstr ""
@@ -3399,7 +3399,7 @@ msgstr ""
 msgid "Project name"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:325
+#: lib/tuist_web/components/dashboard_navigation.ex:326
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr ""
@@ -3609,4 +3609,9 @@ msgstr ""
 #: lib/tuist_web/live/ops_account_live.html.heex:509
 #, elixir-autogen, elixir-format
 msgid "iOS simulator limit"
+msgstr ""
+
+#: lib/tuist_web/components/dashboard_navigation.ex:277
+#, elixir-autogen, elixir-format
+msgid "Code coverage"
 msgstr ""

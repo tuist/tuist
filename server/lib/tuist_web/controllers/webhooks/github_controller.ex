@@ -11,6 +11,8 @@ defmodule TuistWeb.Webhooks.GitHubController do
   alias Tuist.Runners.Workers.RecordWorkflowRunWorker
   alias Tuist.Runners.WorkflowRuns
   alias Tuist.Snapshots
+  alias Tuist.Tests.Coverage.Gates
+  alias Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker
   alias Tuist.VCS
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -486,6 +488,44 @@ defmodule TuistWeb.Webhooks.GitHubController do
     |> json(%{status: "ok"})
   end
 
+  # The Accept button of a failed `tuist/coverage` check run
+  # (`Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker`), resolved and
+  # verified as a snapshot build's review is: the check must belong to a
+  # project connected through the installation that signed the press.
+  defp handle_check_run(
+         conn,
+         %{
+           "action" => "requested_action",
+           "check_run" => %{"name" => "tuist/coverage" <> _, "external_id" => check_id} = check_run,
+           "requested_action" => %{"identifier" => "accept_coverage"},
+           "repository" => %{"full_name" => repository_full_name}
+         } = params
+       ) do
+    sender = sender_from_params(params)
+
+    with %{conclusion: "action_required", project: project} = check <- Gates.get_check_by_id(check_id),
+         %{github_app_installation: installation} = vcs_connection <- project.vcs_connection,
+         true <- signed_by_installation?(conn, installation) do
+      authorization =
+        if same_repository?(vcs_connection.repository_full_handle, repository_full_name),
+          do: Gates.authorize_acceptance(project, sender),
+          else: {:error, :repository_mismatch}
+
+      case authorization do
+        :ok ->
+          {:ok, _check} =
+            Gates.accept(check, %{handle: sender.handle, user_github_id: attributable_sender(conn, sender).id})
+
+        {:error, reason} ->
+          refuse_coverage(check, check_run, installation, repository_full_name, coverage_refusal(sender, reason))
+      end
+    end
+
+    conn
+    |> put_status(:ok)
+    |> json(%{status: "ok"})
+  end
+
   defp handle_check_run(conn, _params) do
     conn
     |> put_status(:ok)
@@ -646,6 +686,28 @@ defmodule TuistWeb.Webhooks.GitHubController do
         ]
       })
     )
+  end
+
+  # Keeps the check failing with its report and the button, for someone who
+  # may accept it.
+  defp refuse_coverage(check, check_run, installation, repository_full_name, refusal) do
+    VCS.update_check_run(%{
+      repository_full_handle: repository_full_name,
+      check_run_id: check.github_check_run_id,
+      installation: installation,
+      conclusion: "action_required",
+      output: %{
+        title: existing_output(check_run, "title") || "Coverage not accepted",
+        summary: summary_with_refusal(existing_output(check_run, "summary"), refusal)
+      },
+      actions: [CheckRunWorker.accept_button()]
+    })
+  end
+
+  defp coverage_refusal(sender, :repository_mismatch), do: rejected_summary(sender, :repository_mismatch)
+
+  defp coverage_refusal(sender, :not_an_approver) do
+    "#{who(sender)} is not allowed to accept coverage for this project. A project admin can change who is, under Settings > Code coverage in Tuist."
   end
 
   defp existing_output(%{"output" => output}, key) when is_map(output) do

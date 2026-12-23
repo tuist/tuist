@@ -2477,6 +2477,7 @@ defmodule TuistWeb.Router do
       live "/settings/bundles", ProjectBundleSettingsLive
       live "/settings/notifications", ProjectNotificationsLive
       live "/settings/test-selection", ProjectTestSelectionSettingsLive
+      live "/settings/coverage", ProjectCoverageSettingsLive
     end
 
     # Redirects for renamed routes

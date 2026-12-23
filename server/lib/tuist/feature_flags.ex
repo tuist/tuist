@@ -1,6 +1,7 @@
 defmodule Tuist.FeatureFlags do
   @moduledoc false
 
+  alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.Observability
   alias Tuist.Projects.Project
@@ -548,6 +549,19 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Coverage gates on pull requests (`Tuist.Tests.Coverage.Gates`): on outside
+  canary and production, and there behind the `:coverage_gates` account flag
+  while they are tried out.
+  """
+  def coverage_gates_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :coverage_gates,
+      account,
+      Environment.env() not in [:can, :prod] or flag_enabled?(:coverage_gates, account, flags)
+    )
+  end
+
+  @doc """
   Whether Kura runtime-image rollouts run through the rollout
   orchestration (`Tuist.Kura.Rollouts`): durable rollout records,
   account-grouped waves with the health gate in production, expedited
@@ -648,7 +662,7 @@ defmodule Tuist.FeatureFlags do
       :test_selection_run_policy,
       project,
       flag_enabled?(:test_selection_run_policy, project, flags) or
-        flag_enabled?(:test_selection_run_policy, %Tuist.Accounts.Account{id: project.account_id}, flags)
+        flag_enabled?(:test_selection_run_policy, %Account{id: project.account_id}, flags)
     )
   end
 

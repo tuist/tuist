@@ -34,8 +34,10 @@ defmodule Tuist.Tests.Coverage.Comparison do
   @doc """
   The commit's coverage compared with its base, or nil when no run gave the
   commit a figure. `status` is the commit's (`Commits.status/1`) and `head`
-  its row with the figure it stands with (`History.with_coverage/1`). Only a
-  `:complete` commit has the rest:
+  its row with the figure it stands with (`History.with_coverage/1`). An
+  `:incomplete` commit also has `requested_base_sha` and `patch` when the
+  caller passes a `:diff`; its patch counts only what ran, so the lines it
+  covers are a lower bound. Only a `:complete` commit has the rest:
 
   - `requested_base_sha`: the pull request's base commit, nil when unknown;
   - `requested_base_measured`: whether a run gave `requested_base_sha` a
@@ -65,9 +67,21 @@ defmodule Tuist.Tests.Coverage.Comparison do
 
         case Commits.status(summary) do
           :complete -> complete(project, head, Keyword.get(opts, :files, 10), Keyword.get(opts, :diff))
+          :incomplete -> incomplete(project, head, Keyword.get(opts, :diff))
           status -> %{status: status, head: head}
         end
     end
+  end
+
+  defp incomplete(project, head, diff) do
+    requested = diff && base_sha(project, head)
+
+    %{
+      status: :incomplete,
+      head: head,
+      requested_base_sha: requested,
+      patch: if(requested, do: Patch.compute(project.id, head, requested, diff))
+    }
   end
 
   defp complete(project, head, files, diff) do

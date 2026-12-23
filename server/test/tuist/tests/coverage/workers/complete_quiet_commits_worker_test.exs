@@ -6,6 +6,8 @@ defmodule Tuist.Tests.Coverage.Workers.CompleteQuietCommitsWorkerTest do
 
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Gates
+  alias Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker
   alias Tuist.Tests.Coverage.Workers.CompleteQuietCommitsWorker
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.CoverageReceipt
@@ -106,6 +108,24 @@ defmodule Tuist.Tests.Coverage.Workers.CompleteQuietCommitsWorkerTest do
 
     assert :ok = perform_job(CompleteQuietCommitsWorker, %{})
     assert Commits.status(Commits.summary(project.id, "old")) == :complete
+  end
+
+  test "reports the coverage gate check of a pull request that never signalled", %{project: project, account: account} do
+    {:ok, _} = Gates.update_policy(project, %{enabled: true})
+    {:ok, _} = Gates.create_rule(project, %{total_minimum_fail: 50.0})
+
+    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{
+      git_commit_sha: "quiet",
+      git_ref: "refs/pull/7/merge",
+      is_pull_request: true,
+      pull_request_number: 7
+    })
+
+    refute_enqueued(worker: CheckRunWorker)
+    quiet_for(project, "quiet", 180)
+
+    assert :ok = perform_job(CompleteQuietCommitsWorker, %{})
+    assert_enqueued(worker: CheckRunWorker, args: %{project_id: project.id, git_commit_sha: "quiet"})
   end
 
   defp file(path, counts), do: CoverageFixtures.file(path, counts)

@@ -31,6 +31,12 @@
       selected={true}
       patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/test-selection"}
     />
+    <.tab_menu_horizontal_item
+      :if={Tuist.Tests.Coverage.Gates.available?(@selected_project)}
+      label={dgettext("dashboard_projects", "Code coverage")}
+      selected={false}
+      patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/coverage"}
+    />
   </.tab_menu_horizontal>
 
   <h2 data-part="subtitle">
