@@ -105,6 +105,52 @@ defmodule Atlas.Ingestion.BufferTest do
     assert_received {:outage, 0}
   end
 
+  test "writes a batch that spans more partitions than ClickHouse allows in one insert" do
+    test_pid = self()
+
+    expect(IngestRepo, :query!, fn _, _, opts ->
+      refute opts[:settings]
+
+      raise Ch.Error,
+        code: 252,
+        message: "Code: 252. DB::Exception: Too many partitions for single INSERT block (more than 100)."
+    end)
+
+    expect(IngestRepo, :query!, fn _, [_header | rows], opts ->
+      assert opts[:command] == :insert
+      send(test_pid, {:inserted, IO.iodata_to_binary(rows), opts[:settings]})
+      %{}
+    end)
+
+    reject(&DropAlerter.report_flush_failure/4)
+    reject(&DropAlerter.report_buffer_drop/4)
+
+    state = start(max_buffer_size: 1024, insert_opts: [command: :insert])
+    {:noreply, state} = Buffer.handle_cast({:insert, "first"}, state)
+    {:noreply, state} = Buffer.handle_cast({:insert, "second"}, state)
+    {:reply, :ok, state} = Buffer.handle_call(:flush, nil, state)
+
+    assert_received {:inserted, "firstsecond", [throw_on_max_partitions_per_insert_block: 0]}
+    assert state.buffer_size == 0
+  end
+
+  test "keeps a batch for the next flush while the table has too many unmerged parts" do
+    expect(IngestRepo, :query!, fn _, _, _ ->
+      raise Ch.Error,
+        code: 252,
+        message: "Code: 252. DB::Exception: Too many parts (3000 with average size of 1.00 KiB) in table."
+    end)
+
+    expect(DropAlerter, :report_flush_failure, fn __MODULE__, 3, %Ch.Error{code: 252}, 0 -> :ok end)
+    reject(&DropAlerter.report_buffer_drop/4)
+
+    state = start(max_buffer_size: 1024)
+    {:noreply, state} = Buffer.handle_cast({:insert, "row"}, state)
+    {:reply, :ok, state} = Buffer.handle_call(:flush, nil, state)
+
+    assert state.buffer_size == 3
+  end
+
   defp start(opts) do
     {:ok, state} =
       Buffer.init(Keyword.merge([name: __MODULE__, insert_sql: "", insert_opts: [], header: ""], opts))

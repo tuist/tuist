@@ -185,7 +185,7 @@ defmodule Atlas.Ingestion.Buffer do
     Logger.notice("Flushing #{buffer_size} byte(s) RowBinary from #{name}")
 
     try do
-      IngestRepo.query!(insert_sql, [header | buffer], insert_opts)
+      insert!(insert_sql, [header | buffer], insert_opts)
       :ok
     rescue
       error ->
@@ -203,6 +203,24 @@ defmodule Atlas.Ingestion.Buffer do
           {:error, :retry, error}
         end
     end
+  end
+
+  # ClickHouse rejects a batch whose rows fall in more than 100 partitions, and
+  # would reject the same rows on every retry, so they are inserted without that
+  # limit. The other error with code 252, a table with too many unmerged parts,
+  # clears by itself and is left to the retry.
+  defp insert!(insert_sql, data, insert_opts) do
+    IngestRepo.query!(insert_sql, data, insert_opts)
+  rescue
+    error in Ch.Error ->
+      case error do
+        %{code: 252, message: "Code: 252. DB::Exception: Too many partitions" <> _} ->
+          settings = [throw_on_max_partitions_per_insert_block: 0]
+          IngestRepo.query!(insert_sql, data, Keyword.put(insert_opts, :settings, settings))
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
   end
 
   # ClickHouse answered and refused the batch, so retrying would fail the
