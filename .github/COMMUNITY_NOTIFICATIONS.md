@@ -29,9 +29,9 @@ else added it, the run warns and does nothing; a staff member removes the label
 and adds it again. Agents must never add it: they act as a staff member.
 
 The request is a GitHub-format `issues` event signed
-with `X-Hub-Signature-256`; the URL and secret are read from 1Password
-(`cache` vault, `AMP_SUPPORT_WEBHOOK_URL` and `AMP_SUPPORT_WEBHOOK_SECRET`) with
-`CACHE_OP_SERVICE_ACCOUNT_TOKEN`. The listener remembers each issue number, so
+with `X-Hub-Signature-256`; the URL and secret are the `AMP_SUPPORT_WEBHOOK_URL`
+and `AMP_SUPPORT_WEBHOOK_SECRET` secrets of the main-only `amp-listeners`
+environment. The listener remembers each issue number, so
 rerunning the workflow does not start a second investigation. Archiving the
 listener thread stops intake; Slack cards are not affected.
 
@@ -39,7 +39,7 @@ The listener quotes the title so it cannot close its quotes. A synthetic test
 delivery sets `"test": true` in the signed body; the workflow never sends it, so
 no title can turn a real request into a test.
 
-Before restoring an archived listener or repairing its 1Password items, update
+Before restoring an archived listener or changing its secrets, update
 that thread's checkout to `main` and reload its plugins. Do not rerun issue runs
 from before December 23, 2026: a rerun uses the old workflow, which asked an old
 listener to start an agent for any community issue.

@@ -77,24 +77,15 @@ jobs:
       (github.event.workflow_run.name == 'Update Sandbox Chrome' &&
       contains(fromJSON('["cancelled", "timed_out"]'), github.event.workflow_run.conclusion)))
     runs-on: ubuntu-latest
+    # Main-only: whoever holds these secrets can start agents that push to main.
+    environment: amp-listeners
     permissions:
       actions: read
     steps:
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-        with:
-          version: 2.43.0
-      - name: Load secrets from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.CACHE_OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          AMP_CI_WEBHOOK_URL=$(op read 'op://cache/AMP_CI_WEBHOOK_URL/password')
-          AMP_CI_WEBHOOK_SECRET=$(op read 'op://cache/AMP_CI_WEBHOOK_SECRET/password')
-          echo "::add-mask::$AMP_CI_WEBHOOK_URL"
-          echo "::add-mask::$AMP_CI_WEBHOOK_SECRET"
-          echo "AMP_CI_WEBHOOK_URL=$AMP_CI_WEBHOOK_URL" >> $GITHUB_ENV
-          echo "AMP_CI_WEBHOOK_SECRET=$AMP_CI_WEBHOOK_SECRET" >> $GITHUB_ENV
       - name: Send the failure to the Amp CI failure listener
         env:
+          AMP_CI_WEBHOOK_URL: ${{ secrets.AMP_CI_WEBHOOK_URL }}
+          AMP_CI_WEBHOOK_SECRET: ${{ secrets.AMP_CI_WEBHOOK_SECRET }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
@@ -103,6 +94,8 @@ jobs:
           RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
           set -euo pipefail
+          : "${AMP_CI_WEBHOOK_URL:?Set it in the amp-listeners environment}"
+          : "${AMP_CI_WEBHOOK_SECRET:?Set it in the amp-listeners environment}"
           # The listener treats a failure after a pass as a new breakage, and a failure after a
           # failure as the same one. Cancelled and skipped runs say neither.
           PREVIOUS=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?branch=main&status=completed&per_page=30" \

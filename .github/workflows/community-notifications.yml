@@ -16,6 +16,9 @@ jobs:
       (github.event.action == 'opened' || github.event.label.name == 'agent:investigate')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      requested: ${{ steps.notification.outputs.requested }}
+      investigation: ${{ steps.notification.outputs.investigation }}
     steps:
       # Only load the trusted event SHA, never the PR head or merge commit.
       - uses: actions/checkout@v4
@@ -52,9 +55,8 @@ jobs:
                 core.warning('Not started: only @tuist/company and @tuist/external members can request an investigation.');
                 return;
               }
-              await writeFile(join(process.env.RUNNER_TEMP, 'amp-issue-event.json'), JSON.stringify(request));
-              core.setOutput('amp', 'true');
-              core.setOutput('issue_id', String(context.payload.issue.id));
+              core.setOutput('requested', 'true');
+              core.setOutput('investigation', JSON.stringify(request));
               return;
             }
             const payload = await communityNotification(input);
@@ -67,30 +69,6 @@ jobs:
             }
             await writeFile(join(process.env.RUNNER_TEMP, 'community-slack-payload.json'), JSON.stringify(payload));
             core.setOutput('send', 'true');
-      - if: steps.notification.outputs.amp == 'true'
-        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-        with:
-          version: 2.43.0
-      - name: Send the issue to the Amp community issue listener
-        if: steps.notification.outputs.amp == 'true'
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.CACHE_OP_SERVICE_ACCOUNT_TOKEN }}
-          ISSUE_ID: ${{ steps.notification.outputs.issue_id }}
-        run: |
-          set -euo pipefail
-          AMP_SUPPORT_WEBHOOK_URL=$(op read 'op://cache/AMP_SUPPORT_WEBHOOK_URL/password')
-          AMP_SUPPORT_WEBHOOK_SECRET=$(op read 'op://cache/AMP_SUPPORT_WEBHOOK_SECRET/password')
-          echo "::add-mask::$AMP_SUPPORT_WEBHOOK_URL"
-          echo "::add-mask::$AMP_SUPPORT_WEBHOOK_SECRET"
-          BODY="$RUNNER_TEMP/amp-issue-event.json"
-          SIGNATURE=$(openssl dgst -sha256 -hmac "$AMP_SUPPORT_WEBHOOK_SECRET" -r < "$BODY" | cut -d' ' -f1)
-          curl -sS --fail-with-body --retry 5 --retry-all-errors --max-time 30 -o /dev/null \
-            -H 'Content-Type: application/json' \
-            -H 'X-GitHub-Event: issues' \
-            -H "X-GitHub-Delivery: community-issue-$ISSUE_ID" \
-            -H "Idempotency-Key: community-issue-$ISSUE_ID" \
-            -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
-            --data-binary "@$BODY" "$AMP_SUPPORT_WEBHOOK_URL"
       - name: Send to the community triage channel
         if: steps.notification.outputs.send == 'true'
         uses: slackapi/slack-github-action@v2
@@ -99,3 +77,36 @@ jobs:
           webhook: ${{ secrets.COMMUNITY_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload-file-path: ${{ runner.temp }}/community-slack-payload.json
+
+  # Sends the request the staff check above produced to the Amp community issue
+  # listener (.amp/plugins/github-community-issues.ts). A separate job, so only
+  # accepted requests, which always run on main, enter the main-only environment.
+  amp:
+    needs: notify
+    if: needs.notify.outputs.requested == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: amp-listeners
+    permissions: {}
+    steps:
+      - name: Send the issue to the Amp community issue listener
+        env:
+          AMP_SUPPORT_WEBHOOK_URL: ${{ secrets.AMP_SUPPORT_WEBHOOK_URL }}
+          AMP_SUPPORT_WEBHOOK_SECRET: ${{ secrets.AMP_SUPPORT_WEBHOOK_SECRET }}
+          INVESTIGATION: ${{ needs.notify.outputs.investigation }}
+          ISSUE_ID: ${{ github.event.issue.id }}
+        run: |
+          set -euo pipefail
+          : "${AMP_SUPPORT_WEBHOOK_URL:?Set it in the amp-listeners environment}"
+          : "${AMP_SUPPORT_WEBHOOK_SECRET:?Set it in the amp-listeners environment}"
+          : "${INVESTIGATION:?GitHub drops a job output that looks like it contains a secret}"
+          BODY="$RUNNER_TEMP/amp-issue-event.json"
+          printf '%s' "$INVESTIGATION" > "$BODY"
+          SIGNATURE=$(openssl dgst -sha256 -hmac "$AMP_SUPPORT_WEBHOOK_SECRET" -r < "$BODY" | cut -d' ' -f1)
+          curl -sS --fail-with-body --retry 5 --retry-all-errors --max-time 30 -o /dev/null \
+            -H 'Content-Type: application/json' \
+            -H 'X-GitHub-Event: issues' \
+            -H "X-GitHub-Delivery: community-issue-$ISSUE_ID" \
+            -H "Idempotency-Key: community-issue-$ISSUE_ID" \
+            -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
+            --data-binary "@$BODY" "$AMP_SUPPORT_WEBHOOK_URL"

@@ -11,8 +11,9 @@
 //   for failures on main of the workflows it lists, because a repository webhook would send three
 //   deliveries for every run on every branch and exceed the Amp webhook's 10 events a minute. The
 //   job adds `X-Tuist-Previous-Conclusion`, the conclusion of the workflow's previous run on main.
-//   The URL and signing secret live in 1Password (cache vault) as AMP_CI_WEBHOOK_URL and
-//   AMP_CI_WEBHOOK_SECRET; this thread generates the secret and shows both behind copy buttons.
+//   The URL and signing secret are the AMP_CI_WEBHOOK_URL and AMP_CI_WEBHOOK_SECRET secrets of the
+//   main-only GitHub environment amp-listeners; this thread generates the secret and shows both
+//   behind copy buttons.
 // - One owner per breakage. A workflow that failed after passing goes to the commit's trailer
 //   thread, or a new fix thread when the run wasn't a push, the commit has no trailer, or the
 //   thread can't be reached. Later failures of the same workflow, and other workflows failing on
@@ -364,7 +365,7 @@ export default function (amp: PluginAPI) {
 			await writeFile(listeningFile, ctx.thread.id)
 			await writeFile(urlFile, url, { mode: 0o600 })
 			showCopyActions(ctx.thread, url, secret)
-			return `This thread now listens for failed workflow runs. The URL and signing secret are in ${urlFile} and ${secretFile}, readable only in this orb, and behind the "Copy CI webhook URL" and "Copy CI webhook secret" buttons. notify-failure.yml reads them from 1Password as op://cache/AMP_CI_WEBHOOK_URL/password and op://cache/AMP_CI_WEBHOOK_SECRET/password.`
+			return `This thread now listens for failed workflow runs. The URL and signing secret are in ${urlFile} and ${secretFile}, readable only in this orb, and behind the "Copy CI webhook URL" and "Copy CI webhook secret" buttons. notify-failure.yml reads them from the AMP_CI_WEBHOOK_URL and AMP_CI_WEBHOOK_SECRET secrets of the main-only GitHub environment amp-listeners; never store them as repository secrets.`
 		},
 	})
 

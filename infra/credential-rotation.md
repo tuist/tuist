@@ -116,7 +116,7 @@ or changes production needs Pedro's or Marek's approval.
 | Reuse | Split to | Steps, in order |
 | --- | --- | --- |
 | Server `SECRET_KEYS`: `password` and `tokens` fall back to `base` when unset (`Tuist.Environment.secret_key_password/1`, `secret_key_tokens/1`) | Three distinct fields | Fields are synced in production and canary; whether any equals `base` is unverified. (1) A person compares `base`, `password` and `tokens` in 1Password without copying them anywhere. (2) If `tokens` equals `base`: rotate `tokens` with `tokens_previous` ([Tier 4](#tier-4-server-root-keys)). (3) If `password` equals `base`: change **`base`** instead (`password` is the bcrypt pepper and cannot change); it signs everyone out of the dashboard and invalidates everything else `Phoenix.Token` signs or encrypts under `base`: queued `DeleteAccountArtifactsWorker` and sandbox archive-copy deletion jobs (their storage argument is encrypted; drain those queues first or deleted accounts' artifacts are not purged), runner job report tokens (GitHub, Buildkite, Bitrise; up to 12 h), queued confirmation emails, preview install and build-trace links, and GitHub or Slack connections in progress. (4) Only then push and deploy the boot guard (`Tuist.Environment.validate_secret_keys!/2`, shipped as its own commit after the rest); it fails in the canary migration Job before any pod restarts if a step was missed. Staging is not guarded, so it gives no early warning. |
-| `SECRET_KEYS/tokens` is still stored as `GUARDIAN_SECRET_KEY` in vault `cache`, left over from the Tuist-hosted legacy cache fleet (retired 2026-12-02): whoever reads vault `cache` can mint server user tokens | Nothing outside the server holds the tokens key | (1) Delete `GUARDIAN_SECRET_KEY` from vault `cache`; no hosted cache reads it anymore. (2) Rotate `SECRET_KEYS/tokens` in the [Tier 4](#tier-4-server-root-keys) order, since the old value was readable from vault `cache`. |
+| `SECRET_KEYS/tokens` was also stored as `GUARDIAN_SECRET_KEY` (and `_CANARY`, `_STAGING`) in vault `cache` for the Tuist-hosted legacy cache fleet (retired 2026-12-02): whoever reads vault `cache` can mint server user tokens. Archiving an item does not close it, so the copies must be deleted | Nothing outside the server holds the tokens key | (1) Close vault `cache` to CI and delete the copies ([Amp listener webhooks](#amp-listener-webhooks)). (2) Rotate `SECRET_KEYS/tokens` in the [Tier 4](#tier-4-server-root-keys) order in staging, canary and production. |
 | `CACHE_API_KEY/password` is also Kura's `KURA_ANALYTICS_SIGNING_KEY` | Kura gets its own keys (`kuraController.analytics.signingKeyItem`) | (1) Create an item (e.g. `KURA_ANALYTICS_SIGNING_KEY`) in each env's vault whose field `keys` is `<current CACHE_API_KEY>,<new key>` (`openssl rand -hex 32`). (2) Set `signingKeyItem` and deploy: Kura's key is unchanged, so Kura does not roll, and every server pod now accepts the new key. (3) Reorder `keys` to `<new key>,<current CACHE_API_KEY>` and force-sync; Kura rolls onto the new key. Kura signs when it sends, and Bazel invocations are posted without an outbox, so a server pod that did not hold the key would drop them: that is why step 2 comes first. (4) Once every Kura pod has rolled, drop the old value from `keys` and rotate `CACHE_API_KEY`, since Kura nodes held it. |
 | Atlas `GUARDIAN_SECRET_KEY` and `SECRET_KEY_BASE` both read `atlas-secret-key-base/password`; the Atlas ClickHouse password defaults to `SECRET_KEY_BASE` | `atlas-guardian-secret-key`, `atlas-clickhouse` | (1a) Map `GUARDIAN_SECRET_KEY_PREVIOUS` to `atlas-secret-key-base/password`, the value `GUARDIAN_SECRET_KEY` already reads, deploy: nothing changes. (1b) Create `atlas-guardian-secret-key` (`openssl rand -base64 64`), point `GUARDIAN_SECRET_KEY` at it, deploy. MCP tokens keep working; during the roll, tokens the new replica issues fail on the old one until it restarts. (1c) Remove the PREVIOUS mapping a day later. (2a) Create `atlas-clickhouse` holding a copy of the **current** `atlas-secret-key-base` value (copy it within 1Password only), map `ATLAS_CLICKHOUSE_PASSWORD` to it, set `clickhouse.passwordSecretKey: ATLAS_CLICKHOUSE_PASSWORD`, deploy: the password does not change, so nothing loses its connection. (2b) Rotate `atlas-clickhouse` later in a quiet window: change it, force-sync, then restart the ClickHouse StatefulSet and the Atlas Deployment by hand (`kubectl rollout restart`); the chart does not restart Atlas when the password changes, and queries fail until both have restarted. (3) Then rotate `atlas-secret-key-base`: signs everyone out and makes saved AI provider keys (`Atlas.Inference`, `MessageEncryptor` keyed by `SECRET_KEY_BASE`) unreadable until re-entered. |
 
@@ -135,7 +135,8 @@ takes for a rotated value to be used.
 | GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` (`server-k8s-<env>`, `mgmt-hetzner`, others) | GitHub Environment secrets | Mgmt workflows (`op document get`, `op read`). Nothing reads the one in `server-k8s-<env>` any more: delete it ([Revoke the old credentials](k8s/ci-deployers.md#revoke-the-old-credentials)) | Next workflow run | Scope per token is **unverified** from the repo. |
 | Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | No workflow on main uses it: every job that reads 1Password runs in an environment with its own token (`main-only-secrets-check.py`). Delete it once the Cloudflare cut-over below is done | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
 | Release environment `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` (`apple-signing`, `app-release`, `desktop-release`, `google-play`, `gradle-plugin-portal`) | GitHub Environment secrets | One read-only service account per environment | Next run | Rotate with 1Password's Rotate Token (sets an overlap), then `gh secret set RELEASE_OP_SERVICE_ACCOUNT_TOKEN --env <environment>`. |
-| `CACHE_OP_SERVICE_ACCOUNT_TOKEN`, `ATLAS_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secrets | Cache and Atlas deploy workflows (vaults `cache`, `atlas-k8s-production`) | Next run | |
+| `CACHE_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret, readable from any branch | No workflow on main uses it (vault `cache`) | n/a | Delete it and its service account ([Amp listener webhooks](#amp-listener-webhooks)). |
+| `ATLAS_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret, readable from any branch | Atlas deploy and inbox worker workflows (vault `atlas-k8s-production`) | Next run | Retired by the [CI deployers rollout](k8s/ci-deployers.md#revoke-the-old-credentials). |
 | 1Password `Founders` vault | 1Password | Humans; bootstrap scripts read `tuist-workloads` (Hetzner), `cloudflare-tuist-dns`, `cloudflare-origin-cert-tuist-dev`, the ESO tokens | n/a | Root of trust for every env. A Founders compromise means rotating everything below. |
 | GitHub org owners, Google Workspace admins, Tailscale admins, cloud-console users | Each provider | Humans | n/a | Reset passwords and sessions, re-enroll 2FA, review admins. Outside the repo. |
 
@@ -242,7 +243,7 @@ environments (`values-managed-common.yaml`); there is nothing to rotate there.
 | Field | Env var | Protects | Effect of rotating | Rotatable today? |
 | --- | --- | --- | --- | --- |
 | `base` | `TUIST_SECRET_KEY_BASE` | Phoenix `secret_key_base`: session cookies, signed and encrypted cookies, LiveView tokens; dev fallbacks of the keys below | Signs everyone out of the dashboard, and invalidates every `Phoenix.Token`: queued account-artifact and archive-copy deletion jobs, runner job report tokens (12 h), queued confirmation emails, preview install and build-trace links, GitHub/Slack connections in progress | Yes, after draining the `DeleteAccountArtifactsWorker` and archive-copy deletion queues. Generate with `openssl rand -base64 64`. Hosted production and canary refuse to boot when `password` or `tokens` is unset, blank or equal to `base`, or the two are equal (`Tuist.Environment.validate_secret_keys!/2`); [split them first](#splitting-reused-secrets). |
-| `tokens` and `tokens_previous` | `TUIST_SECRET_KEY_TOKENS`, `TUIST_SECRET_KEY_TOKENS_PREVIOUS` (when `server.config.previousTokensKey.enabled`) | `Tuist.Guardian` JWT signing (sessions, CLI and OAuth access/refresh tokens, account tokens). Tokens carry a `kid`; `tokens_previous` only verifies (`Tuist.Guardian.SecretFetcher`). A copy is still stored as `GUARDIAN_SECRET_KEY` in vault `cache`, left over from the retired hosted legacy cache | Without `tokens_previous`, every issued token stops verifying. Two other consumers derive from `tokens` and ignore `tokens_previous`: sandbox command credentials (`Tuist.Sandboxes.CommandCredentials`, 7 h) stop verifying, and the P-256 keys derived by `Tuist.Accounts.AgentAuthSigningKey` (auth.md assertions, Anthropic federation and Claude linked-billing JWTs, each published through a JWKS) change at once | **Yes, without logging anyone out** (running sandbox commands may need a retry; Anthropic and auth.md verifiers must refetch the JWKS, so in-flight assertions fail once): (a) copy `tokens` into `tokens_previous`, enable `previousTokensKey`, deploy: nothing changes, because the previous key equals the current one. (b) Immediately before a deploy, set a new `tokens` (`openssl rand -base64 64`), force-sync the server config ExternalSecret, deploy. During that rolling restart, tokens issued by new pods fail on old pods until the rollout ends; clients retry or log in again. Never change `tokens` without `tokens_previous` already synced: the ExternalSecret refreshes hourly, and a pod that starts with the new key and no previous key rejects every live token. (c) After 30 days, clear the field, disable the flag, deploy. If the old key leaked, skip `tokens_previous` and accept the hard cut. Delete `GUARDIAN_SECRET_KEY` from vault `cache` first (see [Cache](#splitting-reused-secrets)). |
+| `tokens` and `tokens_previous` | `TUIST_SECRET_KEY_TOKENS`, `TUIST_SECRET_KEY_TOKENS_PREVIOUS` (when `server.config.previousTokensKey.enabled`) | `Tuist.Guardian` JWT signing (sessions, CLI and OAuth access/refresh tokens, account tokens). Tokens carry a `kid`; `tokens_previous` only verifies (`Tuist.Guardian.SecretFetcher`). Copies were stored as `GUARDIAN_SECRET_KEY*` in vault `cache` for the retired hosted legacy cache | Without `tokens_previous`, every issued token stops verifying. Two other consumers derive from `tokens` and ignore `tokens_previous`: sandbox command credentials (`Tuist.Sandboxes.CommandCredentials`, 7 h) stop verifying, and the P-256 keys derived by `Tuist.Accounts.AgentAuthSigningKey` (auth.md assertions, Anthropic federation and Claude linked-billing JWTs, each published through a JWKS) change at once | **Yes, without logging anyone out** (running sandbox commands may need a retry; Anthropic and auth.md verifiers must refetch the JWKS, so in-flight assertions fail once): (a) copy `tokens` into `tokens_previous`, enable `previousTokensKey`, deploy: nothing changes, because the previous key equals the current one. (b) Immediately before a deploy, set a new `tokens` (`openssl rand -base64 64`), force-sync the server config ExternalSecret, deploy. During that rolling restart, tokens issued by new pods fail on old pods until the rollout ends; clients retry or log in again. Never change `tokens` without `tokens_previous` already synced: the ExternalSecret refreshes hourly, and a pod that starts with the new key and no previous key rejects every live token. (c) After 30 days, clear the field, disable the flag, deploy. If the old key leaked, skip `tokens_previous` and accept the hard cut. Delete `GUARDIAN_SECRET_KEY` from vault `cache` first (see [Cache](#splitting-reused-secrets)). |
 | `cache_tokens` | `TUIST_SECRET_KEY_CACHE_TOKENS` (when `server.config.cacheTokenKey.enabled`) | ES256 keypair for cache tokens (`Tuist.CacheGuardian`) | Outstanding cache tokens fail; Kura re-exchanges | Yes. Keep `cache_token.signing_enabled` semantics in mind: install the key everywhere before switching issuance (see `Tuist.Environment.cache_token_signing_enabled?/1`). |
 | `password` | `TUIST_SECRET_KEY_PASSWORD` | **Pepper** appended before bcrypt for user passwords, project tokens, Kura self-hosted client secrets, and the HMAC key of the authentication subject cache | **Every user password and every hashed project token and Kura client secret stops matching.** | **No.** Rotating it is a mass credential reset: users reset passwords, customers re-issue project tokens. Only do it with a customer notice. A pepper leak alone does not expose passwords (they are still bcrypt), so it is rarely worth it. |
 | `encryption` (legacy key `V1`) and `encryption_keys` | `TUIST_SECRET_KEY_ENCRYPTION`, `TUIST_SECRET_KEY_ENCRYPTION_KEYS`; `TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY` from the Helm value `server.config.encryptionKeys.currentKeyId` | Cloak AES-GCM keys for every encrypted DB column (GitHub/GitLab/Bitrise/Buildkite tokens, customer S3 keys, OAuth client secrets, Slack tokens, MFA secrets, runner payloads). `encryption_keys` is a ring of comma-separated `id:base64` entries (32-byte keys, `openssl rand -base64 32`, id not `V1`); `encryption` stays readable as key `V1`. Values carry their key id in the tag `AES.GCM.<id>` | Removing a key that values are still encrypted under makes those values unreadable | **Yes, in three deploys.** Follow the runbook in the `Tuist.Vault` moduledoc (`server/lib/tuist/vault.ex`): (1) add the new key to `encryption_keys` (`server.config.encryptionKeys.enabled: true` the first time) with `currentKeyId` pinned to the key in use, deploy; (2) set `currentKeyId` to the new id, deploy; (3) run `bin/tuist eval 'Tuist.Release.reencrypt_vault("<id>")'` until it passes, let Oban jobs queued before step 2 drain, remove the old key (`legacyKey: false` for `V1`), deploy. If the old key is compromised, ship steps 1 and 2 together and accept read failures on old pods during that rollout. Hosted production and canary refuse to boot when no key is configured, when the current key is `V1` and shorter than 32 bytes, or when the current key is derived from `SECRET_KEYS/base`; staging still falls back to `base`. |
@@ -350,7 +351,7 @@ action, so the platform's job is to revoke and tell them.
 
 Referenced by `.github/workflows` (count of references): `OP_SERVICE_ACCOUNT_TOKEN`
 (62), `TUIST_CI_APP_PRIVATE_KEY` (12), `KUBECONFIG` (5),
-`HEX_API_KEY` (being retired), `CACHE_OP_SERVICE_ACCOUNT_TOKEN` (2), `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`,
+`HEX_API_KEY` (being retired), `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`,
 `COMMUNITY_SLACK_WEBHOOK_URL`, `PENTEST_USER_*`, `SPEC95_STAGING_CACHE_TOKEN`,
 `AMP_ORB_ISOLATED_VALIDATION_TOKEN`, and per release environment
 `RELEASE_OP_SERVICE_ACCOUNT_TOKEN`. Signing and publishing credentials have
@@ -747,6 +748,58 @@ service account "GitHub tuist/tuist cloudflare", whose token is the
 Rotation: roll the token in Cloudflare and update the item; nothing in GitHub
 changes. Rotate the service account token yearly with 1Password's Rotate Token,
 then `gh secret set OP_SERVICE_ACCOUNT_TOKEN --env cloudflare`.
+
+#### Amp listener webhooks
+
+`notify-failure.yml` and `community-notifications.yml` sign events for the two
+Amp listeners (`.amp/plugins/github-ci-failures.ts`,
+`.amp/plugins/github-community-issues.ts`). They used to read the webhook URLs
+and secrets from vault `cache` with the repository secret
+`CACHE_OP_SERVICE_ACCOUNT_TOKEN`, so any branch could read that whole vault,
+including what the retired cache fleet left there, and forge a CI failure that
+starts an agent with push access. The four values are now secrets of the
+main-only `amp-listeners` environment, and no workflow reads vault `cache`.
+Cut-over (steps 1 and 2 before the workflow change lands: GitHub creates a
+missing environment without a branch policy):
+
+1. Create the environment with a deployment branch policy of `main` only:
+
+   ```bash
+   gh api -X PUT repos/tuist/tuist/environments/amp-listeners \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/tuist/tuist/environments/amp-listeners/deployment-branch-policies -f name=main
+   gh api repos/tuist/tuist/environments/amp-listeners/deployment-branch-policies --jq '.branch_policies[].name'   # only main
+   ```
+
+2. Set its four secrets with `gh secret set <name> --env amp-listeners`:
+   `AMP_CI_WEBHOOK_URL`, `AMP_CI_WEBHOOK_SECRET`, `AMP_SUPPORT_WEBHOOK_URL` and
+   `AMP_SUPPORT_WEBHOOK_SECRET`. Each listener thread shows its two values
+   behind copy buttons. Do not copy the support pair from vault `cache`: it
+   holds two items named `AMP_SUPPORT_WEBHOOK_URL`, so at least one may be stale.
+   `gh secret list --env amp-listeners` must show all four names.
+3. Land the workflow change and confirm that the next CI failure arrives in the
+   thread it is routed to. For issues, a staff member adds `agent:investigate`
+   to one that needs an investigation and checks that its thread starts; no
+   title makes this a harmless test. A green run is not enough: a
+   listener drops an event signed with the wrong secret, and the sending job
+   still passes.
+4. Delete the repository secret `CACHE_OP_SERVICE_ACCOUNT_TOKEN` and its
+   service account in the 1Password admin console. Any branch could read
+   everything in vault `cache` until then, so go through its remaining items.
+   Some may equal live values: rotate `GUARDIAN_SECRET_KEY*` as
+   `SECRET_KEYS/tokens` ([Tier 4](#tier-4-server-root-keys)) and
+   `TUIST_CACHE_API_KEY*` as `CACHE_API_KEY`
+   ([after Kura's split](#splitting-reused-secrets)). Check every other one for
+   live users before revoking it at its issuer. Then **delete** the items
+   rather than archiving them.
+5. Rotate both signing secrets as below.
+
+Rotation: in the listener's orb, delete `signing-secret` from its state
+directory (`~/.amp-github-ci-failures` or `~/.amp-github-community-issues`),
+have the thread start listening again, and set the new value with
+`gh secret set`. The listener drops events sent in between while their runs stay
+green, so confirm the next event arrives.
 
 #### PATs that remain
 

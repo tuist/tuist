@@ -132,7 +132,10 @@ first; jobs a pull request can reach use the read-only Tuist CI App
 `actions/github-app-token` with `secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY`,
 naming every repository and permission. That secret exists only in the
 main-only environments `github-automation`, `gradle-plugin-portal` and
-`hex-publish`, so the job must name one of them.
+`hex-publish`, so the job must name one of them. The Amp listener webhook URLs
+and signing secrets (`AMP_CI_WEBHOOK_*`, `AMP_SUPPORT_WEBHOOK_*`) exist only in
+the main-only `amp-listeners` environment: a signed CI failure event starts an
+agent that pushes to main.
 `scripts/main-only-secrets-check.py` (`main-only-secrets.yml`) enforces both
 rules: add any new main-only secret or vault to its `MAIN_ONLY_SECRETS` or
 `MAIN_ONLY_VAULTS`. A job that checks out a release branch loads that action from

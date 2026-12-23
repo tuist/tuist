@@ -15,8 +15,9 @@ read them:
   workflow; the called workflow's job names the environment itself.
 - Their former 1Password items (FORBIDDEN_OP_ITEMS) are never read, and a
   vault in MAIN_ONLY_VAULTS is read only from its environment.
-- A job that uses OP_SERVICE_ACCOUNT_TOKEN names an environment, so it gets
-  that environment's own token; jobs that also run on pull requests may enter
+- A job that uses OP_SERVICE_ACCOUNT_TOKEN, or a prefixed one such as
+  RELEASE_OP_SERVICE_ACCOUNT_TOKEN, names an environment, so it gets that
+  environment's own token; jobs that also run on pull requests may enter
   it only on main and get no token elsewhere.
 - A job that names an environment, can write contents or packages, or runs
   in a called workflow without its own permissions never restores
@@ -62,6 +63,11 @@ import yaml
 AUTOMATION_ENVIRONMENTS = {"github-automation", "gradle-plugin-portal", "hex-publish"}
 MAIN_ONLY_SECRETS = {
     "TUIST_AUTOMATION_APP_PRIVATE_KEY": AUTOMATION_ENVIRONMENTS,
+    # A signed event starts Amp agents, and the CI one's push to main.
+    "AMP_CI_WEBHOOK_URL": {"amp-listeners"},
+    "AMP_CI_WEBHOOK_SECRET": {"amp-listeners"},
+    "AMP_SUPPORT_WEBHOOK_URL": {"amp-listeners"},
+    "AMP_SUPPORT_WEBHOOK_SECRET": {"amp-listeners"},
 }
 SIGNING_ENVIRONMENTS = re.compile(r"(?<![\w-])(?:apple-signing(?:-renewal)?|app-release|desktop-release|google-play|gradle-plugin-portal)(?![\w-])")
 SIGNING_SECRETS = re.compile(r"secrets\.RELEASE_OP_SERVICE_ACCOUNT_TOKEN\b")
@@ -79,8 +85,9 @@ SHARED_POOL_SIGNING_JOBS = {
 # The github-app-token composite takes TUIST_AUTOMATION_APP_PRIVATE_KEY.
 ACTION = ("actions/github-app-token", "TUIST_AUTOMATION_APP_PRIVATE_KEY")
 # Items that a broader 1Password token could reach; each moved to a vault only
-# its environment's own token reads (MAIN_ONLY_VAULTS).
-FORBIDDEN_OP_ITEMS = re.compile(r"op://(?:[^/\s]+/Tuist Automation GitHub App|tuist/Cloudflare)/")
+# its environment's own token reads (MAIN_ONLY_VAULTS). Vault cache belonged to
+# the retired hosted cache fleet and held a server token signing key; no job reads it.
+FORBIDDEN_OP_ITEMS = re.compile(r"op://(?:[^/\s]+/Tuist Automation GitHub App/|tuist/Cloudflare/|cache/)")
 MAIN_ONLY_VAULTS = {
     "tuist-cloudflare": {"cloudflare"},
     # The Admin key: creates and revokes Apple certificates, and manages the whole App Store Connect team.
@@ -98,7 +105,7 @@ TOOL_DIRS = re.compile(
     r"|^(?:~|\$HOME|\$\{\{\s*env\.HOME\s*\}\})$|MISE_DATA_DIR|XDG_DATA_HOME|/mise$"
 )
 MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
-OP_TOKEN = "secrets.OP_SERVICE_ACCOUNT_TOKEN"
+OP_TOKEN = re.compile(r"secrets\.(?:\w+_)?OP_SERVICE_ACCOUNT_TOKEN\b")
 # Runner profiles whose image cache is off and that save no volume.
 PUBLISHING_RUNNER = re.compile(r"tuist-linux-publish(?:-large)?", re.IGNORECASE)
 LINUX_RUNNER = re.compile(r"\btuist-linux\b[\w-]*", re.IGNORECASE)
@@ -409,6 +416,9 @@ def check(root):
         for secret in MAIN_ONLY_SECRETS:
             if f"secrets.{secret}" in workflow_env:
                 errors.append(f"{name}: {secret} in workflow-level env")
+        op_token = OP_TOKEN.search(workflow_env)
+        if op_token:
+            errors.append(f"{name}: {op_token.group(0)} in workflow-level env")
         exempt = {job_id for workflow_name, job_id in SHARED_POOL_SIGNING_JOBS if workflow_name == path.name}
         for job_id, reason in shared_state_errors(path.name, workflow, github):
             errors.append(f"{name}: job {job_id} {reason}")
@@ -430,6 +440,9 @@ def check(root):
                 for secret in MAIN_ONLY_SECRETS:
                     if f"secrets.{secret}" in passed:
                         errors.append(f"{name}: job {job_id} passes {secret} to a reusable workflow")
+                op_token = OP_TOKEN.search(passed)
+                if op_token:
+                    errors.append(f"{name}: job {job_id} passes {op_token.group(0)} to a reusable workflow")
                 continue
             if privileged(job, workflow):
                 for uses, reason in mise_cache_uses(job.get("steps"), github):
@@ -455,10 +468,11 @@ def check(root):
                     )
                 if f"secrets.{secret}" in text(job.get("env")):
                     errors.append(f"{name}: job {job_id} puts {secret} in job-level env")
-            if OP_TOKEN in body and not environment:
+            op_token = OP_TOKEN.search(body)
+            if op_token and not environment:
                 errors.append(
-                    f"{name}: job {job_id} uses OP_SERVICE_ACCOUNT_TOKEN with environment {environment!r}; "
-                    "it must run in an environment that holds its own token, never the repository-level one"
+                    f"{name}: job {job_id} uses {op_token.group(0)} with environment {environment!r}; "
+                    "it must run in an environment that holds its own token, never a repository-level one"
                 )
         for job_id in sorted(exempt):
             errors.append(f"{name}: job {job_id} no longer signs on a shared pool; remove it from SHARED_POOL_SIGNING_JOBS")

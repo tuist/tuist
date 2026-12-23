@@ -6,12 +6,12 @@
 //   (the `github_community_issues_listen` tool); the plugin then re-registers that thread's own URL
 //   on every reload of its orb, and does nothing in other threads.
 // - Requests use GitHub's webhook format: an `issues` event body signed with `X-Hub-Signature-256`.
-//   The `amp` steps of .github/workflows/community-notifications.yml send them, only when a member
+//   The `amp` job of .github/workflows/community-notifications.yml sends them, only when a member
 //   of @tuist/company or @tuist/external adds the `agent:investigate` label. Never start a thread
 //   for an issue nobody on staff has read: orbs push to GitHub as the thread's owner and Amp has no
 //   read-only mode, so anyone who could open an issue could steer an agent that can push to main.
-//   The URL and signing secret live in 1Password (cache vault) as
-//   AMP_SUPPORT_WEBHOOK_URL and AMP_SUPPORT_WEBHOOK_SECRET; this thread generates the secret and
+//   The URL and signing secret are the AMP_SUPPORT_WEBHOOK_URL and AMP_SUPPORT_WEBHOOK_SECRET
+//   secrets of the main-only GitHub environment amp-listeners; this thread generates the secret and
 //   shows both behind copy buttons.
 // - Each verified issue becomes a message in the listener thread, whose agent looks for an existing
 //   thread on the issue and otherwise starts a support thread and moves it into the Support Space. A
@@ -212,7 +212,7 @@ export default function (amp: PluginAPI) {
 			await writeFile(listeningFile, ctx.thread.id)
 			await writeFile(urlFile, url, { mode: 0o600 })
 			showCopyActions(ctx.thread, url, secret)
-			return `This thread now listens for issues labeled agent:investigate. The URL and signing secret are in ${urlFile} and ${secretFile}, readable only in this orb, and behind the "Copy support webhook URL" and "Copy support webhook secret" buttons. community-notifications.yml reads them from 1Password as op://cache/AMP_SUPPORT_WEBHOOK_URL/password and op://cache/AMP_SUPPORT_WEBHOOK_SECRET/password.`
+			return `This thread now listens for issues labeled agent:investigate. The URL and signing secret are in ${urlFile} and ${secretFile}, readable only in this orb, and behind the "Copy support webhook URL" and "Copy support webhook secret" buttons. community-notifications.yml reads them from the AMP_SUPPORT_WEBHOOK_URL and AMP_SUPPORT_WEBHOOK_SECRET secrets of the main-only GitHub environment amp-listeners; never store them as repository secrets.`
 		},
 	})
 
