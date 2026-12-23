@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check the GitHub Actions deployer RBAC and admission policies against a disposable API server"
+#MISE description="Check the GitHub Actions deployer RBAC and the admission policies, the write-tier fence included, against a disposable API server"
 
 # Starts a throwaway etcd and kube-apiserver (envtest binaries from
 # $KUBEBUILDER_ASSETS), applies infra/k8s/mgmt/ci-deployers*.yaml with a
@@ -8,7 +8,10 @@
 # aggregating `pods/ephemeralcontainers` into `edit`), then acts as each
 # deployer. Each deployer is an x509 client certificate whose organizations are
 # exactly the groups the GitHub OIDC mapping gives that workflow, so RBAC and
-# the admission policies see the same userInfo they see in production.
+# the admission policies see the same userInfo they see in production. Last, it
+# enforces the write-tier fence (infra/helm/pomerium) and acts as an elevated
+# person: the escalations are refused and the incident actions still work.
+# Needs helm on PATH.
 # Never point this at a real cluster: it uses no kubeconfig but its own.
 #
 #   KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)" \
@@ -49,7 +52,7 @@ pids+=($!)
   --client-ca-file ca.crt --authorization-mode RBAC \
   --service-account-issuer https://kubernetes.default.svc --service-account-key-file sa.pub \
   --service-account-signing-key-file sa.key --service-cluster-ip-range 10.0.0.0/24 \
-  --disable-admission-plugins ServiceAccount >apiserver.log 2>&1 &
+  --allow-privileged=true --disable-admission-plugins ServiceAccount >apiserver.log 2>&1 &
 pids+=($!)
 
 kc() { # kc <identity> kubectl-args...
@@ -385,5 +388,139 @@ check "sandbox ownership: add a RoleBinding subject" no "$(patch_admitted rolebi
   '[{"op":"add","path":"/subjects/-","value":{"kind":"User","name":"attacker","apiGroup":"rbac.authorization.k8s.io"}}]')"
 check "sandbox ownership: create a pod" no "$(can staging-sandbox-ownership create pods -n tuist-sandboxes)"
 
+# --- The write-tier admission fence, enforced -----------------------------------------
+# infra/helm/pomerium/templates/write-tier-boundary-policy.yaml rendered for
+# production in Deny, whatever its overlay says today. RBAC is out of the way
+# (the group is cluster-admin here), so only the fence can refuse a request.
+# From the checkout: a mise shim takes Helm's version from the directory.
+(cd "$ROOT" && helm template pomerium-kube infra/helm/pomerium --namespace pomerium \
+  -f infra/helm/pomerium/values-production.yaml --set kubeImpersonator.image.tag=ci \
+  --set writeTierBoundary.enabled=true --set 'writeTierBoundary.validationActions={Deny}' \
+  --show-only templates/write-tier-boundary-policy.yaml) | kc admin apply -f - >/dev/null
+client write-tier member@tuist.dev tuist-eng tuist-production-write
+kc admin create clusterrolebinding test-write-tier --clusterrole cluster-admin --group tuist-production-write >/dev/null
+{
+  crd kurainstances kura.tuist.dev KuraInstance
+  crd rackhostleases infrastructure.cluster.x-k8s.io RackHostLease
+} | kc admin apply -f - >/dev/null
+kc admin wait --for=condition=Established crd/kurainstances.kura.tuist.dev crd/rackhostleases.infrastructure.cluster.x-k8s.io --timeout=30s >/dev/null
+kc admin create namespace tuist >/dev/null
+kc admin apply -f - >/dev/null <<'EOF'
+apiVersion: v1
+kind: Node
+metadata: {name: node-a}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: tuist}
+spec: {containers: [{name: web, image: web}]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: tuist-tuist-sandboxd-x, namespace: tuist-sandboxes}
+spec: {containers: [{name: sandboxd, image: sandboxd}]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: external-secrets-x, namespace: platform}
+spec: {containers: [{name: eso, image: eso}]}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: agent, namespace: platform}
+spec:
+  selector: {matchLabels: {app: agent}}
+  template:
+    metadata: {labels: {app: agent}}
+    spec: {hostPID: true, containers: [{name: agent, image: agent, securityContext: {privileged: true}}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: tuist}
+spec:
+  selector: {matchLabels: {app: web}}
+  template: {metadata: {labels: {app: web}}, spec: {containers: [{name: web, image: web}]}}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: released}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  hostPath: {path: /data}
+  claimRef: {namespace: platform, name: db, uid: 11111111-1111-1111-1111-111111111111}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1
+kind: RackHostLease
+metadata: {name: lease, namespace: tuist}
+spec: {host: 10.0.0.1}
+EOF
+
+# fenced <kubectl args...>: "denied" when the fence refuses the request, "ok"
+# when it succeeds, "admitted" when a CONNECT gets past admission and fails only
+# because no kubelet is behind this API server, and "error" for anything else.
+fenced() {
+  if kc write-tier "$@" >"$work/out" 2>&1; then echo ok
+  elif grep -q "ValidatingAdmissionPolicy 'tuist-write-tier-.*denied request" "$work/out"; then echo denied
+  elif grep -qE 'does not have a host assigned|no preferred addresses found|error trying to reach service|address not allowed' "$work/out"; then echo admitted
+  else echo error; fi
+}
+podspec() { # podspec <file> <namespace> <pod-spec-json>
+  printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"probe","namespace":"%s"},"spec":%s}' "$2" "$3" >"$work/$1"
+}
+c='"containers":[{"name":"c","image":"busybox"}]'
+podspec app.json tuist "{$c}"
+podspec eso.json platform "{\"serviceAccountName\":\"platform-external-secrets\",$c}"
+podspec controller-sa.json tuist "{\"serviceAccountName\":\"tuist-tuist-runners-controller\",$c}"
+podspec hostpath.json tuist "{$c,\"volumes\":[{\"name\":\"h\",\"hostPath\":{\"path\":\"/\"}}]}"
+podspec hostpid.json tuist "{$c,\"hostPID\":true}"
+podspec privileged.json tuist '{"containers":[{"name":"c","image":"busybox","securityContext":{"privileged":true}}]}'
+# New policies take a moment to reach the admission plugin.
+for _ in $(seq 60); do [[ "$(fenced create --dry-run=server -f "$work/eso.json")" == denied ]] && break; sleep 0.5; done
+
+debug() { # debug <namespace> <pod> <security-context-json>
+  fenced -n "$1" patch pod "$2" --subresource ephemeralcontainers --type strategic --dry-run=server \
+    -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"d\",\"image\":\"busybox\",\"securityContext\":$3}]}}"
+}
+image() { printf '{"spec":{"image":"%s"}}' "$1"; }
+kc admin apply -f - >/dev/null <<'EOF'
+apiVersion: tuist.dev/v1
+kind: RunnerPool
+metadata: {name: pool, namespace: tuist-runners}
+spec: {image: ghcr.io/tuist/runner:1}
+EOF
+
+check "write tier: pod in platform, as platform-external-secrets" denied "$(fenced create --dry-run=server -f "$work/eso.json")"
+check "write tier: pod as the runners controller" denied "$(fenced create --dry-run=server -f "$work/controller-sa.json")"
+check "write tier: hostPath pod" denied "$(fenced create --dry-run=server -f "$work/hostpath.json")"
+check "write tier: hostPID pod" denied "$(fenced create --dry-run=server -f "$work/hostpid.json")"
+check "write tier: privileged pod" denied "$(fenced create --dry-run=server -f "$work/privileged.json")"
+check "write tier: privileged debug container" denied "$(debug tuist web '{"privileged":true}')"
+check "write tier: debug container in a protected pod" denied "$(debug tuist-sandboxes tuist-tuist-sandboxd-x '{}')"
+check "write tier: change a DaemonSet's image in platform" denied "$(fenced -n platform set image daemonset/agent agent=evil --dry-run=server)"
+check "write tier: exec into platform" denied "$(fenced -n platform exec external-secrets-x -- true)"
+check "write tier: exec into a protected pod" denied "$(fenced -n tuist-sandboxes exec tuist-tuist-sandboxd-x -- true)"
+check "write tier: kubelet exec through nodes/proxy" denied "$(fenced get --raw '/api/v1/nodes/node-a/proxy/exec/tuist/web/web?command=id&output=1')"
+check "write tier: repoint a released volume" denied "$(fenced patch pv released --dry-run=server --type merge -p '{"spec":{"claimRef":{"namespace":"tuist","name":"mine","uid":null}}}')"
+check "write tier: RunnerPool with a foreign image" denied "$(fenced -n tuist-runners patch runnerpool pool --dry-run=server --type merge -p "$(image docker.io/evil/runner)")"
+printf '{"apiVersion":"kura.tuist.dev/v1","kind":"KuraInstance","metadata":{"name":"probe","namespace":"tuist"},"spec":{"image":"docker.io/evil/kura"}}' >"$work/kura.json"
+check "write tier: KuraInstance with a foreign image" denied "$(fenced create --dry-run=server -f "$work/kura.json")"
+check "write tier: change a rack host lease's spec" denied "$(fenced -n tuist patch rackhostlease lease --dry-run=server --type merge -p '{"spec":{"host":"10.6.6.6"}}')"
+
+# What an elevation is for keeps working under Deny.
+check "write tier: ordinary pod in an application namespace" ok "$(fenced create --dry-run=server -f "$work/app.json")"
+check "write tier: exec into an application pod" admitted "$(fenced -n tuist exec web -- true)"
+check "write tier: debug an application pod" ok "$(debug tuist web '{"capabilities":{"add":["SYS_PTRACE"]}}')"
+check "write tier: change an application's environment" ok "$(fenced -n tuist set env deployment/web A=b --dry-run=server)"
+check "write tier: restart a privileged DaemonSet in platform" ok "$(fenced -n platform rollout restart daemonset/agent)"
+check "write tier: scale an application" ok "$(fenced -n tuist scale deployment/web --replicas=2)"
+check "write tier: delete a pod in platform" ok "$(fenced -n platform delete pod external-secrets-x --dry-run=server)"
+check "write tier: kubelet metrics through nodes/proxy" admitted "$(fenced get --raw /api/v1/nodes/node-a/proxy/metrics)"
+check "write tier: set a released volume to Delete" ok "$(fenced patch pv released --dry-run=server --type merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}')"
+check "write tier: RunnerPool with a Tuist image" ok "$(fenced -n tuist-runners patch runnerpool pool --dry-run=server --type merge -p "$(image ghcr.io/tuist/runner:2)")"
+check "write tier: annotate a rack host lease" ok "$(fenced -n tuist annotate rackhostlease lease tuist.dev/power-cycle=now --dry-run=server)"
+check "server-deployment: the fence never matches CI" yes "$(admits server-deployment "$work/eso.json")"
+
 if (( failures > 0 )); then echo "FAIL: $failures check(s)"; exit 1; fi
-echo "PASS: CI deployers stay within their scope"
+echo "PASS: CI deployers and the write tier stay within their scope"

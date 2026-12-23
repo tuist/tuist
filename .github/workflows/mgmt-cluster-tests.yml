@@ -14,6 +14,7 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - 'infra/helm/pomerium/**'
       - '.github/workflows/ci-deployers-apply.yml'
       - '.github/scripts/ci-deployers-manifest.sh'
   push:
@@ -30,6 +31,7 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - 'infra/helm/pomerium/**'
       - '.github/workflows/ci-deployers-apply.yml'
       - '.github/scripts/ci-deployers-manifest.sh'
 
@@ -65,12 +67,17 @@ jobs:
   # The GitHub Actions deployer RBAC and admission policies, checked against a
   # disposable kube-apiserver: no deployer below cluster-admin may impersonate,
   # mint tokens, add ephemeral containers, write RBAC or SecretStores, or name
-  # another app's 1Password item, and each can still deploy its chart.
+  # another app's 1Password item, and each can still deploy its chart. The
+  # write-tier fence runs in Deny there too, whichever environments enable it.
   ci-deployers:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked helm"
+          cache: "false"
       - uses: actions/setup-go@v5
         with:
           go-version-file: infra/certificate-trust/go.mod
