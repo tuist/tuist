@@ -22,7 +22,7 @@ build_image() {
     args+=(--build-context "mix-cache=$cache/current")
   fi
   if [[ "$phase" == seed ]]; then
-    source="ghcr.io/$GITHUB_REPOSITORY-buildcache:server-v2-trixie"
+    source="ghcr.io/$GITHUB_REPOSITORY-buildcache:server-v3-trixie"
   else
     source="$ref-seed-before"
   fi

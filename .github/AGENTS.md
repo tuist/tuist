@@ -174,7 +174,7 @@ also builds pull requests gives them a `-pr` job that reuses the steps through a
 YAML alias. `scripts/main-only-secrets-check.py` checks these rules on the
 inputs of workflow steps. It cannot see registry caches that a `run:` script or
 a bake `set:` names, nor a `type=local` cache restored through `actions/cache`,
-so review those by hand. Cache names with `-v2` replaced ones that unpinned jobs
+so review those by hand. Cache names with `-v2` or `-v3` replaced ones that unpinned jobs
 could write; never import the old names again. A same-repository branch that
 edits a workflow can still write packages.
 
@@ -627,7 +627,7 @@ Only manually dispatched jobs get package-write permissions, and all writes go
 to the isolated `tuist-mix-benchmark` package, never the deployment cache or image
 tags. Count restore/export and asynchronous publication separately; a compilation
 speedup alone does not establish a net win. The deployment workflows share the
-stable `server-image-prod-hosted-amd64-projects-v2` volume after a measured win.
+stable `server-image-prod-hosted-amd64-projects-v3` volume after a measured win.
 Keep fetched dependencies layer-cached, retain only the four local projects
 and their `phoenix-colocated` assets (commit rejects snapshots without them),
 and make attachment/preparation/export failures fall back without failing the
@@ -647,7 +647,7 @@ No workflow-side check can fence another job that can publish the same key.
 If a snapshot causes compilation to fail, clear that volume in Runners → Volumes
 or rotate its `-vN` key; do not retry the image build automatically.
 
-The deploy workflows attach the `server-image-prod-hosted-…-projects-v2`
+The deploy workflows attach the `server-image-prod-hosted-…-projects-v3`
 volume only when they build the main commit the run was started for, because
 attaching also lets the job save it: `mix compile` reuses a restored BEAM whose
 Mix manifest still matches the checked-out source without recompiling it, so
@@ -657,7 +657,10 @@ restore step runs only if `github.ref == 'refs/heads/main'`, and in
 from main can name any `commit_sha`, including a branch commit, and the
 production source guard checks that only for production. Branch dispatches and
 manual builds of other commits build cold. The key moved from `-v1` to `-v2`
-with this gate, because branches could save `-v1` before it. A rerun of an
+with this gate, because branches could save `-v1` before it, and to `-v3`
+because builds that saved `-v2` had imported layer caches unpinned jobs could
+write. The snapshot feeds the `server-v3` layer cache and is exported from it, so
+rename both together. A rerun of an
 older main run still saves that older main commit's snapshot; Mix recompiles
 what changed since, and the next main build replaces it.
 

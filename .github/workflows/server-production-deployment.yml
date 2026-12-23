@@ -586,7 +586,7 @@ jobs:
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v2
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v3
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache
@@ -609,11 +609,11 @@ jobs:
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           # Shared registry layer cache. This workflow runs on every push to
-          # main, so it keeps `buildcache:server-v2` warm merge to merge;
+          # main, so it keeps `buildcache:server-v3` warm merge to merge;
           # server-deployment.yml reads and writes the same ref. `mode=max`
           # caches every stage (deps.compile, builder, og-images).
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v2${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v2{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v3${{ steps.tag.outputs.suffix }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v3{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -641,8 +641,8 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v2${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v2{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v3${{ steps.tag.outputs.suffix }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v3{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
