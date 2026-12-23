@@ -301,8 +301,8 @@
 		{
 			// Production's: the rented and rack Macs, and the rack image caches
 			// (zot on the storage nodes), which sync from it. A standalone proxy
-			// device with its own tag, not a Tailscale Service: the
-			// tailnet-ingress ProxyGroup dropped connections to its Service.
+			// device with its own tag, not a Tailscale Service: a Service needs
+			// a LoadBalancer, whose address the storage nodes' Cilium takes over.
 			"src": ["tag:tuist-macmini-production", "tag:tuist-runner-host-production", "tag:tuist-rack-node"],
 			"dst": ["tag:tuist-vm-images-production"],
 			"ip":  ["tcp:5000"],

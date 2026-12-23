@@ -11,9 +11,10 @@ private Tigris bucket, as two Deployments:
 
 - **read**: read-only, no authentication, exposed only on the tailnet: as
   the Tailscale Service `svc:<read.tailnet.hostname>` on the `tailnet-ingress`
-  ProxyGroup (staging), or as a standalone proxy device with its own tag when
-  `read.tailnet.proxyGroup` is empty (production, whose ProxyGroup dropped
-  connections to the Service; see `values-production.yaml`). The tailnet ACL
+  ProxyGroup (staging), or as a standalone proxy device with its own tag on a
+  ClusterIP Service when `read.tailnet.proxyGroup` is empty (production, whose
+  rack storage nodes run Cilium, which takes over a LoadBalancer's tailnet
+  address; see `templates/registry.yaml`). The tailnet ACL
   (`infra/tailscale/acls.json`) decides which hosts may pull. Blob requests
   get a 307 to a signed Tigris URL, so layers go from Tigris straight to the
   host; only manifests cross the tailnet. Tart and zot both follow the

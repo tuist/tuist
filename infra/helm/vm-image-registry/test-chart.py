@@ -48,6 +48,11 @@ class ChartTests(unittest.TestCase):
         annotations = lambda env: find(render(env=env), "Service", "vm-image-registry-read")["metadata"]["annotations"]
         self.assertEqual(annotations("staging")["tailscale.com/proxy-group"], "tailnet-ingress")
         self.assertNotIn("tailscale.com/proxy-group", annotations("production"))
+        # A LoadBalancer's tailnet address would be taken over by Cilium on
+        # cluster nodes such as the rack storage nodes.
+        production = find(render(env="production"), "Service", "vm-image-registry-read")
+        self.assertEqual(production["spec"]["type"], "ClusterIP")
+        self.assertEqual(production["metadata"]["annotations"]["tailscale.com/expose"], "true")
 
     def test_write_instance_has_room_for_parallel_uploads(self):
         docs = render()

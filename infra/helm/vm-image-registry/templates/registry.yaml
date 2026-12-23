@@ -96,18 +96,26 @@ metadata:
   {{- $tailnet := and (eq $role "read") $.Values.read.tailnet.enabled }}
   {{- if $tailnet }}
   # With proxyGroup, a Tailscale Service (svc:<hostname>) on the shared
-  # ingress ProxyGroup; without it, a standalone proxy device named <hostname>.
-  # Either way the ACL grants exactly this registry: the Service, or the
-  # device's own tag.
+  # ingress ProxyGroup; without it, a standalone proxy device named <hostname>,
+  # exposed from a ClusterIP Service. Either way the ACL grants exactly this
+  # registry: the Service, or the device's own tag.
+  #
+  # Not a LoadBalancer in standalone mode: Cilium's kube-proxy replacement
+  # takes a LoadBalancer's status addresses as its own frontends, so on a
+  # cluster node (the rack storage nodes) a connection to the tailnet address
+  # is rewritten to a registry pod IP the node cannot reach, and never enters
+  # tailscale0.
   annotations:
     {{- with $.Values.read.tailnet.proxyGroup }}
     tailscale.com/proxy-group: {{ . | quote }}
+    {{- else }}
+    tailscale.com/expose: "true"
     {{- end }}
     tailscale.com/hostname: {{ required "read.tailnet.hostname is required" $.Values.read.tailnet.hostname | quote }}
     tailscale.com/tags: {{ required "read.tailnet.tags is required" $.Values.read.tailnet.tags | quote }}
   {{- end }}
 spec:
-  {{- if $tailnet }}
+  {{- if and $tailnet $.Values.read.tailnet.proxyGroup }}
   type: LoadBalancer
   loadBalancerClass: tailscale
   allocateLoadBalancerNodePorts: false
