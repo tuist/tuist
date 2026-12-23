@@ -67,8 +67,12 @@ like it keeps operations only in memory. Its VMs:
 - Take a slot of a Mac's grant through `MacosCapacity.place/1`, so CI and
   agent sandboxes negotiate the Mac as they do today, and are held resident
   (`hold_residency`) so the host never pauses them between actions.
-- Retire after two minutes idle with nothing queued for them, after an hour,
-  after 1,000 actions, or once an executor fails or asks to drain. A retired
+- Stay warm between builds: retire after `TUIST_REMOTE_EXECUTION_MACOS_IDLE_SECONDS`
+  idle with nothing queued for them (30 to 3600, default 600), or after 15
+  seconds idle once CI has reserved their Mac (`MacosCapacity.ci_reserved?/1`),
+  so CI gets its host back. They also retire after an hour, after 1,000
+  actions, or once an executor fails or asks to drain. A warm VM keeps its
+  share of the account's limits while it waits. A retired
   VM is deleted and its row removed, which frees the account's limits and
   the Mac's slot.
 - Renew their rows' leases like Linux VMs, so a lost scheduler's VMs are

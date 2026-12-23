@@ -770,6 +770,19 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  How long an idle macOS execution VM stays warm for its project's next
+  build (`TUIST_REMOTE_EXECUTION_MACOS_IDLE_SECONDS`, 30 to 3600), ten
+  minutes when unset or invalid. It holds its share of the account's limits
+  and of a Mac meanwhile, except that it yields to CI within seconds.
+  """
+  def remote_execution_macos_idle_seconds do
+    case Integer.parse(System.get_env("TUIST_REMOTE_EXECUTION_MACOS_IDLE_SECONDS", "")) do
+      {seconds, ""} when seconds in 30..3600 -> seconds
+      _ -> 600
+    end
+  end
+
+  @doc """
   The placement apply budgets an operator has written, as counts keyed by the
   name of the proposal kind they were written for.
 
