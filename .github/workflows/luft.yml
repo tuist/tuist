@@ -120,7 +120,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: "--locked rust github:tuist/struo jq yq"
+          install_args: rust github:tuist/struo jq yq
           cache: "false"
       - name: Authenticate hosted cache and insights
         if: github.event.pull_request.head.repo.fork != true

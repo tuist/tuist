@@ -118,7 +118,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: "--locked rust github:tuist/struo jq yq"
+          install_args: rust github:tuist/struo jq yq
           cache: "false"
       - name: Install pinned packager (tool only, never builds the app)
         run: cargo install --locked cargo-packager --version '=0.11.7'
@@ -178,7 +178,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: "--locked rust jq yq"
+          install_args: rust jq yq
           cache: "false"
       - name: Install pinned packager
         run: cargo install --locked cargo-packager --version '=0.11.7'
@@ -246,7 +246,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: "--locked rust jq yq"
+          install_args: rust jq yq
           cache: "false"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:

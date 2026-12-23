@@ -22,12 +22,12 @@ include only `luft/` and the shared navigation fixtures to avoid unrelated
 Swift fixture paths exceeding Windows checkout limits.
 The desktop workflows exclude the root `mise.toml` via
 `MISE_IGNORED_CONFIG_PATHS` so monorepo tools and post-install hooks are not
-inherited. The release jobs install Rust, Struo, jq and yq with `--locked` from
-`luft/mise.lock`, so after changing one of those versions in `luft/mise.toml` run
-`mise lock --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64 rust jq yq github:tuist/struo`
-in `luft/`. The lock holds checksums for Struo, jq and yq; Rust comes from rustup
-by version. They install the 1Password CLI with its own action because mise's
-plugin for it is unpinned even with `--locked`. Run packaging through `mise exec` so pinned tool paths remain
+inherited. The release jobs install the 1Password CLI with its own action because
+mise's plugin for it is unpinned even with a lockfile. Do not add a
+`luft/mise.lock` unless it also locks Kotlin and a Java version pinned in
+`luft/mise.toml`: with a lockfile, Struo installs both with `--locked`, falls
+back to the host's tools when that fails, and `LuftAndroidWebSocketTests` fails.
+Run packaging through `mise exec` so pinned tool paths remain
 available when the build changes into its staging directory outside the checkout.
 From `luft/`, on native Linux/Windows x86_64:
 
