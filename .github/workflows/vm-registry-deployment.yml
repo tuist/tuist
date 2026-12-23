@@ -4,7 +4,8 @@ name: VM Image Registry Deployment
 # on staging (on a push to main) or the env a dispatch or caller names and,
 # when `copy_images` or `runner_image_release` is set, copies those images into
 # it with a Job in the cluster. runner-image-release.yml calls it with each
-# release.
+# runner-image release, server-production-deployment.yml with each xcresult
+# processor release.
 #
 # Signs in with GitHub OIDC as
 # github-actions:workflow:vm-registry-deployment.yml, which
@@ -41,15 +42,22 @@ on:
         required: false
         default: ""
   # runner-image-release.yml calls this after each release, so the rack pulls
-  # every image a pool can move to from the registry rather than ghcr.io.
+  # every image a pool can move to from the registry rather than ghcr.io, and
+  # server-production-deployment.yml after each xcresult processor release, so
+  # Scaleway's Macs pull the processor from it.
   workflow_call:
     inputs:
       environment:
         required: true
         type: string
-      runner_image_release:
-        required: true
+      copy_images:
+        required: false
         type: string
+        default: ""
+      runner_image_release:
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read

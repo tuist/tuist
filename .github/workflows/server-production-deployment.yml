@@ -404,6 +404,31 @@ jobs:
     secrets: inherit
 
 
+  # Copies the xcresult processor release into each VM image registry
+  # (vm-registry-deployment.yml), because Scaleway's Macs pull the processor
+  # from there: its ghcr.io package holds Xcode, so it is private. Canary's
+  # Macs read production's registry. The canary and hotfix legs wait for it,
+  # so no cluster is moved to a processor its Macs cannot pull.
+  xcresult-processor-mirror:
+    name: Copy xcresult processor image (${{ matrix.environment }})
+    needs: [check-releases, release]
+    if: >-
+      !cancelled() &&
+      needs.release.outputs.infra-tagged == 'true' &&
+      needs.check-releases.outputs.xcresult-processor-image-should-release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, production]
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/vm-registry-deployment.yml
+    with:
+      environment: ${{ matrix.environment }}
+      copy_images: ghcr.io/tuist/tuist-xcresult-processor:${{ needs.check-releases.outputs.xcresult-processor-image-next-version-number }}
+
   # Publishes the Kura canary that the deploy legs below resolve (hosted Kura
   # runs the newest canary in the deployed commit). The legs wait for it so
   # the tag exists before they resolve it, without requiring success: a
@@ -1065,8 +1090,8 @@ jobs:
   # already waiting for or in the canary stage (cascade-queue-guard.sh).
   canary-queue:
     name: Queue for canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix != 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1088,8 +1113,8 @@ jobs:
 
   canary:
     name: Canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, kura-release, canary-queue]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix != 'true' && needs.canary-queue.outputs.proceed == 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, xcresult-processor-mirror, kura-release, canary-queue]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' && needs.canary-queue.outputs.proceed == 'true' }}
     concurrency:
       group: release-workflow-main-canary
       cancel-in-progress: false
@@ -1214,8 +1239,8 @@ jobs:
   # production lock as the standard leg.
   production-hotfix:
     name: Production hotfix
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix == 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix == 'true' }}
     concurrency:
       group: release-workflow-main-production
       cancel-in-progress: false
