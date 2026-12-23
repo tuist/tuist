@@ -50,6 +50,29 @@ struct CommandLineRedactor {
         "-skipPackageSignatureValidation", "-skipPackageUpdates", "-skipUnavailableActions", "-verbose",
     ]
 
+    /// Secrets in what a tool printed, which the command line says nothing about: a private key, a URL's userinfo (also when
+    /// the message was cut inside it), known token formats, an authorization header, and values with a secret's name. The
+    /// first group stays.
+    private static let secretsInOutput = [
+        ##"(?s)(-----BEGIN [A-Z ]{0,40}PRIVATE KEY).*+"##,
+        ##"(?s)(://)(?!git@)[^/\s@"]++(?=@)"##,
+        ##"(?s)(://[^/\s:@\["]{1,255}:)(?![0-9]{1,5}\.{0,3}(?:[^\w.~%!$&*+=-]|$))[^/\s@"]++(?!@)"##,
+        ##"(?s)()(?:\b|(?<=_)|(?<=%[0-9A-Fa-f]{2}))(?:gh[pousr]_|github_pat_|glpat-|npm_(?!config|lifecycle|package|node|execpath|command)|xox[abeprs]-|xapp-|sk-|[rs]k_live_|[rs]k_test_|AKIA|ASIA|AIza|ATATT|ATCTT|ATBB|tuist_[0-9a-f]{8}-)[A-Za-z0-9_-]{8,}+"##,
+        ##"(?s)()(?:\b|(?<=_)|(?<=%[0-9A-Fa-f]{2}))eyJ[A-Za-z0-9_-]{8,}+[A-Za-z0-9_.-]*+"##,
+        ##"(?s)(?i)(\bauthorization: ?(?:bearer|basic|token) )[^\s"\x27]++"##,
+        ##"(?s)(?i)(\b(?:bearer|basic) )(?=\S{0,200}[0-9])[A-Za-z0-9._~+/=-]{8,}+"##,
+        ##"(?s)(?i)((?:\##(secretNames))[a-z0-9_-]{0,40}(?:\\?=| = |\\?"\s?:\s?))(?=\S)(?!\[REDACTED\])(?!(?:null|nil|true|false)(?![^\s,}\])]))(?:\\"(?:[^"\\]++|\\(?!"))*+(?:\\")?|"(?:[^"\\]++|\\.)*+"?|\x27[^\x27]*+\x27?|\S++)"##,
+        ##"(?s)(?i)((?:\##(secretNames))[a-z0-9_-]{0,40}: ?)(?!\S{0,200}(?:://|\.[a-z]{1,10}(?::|\s|$)))(?=\S{0,200}[0-9])\S{16,}+"##,
+        ##"(?s)(?i)(--[a-z-]{0,40}(?:\##(secretNames))[a-z-]{0,40} )(?=[^\s<\[-])(?!(?:is|to|or|and|must|was|with|for|requires?|option|flag|argument|cannot)(?=[\s.,;:]|$))\S++"##,
+    ]
+
+    private static let secretNames =
+        "password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential"
+
+    /// Longer values overflow the regular expression engine's stack, which then matches nothing. The server keeps 240
+    /// characters.
+    private static let maximumErrorMessageLength = 50000
+
     private static let harmlessValues: Set<String> = ["YES", "NO", "true", "false", CredentialRedactor.placeholder]
 
     /// The command line to report.
@@ -145,11 +168,28 @@ struct CommandLineRedactor {
         isRun = arguments.first == "run"
     }
 
-    /// Hides the command line's secrets in the error its run failed with, and any child command line in it: a failed
-    /// process reports its own arguments.
+    /// Hides the command line's secrets in the error its run failed with, any child command line in it (a failed process
+    /// reports its own arguments), and what looks like a secret in the output of a tool.
     func redact(errorMessage: String) -> String {
         let placeholder = CredentialRedactor.placeholder
-        var parts = errorMessage.components(separatedBy: "The command '")
+        let message = hideChildCommands(String(errorMessage.prefix(Self.maximumErrorMessageLength)))
+        // A tool can print the value of `--env NAME=VALUE` alone.
+        let values = hiddenValues.flatMap { value in
+            [value] + (value.firstIndex(of: "=").map { [String(value[value.index(after: $0)...])] } ?? [])
+        }
+        // Shorter values would mangle the message without hiding anything.
+        let withoutValues = Set(values).subtracting(Self.harmlessValues).filter { $0.utf8.count >= 4 }
+            .sorted { $0.count > $1.count }
+            .reduce(message) { $0.replacingOccurrences(of: $1, with: placeholder) }
+        let withoutSecrets = Self.secretsInOutput.reduce(withoutValues) {
+            $0.replacingOccurrences(of: $1, with: "$1" + placeholder, options: .regularExpression)
+        }
+        // A placeholder in a child command's name ends the name, so that redacting the result again changes nothing.
+        return hideChildCommands(withoutSecrets)
+    }
+
+    private func hideChildCommands(_ message: String) -> String {
+        var parts = message.components(separatedBy: "The command '")
         // The output of an app started by `tuist run` can hold this text as well.
         if isRun, parts.count > 2 { parts = [parts[0], parts.dropFirst().joined(separator: "The command '")] }
         let commands = parts.dropFirst().map { part in
@@ -161,10 +201,7 @@ struct CommandLineRedactor {
             return childCommandName(String(part[..<terminator.lowerBound])) + "' terminated" +
                 (isRun ? Self.hideOutput(rest) : rest)
         }
-        let message = (parts.prefix(1) + commands).joined(separator: "The command '")
-        // Shorter values would mangle the message without hiding anything.
-        return Set(hiddenValues).filter { $0.utf8.count >= 4 }.sorted { $0.count > $1.count }
-            .reduce(message) { $0.replacingOccurrences(of: $1, with: placeholder) }
+        return (parts.prefix(1) + commands).joined(separator: "The command '")
     }
 
     /// What an app started by `tuist run` prints can repeat its arguments, in pieces or changed.
