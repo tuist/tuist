@@ -1,10 +1,12 @@
 # Luft brand
 
-The native app icon, the apps' sign-in screens, browser favicon, and X avatar
-use a carved alabaster four-point wind star over painted Botticelli seafoam teal
-in `wind-star.png`, generated with Painter to pair with the marketing page's
-*The Birth of Venus*. The X header and web use the pen-written wind wave in
-`wind-wave.png`. The marketing page is a full-viewport painting, connecting
+Luft has one logo, the breath mark: the ʊ of /lʊft/ with a breath leaving it, in
+white on a sky blue gradient. The app icons, sign-in screens, favicon, homepage
+header, link previews, X avatar and X header all use it. `icon.svg` is the
+source, `icon.png` its 1024 × 1024 render, and `mark.png` the same render without
+the gradient, for placing on a larger sky. Do not redraw or recolor it.
+
+The marketing page is a full-viewport painting, connecting
 Luft (air) to the west wind in Botticelli's *The Birth of Venus*.
 The line is **A new way to work is in the air**.
 
@@ -12,7 +14,7 @@ The line is **A new way to work is in the air**.
 
 - Display name: **Luft**
 - Website: **https://luft.work**
-- Header: `x-header.png`, 1500 × 500. Wind-wave mark only, no text, with a quiet
+- Header: `x-header.png`, 1500 × 500. Breath mark on sky blue, no text, with a quiet
   left side for X's overlapping avatar.
 - Avatar: `x-avatar.png`, 400 × 400, unmasked. X applies the circular crop.
 - Bio:
@@ -58,9 +60,13 @@ The self-hosted Caveat font and its SIL Open Font License live in
 
 ## Exports
 
+After changing `icon.svg`, render it in a browser at 1024 × 1024 and save it as
+an opaque `icon.png`, then again without the background path as a transparent
+`mark.png`. The mark's rim light and shadow are SVG filters, which many
+converters drop.
+
 Run `bash apple/generate-icons.sh` from `luft/` with Python 3 and Pillow 12 to
-refresh native icons, the X header and avatar, and marketing image derivatives.
+refresh native icons, the X header and avatar, and the web images.
 iOS gets an opaque square; the system masks it. Desktop exports include rounded
-corners and Apple's 824/1024 safe-area padding. The web mark separates ink from
-paper into a transparent, tightly cropped WebP. These are flat raster assets,
+corners and Apple's 824/1024 safe-area padding. These are flat raster assets,
 not layered Icon Composer files.

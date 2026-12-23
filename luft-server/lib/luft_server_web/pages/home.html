@@ -7,10 +7,11 @@
     <meta name="description" content="Luft means air. A shared workspace for people and AI, imagined from the ground up. An exploration by Tuist, in private preview." />
     <meta property="og:title" content="Luft · A new way to work is in the air" />
     <meta property="og:description" content="A shared workspace for people and AI. An exploration by Tuist." />
-    <meta property="og:image" content="https://luft.work/brand/birth-of-venus.webp" />
+    <meta property="og:image" content="https://luft.work/brand/share.png" />
     <meta name="theme-color" content="#303b32" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" type="image/png" href="/brand/favicon.png" />
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <link rel="preload" href="/brand/birth-of-venus.webp" as="image" />
     <style>
       :root { color-scheme: dark; --cream: #f5edda; --sans: Arial, "Helvetica Neue", Helvetica, sans-serif; }
@@ -26,7 +27,8 @@
       .depth-scene img { position: absolute; inset: 0; }
       .canvas::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, #132b253d, transparent 23%, transparent 65%, #132b25bd), linear-gradient(90deg, #172c2520, transparent 25%, transparent 80%, #172c2520); pointer-events: none; }
       header { position: absolute; inset: 30px 38px auto; display: flex; align-items: center; justify-content: space-between; }
-      .wordmark { font: 900 72px/.9 var(--sans); text-decoration: none; letter-spacing: -5px; text-shadow: 0 1px 20px #142b2580; }
+      .wordmark { display: flex; align-items: center; gap: 16px; font: 900 72px/.9 var(--sans); text-decoration: none; letter-spacing: -5px; text-shadow: 0 1px 20px #142b2580; }
+      .wordmark img { width: 64px; height: 64px; }
       .definition { font: 700 12px var(--sans); text-shadow: 0 1px 12px #142b25; }
       h1 { position: absolute; left: 38px; bottom: 70px; margin: 0; font: 900 clamp(28px, 3.2vw, 46px)/1.02 var(--sans); letter-spacing: -1.7px; text-shadow: 0 2px 25px #132b25; }
       .colophon { position: absolute; left: 38px; bottom: 29px; margin: 0; font: 10px/1.5 var(--sans); color: #eee6d3c9; }
@@ -47,7 +49,8 @@
       .note hr { border: 0; border-top: 1px solid #313d332b; margin: 23px 0; }
       @media (max-width: 600px) {
         header { inset: 24px 24px auto; }
-        .wordmark { font-size: 60px; letter-spacing: -4px; }
+        .wordmark { gap: 12px; font-size: 60px; letter-spacing: -4px; }
+        .wordmark img { width: 52px; height: 52px; }
         .definition { font-size: 11px; }
         h1 { left: 24px; bottom: 112px; font-size: clamp(27px, 7.5vw, 34px); letter-spacing: -1px; }
         .colophon { left: 24px; bottom: 77px; font-size: 9px; }
@@ -101,7 +104,7 @@
         <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
         <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
       </div>
-      <header><a class="wordmark" href="/" aria-label="Luft home">luft</a><span class="definition">/lʊft/ &nbsp; air.</span></header>
+      <header><a class="wordmark" href="/" aria-label="Luft home"><img src="/brand/icon.png" alt="" width="64" height="64" />luft</a><span class="definition">/lʊft/ &nbsp; air.</span></header>
       <h1 id="title">A new way to work<br />is in the air.</h1>
       <p class="colophon">An exploration by Tuist. &nbsp; In private preview.</p>
       <div class="controls">
