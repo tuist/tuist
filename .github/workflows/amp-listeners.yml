@@ -1,0 +1,37 @@
+name: Amp listeners
+
+# Checks what notify-failure.yml lets contributors' commits say to the agents that fix main.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .amp/plugins/**
+      - .github/scripts/notify-failure.test.mjs
+      - .github/workflows/amp-listeners.yml
+      - .github/workflows/notify-failure.yml
+  pull_request:
+    paths:
+      - .amp/plugins/**
+      - .github/scripts/notify-failure.test.mjs
+      - .github/workflows/amp-listeners.yml
+      - .github/workflows/notify-failure.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .amp
+            .github
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test .github/scripts/notify-failure.test.mjs

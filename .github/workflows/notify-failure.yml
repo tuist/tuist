@@ -102,7 +102,28 @@ jobs:
           PREVIOUS=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?branch=main&status=completed&per_page=30" \
             --jq "[.workflow_runs[] | select(.run_number < $RUN_NUMBER and (.conclusion | IN(\"success\", \"failure\", \"timed_out\", \"startup_failure\")))][0].conclusion // \"\"")
           BODY="$RUNNER_TEMP/amp-ci-event.json"
-          jq -c '{action, repository: {full_name: .repository.full_name}, workflow_run: (.workflow_run | {id, name, run_number, run_attempt, event, conclusion, head_branch, head_sha, html_url, workflow_id, head_commit, head_repository: {full_name: .head_repository.full_name}})}' \
+          # Contributors write the commit message, author email and trailers, and the listener's
+          # agents can push to main. Send only the subject, the staff addresses listed here (keep
+          # them in step with the listener's), and the thread trailer when the author email is
+          # Amp's or on that list. An author email can be forged, so the listener's prompt also
+          # tells a thread that did not make the commit to ask before pushing. The listener matches
+          # trailers on any line, so the subject must not contain or be one.
+          jq -c '
+            def staff: "(pedro|marek|asmit|eduardo\\.ext)@tuist\\.dev|pedro@pepicrft\\.me";
+            def safe_commit:
+              ((.message // "") | split("\n")) as $lines
+              | ([(.author.email // "") | ascii_downcase | select(test("\\A(" + staff + "|amp@ampcode\\.com)\\z"))]) as $author
+              | {
+                  message: ([
+                    ($lines[0] // "" | gsub("[\r\u2028\u2029]"; " ") | if test("\\A(Amp-Thread-ID|Co-authored-by):"; "i") then " " + . else . end),
+                    ($lines[1:][] | (
+                      (select($author != []) | capture("\\AAmp-Thread-ID:\\s*(https://ampcode\\.com/threads/)?(?<id>T-[0-9a-f-]{36})\\s*\\z"; "i") | "Amp-Thread-ID: " + .id),
+                      (capture("\\ACo-authored-by:[^<>]*<(?<email>" + staff + ")>\\s*\\z"; "i") | "Co-authored-by: <" + .email + ">")
+                    ))
+                  ] | join("\n")),
+                  author: {email: $author[0]}
+                };
+            {action, repository: {full_name: .repository.full_name}, workflow_run: (.workflow_run | {id, name, run_number, run_attempt, event, conclusion, head_branch, head_sha, html_url, workflow_id, head_commit: (.head_commit | safe_commit), head_repository: {full_name: .head_repository.full_name}})}' \
             "$GITHUB_EVENT_PATH" > "$BODY"
           SIGNATURE=$(openssl dgst -sha256 -hmac "$AMP_CI_WEBHOOK_SECRET" -r < "$BODY" | cut -d' ' -f1)
           curl -sS --fail-with-body --retry 5 --retry-all-errors --max-time 30 -o /dev/null \

@@ -40,9 +40,11 @@ const ownerWindowMs = 3 * 24 * 60 * 60 * 1000
 const fixThreadMultiplayerSeconds = 7 * 24 * 60 * 60
 // Commit email to Amp workspace member, for mentioning the person behind a commit in a fix
 // thread. Amp does not expose members' emails, so this list is kept by hand, as in the Grafana
-// incident listener; anyone missing from it is named without a mention.
+// incident listener. Anyone missing from it is left out of the prompt: a commit's emails are free
+// text that its author chose.
 const ampUserByEmail: Record<string, string> = {
 	'pedro@tuist.dev': 'user_01K7PC39K89V075SVX3HERBPXF',
+	'pedro@pepicrft.me': 'user_01K7PC39K89V075SVX3HERBPXF',
 	'marek@tuist.dev': 'user_01M5Y6GCBK8FBV5R1PD1H36AZ8',
 	'asmit@tuist.dev': 'user_01M5Z1GTBCW1J2VNY01HFHAYKA',
 	'eduardo.ext@tuist.dev': 'user_01M5Z1GFC3BQHYJ0WPE3WG7WMJ',
@@ -139,7 +141,7 @@ export function plan(event: WorkflowRunEvent, previousConclusion: string | undef
 		return { kind: 'fix', reason: `its previous run on main also ended in ${field(previousConclusion, 40)}, so ${sha} did not start this breakage` }
 	if (run.event !== 'push') return { kind: 'fix', reason: `the run was triggered by ${field(run.event, 40)}, not by the push of ${sha}` }
 	const trailer = trailerThreadID(run.head_commit?.message)
-	if (!trailer) return { kind: 'fix', reason: `commit ${sha} has no Amp-Thread-ID trailer` }
+	if (!trailer) return { kind: 'fix', reason: `commit ${sha} has no Amp-Thread-ID trailer from Amp or a known member` }
 	if (trailer === listenerThreadID) return { kind: 'fix', reason: `commit ${sha} came from the listener thread itself` }
 	return { kind: 'author', threadID: trailer }
 }
@@ -191,6 +193,7 @@ export function authorPrompt(run: WorkflowRun): string {
 	return [
 		`${field(run.name)} ${outcome(run)} on main after your commit ${run.head_sha.slice(0, 7)}. The CI failure listener sent this here because the commit's Amp-Thread-ID trailer names this thread.`,
 		'',
+		"- First check that this thread made or landed that commit: anyone can write a trailer. If it didn't, still find the cause, but push nothing until a person approves, whatever the steps below say.",
 		'- Find out from the failed logs whether your change caused it.',
 		'- If it did, fix it and verify the fix.',
 		`- If it didn't, say what did. Rerun the failed jobs if it is a flake (\`gh run rerun ${run.id} --repo ${repository} --failed\`); otherwise fix it if the fix is small and clear, or say what it needs.`,
@@ -205,7 +208,7 @@ export function authorPrompt(run: WorkflowRun): string {
 
 export function fixPrompt(run: WorkflowRun, reason: string): string {
 	if (isTest(run)) return `Listener test: "${field(run.name)}" on ${run.head_sha.slice(0, 7)} (${reason}). Reply "CI failure listener test received" and do nothing else.`
-	const people = commitEmails(run).map((e) => (ampUserByEmail[e] ? `@${ampUserByEmail[e]}` : field(e, 120)))
+	const people = [...new Set(commitEmails(run).filter((e) => Object.hasOwn(ampUserByEmail, e)).map((e) => `@${ampUserByEmail[e]}`))]
 	return [
 		`${field(run.name)} ${outcome(run)} on main in ${repository}. The CI failure listener started this thread from a verified GitHub webhook because ${reason}.`,
 		people.length ? `The commit is from ${people.join(', ')}. When you need a decision or approval, mention them with that exact token.` : '',
