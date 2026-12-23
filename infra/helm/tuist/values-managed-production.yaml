@@ -3247,6 +3247,8 @@ runnersFleetLinux:
   # Per-shape `-images` pools, so runner profiles can run account images.
   accountImagePools:
     enabled: true
+    # Warm runners take account-image jobs by switching to the job's image.
+    switchWarmRunners: true
   # Converge existing and replacement hosts through the normal deployment.
   cacheVolumes:
     enabled: true
