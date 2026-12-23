@@ -161,12 +161,11 @@ defmodule Atlas.Inbox do
   who copied us, so the address must belong to this account already, as a
   contact or by its domain. Staff add anyone else by hand.
 
-  Mail a person accepted on the review page may add every participant: the
-  page listed them.
+  Mail a person accepted on the review page may also add participants who belong
+  to nobody, because the page listed them. It never adds another account's
+  people: that would pull their later mail onto this account.
   """
-  def contact_allowed?(%{sender_accepted: true}, _account_id, _address), do: true
-
-  def contact_allowed?(_email, account_id, address) do
+  def contact_allowed?(email, account_id, address) do
     address = normalize_address(address)
 
     cond do
@@ -180,7 +179,7 @@ defmodule Atlas.Inbox do
         match.account.id == account_id or at_domain_of?(account_id, address)
 
       true ->
-        false
+        Map.get(email, :sender_accepted, false)
     end
   end
 
@@ -342,22 +341,38 @@ defmodule Atlas.Inbox do
   defp unverified_summary(%InboxEmail{} = inbox_email) do
     email = EmailParser.parse(inbox_email.raw_email, envelope(inbox_email))
     sender = email.from |> List.wrap() |> Enum.map_join(", ", & &1.email)
+    participants = participant_addresses(email)
 
     %{
       id: inbox_email.id,
       received_at: inbox_email.received_at,
       sender: if(sender == "", do: inbox_email.envelope_from, else: sender),
-      subject: email.subject,
-      participants:
-        email
-        |> EmailParser.participant_emails()
-        |> Enum.map(&normalize_address/1)
-        |> Enum.reject(&is_nil/1)
-        |> Enum.uniq(),
+      subject: email.subject && String.replace_invalid(email.subject),
+      participants: participants,
       reason: (inbox_email.outcome || %{})["sender_check"],
-      account:
-        email.from |> List.wrap() |> Enum.map(& &1.email) |> EventRouting.find_account() |> then(&(&1 && &1.account))
+      account: accepted_account(email, participants)
     }
+  end
+
+  # The account the agent's find_account returns once this mail is accepted, or
+  # nil when accepting files nothing.
+  defp accepted_account(email, participants) do
+    routing = routing_addresses(email, participants)
+
+    with nil <- EventRouting.find_non_account(participants ++ routing),
+         %{account: account} <- EventRouting.find_account(routing) do
+      account
+    else
+      _ -> nil
+    end
+  end
+
+  defp participant_addresses(email) do
+    email
+    |> EmailParser.participant_emails()
+    |> Enum.map(&normalize_address/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
   end
 
   @doc """
@@ -537,15 +552,11 @@ defmodule Atlas.Inbox do
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
-  # Every participant of mail a person accepted may become a contact. The
-  # review page lists those same participants before anyone accepts.
+  # Mail a person accepted trusts every participant the review page listed.
   defp ingest_authorized_email(email, check) do
     accepted? = check == :accepted
 
-    trusted =
-      if accepted?,
-        do: email |> EmailParser.participant_emails() |> Enum.map(&normalize_address/1) |> Enum.reject(&is_nil/1),
-        else: trusted_addresses(email)
+    trusted = if accepted?, do: participant_addresses(email), else: trusted_addresses(email)
 
     account = email |> routing_addresses(trusted) |> EventRouting.find_account()
 

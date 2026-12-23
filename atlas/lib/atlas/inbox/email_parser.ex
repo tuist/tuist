@@ -159,13 +159,18 @@ defmodule Atlas.Inbox.EmailParser do
   defp to_participants([], _role), do: []
   defp to_participants(list, role) when is_list(list), do: Enum.flat_map(list, &to_participants(&1, role))
 
-  defp to_participants({name, email}, role) when is_binary(email),
-    do: [%{email: normalize_email(email), name: normalize_name(name), roles: [role]}]
-
-  defp to_participants(email, role) when is_binary(email),
-    do: [%{email: normalize_email(email), name: nil, roles: [role]}]
+  defp to_participants({name, email}, role) when is_binary(email), do: participant(email, normalize_name(name), role)
+  defp to_participants(email, role) when is_binary(email), do: participant(email, nil, role)
 
   defp to_participants(_, _role), do: []
+
+  # PostgreSQL text and JSON hold neither invalid UTF-8 nor NUL, so an address
+  # with either could not be looked up, stored or shown.
+  defp participant(email, name, role) do
+    if String.valid?(email) and not String.contains?(email, <<0>>),
+      do: [%{email: normalize_email(email), name: name, roles: [role]}],
+      else: []
+  end
 
   defp or_envelope([], value, role) when is_binary(value) and value != "" do
     [%{email: normalize_email(value), name: nil, roles: [role]}]

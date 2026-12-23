@@ -368,20 +368,27 @@ defmodule Atlas.Accounts.EventRouting do
   end
 
   defp find_by_primary_domain_subdomain(domains, kind) do
-    dynamic =
-      Enum.reduce(domains, dynamic(false), fn domain, dynamic ->
-        dynamic(
-          [account: account],
-          ^dynamic or fragment("? LIKE ('%.' || lower(?))", ^domain, account.primary_domain)
-        )
-      end)
+    # The eight shortest parents cover every real account domain. Without a cap,
+    # mail with thousands of deep domains expands to hundreds of megabytes.
+    parents = domains |> Enum.flat_map(&(&1 |> parent_domains() |> Enum.take(-8))) |> Enum.uniq()
 
     kind
     |> account_query()
-    |> where(^dynamic)
+    |> where([account: account], fragment("lower(?)", account.primary_domain) in ^parents)
     |> order_by([account], asc: account.inserted_at)
     |> limit(1)
     |> Repo.one()
+  end
+
+  # `a.eu.acme.com` is under `eu.acme.com`, `acme.com` and `com`. A real domain
+  # has at most 253 characters; longer ones are only sent to cost us work.
+  defp parent_domains(domain) when byte_size(domain) > 253, do: []
+
+  defp parent_domains(domain) do
+    case String.split(domain, ".", parts: 2) do
+      [_label, parent] when parent != "" -> [parent | parent_domains(parent)]
+      _ -> []
+    end
   end
 
   defp account_query(kind) do

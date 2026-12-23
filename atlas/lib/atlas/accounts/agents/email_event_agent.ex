@@ -68,7 +68,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
         required: ["emails"]
       },
       call: fn %{"emails" => emails}, ctx ->
-        emails = trusted(email, emails)
+        # A person accepted this mail for the account the review page named, so
+        # the model does not choose which participants decide it.
+        emails = if email[:sender_accepted], do: email.trusted_addresses, else: trusted(email, emails)
         routing = Inbox.routing_addresses(email, emails)
 
         case Inbox.find_non_account(emails ++ routing) do

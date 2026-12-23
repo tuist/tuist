@@ -67,7 +67,7 @@ defmodule AtlasWeb.UnverifiedInboxMailLive do
           <h1 data-part="title">{gettext("Unverified inbox mail")}</h1>
           <p data-part="description">
             {gettext(
-              "Mail to the Atlas inbox whose sender could not be verified. It was not added to any timeline and created no contacts. Accept a message only when you know it is genuine: Atlas then files it and adds its participants as contacts."
+              "Mail to the Atlas inbox whose sender could not be verified. It was not added to any timeline and created no contacts. Accept a message only when you know it is genuine and want everyone listed on the account shown: Atlas then files it there and may add its participants as contacts."
             )}
           </p>
         </div>
@@ -105,13 +105,7 @@ defmodule AtlasWeb.UnverifiedInboxMailLive do
                 type="button"
                 phx-click="accept"
                 phx-value-id={entry.id}
-                data-confirm={
-                  gettext(
-                    "Accept mail from %{sender}? Atlas will file it on the matching account and may add these participants as contacts: %{participants}",
-                    sender: entry.sender,
-                    participants: Enum.join(entry.participants, ", ")
-                  )
-                }
+                data-confirm={confirmation(entry)}
               />
             </:col>
             <:empty_state>
@@ -135,11 +129,45 @@ defmodule AtlasWeb.UnverifiedInboxMailLive do
     """
   end
 
-  defp account_description(%{account: %{name: name}}), do: gettext("Claims to be from %{account}", account: name)
+  defp account_description(%{account: %{name: name}}), do: gettext("Would be filed on %{account}", account: name)
   defp account_description(_entry), do: gettext("No matching account")
+
+  # The signature proves the sender, but anyone resending the mail can add
+  # recipients it does not cover.
+  defp confirmation(%{account: %{name: _name}, reason: "unknown_sender"} = entry) do
+    filing_confirmation(entry) <>
+      " " <> gettext("Only the sender is verified. The other addresses may have been added by someone else.")
+  end
+
+  defp confirmation(%{account: %{name: _name}} = entry) do
+    filing_confirmation(entry) <> " " <> gettext("The sender address is not proven and may be forged.")
+  end
+
+  defp confirmation(%{reason: "unknown_sender"} = entry) do
+    no_account_confirmation(entry) <>
+      " " <> gettext("To let this sender through, add them as a contact on their account first.")
+  end
+
+  defp confirmation(entry), do: no_account_confirmation(entry)
+
+  defp filing_confirmation(%{account: %{name: name}} = entry) do
+    gettext(
+      "Accept mail from %{sender}? Atlas will file it on %{account} and may add these participants as contacts there: %{participants}.",
+      sender: entry.sender,
+      account: name,
+      participants: Enum.join(entry.participants, ", ")
+    )
+  end
+
+  defp no_account_confirmation(entry) do
+    gettext(
+      "Accept mail from %{sender}? It matches no account, so Atlas will not add it to a timeline or add contacts.",
+      sender: entry.sender
+    )
+  end
 
   defp reason_label("no_single_from"), do: gettext("No single From address")
   defp reason_label("no_aligned_signature"), do: gettext("Not signed by the sender's domain")
-  defp reason_label("unknown_sender"), do: gettext("Signed, but no matching account")
+  defp reason_label("unknown_sender"), do: gettext("Signed, but the sender is on no account")
   defp reason_label(_reason), do: gettext("Sender not verified")
 end

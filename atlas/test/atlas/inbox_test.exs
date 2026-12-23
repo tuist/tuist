@@ -244,6 +244,15 @@ defmodule Atlas.InboxTest do
 
       assert %{account: ^account, matched_on: %{"type" => "primary_domain"}} =
                Inbox.find_account(["buyer@support.acme.example"])
+
+      assert %{} = Inbox.find_account(["buyer@a.eu.acme.example"])
+    end
+
+    test "does not match a domain that only ends in the same letters" do
+      insert_account!(%{primary_domain: "acme.example"})
+
+      assert nil == Inbox.find_account(["buyer@evilacme.example"])
+      assert nil == Inbox.find_account(["buyer@acme.example.evil.example"])
     end
 
     test "returns nil when no account matches" do
@@ -939,7 +948,9 @@ defmodule Atlas.InboxTest do
 
       assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
       {entries, _meta} = Inbox.list_unverified_emails()
-      assert %{reason: "unknown_sender"} = Enum.find(entries, &(&1.id == row.id))
+      entry = Enum.find(entries, &(&1.id == row.id))
+      assert entry.reason == "unknown_sender"
+      assert entry.account.id == ctx.acme.id
 
       {:ok, _row} = Inbox.accept_unverified_email(row.id, insert_user!([:"accounts:write"]))
       assert {:ok, %Event{} = event} = Inbox.process_inbound(row.id)
@@ -992,6 +1003,41 @@ defmodule Atlas.InboxTest do
       for from <- [~s("#{contact}" <#{stranger}>), "Mallory (Acme) <#{stranger}>", "Mallory :) <#{stranger}>", stranger] do
         assert Inbox.sender_check(EmailParser.parse(sign_email(ctx, [{"From", from}]))) == :ok
       end
+    end
+
+    test "the review page names the account accepting would use", ctx do
+      insert_contact!(ctx.beta, %{email: "ceo@#{ctx.beta_domain}"})
+      blocked = insert_account!(%{primary_domain: "blocked-#{ctx.beta_domain}"})
+      blocked |> Ecto.Changeset.change(not_an_account_at: DateTime.utc_now(:second)) |> Repo.update!()
+
+      # The sender's own account wins over a copied customer's contact, and an
+      # address marked as not an account stops the filing.
+      for {copied, account_id} <- [{"ceo@#{ctx.beta_domain}", ctx.acme.id}, {"x@#{blocked.primary_domain}", nil}] do
+        raw = "From: #{ctx.sender}\nTo: inbox@atlas.tuist.dev\nCc: #{copied}\nSubject: Hi\n\nBody"
+        {:ok, row} = Inbox.persist_inbound(raw)
+        assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
+        {entries, _meta} = Inbox.list_unverified_emails()
+        entry = Enum.find(entries, &(&1.id == row.id))
+        assert (entry.account && entry.account.id) == account_id
+      end
+    end
+
+    test "accepted mail joins the account the page named without moving another customer's people", ctx do
+      insert_contact!(ctx.beta, %{email: "ceo@#{ctx.beta_domain}"})
+      headers = [{"From", ctx.outsider}, {"To", ctx.sender}, {"Cc", "ceo@#{ctx.beta_domain}, inbox@atlas.tuist.dev"}]
+      raw = sign_email(ctx, headers)
+      {:ok, row} = Inbox.persist_inbound(raw)
+      assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
+      {entries, _meta} = Inbox.list_unverified_emails()
+      assert Enum.find(entries, &(&1.id == row.id)).account.id == ctx.beta.id
+      {:ok, _row} = Inbox.accept_unverified_email(row.id, insert_user!([:"accounts:write"]))
+
+      # The model names only the other customer when it looks for the account.
+      stub_permissive_agent(raw, [ctx.sender])
+      assert {:ok, %Event{} = event} = Inbox.process_inbound(row.id)
+      assert event.account_id == ctx.beta.id
+      assert contact_emails(ctx.beta) == Enum.sort(["ceo@#{ctx.beta_domain}", ctx.outsider])
+      assert contact_emails(ctx.acme) == []
     end
 
     test "mail a person accepted adds the outside participants the page listed", ctx do
@@ -1136,7 +1182,7 @@ defmodule Atlas.InboxTest do
       "\r\nBody\r\n"
   end
 
-  defp stub_permissive_agent(raw) do
+  defp stub_permissive_agent(raw, routing_emails \\ nil) do
     stub(Runner, :fetch_config, fn -> {:ok, %{model: "test", api_key: "test"}} end)
     stub(Runner, :client_opts, fn _llm -> [] end)
 
@@ -1144,7 +1190,7 @@ defmodule Atlas.InboxTest do
       tools = Map.new(opts[:tools], &{&1.name, &1.call})
       emails = raw |> EmailParser.parse(%{}) |> EmailParser.participant_emails()
 
-      case tools["find_account"].(%{"emails" => emails}, %{assigns: %{}}) do
+      case tools["find_account"].(%{"emails" => routing_emails || emails}, %{assigns: %{}}) do
         {:ok, %{account: %{id: id}}, assigns} ->
           for email <- emails do
             params = %{"account_id" => id, "email" => email, "full_name" => "Someone"}
