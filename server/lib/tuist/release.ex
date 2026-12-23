@@ -440,11 +440,22 @@ defmodule Tuist.Release do
   end
 
   defp with_object_storage(fun) do
-    if Process.whereis(Tuist.Finch) do
+    if Process.whereis(Tuist.Finch) || Environment.object_storage_provider() != :s3 do
       fun.()
     else
       {:ok, _} = Application.ensure_all_started([:ex_aws, :req])
-      {:ok, pid} = Finch.start_link(name: Tuist.Finch, pools: Tuist.Application.finch_pools())
+
+      {endpoint, pool} =
+        TuistCommon.FinchPools.s3_pool(
+          endpoint: Environment.s3_endpoint(),
+          size: Environment.s3_pool_size(),
+          count: 1,
+          protocols: Environment.s3_protocols(),
+          use_ipv6: Environment.use_ipv6?() in ~w(true 1),
+          ca_cert_pem: Environment.s3_ca_cert_pem()
+        )
+
+      {:ok, pid} = Finch.start_link(name: Tuist.Finch, pools: %{endpoint => pool})
 
       try do
         fun.()
