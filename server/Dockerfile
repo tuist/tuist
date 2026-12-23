@@ -10,17 +10,18 @@ ARG DOCKER_OFFICIAL_IMAGE_PREFIX=
 # (server-build-publish.yml) build trixie too. Drop the bookworm images
 # once nothing builds them.
 ARG DEBIAN_SUITE=bookworm
-# Renovate bumps the *_IMAGE tags below. The Elixir and OTP versions in the
+# Renovate bumps the *_IMAGE tags and digests below, always together: a
+# reference with both is pulled by the digest alone. The Elixir and OTP versions in the
 # builder tags match mise.toml.
-ARG BOOKWORM_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-bookworm-20261123-slim"
-ARG BOOKWORM_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim"
+ARG BOOKWORM_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-bookworm-20261123-slim@sha256:87f6cbd472afca79152339b366435581745b558164a8346ea36bb1b01ed4f075"
+ARG BOOKWORM_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3"
 # Swift 6.4 includes the FoundationNetworking fix for concurrent registry
 # redirects on Bookworm (swiftlang/swift-corelibs-foundation#5448).
-ARG BOOKWORM_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm"
-ARG TRIXIE_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-trixie-20261123-slim"
-ARG TRIXIE_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:trixie-20261123-slim"
-ARG TRIXIE_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-trixie"
-ARG NODE_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}node:22-slim"
+ARG BOOKWORM_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm@sha256:e677be0af505f8888d2151774b24b996a82728b853a0eab477d82e9df49e5e55"
+ARG TRIXIE_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-trixie-20261123-slim@sha256:0f79ca207fc3e2974f95b5f820361dd771262d91217e9ac4d62a91483fee6b05"
+ARG TRIXIE_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+ARG TRIXIE_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-trixie@sha256:060d080a78139ef8f114a03ef0d0c036f6ed7930274a576efa0e14ec7d959c9d"
+ARG NODE_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"
 
 # One alias per suite; the stages below start `FROM <alias>-${DEBIAN_SUITE}`,
 # and BuildKit never pulls the suite it does not use.
@@ -35,7 +36,7 @@ FROM scratch AS certificate-trust
 COPY infra/certificate-trust/pem-store.sh infra/certificate-trust/policy.json /
 
 # Keep Aube 1.6.2's esbuild behavior, but rebuild its embedded TLS verifier/roots.
-FROM rust:1.94-bookworm AS aube-builder
+FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS aube-builder
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
     && update-ca-certificates && rm -rf /var/lib/apt/lists/*
