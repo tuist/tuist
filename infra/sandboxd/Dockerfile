@@ -7,11 +7,10 @@
 # nodes into chroots and chowns files to per-sandbox uids. The same image
 # runs the Pod's vmm container (cmd/vmm), which spawns the jailer inside the
 # daemon's mount namespace with nsenter (util-linux).
-ARG ALPINE_VERSION=3.22
 ARG FIRECRACKER_VERSION=v1.16.2
 ARG FIRECRACKER_SHA256=32e3cdcd4081f91fe2b024a266f57dcb3b4e5fec5033e0cb22467ad7f7820bda
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS builder
 
 # go.mod replaces ../runner-cache: pkg/archive shares its sparse extent
 # walker and internal/checkout calls its checkout agent API.
@@ -38,7 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # Build only the VMM from the pinned release source with our discard fix.
 # Keep the release's toolchain and version: the patch changes no snapshot format.
 # Remove this stage and its COPY once an upstream release fixes #6494.
-FROM rust:1.95.0-bookworm AS firecracker-patched
+FROM rust:1.95.0-bookworm@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1 AS firecracker-patched
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
          musl-tools cmake clang libclang-dev linux-libc-dev libseccomp-dev \
@@ -66,7 +65,7 @@ RUN git apply --verbose /patches/*.patch \
 # Firecracker release binaries. Jailer and snapshot-editor stay unmodified.
 # The tarball unpacks to
 # release-<version>-x86_64/{firecracker,jailer,snapshot-editor}-<version>-x86_64.
-FROM alpine:${ALPINE_VERSION} AS firecracker
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS firecracker
 ARG FIRECRACKER_VERSION
 ARG FIRECRACKER_SHA256
 RUN apk add --no-cache curl \
@@ -86,7 +85,7 @@ COPY --from=firecracker /usr/local/bin/firecracker /firecracker
 FROM scratch AS firecracker-validation-tests
 COPY --from=firecracker-patched /out/vmm-tests /vmm-tests
 
-FROM alpine:${ALPINE_VERSION}
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 # e2fsprogs-extra carries resize2fs, which grows a template installed on
 # demand (internal/template/install.go). bash, cryptsetup, xfsprogs, util-linux and findutils serve the init

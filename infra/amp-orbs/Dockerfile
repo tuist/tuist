@@ -1,5 +1,5 @@
 # The controller is independent of the guest: it needs no KVM or cluster API access.
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ARG AMP_VERSION=0.0.1793868001-g0e9889
 ARG AMP_SHA256=f945e79dde17eeaf7304fa564a5f0ff86c37419e879b420d8ba6f73ad3a98911
 RUN apt-get update && apt-get install -y --no-install-recommends \
