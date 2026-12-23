@@ -2123,6 +2123,106 @@ defmodule TuistWeb.AnalyticsControllerTest do
     end
   end
 
+  describe "run artifact object keys" do
+    setup %{conn: conn, user: user} do
+      account = Accounts.get_account_from_user(user)
+      project = Repo.preload(ProjectsFixtures.project_fixture(account_id: account.id), :account)
+      run_id = CommandEventsFixtures.command_event_fixture(project_id: project.id).id
+      test_pid = self()
+
+      stub(Storage, :multipart_start, fn key, _account ->
+        send(test_pid, {:key, key})
+        {:ok, "upload-id"}
+      end)
+
+      stub(Storage, :multipart_generate_url, fn key, _upload_id, _part_number, _account, _opts ->
+        send(test_pid, {:key, key})
+        "https://url.com"
+      end)
+
+      stub(Storage, :multipart_complete_upload, fn key, _upload_id, _parts, _account ->
+        send(test_pid, {:key, key})
+        :ok
+      end)
+
+      upload = fn base_path, run_id, action, artifact ->
+        body =
+          case action do
+            "start" ->
+              artifact
+
+            "generate-url" ->
+              %{command_event_artifact: artifact, multipart_upload_part: %{part_number: 1, upload_id: "upload-id"}}
+
+            "complete" ->
+              %{
+                command_event_artifact: artifact,
+                multipart_upload_parts: %{parts: [%{part_number: 1, etag: "etag1"}], upload_id: "upload-id"}
+              }
+          end
+
+        conn =
+          if base_path == "/api",
+            do: Authentication.put_current_project(conn, project),
+            else: Authentication.put_current_user(conn, user)
+
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("#{base_path}/runs/#{URI.encode_www_form(run_id)}/#{action}", body)
+      end
+
+      project_path = "/api/projects/#{account.name}/#{project.name}"
+
+      %{upload: upload, run_id: run_id, project_path: project_path, key_prefix: "#{account.name}/#{project.name}/runs"}
+    end
+
+    for action <- ["start", "generate-url", "complete"] do
+      test "#{action} refuses a result bundle object name that is not a single key segment", %{
+        upload: upload,
+        run_id: run_id,
+        project_path: project_path
+      } do
+        artifacts =
+          [%{type: "result_bundle_object"}] ++
+            for name <- ["../../../../victim/app/runs/1/invocation_record", "nested/id", "..", ""] do
+              %{type: "result_bundle_object", name: name}
+            end
+
+        for base_path <- ["/api", project_path], artifact <- artifacts do
+          conn = upload.(base_path, run_id, unquote(action), artifact)
+          assert json_response(conn, :bad_request)["message"] =~ "single path segments"
+        end
+
+        refute_received {:key, _key}
+      end
+
+      test "#{action} refuses a run id that is not a single key segment", %{upload: upload, project_path: project_path} do
+        for run_id <- ["../../../victim/app/runs/1", "..", <<255>>], type <- ["result_bundle", "session"] do
+          conn = upload.(project_path, run_id, unquote(action), %{type: type})
+          assert json_response(conn, :bad_request)["message"] =~ "single path segments"
+        end
+
+        refute_received {:key, _key}
+      end
+
+      test "#{action} accepts the object ids of a result bundle", %{
+        upload: upload,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: key_prefix
+      } do
+        name = "0~vZ3-_kq8Yw=="
+
+        for base_path <- ["/api", project_path] do
+          conn = upload.(base_path, run_id, unquote(action), %{type: "result_bundle_object", name: name})
+          assert conn.status in [200, 204]
+          key = "#{key_prefix}/#{run_id}/#{name}.json"
+          assert_received {:key, ^key}
+        end
+      end
+    end
+  end
+
   describe "Backward compatibility" do
     test "old routes still work with project-scoped authentication", %{conn: conn} do
       # Given

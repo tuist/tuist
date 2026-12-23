@@ -28,6 +28,20 @@ defmodule Tuist.StorageTest do
     :ok
   end
 
+  describe "valid_key_segment?/1" do
+    test "accepts single segments, including dots, spaces and non-ASCII characters" do
+      for value <- ["AppTests", "App..Core Tests-1.0", "...", ".hidden", "PrüfungTests", "0~vZ3-_kq8Yw=="] do
+        assert Storage.valid_key_segment?(value), inspect(value)
+      end
+    end
+
+    test "refuses separators, dot segments, control characters, invalid UTF-8 and non-strings" do
+      for value <- ["", ".", "..", "a/b", "../a", "a\\b", "a\n", "a\0", "a\x7F", <<255>>, nil, 1] do
+        refute Storage.valid_key_segment?(value), inspect(value)
+      end
+    end
+  end
+
   describe "multipart_generate_url/4" do
     test "generates the URL using the ExAws.S3 module and reports the telemetry event" do
       # Given

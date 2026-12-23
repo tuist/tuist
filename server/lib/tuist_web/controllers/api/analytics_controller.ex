@@ -61,6 +61,16 @@ defmodule TuistWeb.API.AnalyticsController do
   plug(TuistWeb.API.Authorization.AuthorizationPlug, :run)
   plug :bad_request_when_project_authenticated_from_non_ci_environment when action in [:create]
 
+  plug :validate_object_key_components
+       when action in [
+              :multipart_start,
+              :multipart_generate_url,
+              :multipart_complete,
+              :multipart_start_project,
+              :multipart_generate_url_project,
+              :multipart_complete_project
+            ]
+
   tags ["Analytics"]
 
   operation(:create,
@@ -1257,6 +1267,21 @@ defmodule TuistWeb.API.AnalyticsController do
       end
 
     {:ok, object_key}
+  end
+
+  # The run id, and the name of a result bundle object, become segments of the object key.
+  defp validate_object_key_components(%{path_params: %{"run_id" => run_id}, body_params: body_params} = conn, _opts) do
+    artifact = Map.get(body_params, :command_event_artifact, body_params)
+
+    if Storage.valid_key_segment?(run_id) and
+         (artifact.type != "result_bundle_object" or Storage.valid_key_segment?(artifact.name)) do
+      conn
+    else
+      conn
+      |> put_status(:bad_request)
+      |> json(%{message: "The run id and the artifact name must be single path segments."})
+      |> halt()
+    end
   end
 
   defp bad_request_when_project_authenticated_from_non_ci_environment(%{body_params: body_params} = conn, _opts) do

@@ -4,6 +4,7 @@ defmodule TuistWeb.API.ShardsController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Shards
+  alias Tuist.Storage
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.Shards.Shard
@@ -27,6 +28,7 @@ defmodule TuistWeb.API.ShardsController do
 
   plug(TuistWeb.Plugs.LoaderPlug)
   plug(TuistWeb.API.Authorization.AuthorizationPlug, :test)
+  plug(:validate_artifact when action in [:start_upload, :generate_url, :complete])
 
   tags(["Shards"])
 
@@ -615,6 +617,24 @@ defmodule TuistWeb.API.ShardsController do
 
       {:error, _reason} ->
         StorageError.render(conn)
+    end
+  end
+
+  # The module name becomes a segment of the artifact's object key.
+  defp validate_artifact(conn, _opts) do
+    case Map.get(conn.body_params, :artifact) do
+      "module:" <> module_name ->
+        if Storage.valid_key_segment?(module_name) do
+          conn
+        else
+          conn
+          |> put_status(:bad_request)
+          |> json(%{message: "The artifact's module name must be a single path segment."})
+          |> halt()
+        end
+
+      _ ->
+        conn
     end
   end
 

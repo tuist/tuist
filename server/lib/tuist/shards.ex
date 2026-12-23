@@ -435,6 +435,8 @@ defmodule Tuist.Shards do
   # Each shard downloads only the products it needs: a single `shared` artifact (frameworks,
   # dylibs, the xctestrun, etc.) plus one per-module artifact for each module assigned to the
   # shard. Falls back to the legacy single per-plan bundle when split artifacts weren't uploaded.
+  # Plans accept any module name (Mix names modules by file path), but uploads refuse one that isn't
+  # a single key segment, so such a module has no artifact and its name must not reach a signed key.
   defp shard_download_urls(account, project, %{id: plan_id} = plan, modules, actor) do
     shared_key = artifact_object_key(account, project, plan_id, "shared")
 
@@ -443,9 +445,9 @@ defmodule Tuist.Shards do
       shared_url = Storage.generate_download_url(shared_key, actor)
 
       module_urls =
-        Enum.map(modules, fn module ->
+        for module <- modules, Storage.valid_key_segment?(module) do
           Storage.generate_download_url(artifact_object_key(account, project, plan_id, "module:" <> module), actor)
-        end)
+        end
 
       {nil, [shared_url | module_urls]}
     else

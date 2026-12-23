@@ -42,7 +42,9 @@ defmodule Tuist.Storage do
   `SafePathComponent`, plus control characters such as a trailing newline,
   which that pattern's `$` lets through.
   """
-  def valid_key_segment?(value) when is_binary(value), do: value =~ ~r/^(?!\.{1,2}\z)[^\/\\\x{0}-\x{1f}\x{7f}]+\z/u
+  def valid_key_segment?(value) when is_binary(value),
+    do: String.valid?(value) and value =~ ~r/^(?!\.{1,2}\z)[^\/\\\x{0}-\x{1f}\x{7f}]+\z/u
+
   def valid_key_segment?(_value), do: false
 
   def multipart_generate_url(object_key, upload_id, part_number, actor, opts \\ []) do

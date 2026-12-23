@@ -2788,6 +2788,32 @@ defmodule Tuist.ShardsTest do
       assert "#{account.id}/#{project.id}/shards/#{plan.id}/modules/CoreTests.aar" in result.download_urls
     end
 
+    test "signs no download url for a module name that would leave the plan's modules prefix" do
+      project = ProjectsFixtures.project_fixture()
+      account = project.account
+      traversal = "../../../../../2/2/shards/victim/modules/AppTests"
+
+      plan =
+        ShardsFixtures.shard_plan_fixture(project_id: project.id, reference: "plan-traversal", granularity: "module")
+
+      for module_name <- ["AppTests", traversal] do
+        ShardsFixtures.shard_plan_module_fixture(
+          shard_plan_id: plan.id,
+          project_id: project.id,
+          shard_index: 0,
+          module_name: module_name
+        )
+      end
+
+      stub(Tuist.Storage, :object_exists?, fn _key, _account -> true end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account -> key end)
+
+      assert {:ok, result} = Shards.get_shard(project, account, "plan-traversal", 0)
+      prefix = "#{account.id}/#{project.id}/shards/#{plan.id}"
+      assert result.download_urls == ["#{prefix}/shared.aar", "#{prefix}/modules/AppTests.aar"]
+      assert Enum.sort(result.modules) == Enum.sort(["AppTests", traversal])
+    end
+
     test "returns legacy final suite shard as assigned suites when no catch-all rows exist" do
       project = ProjectsFixtures.project_fixture()
       account = project.account

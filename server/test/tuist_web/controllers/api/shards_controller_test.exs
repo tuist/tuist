@@ -13,6 +13,7 @@ defmodule TuistWeb.API.ShardsControllerTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
+  alias TuistTestSupport.Fixtures.ShardsFixtures
   alias TuistTestSupport.Fixtures.TestSelectionFixtures
   alias TuistWeb.API.Spec
   alias TuistWeb.Authentication
@@ -899,6 +900,95 @@ defmodule TuistWeb.API.ShardsControllerTest do
 
       response = json_response(conn, :bad_request)
       assert response["message"] =~ "shard_plan_id or reference"
+    end
+  end
+
+  describe "Mix modules named by file path" do
+    test "are planned and read with the plan's bundle", %{conn: conn, user: user} do
+      project = ProjectsFixtures.project_fixture(preload: [:account], account_id: user.account.id, build_system: :mix)
+      module_name = "test/app_web/live/page_live_test.exs"
+      base_path = "/api/projects/#{project.account.name}/#{project.name}/tests/shards"
+
+      stub(Tuist.Storage, :object_exists?, fn _key, _account -> false end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account -> key end)
+
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+      plan =
+        conn
+        |> post(base_path, %{reference: "mix-path", modules: [module_name], shard_total: 1})
+        |> json_response(:ok)
+
+      shard = conn |> get("#{base_path}/mix-path/0") |> json_response(:ok)
+
+      assert shard["modules"] == [module_name]
+      assert shard["download_urls"] == ["#{project.account.id}/#{project.id}/shards/#{plan["id"]}/bundle.zip"]
+    end
+  end
+
+  describe "module artifact names in uploads" do
+    setup %{conn: conn, user: user, project: project} do
+      reference = "artifact-names"
+      plan_id = Ecto.UUID.generate()
+      ShardsFixtures.shard_plan_fixture(id: plan_id, project_id: project.id, reference: reference)
+      test_pid = self()
+
+      stub(Tuist.Storage, :multipart_start, fn key, _account ->
+        send(test_pid, {:key, key})
+        {:ok, "upload-id"}
+      end)
+
+      stub(Tuist.Storage, :multipart_generate_url, fn key, _upload_id, _part_number, _account ->
+        send(test_pid, {:key, key})
+        "https://upload.example.com/part"
+      end)
+
+      stub(Tuist.Storage, :multipart_complete_upload, fn key, _upload_id, _parts, _account ->
+        send(test_pid, {:key, key})
+        :ok
+      end)
+
+      upload = fn action, identifier, artifact ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/api/projects/#{project.account.name}/#{project.name}/tests/shards/upload/#{action}",
+          Map.merge(identifier, %{
+            artifact: artifact,
+            upload_id: "upload-id",
+            part_number: 1,
+            parts: [%{part_number: 1, etag: "etag1"}]
+          })
+        )
+      end
+
+      %{upload: upload, plan_id: plan_id, identifiers: [%{shard_plan_id: plan_id}, %{reference: reference}]}
+    end
+
+    for action <- ["start", "generate-url", "complete"] do
+      test "#{action} refuses names that are not a single key segment", %{upload: upload, identifiers: identifiers} do
+        for identifier <- identifiers,
+            name <- ["../../../../2/2/shards/victim/shared", "Nested/AppTests", "..\\AppTests", "..", ""] do
+          conn = upload.(unquote(action), identifier, "module:" <> name)
+          assert json_response(conn, :bad_request)["message"] =~ "single path segment"
+        end
+
+        refute_received {:key, _key}
+      end
+
+      test "#{action} accepts names with spaces, dots and non-ASCII characters", %{
+        upload: upload,
+        identifiers: identifiers,
+        plan_id: plan_id,
+        project: project
+      } do
+        for identifier <- identifiers, name <- ["AppTests", "App..Core Tests-1.0", "PrüfungTests"] do
+          assert json_response(upload.(unquote(action), identifier, "module:" <> name), :ok)
+          key = "#{project.account.id}/#{project.id}/shards/#{plan_id}/modules/#{name}.aar"
+          assert_received {:key, ^key}
+        end
+      end
     end
   end
 
