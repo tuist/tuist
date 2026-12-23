@@ -113,13 +113,26 @@ then, for every action:
    apps and its own directory; read the system, Xcode and its own
    directories; and write only its own directories and `/dev/null`. No
    network (loopback included), Unix sockets, IPC, process listing or
-   keychain.
-5. Kills every process of the UID (`pkill -KILL -U`), including any that left
-   the process group, and verifies none remain; then removes both directories
-   and verifies they are gone. If either check fails, it writes the drain
-   marker and answers with `drain: true`, and the scheduler retires the VM.
+   keychain. Its last rule denies `job-creation`, and must stay last so that
+   no other rule overrides it: launchd would run a job outside the profile and
+   restart it after step 6. `launchctl submit` puts the job in the domain of
+   the session the executor was started from, running as that session's user,
+   where step 6 does not look.
+5. Uploads the outputs, which it reads as root. It refuses a file
+   (`INVALID_ARGUMENT`) that is neither the UID's nor an input linked from the
+   blob store below, checking the opened file both when hashing and when
+   uploading it. macOS lets a user hard-link a file it cannot read, so the
+   profile alone would otherwise keep root's files out of the cache. Link
+   counts are not checked: linked inputs and an action's own links have
+   several.
+6. Kills every process of the UID (`pkill -KILL -U`), including any that left
+   the process group, boots out the UID's launchd domain
+   (`launchctl bootout user/<uid>`), kills again what launchd started in
+   between, and verifies none remain; then removes both directories and
+   verifies they are gone. If either check fails, it writes the drain marker
+   and answers with `drain: true`, and the scheduler retires the VM.
 
-Before step 5 removes the directories, and only once every process of the
+Before step 6 removes the directories, and only once every process of the
 UID is gone, the executor copies each input it downloaded and each output
 file the action wrote into the VM's blob store, `/private/var/tuist-rbe/blobs`
 (root's, mode 0700), named `<sha256>-<size>`. It hashes every copy and drops
@@ -134,8 +147,12 @@ rather than changing the mode under another action. The store stops growing
 
 The executor process holds the CAS credential; the action cannot read it
 because it runs as another UID and its profile denies reading other
-processes. `darwin_test.go` is the acceptance test for this list: run it as
-root in a disposable macOS VM with Xcode
+processes. Its result names the action's UID, which the server logs with the
+VM, the action digest and the Bazel invocation
+(`remote execution: macOS action usage`), so that a file or process found in
+a VM can be traced to its action. `darwin_test.go` and
+`darwin_regression_test.go` are the acceptance tests for this list: run them
+as root in a disposable macOS VM with Xcode
 (`sudo TUIST_RBE_DARWIN_ACCEPTANCE=1 ./executor.test`). Run the same probes as
 a bare UID without the profile when changing it, to confirm each probe can
 succeed and is denied by the profile rather than by something else.

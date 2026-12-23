@@ -302,7 +302,7 @@ func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResu
 		// wrappers such as rules_rust's process_wrapper exit 1 without one.
 		_, _ = errLog.Write([]byte(w.failureNote(cmd.ProcessState, killed)))
 	}
-	uploads := newOutputUploads(w.CAS)
+	uploads := w.newOutputUploads()
 	if result.StdoutDigest, err = uploads.log(stdout); err != nil {
 		return nil, false, err
 	}

@@ -9,7 +9,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -896,6 +898,63 @@ func TestIdenticalOutputsUploadOnce(t *testing.T) {
 	// One file blob and one tree.
 	if got := m.writes.Load(); got != 2 {
 		t.Fatalf("uploaded %d blobs, want 2", got)
+	}
+}
+
+// A macOS worker reads outputs as root in a VM later actions share, so it
+// uploads only the action user's files and the inputs it linked itself.
+func TestDarwinOutputsOfAnotherUserAreRefused(t *testing.T) {
+	content := []byte("linked input")
+	for _, tc := range []struct {
+		name    string
+		command string
+		// foreign makes the command's files another user's: the test cannot
+		// change users, so the worker is told the action ran as someone else.
+		foreign bool
+		darwin  bool
+		code    codes.Code
+	}{
+		{"own files, linked to each other", "printf own > out; ln out twin; mkdir dir; ln out dir/f", false, true, codes.OK},
+		{"another user's file", "printf secret > out", true, true, codes.InvalidArgument},
+		{"another user's file in a directory", "mkdir dir; printf secret > dir/f", true, true, codes.InvalidArgument},
+		{"a linked input", "ln in out; mkdir dir; ln in dir/f", true, true, codes.OK},
+		{"a copy that is not the linked input", "cp in out", true, true, codes.InvalidArgument},
+		{"a Linux VM, which runs one action", "printf own > out", true, false, codes.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, m := harness(t)
+			sum := sha256.Sum256(content)
+			d := &re.Digest{Hash: hex.EncodeToString(sum[:]), SizeBytes: int64(len(content))}
+			w.Inputs = filepath.Join(filepath.Dir(w.Root), "blobs")
+			if err := os.Mkdir(w.Inputs, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(w.Inputs, d.Hash+"-"+strconv.FormatInt(d.SizeBytes, 10)), content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			w.Darwin = tc.darwin
+			w.Credential = &syscall.Credential{Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid())}
+			w.Start = func(cmd *exec.Cmd) error {
+				cmd.SysProcAttr.Credential = nil
+				if tc.foreign {
+					w.Credential = &syscall.Credential{Uid: uint32(os.Getuid()) + 1, Gid: uint32(os.Getgid())}
+				}
+				return cmd.Start()
+			}
+			platform := []*re.Platform_Property{{Name: "OSFamily", Value: "Darwin"}, {Name: "Arch", Value: "arm64"}}
+			if !tc.darwin {
+				platform = []*re.Platform_Property{{Name: "OSFamily", Value: "Linux"}, {Name: "Arch", Value: "amd64"}, {Name: "tuist-image", Value: "sha-test"}}
+			}
+			command := m.message(t, &re.Command{Arguments: []string{"/bin/sh", "-c", tc.command}, OutputPaths: []string{"out", "twin", "dir"}, EnvironmentVariables: []*re.Command_EnvironmentVariable{{Name: "PATH", Value: "/usr/bin:/bin"}}})
+			inputs := m.message(t, &re.Directory{Files: []*re.FileNode{{Name: "in", Digest: d}}})
+			response, _ := w.Execute(context.Background(), m.message(t, &re.Action{CommandDigest: command, InputRootDigest: inputs, Platform: &re.Platform{Properties: platform}}))
+			if response.Status.Code != int32(tc.code) {
+				t.Fatalf("status %v; want %v", response.Status, tc.code)
+			}
+			if tc.code != codes.OK && m.writes.Load() != 0 {
+				t.Fatalf("a refused action uploaded %d blobs", m.writes.Load())
+			}
+		})
 	}
 }
 

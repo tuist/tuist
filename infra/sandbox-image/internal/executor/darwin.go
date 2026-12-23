@@ -335,7 +335,11 @@ func xcrunSeed(developer string) (string, error) {
 
 // seatbeltProfile denies everything the action does not need to compile:
 // no network, no IPC, no reads outside the system, Xcode and its own
-// directories, and writes only to those directories.
+// directories, and writes only to those directories. Its last rule, which
+// wins over any earlier or imported one, refuses launchd jobs: launchd runs
+// them outside this profile and restarts them after cleanup, and one made
+// with `launchctl submit` lands in the domain of the session the executor was
+// started from, as that session's user, where cleanup cannot find it.
 func seatbeltProfile(home, folders string) string {
 	return fmt.Sprintf(`(version 1)
 (deny default)
@@ -348,23 +352,25 @@ func seatbeltProfile(home, folders string) string {
 (allow file-write* (subpath %[1]q) (subpath %[2]q) (literal "/dev/null"))
 (allow sysctl-read)
 (allow iokit-get-properties)
+(deny job-creation)
 `, home, folders)
 }
 
 // cleanup kills every process of the action's UID, including any that left
 // its process group, and removes its directories. It verifies both; a VM
-// whose action cleanup failed takes no more actions.
+// whose action cleanup failed takes no more actions. The profile refuses
+// launchd jobs (seatbeltProfile); should one exist in the UID's own domain,
+// booting that out keeps launchd from starting it again. That comes once no
+// process is left to add another, and the second kill gets what launchd
+// started in between. launchctl answers 0 for a domain that never existed, so
+// its status says nothing and the processes are what is verified.
 func cleanup(uid int, home, folders string, keep func()) error {
-	u := strconv.Itoa(uid)
-	gone := false
-	for i := 0; i < 40 && !gone; i++ {
-		_ = exec.Command("/usr/bin/pkill", "-KILL", "-U", u).Run()
-		err := exec.Command("/usr/bin/pgrep", "-U", u).Run()
-		var exit *exec.ExitError
-		gone = errors.As(err, &exit) && exit.ExitCode() == 1
-		if !gone {
-			time.Sleep(50 * time.Millisecond)
-		}
+	gone := killAll(uid)
+	if gone {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", "user/"+strconv.Itoa(uid)).Run()
+		cancel()
+		gone = killAll(uid)
 	}
 	if !gone {
 		drain()
@@ -386,6 +392,21 @@ func cleanup(uid int, home, folders string, keep func()) error {
 		}
 	}
 	return nil
+}
+
+// killAll kills the UID's processes and reports whether none is left.
+func killAll(uid int) bool {
+	u := strconv.Itoa(uid)
+	for range 40 {
+		_ = exec.Command("/usr/bin/pkill", "-KILL", "-U", u).Run()
+		err := exec.Command("/usr/bin/pgrep", "-U", u).Run()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
 }
 
 func drain() { _ = os.WriteFile(darwinDrain, nil, 0o600) }
