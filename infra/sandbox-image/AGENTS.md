@@ -150,9 +150,11 @@ Tuist CLI is not a build arg: `tuist-cli.env` holds `TUIST_VERSION` and
 `SHASUMS256.txt`). The nodesource and GitHub CLI apt keys are committed in
 `apt-keys/`; when either repository starts signing with a new key, `apt-get
 update` fails and the file needs replacing. Apart from signed apt and apk
-packages, two downloads have no hash: agent-browser's Chrome, which follows
-Google's stable channel so template builds pick up its security fixes, and the
-kernel's `.config`, a text file nothing runs or reads. mise stays at its pin until
+packages, only the kernel's `.config`, a text file nothing runs or reads, has no
+hash. agent-browser's Chrome is `CHROME_VERSION` and `CHROME_SHA256`;
+`.github/workflows/update-sandbox-chrome.yml` opens a pull request when Google
+releases a new stable version. Merge it promptly: nothing merges it for you, and
+until then sandboxes miss that release's security fixes. mise stays at its pin until
 someone bumps it; Renovate only follows the one in `.github/actions/mise`.
 
 `GUEST_IMAGE` (default `guest`, the stage above) names what the template

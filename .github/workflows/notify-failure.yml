@@ -41,6 +41,7 @@ on:
       - Server Production Deployment
       - Tuist Ops Deployment
       - tuist/tuist Tests
+      - Update Sandbox Chrome
       - Xcode Processor
       - Xcode Processor Deploy
     branches: [main]
@@ -58,6 +59,8 @@ jobs:
   # concurrency group with canaries, and a newer queued run cancels a pending one.
   # Scheduled Runners Acceptance runs count when cancelled too: its dispatch
   # watchdog cancels the run when no runner picks a probe up.
+  # A stuck Update Sandbox Chrome counts too: sandboxes would silently stop
+  # getting Chrome's security fixes.
   # `branches: [main]` matches the head branch name, so a fork PR from its own
   # `main` branch would also match; only forward runs of this repository's code.
   amp:
@@ -70,7 +73,9 @@ jobs:
       contains(fromJSON('["cancelled", "timed_out"]'), github.event.workflow_run.conclusion)) ||
       (github.event.workflow_run.event == 'schedule' &&
       github.event.workflow_run.name == 'Runners Acceptance' &&
-      github.event.workflow_run.conclusion == 'cancelled'))
+      github.event.workflow_run.conclusion == 'cancelled') ||
+      (github.event.workflow_run.name == 'Update Sandbox Chrome' &&
+      contains(fromJSON('["cancelled", "timed_out"]'), github.event.workflow_run.conclusion)))
     runs-on: ubuntu-latest
     permissions:
       actions: read

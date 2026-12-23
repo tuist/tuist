@@ -649,6 +649,7 @@ first of these that is enough:
 | | `cache-volume-action.yml` | `cache-volume`, `cache-volume-buildkite-plugin`, `cache-volume-gitlab` | contents: write |
 | | `runner-cache-actions.yml` | the nine in `ci/runner-caches/distributions` | contents: write |
 | | `skills-release.yml` | `agent-skills`, `agent-plugin`, `cursor-plugin`, `claude-plugin` | contents: write |
+| Open a pull request whose checks run | `update-sandbox-chrome.yml` | `tuist` | contents, pull-requests: write |
 
 `mise-lock.yml` (Renovate's branches, through `pull_request_target`, which
 runs main's copy and enters the environment as main) and `update-tuist-cli.yml`

@@ -34,6 +34,12 @@ ARG AMP_VERSION=0.0.1793104576-gc52692
 ARG AMP_SHA256=fdc30a88aeca5aad920ee32af6e87c9875e5e055497911183ed0265f49a53fa0
 ARG AGENT_BROWSER_VERSION=0.38.1
 ARG AGENT_BROWSER_SHA256=89a7df4761ff335e4dd5367e4cf04cecb9ba4e2cc130a0220f798d188414dc6c
+# agent-browser's Chrome for Testing: Google's stable version and the SHA-256 of
+# its linux64 zip, which Google does not publish.
+# .github/workflows/update-sandbox-chrome.yml opens a pull request for each new
+# stable version; merge it promptly, since it carries Chrome's security fixes.
+ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
 # Amp Desktop's compositor and streamer (labwc, waymote) as Amp's x64 orb image
 # ships them in /opt/amp-wayland. That image builds the directory in its own
 # layer, so the template fetches only that blob (about 6 MB), pinned by its
@@ -297,11 +303,12 @@ RUN curl -fsSL --retry 3 "https://downloads.claude.ai/claude-code-releases/${CLA
     && chmod 0755 /usr/local/bin/claude
 
 # Amp's own orb image ships agent-browser the same way: a global npm install,
-# then Chrome for Testing and its system libraries installed as `user`, so the
-# browser lives in /home/user/.agent-browser where the CLI looks for it. The
-# CLI is pinned by hash (it has no npm dependencies). Chrome is not: `install`
-# takes the current stable build from Google, so a template build also picks up
-# Chrome's security fixes.
+# then Chrome for Testing and its system libraries, with the browser in
+# /home/user/.agent-browser where the CLI looks for it. This does what
+# `agent-browser install --with-deps` does as `user`, which would take whichever
+# Chrome is stable that day, unchecked: the packages are the ones it installs on
+# Ubuntu 24.04 (cli/src/install.rs, apt_dependency_specs), so compare them when
+# bumping AGENT_BROWSER_VERSION. The CLI itself has no npm dependencies.
 ARG AGENT_BROWSER_VERSION
 ARG AGENT_BROWSER_SHA256
 RUN curl -fsSL --retry 3 -o /tmp/agent-browser.tgz \
@@ -309,9 +316,24 @@ RUN curl -fsSL --retry 3 -o /tmp/agent-browser.tgz \
     && echo "${AGENT_BROWSER_SHA256}  /tmp/agent-browser.tgz" | sha256sum -c - \
     && npm install -g /tmp/agent-browser.tgz && rm /tmp/agent-browser.tgz \
     && test "$(agent-browser --version)" = "agent-browser ${AGENT_BROWSER_VERSION}" \
-    && runuser -u user -- env -i HOME=/home/user USER=user PATH=/usr/local/bin:/usr/bin:/bin \
-        bash -c 'cd /home/user && agent-browser install --with-deps' \
+    && apt-get update && apt-get install -y --no-remove \
+        libxcb-shm0 libx11-xcb1 libx11-6 libxcb1 libxext6 libxrandr2 libxcomposite1 libxcursor1 \
+        libxdamage1 libxfixes3 libxi6 libgtk-3-0t64 libpangocairo-1.0-0 libpango-1.0-0 libatk1.0-0t64 \
+        libcairo-gobject2 libcairo2 libgdk-pixbuf-2.0-0 libxrender1 libasound2t64 libfreetype6 \
+        libfontconfig1 libdbus-1-3 libnss3 libnss3-tools libnspr4 libatk-bridge2.0-0t64 libdrm2 \
+        libxkbcommon0 libatspi2.0-0t64 libcups2t64 libxshmfence1 libgbm1 \
+        fonts-noto-color-emoji fonts-noto-cjk fonts-freefont-ttf \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /root/.npm
+ARG CHROME_VERSION
+ARG CHROME_SHA256
+RUN curl -fsSL --retry 3 -o /tmp/chrome.zip \
+        "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip" \
+    && echo "${CHROME_SHA256}  /tmp/chrome.zip" | sha256sum -c - \
+    && runuser -u user -- env HOME=/home/user sh -euc 'cd /home/user && mkdir -p .agent-browser/browsers \
+        && unzip -q /tmp/chrome.zip -d .agent-browser/browsers \
+        && mv .agent-browser/browsers/chrome-linux64 ".agent-browser/browsers/chrome-$1" \
+        && ".agent-browser/browsers/chrome-$1/chrome" --version | grep -F " $1"' sh "${CHROME_VERSION}" \
+    && rm /tmp/chrome.zip
 
 # Agents read the project's Tuist data with no setup: the Tuist CLI, which signs
 # in with the sandbox's own identity, and a skill for when to use it. Amp also
