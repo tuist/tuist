@@ -130,36 +130,45 @@ takes for a rotated value to be used.
 
 | Credential | Where | Lands in / used by | Reload | Notes |
 | --- | --- | --- | --- | --- |
-| Per-env ESO service account token | 1Password `Founders`, referenced by item UUID (`bootstrap-workload.sh` step 9, `op://Founders/${OP_TOKEN_ID}/credential`) | `onepassword/onepassword-sa-token` in each workload cluster; read by ESO's `onepassword` ClusterSecretStore (vault `tuist-k8s-<env>`, [`k8s/mgmt/bootstrap/onepassword-secretstore.yaml`](k8s/mgmt/bootstrap/onepassword-secretstore.yaml)) | **Restart ESO**: its 1Password SDK client caches the token for the controller's lifetime | Same service account as the env's GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` ([`eso-token-refresh.yml`](../.github/workflows/eso-token-refresh.yml)), which also reads `kubeconfig: tuist-<env>`. Recovery workflow: **ESO Token Refresh**. |
+| Per-env ESO service account token | `tuist-k8s-<env>` vault, item `ESO_SERVICE_ACCOUNT_TOKEN`, field `credential` (its only copy) | `onepassword/onepassword-sa-token` in each workload cluster, synced from that item ([`onepassword-token-sync.yaml`](helm/platform/templates/onepassword-token-sync.yaml)); read by ESO's `onepassword` ClusterSecretStore (vault `tuist-k8s-<env>`, [`k8s/mgmt/bootstrap/onepassword-secretstore.yaml`](k8s/mgmt/bootstrap/onepassword-secretstore.yaml)) | `mise run k8s:reload-eso-token <env>` (from `infra/`): syncs the token and **restarts ESO**, whose 1Password client keeps the token it started with | [Rotate an ESO token](#rotate-an-eso-token). Whoever reads the vault also reads this token, which opens only that vault. |
 | Mgmt ESO service account token (`tuist-mgmt-k8s`) | 1Password `Founders`, item `sfbjwcktutbhtilzjatwx3rkdy` | `onepassword/onepassword-sa-token` on the mgmt cluster; read-only on `tuist-k8s-mgmt` | Restart ESO on mgmt | Procedure in the header of [`k8s/mgmt/external-secrets.yaml`](k8s/mgmt/external-secrets.yaml). |
-| GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` (`server-k8s-<env>`, `mgmt-hetzner`, others) | GitHub Environment secrets | Deploy and mgmt workflows (`op document get "kubeconfig: tuist-<env>"`, `op read`) | Next workflow run | Scope per token is **unverified** from the repo. |
+| GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` (`server-k8s-<env>`, `mgmt-hetzner`, others) | GitHub Environment secrets | Mgmt workflows (`op document get`, `op read`). Nothing reads the one in `server-k8s-<env>` any more: delete it ([Revoke the old credentials](k8s/ci-deployers.md#revoke-the-old-credentials)) | Next workflow run | Scope per token is **unverified** from the repo. |
 | Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | No workflow on main uses it: every job that reads 1Password runs in an environment with its own token (`main-only-secrets-check.py`). Delete it once the Cloudflare cut-over below is done | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
 | Release environment `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` (`apple-signing`, `app-release`, `desktop-release`, `google-play`, `gradle-plugin-portal`) | GitHub Environment secrets | One read-only service account per environment | Next run | Rotate with 1Password's Rotate Token (sets an overlap), then `gh secret set RELEASE_OP_SERVICE_ACCOUNT_TOKEN --env <environment>`. |
 | `CACHE_OP_SERVICE_ACCOUNT_TOKEN`, `ATLAS_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secrets | Cache and Atlas deploy workflows (vaults `cache`, `atlas-k8s-production`) | Next run | |
 | 1Password `Founders` vault | 1Password | Humans; bootstrap scripts read `tuist-workloads` (Hetzner), `cloudflare-tuist-dns`, `cloudflare-origin-cert-tuist-dev`, the ESO tokens | n/a | Root of trust for every env. A Founders compromise means rotating everything below. |
 | GitHub org owners, Google Workspace admins, Tailscale admins, cloud-console users | Each provider | Humans | n/a | Reset passwords and sessions, re-enroll 2FA, review admins. Outside the repo. |
 
-**Rotate a 1Password service account** (per env, starting with production):
+#### Rotate an ESO token
 
-1. In 1Password, create a new service account with the same vault access as the
-   old one (check its vaults in the 1Password admin console first; the repo does
-   not record them). Save its token to `Founders` as a new item.
-2. ESO: re-stamp `onepassword/onepassword-sa-token` from the new token and
-   restart ESO. For workload clusters the **ESO Token Refresh** workflow does
-   both from the env's `OP_SERVICE_ACCOUNT_TOKEN`, so update that GitHub
-   Environment secret first, then dispatch the workflow per env. Verify every
-   `ExternalSecret` returns to `Ready=True`:
-   `kubectl get externalsecret -A | grep -v True`.
-3. Update every GitHub secret that held the old token (environment and
-   repository level).
-4. Delete the old service account in 1Password. That revokes it everywhere at
-   once; anything still holding it fails with `bad credentials`, which is the
-   check that nothing was missed.
+Per env, staging first. Needed for a planned rotation, a leak or an expired
+token; deploys never need it.
 
-The vault split and short-lived deploy credentials being designed in
-[the deploy-credentials thread](https://ampcode.com/threads/T-01a1e431-0de8-70c5-9ee9-424e73991f95)
-change this row: once ESO and CI no longer share a token, rotate them
-separately. Update this section when that lands.
+1. A person rotates the `tuist-<env>-k8s` service account's token in 1Password,
+   with an overlap so the old token keeps working, and saves the new one:
+
+   ```bash
+   read -rs TOKEN   # paste the new token
+   op item get ESO_SERVICE_ACCOUNT_TOKEN --account tuist.1password.com --vault tuist-k8s-<env> --format json \
+     | jq --rawfile token <(printf %s "$TOKEN") '(.fields[] | select(.id == "credential")).value = $token' \
+     | op item edit ESO_SERVICE_ACCOUNT_TOKEN --account tuist.1password.com --vault tuist-k8s-<env> >/dev/null
+   unset TOKEN
+   ```
+
+2. An agent or a person runs `mise run k8s:reload-eso-token <env>` from
+   `infra/`, before the overlap ends. It needs no access to Secrets: staging is
+   writable as is, and canary and production need an elevation, which an agent
+   requests with Atlas's `request_cluster_elevation`
+   ([infra/AGENTS.md](AGENTS.md#cluster-access-for-agents)). It ends once every
+   ExternalSecret synced with the new token.
+3. Let the old token expire. Anything still holding it fails with
+   `bad credentials`.
+
+**If the token in the cluster no longer works**, ESO cannot fetch its
+replacement. A person who reads the `tuist-k8s-<env>-admin` vault does step 1,
+then runs `mise run k8s:reload-eso-token <env> --break-glass`, which writes the
+token with the admin kubeconfig. Change the vault item first: ESO reverts a
+hand-written Secret to the item's value.
 
 ### Tier 2: cluster access and PKI
 

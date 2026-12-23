@@ -159,7 +159,7 @@ existing CNPG parent writes; it does not undo a switchover already requested.
 - Hetzner Cloud project `tuist-workloads` (separate from `tuist-mgmt`) with API access. Token in 1Password as `tuist-workloads`.
 - A Cloudflare account with an API token stored as `cloudflare-tuist-dns`. Local bootstrap reads it from the `Founders` vault.
 - The `cloudflare-tuist-dns` token must be able to edit DNS for `tuist.dev`, read `tuist.dev` zone metadata, manage zone Load Balancers, and manage account-level Load Balancing pools/monitors.
-- Per-env 1Password vault (`tuist-k8s-staging` / `tuist-k8s-canary` / `tuist-k8s-production` / `tuist-k8s-pentest`) holding the runtime secrets (`MASTER_KEY`, `TUIST_LICENSE_KEY` for pentest, `TUIST_LICENSE_CERTIFICATE_BASE64` for production, `PULSE_TOKEN` and `PULSE_S3_CREDENTIALS` for the environment's Pulse, `PDC_AGENT` for Grafana Cloud's tunnel) and a Service Account token scoped to the vault.
+- Per-env 1Password vault (`tuist-k8s-staging` / `tuist-k8s-canary` / `tuist-k8s-production` / `tuist-k8s-pentest`) holding the runtime secrets (`MASTER_KEY`, `TUIST_LICENSE_KEY` for pentest, `TUIST_LICENSE_CERTIFICATE_BASE64` for production, `PULSE_TOKEN` and `PULSE_S3_CREDENTIALS` for the environment's Pulse, `PDC_AGENT` for Grafana Cloud's tunnel) and, as item `ESO_SERVICE_ACCOUNT_TOKEN` (field `credential`), the token of a Service Account that can read only that vault. `tuist-k8s-pentest` keeps its token in `Founders` instead.
 - CLI tools installed via mise:
   ```bash
   mise use -g kubectl helm clusterctl talosctl
@@ -231,7 +231,7 @@ On success the script uploads the freshly-minted workload kubeconfig to the env'
 
 CI holds no credential for the cluster. Deploy jobs present a short-lived GitHub OIDC token that the API server trusts through the cluster's `githubActionsOIDC*` variables, and RBAC binds each workflow file to what it deploys. The design, the per-workflow grants and the rollout are in [`ci-deployers.md`](ci-deployers.md).
 
-1. In the Cluster CR (`clusters/workloads/<env>/cluster.yaml`), set `githubActionsOIDCAudience: tuist-k8s-<env>` and `githubActionsOIDCEnvironments: [server-k8s-<env>, eso-token-<env>]`, and `githubActionsOIDCRequireMain: false` only for staging. A new cluster can carry these from its first apply; on an existing one they roll the control plane.
+1. In the Cluster CR (`clusters/workloads/<env>/cluster.yaml`), set `githubActionsOIDCAudience: tuist-k8s-<env>` and `githubActionsOIDCEnvironments: [server-k8s-<env>]`, and `githubActionsOIDCRequireMain: false` only for staging. A new cluster can carry these from its first apply; on an existing one they roll the control plane.
 2. Apply the deployer RBAC with the admin kubeconfig:
 
    ```bash
@@ -242,7 +242,8 @@ CI holds no credential for the cluster. Deploy jobs present a short-lived GitHub
    ```
 
 3. Add the cluster's endpoint and CA to [`.github/actions/kube-oidc/clusters.json`](../../.github/actions/kube-oidc/clusters.json). Both are public: `kubectl -n kube-public get configmap cluster-info -o jsonpath='{.data.kubeconfig}'`.
-4. Create the `eso-token-<env>` GitHub environment (main only, required reviewers) holding `OP_SERVICE_ACCOUNT_TOKEN` for the env's ESO service account, used only by `eso-token-refresh.yml`. `server-k8s-<env>` needs no 1Password token.
+
+The `server-k8s-<env>` GitHub environment needs no 1Password token.
 
 ## 5b. CAPI workload kubeconfig (Mac-mini fleets only)
 
