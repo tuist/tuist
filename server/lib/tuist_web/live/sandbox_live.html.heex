@@ -179,7 +179,7 @@
     <:actions>
       <.button
         :if={
-          @can_manage and can_change_egress?(@sandbox) and
+          @egress_access? and can_change_egress?(@sandbox) and
             not @egress_editing?
         }
         id="sandbox-egress-edit"
@@ -195,7 +195,7 @@
       />
       <.button
         :if={
-          @can_manage and can_change_egress?(@sandbox) and
+          @egress_access? and can_change_egress?(@sandbox) and
             not is_nil(@sandbox.egress) and not @egress_editing?
         }
         id="sandbox-egress-open"
@@ -246,6 +246,12 @@
         {dgettext(
           "dashboard_sandboxes",
           "Tuist, the cache, port URLs and SSH always work, whatever the sandbox can reach."
+        )}
+      </p>
+      <p :if={not @egress_access?} data-part="egress-hint">
+        {dgettext(
+          "dashboard_sandboxes",
+          "Only people who can run commands in this sandbox can change its network access or see its traffic."
         )}
       </p>
       <.form
@@ -343,13 +349,14 @@
       </.form>
     </.card_section>
     <.card_section :if={
-      not is_nil(@sandbox.egress) or (not is_nil(@egress_log) and @egress_log.records != [])
+      @egress_access? and
+        (not is_nil(@sandbox.egress) or (not is_nil(@egress_log) and @egress_log.records != []))
     }>
       <div data-part="egress-log-header">
         <span data-part="title">{dgettext("dashboard_sandboxes", "Traffic in the last 24 hours")}</span>
         <.button
           :if={
-            @can_manage and can_change_egress?(@sandbox) and
+            @egress_access? and can_change_egress?(@sandbox) and
               observing?(@sandbox) and
               not is_nil(@egress_log) and not is_nil(@egress_log.suggested_egress)
           }

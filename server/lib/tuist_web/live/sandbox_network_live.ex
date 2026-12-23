@@ -12,7 +12,7 @@ defmodule TuistWeb.SandboxNetworkLive do
   use Noora
 
   import Noora.Filter
-  import TuistWeb.SandboxesLive, only: [relative_time: 1]
+  import TuistWeb.SandboxesLive, only: [flash_alerts: 1, relative_time: 1]
 
   alias Noora.Filter
   alias Tuist.Authorization
@@ -170,6 +170,7 @@ defmodule TuistWeb.SandboxNetworkLive do
        |> assign_policies()
        |> update(:policy_form, &%{&1 | open?: false})
        |> push_event("close-modal", %{id: @policy_modal_id})
+       |> clear_flash()
        |> put_flash(:info, dgettext("dashboard_sandboxes", "Policy saved. Sandboxes created from now on follow it."))}
     else
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -177,6 +178,9 @@ defmodule TuistWeb.SandboxNetworkLive do
 
       {:error, :egress_policy_limit} ->
         {:noreply, assign_policy_error(socket, params, policy_limit_message())}
+
+      {:error, {:egress_change_limit, seconds}} ->
+        {:noreply, assign_policy_error(socket, params, change_limit_message(seconds))}
 
       {:error, :egress_policy_not_found} ->
         {:noreply, assign_policies(socket)}
@@ -204,9 +208,12 @@ defmodule TuistWeb.SandboxNetworkLive do
   def handle_event("confirm_delete_policy", _params, %{assigns: %{deleting_policy: %{} = policy}} = socket) do
     socket = authorize_policies!(socket)
 
-    with {:ok, policy} <- EgressPolicies.get(socket.assigns.selected_account.id, policy.id) do
-      {:ok, _deleted} = EgressPolicies.delete(policy)
-    end
+    socket =
+      case EgressPolicies.delete(policy, socket.assigns.current_user) do
+        {:error, {:egress_change_limit, seconds}} -> put_flash(socket, :error, change_limit_message(seconds))
+        # One deleted in the meantime is gone, as asked.
+        _deleted_or_gone -> clear_flash(socket)
+      end
 
     {:noreply,
      socket
@@ -218,9 +225,10 @@ defmodule TuistWeb.SandboxNetworkLive do
   def handle_event("confirm_delete_policy", _params, socket), do: {:noreply, socket}
 
   defp write_policy(%{assigns: %{policy_form: %{policy: nil}, selected_account: account, current_user: user}}, attrs),
-    do: EgressPolicies.create(account.id, attrs, user.id)
+    do: EgressPolicies.create(account.id, attrs, user.id, user)
 
-  defp write_policy(%{assigns: %{policy_form: %{policy: policy}}}, attrs), do: EgressPolicies.update(policy, attrs)
+  defp write_policy(%{assigns: %{policy_form: %{policy: policy}, current_user: user}}, attrs),
+    do: EgressPolicies.update(policy, attrs, user)
 
   # Admins only, like the API's and MCP's policy writes; checked on every
   # write, since mount's check is only as fresh as the socket.
@@ -284,6 +292,16 @@ defmodule TuistWeb.SandboxNetworkLive do
       dgettext("dashboard_sandboxes", "An account can have at most %{count} policies. Delete one first.",
         count: EgressPolicies.max_per_account()
       )
+
+  @doc "Why an egress change was refused for coming too soon (`EgressPolicies.allow_change/2`)."
+  def change_limit_message(seconds) do
+    dngettext(
+      "dashboard_sandboxes",
+      "This account changed its sandboxes' network access too often. Retry in %{count} minute.",
+      "This account changed its sandboxes' network access too often. Retry in %{count} minutes.",
+      div(seconds + 59, 60)
+    )
+  end
 
   @doc "What a policy allows, in a few words."
   def policy_summary(%{"cidrs" => [], "domains" => []}), do: dgettext("dashboard_sandboxes", "No internet")

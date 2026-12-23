@@ -23,6 +23,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.GetSandbox
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
   alias Tuist.MCP.Components.Tools.GetSandboxDeviceUI
+  alias Tuist.MCP.Components.Tools.GetSandboxEgressLog
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
   alias Tuist.MCP.Components.Tools.GetSandboxSettings
   alias Tuist.MCP.Components.Tools.GetSandboxSnapshot
@@ -39,6 +40,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.SandboxTools
   alias Tuist.MCP.Components.Tools.SendSandboxDeviceInput
   alias Tuist.MCP.Components.Tools.StartSandboxCommand
+  alias Tuist.MCP.Components.Tools.UpdateSandboxEgress
   alias Tuist.MCP.Components.Tools.UpdateSandboxSettings
   alias Tuist.Repo
   alias Tuist.Sandboxes
@@ -1001,7 +1003,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     for {tool, extra} <- [
           {ListSandboxDevices, %{}},
           {GetSandboxScreenshot, %{}},
-          {StartSandboxCommand, %{"command" => "env"}}
+          {StartSandboxCommand, %{"command" => "env"}},
+          {UpdateSandboxEgress, %{"egress" => nil}},
+          {GetSandboxEgressLog, %{}}
         ] do
       assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> text}]} =
                tool.call(mcp_conn.(admin), Map.merge(args, extra))

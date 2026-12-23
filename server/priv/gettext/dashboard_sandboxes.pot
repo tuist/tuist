@@ -18,10 +18,10 @@ msgid "Active"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:159
-#: lib/tuist_web/live/sandbox_live.html.heex:328
-#: lib/tuist_web/live/sandbox_live.html.heex:484
-#: lib/tuist_web/live/sandbox_network_live.html.heex:398
-#: lib/tuist_web/live/sandbox_network_live.html.heex:439
+#: lib/tuist_web/live/sandbox_live.html.heex:334
+#: lib/tuist_web/live/sandbox_live.html.heex:491
+#: lib/tuist_web/live/sandbox_network_live.html.heex:400
+#: lib/tuist_web/live/sandbox_network_live.html.heex:441
 #: lib/tuist_web/live/simulator_live.html.heex:703
 #: lib/tuist_web/live/simulators_live.html.heex:120
 #, elixir-autogen, elixir-format
@@ -39,14 +39,14 @@ msgid "Created"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:72
-#: lib/tuist_web/live/sandbox_network_live.html.heex:147
+#: lib/tuist_web/live/sandbox_network_live.html.heex:149
 #: lib/tuist_web/live/simulator_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:469
-#: lib/tuist_web/live/sandbox_live.html.heex:492
+#: lib/tuist_web/live/sandbox_live.html.heex:476
+#: lib/tuist_web/live/sandbox_live.html.heex:499
 #, elixir-autogen, elixir-format
 msgid "Delete sandbox"
 msgstr ""
@@ -142,19 +142,19 @@ msgid "Sandbox ID"
 msgstr ""
 
 #: lib/tuist_web/components/dashboard_navigation.ex:44
-#: lib/tuist_web/live/sandbox_live.ex:46
+#: lib/tuist_web/live/sandbox_live.ex:48
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:55
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:105
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:183
-#: lib/tuist_web/live/sandbox_network_live.ex:368
-#: lib/tuist_web/live/sandbox_network_live.html.heex:264
+#: lib/tuist_web/live/sandbox_network_live.ex:386
+#: lib/tuist_web/live/sandbox_network_live.html.heex:266
 #: lib/tuist_web/live/sandboxes_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:232
-#: lib/tuist_web/live/sandbox_live.ex:324
+#: lib/tuist_web/live/sandbox_live.ex:236
+#: lib/tuist_web/live/sandbox_live.ex:331
 #: lib/tuist_web/live/simulator_live.ex:755
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
@@ -180,22 +180,22 @@ msgstr ""
 msgid "The machine running it reported an error."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:306
+#: lib/tuist_web/live/sandbox_live.ex:311
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox is unreachable. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:287
+#: lib/tuist_web/live/sandbox_live.ex:292
 #, elixir-autogen, elixir-format
 msgid "The sandbox changed state in the meantime. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:197
+#: lib/tuist_web/live/sandbox_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "The sandbox is busy with an agent task and was not paused."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:471
+#: lib/tuist_web/live/sandbox_live.html.heex:478
 #, elixir-autogen, elixir-format
 msgid "The sandbox stops and its disk is discarded. Work that was not pushed is lost."
 msgstr ""
@@ -205,7 +205,7 @@ msgstr ""
 msgid "This sandbox failed"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:333
+#: lib/tuist_web/live/sandbox_live.ex:340
 #, elixir-autogen, elixir-format
 msgid "This sandbox was deleted."
 msgstr ""
@@ -238,10 +238,10 @@ msgid "Analytics"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:31
-#: lib/tuist_web/live/sandbox_live.html.heex:338
+#: lib/tuist_web/live/sandbox_live.html.heex:344
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:27
-#: lib/tuist_web/live/sandbox_network_live.html.heex:48
-#: lib/tuist_web/live/sandbox_network_live.html.heex:192
+#: lib/tuist_web/live/sandbox_network_live.html.heex:50
+#: lib/tuist_web/live/sandbox_network_live.html.heex:194
 #: lib/tuist_web/live/sandboxes_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "Apply"
@@ -258,9 +258,9 @@ msgid "Concurrency"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:22
-#: lib/tuist_web/live/sandbox_live.html.heex:268
-#: lib/tuist_web/live/sandbox_live.html.heex:271
-#: lib/tuist_web/live/sandbox_network_live.ex:339
+#: lib/tuist_web/live/sandbox_live.html.heex:274
+#: lib/tuist_web/live/sandbox_live.html.heex:277
+#: lib/tuist_web/live/sandbox_network_live.ex:357
 #: lib/tuist_web/live/sandboxes_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Custom"
@@ -277,21 +277,21 @@ msgid "Last 12 months"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:9
-#: lib/tuist_web/live/sandbox_network_live.ex:336
+#: lib/tuist_web/live/sandbox_network_live.ex:354
 #: lib/tuist_web/live/sandboxes_live.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:19
-#: lib/tuist_web/live/sandbox_network_live.ex:338
+#: lib/tuist_web/live/sandbox_network_live.ex:356
 #: lib/tuist_web/live/sandboxes_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:14
-#: lib/tuist_web/live/sandbox_network_live.ex:337
+#: lib/tuist_web/live/sandbox_network_live.ex:355
 #: lib/tuist_web/live/sandboxes_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
@@ -417,7 +417,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:254
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:148
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:201
-#: lib/tuist_web/live/sandbox_network_live.html.heex:296
+#: lib/tuist_web/live/sandbox_network_live.html.heex:298
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr ""
@@ -426,7 +426,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:246
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:140
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:193
-#: lib/tuist_web/live/sandbox_network_live.html.heex:288
+#: lib/tuist_web/live/sandbox_network_live.html.heex:290
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr ""
@@ -457,7 +457,7 @@ msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:210
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:209
-#: lib/tuist_web/live/sandbox_network_live.html.heex:218
+#: lib/tuist_web/live/sandbox_network_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr ""
@@ -469,7 +469,7 @@ msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:218
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:217
-#: lib/tuist_web/live/sandbox_network_live.html.heex:226
+#: lib/tuist_web/live/sandbox_network_live.html.heex:228
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr ""
@@ -490,7 +490,7 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:207
+#: lib/tuist_web/live/sandbox_live.ex:211
 #, elixir-autogen, elixir-format
 msgid "Archiving started. The sandbox shows as archived once its disks are uploaded."
 msgstr ""
@@ -539,12 +539,12 @@ msgstr ""
 msgid "Peak macOS vCPUs"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:290
+#: lib/tuist_web/live/sandbox_live.ex:295
 #, elixir-autogen, elixir-format
 msgid "Resuming would exceed this account's Linux vCPU or memory limit."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:293
+#: lib/tuist_web/live/sandbox_live.ex:298
 #, elixir-autogen, elixir-format
 msgid "Resuming would exceed this account's macOS vCPU limit."
 msgstr ""
@@ -697,7 +697,7 @@ msgstr ""
 #: lib/tuist_web/live/prebuilds_live.html.heex:331
 #: lib/tuist_web/live/sandbox_live.html.heex:99
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:48
-#: lib/tuist_web/live/sandbox_network_live.html.heex:15
+#: lib/tuist_web/live/sandbox_network_live.html.heex:17
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr ""
@@ -750,21 +750,21 @@ msgstr ""
 msgid "Finished"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:296
+#: lib/tuist_web/live/sandbox_live.ex:301
 #, elixir-autogen, elixir-format
 msgid "Its creator is already running as many sandboxes as each member may."
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:233
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:232
-#: lib/tuist_web/live/sandbox_network_live.html.heex:241
+#: lib/tuist_web/live/sandbox_network_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "Clear filters"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:211
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:210
-#: lib/tuist_web/live/sandbox_network_live.html.heex:219
+#: lib/tuist_web/live/sandbox_network_live.html.heex:221
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
 msgstr ""
@@ -779,7 +779,7 @@ msgstr ""
 msgid "Home"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:270
+#: lib/tuist_web/live/sandbox_live.ex:275
 #: lib/tuist_web/live/simulator_live.ex:777
 #, elixir-autogen, elixir-format
 msgid "Live view is not available on this server."
@@ -790,7 +790,7 @@ msgstr ""
 msgid "Lock"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:448
+#: lib/tuist_web/live/sandbox_live.html.heex:455
 #: lib/tuist_web/live/simulator_live.html.heex:254
 #, elixir-autogen, elixir-format
 msgid "Reconnecting…"
@@ -807,8 +807,8 @@ msgstr ""
 msgid "Simulators"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:447
-#: lib/tuist_web/live/sandbox_live.html.heex:460
+#: lib/tuist_web/live/sandbox_live.html.heex:454
+#: lib/tuist_web/live/sandbox_live.html.heex:467
 #: lib/tuist_web/live/simulator_live.html.heex:252
 #: lib/tuist_web/live/simulator_live.html.heex:279
 #, elixir-autogen, elixir-format
@@ -825,7 +825,7 @@ msgstr ""
 msgid "The simulator is still booting. Reload the page in a moment."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:450
+#: lib/tuist_web/live/sandbox_live.html.heex:457
 #: lib/tuist_web/live/simulator_live.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
@@ -866,15 +866,15 @@ msgstr ""
 msgid "Enter the app's bundle ID."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:414
+#: lib/tuist_web/live/sandbox_live.html.heex:421
 #: lib/tuist_web/live/simulator_live.html.heex:172
 #, elixir-autogen, elixir-format
 msgid "Exit full screen"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:409
-#: lib/tuist_web/live/sandbox_live.html.heex:410
-#: lib/tuist_web/live/sandbox_live.html.heex:413
+#: lib/tuist_web/live/sandbox_live.html.heex:416
+#: lib/tuist_web/live/sandbox_live.html.heex:417
+#: lib/tuist_web/live/sandbox_live.html.heex:420
 #: lib/tuist_web/live/simulator_live.html.heex:167
 #: lib/tuist_web/live/simulator_live.html.heex:168
 #: lib/tuist_web/live/simulator_live.html.heex:171
@@ -1033,33 +1033,33 @@ msgstr ""
 msgid "This simulator's host predates live view. Create a new simulator to watch it."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:425
+#: lib/tuist_web/live/sandbox_live.html.heex:432
 #, elixir-autogen, elixir-format
 msgid "Retry"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:104
-#: lib/tuist_web/live/sandbox_live.html.heex:399
+#: lib/tuist_web/live/sandbox_live.html.heex:406
 #, elixir-autogen, elixir-format
 msgid "Screen"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:426
+#: lib/tuist_web/live/sandbox_live.html.heex:433
 #, elixir-autogen, elixir-format
 msgid "Start live view"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:273
+#: lib/tuist_web/live/sandbox_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "The live view could not start. Retry in a moment."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:264
+#: lib/tuist_web/live/sandbox_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "This sandbox's image predates live view. Sandboxes created after the next image update show it."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:260
+#: lib/tuist_web/live/sandbox_live.ex:265
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this sandbox's screen."
 msgstr ""
@@ -1129,7 +1129,7 @@ msgstr ""
 msgid "The account's cloud iOS simulators and Android emulators. Open one to use it in the browser."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:435
+#: lib/tuist_web/live/sandbox_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave this tab."
 msgstr ""
@@ -1475,8 +1475,8 @@ msgid "Linux sandboxes are not enabled for this account yet."
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:44
-#: lib/tuist_web/live/sandbox_network_live.html.heex:100
-#: lib/tuist_web/live/sandbox_network_live.html.heex:337
+#: lib/tuist_web/live/sandbox_network_live.html.heex:102
+#: lib/tuist_web/live/sandbox_network_live.html.heex:339
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
@@ -1627,21 +1627,21 @@ msgstr ""
 msgid "Preparing the download…"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:387
+#: lib/tuist_web/live/sandbox_live.ex:409
 #, elixir-autogen, elixir-format
 msgid "%{count} allowed destination"
 msgid_plural "%{count} allowed destinations"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/sandbox_network_live.ex:293
+#: lib/tuist_web/live/sandbox_network_live.ex:311
 #, elixir-autogen, elixir-format
 msgid "%{count} destination"
 msgid_plural "%{count} destinations"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:162
+#: lib/tuist_web/live/sandbox_network_live.html.heex:164
 #, elixir-autogen, elixir-format
 msgid "A policy names the destinations sandboxes may reach. Pick one when you create a sandbox, or make one the default."
 msgstr ""
@@ -1652,43 +1652,43 @@ msgid "Address"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.html.heex:225
-#: lib/tuist_web/live/sandbox_live.html.heex:320
-#: lib/tuist_web/live/sandbox_network_live.html.heex:119
-#: lib/tuist_web/live/sandbox_network_live.html.heex:370
+#: lib/tuist_web/live/sandbox_live.html.heex:326
+#: lib/tuist_web/live/sandbox_network_live.html.heex:121
+#: lib/tuist_web/live/sandbox_network_live.html.heex:372
 #, elixir-autogen, elixir-format
 msgid "Allow and log"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:390
+#: lib/tuist_web/live/sandbox_live.ex:412
 #, elixir-autogen, elixir-format
 msgid "Allowed"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:290
-#: lib/tuist_web/live/sandbox_network_live.html.heex:345
+#: lib/tuist_web/live/sandbox_live.html.heex:296
+#: lib/tuist_web/live/sandbox_network_live.html.heex:347
 #, elixir-autogen, elixir-format
 msgid "Allowed destinations"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:112
+#: lib/tuist_web/live/sandbox_network_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Allows"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.ex:284
+#: lib/tuist_web/live/sandbox_network_live.ex:292
 #, elixir-autogen, elixir-format
 msgid "An account can have at most %{count} policies. Delete one first."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:337
+#: lib/tuist_web/live/sandbox_live.html.heex:343
 #, elixir-autogen, elixir-format
 msgid "Applying…"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:73
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:122
-#: lib/tuist_web/live/sandbox_network_live.ex:367
-#: lib/tuist_web/live/sandbox_network_live.html.heex:267
+#: lib/tuist_web/live/sandbox_network_live.ex:385
+#: lib/tuist_web/live/sandbox_network_live.html.heex:269
 #, elixir-autogen, elixir-format
 msgid "Attempts"
 msgstr ""
@@ -1713,16 +1713,16 @@ msgstr ""
 msgid "Attempts the policy would refuse, let through because the sandbox is in observe mode."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:317
-#: lib/tuist_web/live/sandbox_live.html.heex:319
-#: lib/tuist_web/live/sandbox_network_live.html.heex:120
-#: lib/tuist_web/live/sandbox_network_live.html.heex:367
+#: lib/tuist_web/live/sandbox_live.html.heex:323
+#: lib/tuist_web/live/sandbox_live.html.heex:325
+#: lib/tuist_web/live/sandbox_network_live.html.heex:122
 #: lib/tuist_web/live/sandbox_network_live.html.heex:369
+#: lib/tuist_web/live/sandbox_network_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "Block"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:391
+#: lib/tuist_web/live/sandbox_live.ex:413
 #, elixir-autogen, elixir-format
 msgid "Blocked"
 msgstr ""
@@ -1732,7 +1732,7 @@ msgstr ""
 msgid "Change access"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:387
+#: lib/tuist_web/live/sandbox_network_live.html.heex:389
 #, elixir-autogen, elixir-format
 msgid "Changes apply to sandboxes created afterwards. Tuist, the cache, port URLs and SSH always work."
 msgstr ""
@@ -1744,90 +1744,90 @@ msgstr ""
 msgid "Connections"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:375
+#: lib/tuist_web/live/sandbox_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Count"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:411
+#: lib/tuist_web/live/sandbox_network_live.html.heex:413
 #, elixir-autogen, elixir-format
 msgid "Create policy"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:105
+#: lib/tuist_web/live/sandbox_network_live.html.heex:107
 #, elixir-autogen, elixir-format
 msgid "Default"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:378
+#: lib/tuist_web/live/sandbox_network_live.html.heex:380
 #, elixir-autogen, elixir-format
 msgid "Default for new sandboxes"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:425
+#: lib/tuist_web/live/sandbox_network_live.html.heex:427
 #, elixir-autogen, elixir-format
 msgid "Delete %{name}? Sandboxes and snapshots that use it keep their current rules."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:423
-#: lib/tuist_web/live/sandbox_network_live.html.heex:447
+#: lib/tuist_web/live/sandbox_network_live.html.heex:425
+#: lib/tuist_web/live/sandbox_network_live.html.heex:449
 #, elixir-autogen, elixir-format
 msgid "Delete policy"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:365
-#: lib/tuist_web/live/sandbox_network_live.ex:370
-#: lib/tuist_web/live/sandbox_network_live.html.heex:250
+#: lib/tuist_web/live/sandbox_live.html.heex:372
+#: lib/tuist_web/live/sandbox_network_live.ex:388
+#: lib/tuist_web/live/sandbox_network_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Destination"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:22
-#: lib/tuist_web/live/sandbox_network_live.html.heex:176
+#: lib/tuist_web/live/sandbox_network_live.html.heex:24
+#: lib/tuist_web/live/sandbox_network_live.html.heex:178
 #, elixir-autogen, elixir-format
 msgid "Destinations"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:139
+#: lib/tuist_web/live/sandbox_network_live.html.heex:141
 #, elixir-autogen, elixir-format
 msgid "Edit"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:311
+#: lib/tuist_web/live/sandbox_network_live.html.heex:313
 #, elixir-autogen, elixir-format
 msgid "Edit policy"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:359
+#: lib/tuist_web/live/sandbox_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "Enforce what it reached"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:378
+#: lib/tuist_web/live/sandbox_live.html.heex:385
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:125
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:186
-#: lib/tuist_web/live/sandbox_network_live.ex:369
-#: lib/tuist_web/live/sandbox_network_live.html.heex:270
+#: lib/tuist_web/live/sandbox_network_live.ex:387
+#: lib/tuist_web/live/sandbox_network_live.html.heex:272
 #, elixir-autogen, elixir-format
 msgid "Last seen"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:380
+#: lib/tuist_web/live/sandbox_network_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Linux sandboxes created with the API, MCP or CLI get this policy unless they set their own. Agent sessions don't."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:372
+#: lib/tuist_web/live/sandbox_live.ex:394
 #, elixir-autogen, elixir-format
 msgid "Logging all traffic (no internet once enforced)"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:401
+#: lib/tuist_web/live/sandbox_live.ex:423
 #, elixir-autogen, elixir-format
 msgid "Lookup"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:385
+#: lib/tuist_web/live/sandbox_live.html.heex:392
 #, elixir-autogen, elixir-format
 msgid "Lookups and connections show up here about 15 seconds after they happen."
 msgstr ""
@@ -1842,54 +1842,54 @@ msgstr ""
 msgid "Network"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:216
+#: lib/tuist_web/live/sandbox_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Network access updated."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:92
-#: lib/tuist_web/live/sandbox_network_live.html.heex:312
+#: lib/tuist_web/live/sandbox_network_live.html.heex:94
+#: lib/tuist_web/live/sandbox_network_live.html.heex:314
 #, elixir-autogen, elixir-format
 msgid "New policy"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:373
-#: lib/tuist_web/live/sandbox_network_live.ex:289
+#: lib/tuist_web/live/sandbox_live.ex:395
+#: lib/tuist_web/live/sandbox_network_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "No internet"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:160
+#: lib/tuist_web/live/sandbox_network_live.html.heex:162
 #, elixir-autogen, elixir-format
 msgid "No policies yet"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:130
-#: lib/tuist_web/live/sandbox_network_live.html.heex:71
-#: lib/tuist_web/live/sandbox_network_live.html.heex:275
+#: lib/tuist_web/live/sandbox_network_live.html.heex:73
+#: lib/tuist_web/live/sandbox_network_live.html.heex:277
 #, elixir-autogen, elixir-format
 msgid "No traffic in this period"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:383
+#: lib/tuist_web/live/sandbox_live.html.heex:390
 #, elixir-autogen, elixir-format
 msgid "No traffic yet"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:381
+#: lib/tuist_web/live/sandbox_live.ex:403
 #, elixir-autogen, elixir-format
 msgid "Observing %{count} allowed destination"
 msgid_plural "Observing %{count} allowed destinations"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:292
-#: lib/tuist_web/live/sandbox_network_live.html.heex:347
+#: lib/tuist_web/live/sandbox_live.html.heex:298
+#: lib/tuist_web/live/sandbox_network_live.html.heex:349
 #, elixir-autogen, elixir-format
 msgid "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:367
+#: lib/tuist_web/live/sandbox_live.ex:389
 #: lib/tuist_web/live/sandbox_live.html.heex:204
 #, elixir-autogen, elixir-format
 msgid "Open to the internet"
@@ -1897,19 +1897,19 @@ msgstr ""
 
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:118
 #: lib/tuist_web/live/sandbox_network_destination_live.html.heex:176
-#: lib/tuist_web/live/sandbox_network_live.ex:418
+#: lib/tuist_web/live/sandbox_network_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Outcome"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:253
+#: lib/tuist_web/live/sandbox_network_live.html.heex:255
 #, elixir-autogen, elixir-format
 msgid "Outcomes"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:306
-#: lib/tuist_web/live/sandbox_network_live.html.heex:115
-#: lib/tuist_web/live/sandbox_network_live.html.heex:360
+#: lib/tuist_web/live/sandbox_live.html.heex:312
+#: lib/tuist_web/live/sandbox_network_live.html.heex:117
+#: lib/tuist_web/live/sandbox_network_live.html.heex:362
 #, elixir-autogen, elixir-format
 msgid "Outside the list"
 msgstr ""
@@ -1919,17 +1919,17 @@ msgstr ""
 msgid "Pick a longer period to see older traffic."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:85
+#: lib/tuist_web/live/sandbox_network_live.html.heex:87
 #, elixir-autogen, elixir-format
 msgid "Policies"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:261
+#: lib/tuist_web/live/sandbox_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Policy"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.ex:173
+#: lib/tuist_web/live/sandbox_network_live.ex:174
 #, elixir-autogen, elixir-format
 msgid "Policy saved. Sandboxes created from now on follow it."
 msgstr ""
@@ -1954,33 +1954,33 @@ msgstr ""
 msgid "Sandbox"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:73
-#: lib/tuist_web/live/sandbox_network_live.html.heex:277
+#: lib/tuist_web/live/sandbox_network_live.html.heex:75
+#: lib/tuist_web/live/sandbox_network_live.html.heex:279
 #, elixir-autogen, elixir-format
 msgid "Sandboxes show up here once they have an egress policy. Pick Allow and log to log traffic without blocking anything."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:410
+#: lib/tuist_web/live/sandbox_network_live.html.heex:412
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:209
+#: lib/tuist_web/live/sandbox_network_live.html.heex:211
 #, elixir-autogen, elixir-format
 msgid "Search destinations..."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:124
+#: lib/tuist_web/live/sandbox_live.ex:128
 #, elixir-autogen, elixir-format
 msgid "That policy was deleted. Pick another."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:310
+#: lib/tuist_web/live/sandbox_live.ex:315
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox can't change its network access right now. Pause and archive it, then retry."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:317
+#: lib/tuist_web/live/sandbox_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox couldn't apply the change. It keeps its previous access."
 msgstr ""
@@ -1990,17 +1990,17 @@ msgstr ""
 msgid "The policies that set what your Linux sandboxes may reach, and what they looked up and connected to."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:278
+#: lib/tuist_web/live/sandbox_live.html.heex:284
 #, elixir-autogen, elixir-format
 msgid "The sandbox gets the policy's rules as they are now. Later edits to the policy don't change it."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:32
+#: lib/tuist_web/live/sandbox_network_live.html.heex:34
 #, elixir-autogen, elixir-format
 msgid "Traffic"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:349
+#: lib/tuist_web/live/sandbox_live.html.heex:356
 #, elixir-autogen, elixir-format
 msgid "Traffic in the last 24 hours"
 msgstr ""
@@ -2010,32 +2010,32 @@ msgstr ""
 msgid "Tuist, the cache, port URLs and SSH always work, whatever the sandbox can reach."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:368
+#: lib/tuist_web/live/sandbox_live.html.heex:375
 #, elixir-autogen, elixir-format
 msgid "Type"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.html.heex:130
+#: lib/tuist_web/live/sandbox_network_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:371
+#: lib/tuist_web/live/sandbox_live.html.heex:378
 #, elixir-autogen, elixir-format
 msgid "Verdict"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:392
+#: lib/tuist_web/live/sandbox_live.ex:414
 #, elixir-autogen, elixir-format
 msgid "Would block"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_network_live.ex:233
+#: lib/tuist_web/live/sandbox_network_live.ex:241
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:300
+#: lib/tuist_web/live/sandbox_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
 msgstr ""
@@ -2089,3 +2089,15 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The screenshot could not be kept. Try again in a moment."
 msgstr ""
+
+#: lib/tuist_web/live/sandbox_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Only people who can run commands in this sandbox can change its network access or see its traffic."
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_network_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "This account changed its sandboxes' network access too often. Retry in %{count} minute."
+msgid_plural "This account changed its sandboxes' network access too often. Retry in %{count} minutes."
+msgstr[0] ""
+msgstr[1] ""

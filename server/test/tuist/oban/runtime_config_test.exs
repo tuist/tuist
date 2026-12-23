@@ -26,6 +26,7 @@ defmodule Tuist.Oban.RuntimeConfigTest do
   alias Tuist.Runners.Workers.LostQueuedJobsWorker
   alias Tuist.Runners.Workers.PruneArchivedLogsWorker
   alias Tuist.Runners.Workers.StaleQueuedJobsWorker
+  alias Tuist.Sandboxes.Workers.PruneEgressChangesWorker
   alias Tuist.Sandboxes.Workers.RetentionWorker
   alias Tuist.Slack.Workers.ReportWorker
   alias Tuist.Storage.Workers.DeleteExpiredCasCacheArtifactsWorker
@@ -174,6 +175,7 @@ defmodule Tuist.Oban.RuntimeConfigTest do
         assert SweepPendingTestCaseRunFlakyCorrectionsWorker in workers
         assert PruneArchivedLogsWorker in workers
         assert RetentionWorker in workers
+        assert PruneEgressChangesWorker in workers
         assert PruneExpiredSubscriptionsWorker in workers
         assert CoverageRetentionWorker in workers
 

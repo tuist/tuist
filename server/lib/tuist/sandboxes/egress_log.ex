@@ -24,7 +24,8 @@ defmodule Tuist.Sandboxes.EgressLog do
 
   @kinds ~w(dns connection)
   @verdicts ~w(allowed denied observed)
-  # A node holds at most 20,000 records between two frames.
+  # A node holds at most 20,000 records between two frames, 1,000 of them
+  # one sandbox's.
   @max_records 20_000
   @default_window_hours 24
   @max_records_read 500
@@ -68,14 +69,25 @@ defmodule Tuist.Sandboxes.EgressLog do
 
     SandboxEgressEvent.Buffer.insert_all(rows)
 
-    if is_integer(frame["dropped"]) and frame["dropped"] > 0 do
-      Logger.warning("sandboxes: node #{node_name} dropped #{frame["dropped"]} egress log records")
-    end
-
+    log_dropped(node_name, frame, accounts)
     :ok
   end
 
   def ingest(_node_name, _frame), do: :ok
+
+  # Nodes that predate a sandbox's own count send only the total.
+  defp log_dropped(node_name, %{"sandboxes" => sandboxes} = frame, accounts) do
+    for %{"sandbox_id" => id, "dropped" => dropped} when is_integer(dropped) and dropped > 0 <- sandboxes,
+        account_id = accounts[id] do
+      Logger.warning(
+        "sandboxes: node #{node_name} dropped #{dropped} egress log records of sandbox #{id} of account #{account_id}"
+      )
+    end
+
+    if is_integer(frame["dropped"]) and frame["dropped"] > 0 do
+      Logger.warning("sandboxes: node #{node_name} dropped #{frame["dropped"]} egress log records")
+    end
+  end
 
   defp row(account_id, sandbox_id, %{"kind" => kind, "verdict" => verdict} = record, now)
        when kind in @kinds and verdict in @verdicts do
@@ -120,7 +132,8 @@ defmodule Tuist.Sandboxes.EgressLog do
   The sandbox's traffic since `:since` (default the last 24 hours), summed
   by destination and verdict, refused first and then the busiest, at most
   500 destinations. Also returns `suggested_egress`: the sandbox's policy
-  plus what observe mode let through, which enforcing would then allow.
+  plus what observe mode let through, which enforcing would then allow,
+  the busiest first as far as a policy has room (`Egress.max_entries/0`).
   """
   def traffic(%Sandbox{} = sandbox, opts \\ []) do
     since = Keyword.get_lazy(opts, :since, fn -> DateTime.add(DateTime.utc_now(), -@default_window_hours, :hour) end)
@@ -305,22 +318,39 @@ defmodule Tuist.Sandboxes.EgressLog do
   # Observed lookups add their name; observed connections to an address no
   # lookup named add the address. Denied traffic stays out: the policy
   # refused it, and a suggestion widens only what observe mode saw work.
+  # The guest chooses the names it looks up, so one that no policy can hold,
+  # or that a policy would read as a wildcard (`*.com`), is left out.
   defp suggestion(nil, _records), do: nil
 
   defp suggestion(egress, records) do
-    observed = Enum.filter(records, &(&1.verdict == "observed"))
-    domains = for %{kind: "dns", host: host} <- observed, is_binary(host), do: host
+    own = for key <- ["cidrs", "domains"], value <- Map.get(egress, key, []), do: {key, value}
+    observed = for %{verdict: "observed"} = record <- records, entry = observed_entry(record), do: entry
+    entries = (own ++ observed) |> Enum.uniq() |> Enum.take(Egress.max_entries())
 
-    cidrs =
-      for %{kind: "connection", host: nil, addr: addr} <- observed, is_binary(addr), do: addr <> "/32"
+    %{
+      "cidrs" => for({"cidrs", value} <- entries, do: value),
+      "domains" => for({"domains", value} <- entries, do: value),
+      "mode" => "enforce"
+    }
+  end
 
-    {:ok, suggested} =
-      Egress.normalize(%{
-        "cidrs" => Enum.uniq(Map.get(egress, "cidrs", []) ++ cidrs),
-        "domains" => Enum.uniq(Map.get(egress, "domains", []) ++ domains),
-        "mode" => "enforce"
-      })
+  # Checked once normalized: a policy trims ` *.com` to the wildcard.
+  defp observed_entry(%{kind: "dns", host: host}) when is_binary(host) do
+    case policy_entry("domains", host) do
+      {"domains", "*" <> _} -> nil
+      entry -> entry
+    end
+  end
 
-    suggested
+  defp observed_entry(%{kind: "connection", host: nil, addr: addr}) when is_binary(addr),
+    do: policy_entry("cidrs", addr <> "/32")
+
+  defp observed_entry(_record), do: nil
+
+  defp policy_entry(key, value) do
+    case Egress.normalize(%{key => [value]}) do
+      {:ok, %{^key => [normalized]}} -> {key, normalized}
+      {:error, _message} -> nil
+    end
   end
 end

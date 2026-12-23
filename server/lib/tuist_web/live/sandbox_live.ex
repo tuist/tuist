@@ -22,9 +22,11 @@ defmodule TuistWeb.SandboxLive do
   alias Tuist.Sandboxes.EgressLog
   alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.EgressPolicy
+  alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
+  alias TuistWeb.SandboxNetworkLive
 
   @refresh_interval 5_000
 
@@ -49,12 +51,14 @@ defmodule TuistWeb.SandboxLive do
        desktop_view: DesktopView.available?(sandbox),
        view_state: :idle,
        selected_tab: "overview",
+       egress_access?: false,
        egress_editing?: false,
        egress_error: nil,
        egress_policies: if(sandbox.platform == :linux, do: EgressPolicies.list(account.id), else: []),
        egress_policy_choice: "custom"
      )
      |> assign_sandbox(sandbox)
+     |> assign_egress_access()
      |> assign_egress_log()}
   end
 
@@ -84,7 +88,7 @@ defmodule TuistWeb.SandboxLive do
   @impl true
   def handle_info(:refresh, socket) do
     Process.send_after(self(), :refresh, @refresh_interval)
-    {:noreply, socket |> refresh_sandbox() |> assign_egress_log()}
+    {:noreply, socket |> refresh_sandbox() |> assign_egress_access() |> assign_egress_log()}
   end
 
   @impl true
@@ -93,7 +97,7 @@ defmodule TuistWeb.SandboxLive do
   end
 
   # The form starts on the policy the sandbox follows, if it still exists.
-  def handle_event("edit_egress", _params, %{assigns: %{can_manage: true, selected_account: account}} = socket) do
+  def handle_event("edit_egress", _params, %{assigns: %{egress_access?: true, selected_account: account}} = socket) do
     policies = EgressPolicies.list(account.id)
     choice = Enum.find_value(policies, "custom", &(&1.id == socket.assigns.sandbox.egress_policy_id && &1.id))
 
@@ -112,7 +116,7 @@ defmodule TuistWeb.SandboxLive do
   def handle_event(
         "save_egress",
         %{"egress" => %{"policy" => ref}},
-        %{assigns: %{pending: nil, can_manage: true, selected_account: account}} = socket
+        %{assigns: %{pending: nil, egress_access?: true, selected_account: account}} = socket
       )
       when ref not in [nil, "", "custom"] do
     case EgressPolicies.get(account.id, ref) do
@@ -125,7 +129,7 @@ defmodule TuistWeb.SandboxLive do
     end
   end
 
-  def handle_event("save_egress", %{"egress" => params}, %{assigns: %{pending: nil, can_manage: true}} = socket) do
+  def handle_event("save_egress", %{"egress" => params}, %{assigns: %{pending: nil, egress_access?: true}} = socket) do
     mode = if params["mode"] == "observe", do: "observe", else: "enforce"
 
     case Egress.from_entries(params["entries"] || "", mode) do
@@ -134,11 +138,11 @@ defmodule TuistWeb.SandboxLive do
     end
   end
 
-  def handle_event("open_egress", _params, %{assigns: %{pending: nil, can_manage: true}} = socket),
+  def handle_event("open_egress", _params, %{assigns: %{pending: nil, egress_access?: true}} = socket),
     do: run(socket, {:egress, nil})
 
   # Enforces the policy plus what observe mode let through (`EgressLog.traffic/2`).
-  def handle_event("enforce_suggested", _params, %{assigns: %{pending: nil, can_manage: true}} = socket) do
+  def handle_event("enforce_suggested", _params, %{assigns: %{pending: nil, egress_access?: true}} = socket) do
     case socket.assigns.egress_log do
       %{suggested_egress: %{} = suggested} -> run(socket, {:egress, suggested})
       _ -> {:noreply, socket}
@@ -237,7 +241,8 @@ defmodule TuistWeb.SandboxLive do
   # LiveView process. Authorization and the flag are rechecked on every
   # action, since an open page can outlive both.
   defp run(%{assigns: %{selected_account: account, current_user: user, sandbox: sandbox}} = socket, action) do
-    if FeatureFlags.sandboxes_enabled?(account) and Authorization.authorize(:sandboxes_update, user, account) == :ok do
+    if FeatureFlags.sandboxes_enabled?(account) and Authorization.authorize(:sandboxes_update, user, account) == :ok and
+         (not match?({:egress, _}, action) or egress_access?(user, sandbox)) do
       {:noreply,
        socket
        |> assign(:pending, action)
@@ -319,6 +324,8 @@ defmodule TuistWeb.SandboxLive do
         "The machine running this sandbox couldn't apply the change. It keeps its previous access."
       )
 
+  defp error_message({:egress_change_limit, seconds}), do: SandboxNetworkLive.change_limit_message(seconds)
+
   defp error_message({:invalid_input, message}), do: message
 
   defp error_message(_reason), do: dgettext("dashboard_sandboxes", "Something went wrong. Please retry.")
@@ -347,8 +354,23 @@ defmodule TuistWeb.SandboxLive do
       else: socket |> cancel_async(:view) |> assign(selected_tab: "overview", view_state: :idle)
   end
 
+  # Changing what a sandbox reaches and reading what it reached take the
+  # access running commands in it does, as in the API and MCP.
+  defp egress_access?(user, sandbox), do: not sandbox.simulator_host and Ports.authorize(user, sandbox) == :ok
+
+  # Logs each time the page starts showing the traffic, its first render
+  # included, not every refresh. Losing access closes the form.
+  defp assign_egress_access(%{assigns: %{current_user: user, sandbox: sandbox} = assigns} = socket) do
+    access? = egress_access?(user, sandbox)
+
+    if access? and not assigns.egress_access? and sandbox.platform == :linux,
+      do: Sandboxes.log_guest_action(sandbox, "egress log", user)
+
+    assign(socket, egress_access?: access?, egress_editing?: access? and assigns.egress_editing?)
+  end
+
   # Only Linux sandboxes take a policy; one without any has no log to read.
-  defp assign_egress_log(%{assigns: %{sandbox: %Sandbox{platform: :linux} = sandbox}} = socket),
+  defp assign_egress_log(%{assigns: %{egress_access?: true, sandbox: %Sandbox{platform: :linux} = sandbox}} = socket),
     do: assign(socket, egress_log: EgressLog.traffic(sandbox))
 
   defp assign_egress_log(socket), do: assign(socket, egress_log: nil)

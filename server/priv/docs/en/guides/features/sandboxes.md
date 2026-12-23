@@ -450,6 +450,8 @@ In the dashboard, **Sandboxes → Network** covers all of the account's sandboxe
 - **A change applies at once.** A running sandbox gets the new allowlist within seconds and loses its open connections to destinations it no longer allows. A paused or archived one gets it when it resumes. The allowlist stays through pauses, resumes and archives.
 - **[Snapshots](#snapshots) carry it.** A sandbox created from a snapshot takes the allowlist the sandbox had when the snapshot was taken, and a create from a snapshot can't pass its own.
 - **IPv4 only.** Sandboxes have no IPv6 address. An allowlist takes up to 500 entries.
+- **Changing a sandbox's allowlist, or reading its traffic log, takes the same access as running commands in it.** See [Access](#security-access). The Network page still shows every member the account's destinations and the sandboxes that reached them.
+- **An account can make up to 60 changes a minute** to its sandboxes' allowlists and its [policies](#egress-policies) together, and 50 MB of them a day, which only very long allowlists reach. Past that, a change gets a `rate_limited` error with the time to wait.
 - **macOS sandboxes don't take an allowlist yet.**
 
 ### Build the allowlist in observe mode {#egress-observe}
@@ -557,7 +559,7 @@ By default any member of the organization can run commands in any of its sandbox
 - **CLI**: `tuist sandbox settings update --creator-only on`.
 - **API and MCP**: `PATCH /api/accounts/{account_handle}/sandboxes/settings` with `creator_only_access`, or the `update_sandbox_settings` tool.
 
-While it's on, only whoever created a sandbox can run commands in it, read and write its files, forward or expose its ports, open a terminal in it and use its simulators, through the CLI, the API and MCP alike. That includes admins: members and admins can still list, see, pause, resume, archive and delete every sandbox, but can't reach inside one someone else created. A sandbox created with an account token can be reached only with that same token. Sandboxes created before the token was recorded, and ones an Amp orb or a Claude Code session created with its own credentials, name no creator, so nobody can reach inside them while the setting is on. Sandboxes that serve an integration keep their own rule: only admins reach inside them. A refused request gets a `forbidden` error.
+While it's on, only whoever created a sandbox can run commands in it, read and write its files, forward or expose its ports, open a terminal in it, use its simulators, and change its [allowlist](#egress) or read its traffic log, through the CLI, the API and MCP alike. That includes admins: members and admins can still list, see, pause, resume, archive and delete every sandbox, but can't reach inside one someone else created. A sandbox created with an account token can be reached only with that same token. Sandboxes created before the token was recorded, and ones an Amp orb or a Claude Code session created with its own credentials, name no creator, so nobody can reach inside them while the setting is on. Sandboxes that serve an integration keep their own rule: only admins reach inside them. A refused request gets a `forbidden` error.
 
 ## Measure setup time and total cost {#measure-value}
 
@@ -602,7 +604,7 @@ If your account stores its artifacts in its own S3 bucket, sandbox archives go t
 ### Access {#security-access}
 
 - Sandboxes belong to an account, and any of its members can use and manage them, unless an admin [limits access to their creator](#creator-only). Account tokens need the `account:sandboxes:write` scope to run commands or read their output.
-- Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
+- Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them, upload files to them, change their [allowlist](#egress) or read their traffic log. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
 - A small number of Tuist engineers with infrastructure access can reach sandbox data while operating the service or investigating a problem.
 
 To report a vulnerability, email [incidents@tuist.dev](mailto:incidents@tuist.dev). For other security questions, email [contact@tuist.dev](mailto:contact@tuist.dev).

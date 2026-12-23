@@ -41,7 +41,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   @simulator_device_tools [:launch_app, :open_url, :device_input, :device_ui, :screenshot]
 
   # Guest actions reach inside the sandbox: the command actions, and the device
-  # actions, which run fixed commands.
+  # actions, which run fixed commands. Its egress policy and log are theirs
+  # too, as in the HTTP API.
   @guest_actions @command_actions ++
                    [
                      :expose_port,
@@ -59,13 +60,24 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :install_simulator_app,
                      :open_simulator_view,
                      :open_sandbox_view,
-                     :create_snapshot
+                     :create_snapshot,
+                     :update_egress,
+                     :egress_log
                    ] ++ Map.keys(@simulator_tools)
 
   # The guest actions that aren't the fixed device scripts: a simulator's Mac
   # or an emulator's host refuses them, since its simulators are billed, not
   # it, as the HTTP API's `require_guest_access/2` does.
-  @host_actions @command_actions ++ [:expose_port, :list_ports, :unexpose_port, :open_sandbox_view, :create_snapshot]
+  @host_actions @command_actions ++
+                  [
+                    :expose_port,
+                    :list_ports,
+                    :unexpose_port,
+                    :open_sandbox_view,
+                    :create_snapshot,
+                    :update_egress,
+                    :egress_log
+                  ]
 
   # Prebuilds keep their script's output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
@@ -207,7 +219,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run(:update_egress, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
-  defp run(action, account, args, conn) when action in [:create_egress_policy, :update_egress_policy] do
+  defp run(action, account, args, conn)
+       when action in [:create_egress_policy, :update_egress_policy, :delete_egress_policy] do
     Query.run(action, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
@@ -234,6 +247,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   defp guest_subject(action, conn) when action in @command_actions, do: command_subject(conn)
   # A snapshot holds whatever the guest stores, as a command could read it.
   defp guest_subject(:create_snapshot, conn), do: command_subject(conn)
+  # Opening the network lets out whatever the guest holds.
+  defp guest_subject(action, conn) when action in [:update_egress, :egress_log], do: command_subject(conn)
 
   defp guest_subject(_action, conn) do
     subject = MCPTool.authenticated_subject(conn.assigns)
@@ -732,7 +747,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateSandboxEgress do
   @impl EMCP.Tool
   def description,
     do:
-      "Replace a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`, by name or ID, from `list_sandbox_egress_policies`), whose rules it copies, or with rules of its own in `egress` (`cidrs`, `domains` and `mode`; `{}` is no internet; null opens it to the internet). A running sandbox gets it at once and loses its connections to destinations it no longer allows; a paused or archived one when it resumes. To build an allowlist, set `mode: observe`, run the work, then read `get_sandbox_egress_log` and apply its `suggested_egress`. Requires an account member."
+      "Replace a Linux sandbox's egress policy with one of the account's named policies (`egress_policy`, by name or ID, from `list_sandbox_egress_policies`), whose rules it copies, or with rules of its own in `egress` (`cidrs`, `domains` and `mode`; `{}` is no internet; null opens it to the internet). A running sandbox gets it at once and loses its connections to destinations it no longer allows; a paused or archived one when it resumes. To build an allowlist, set `mode: observe`, run the work, then read `get_sandbox_egress_log` and apply its `suggested_egress`. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_egress, conn, args)
 end
@@ -750,7 +765,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxEgressLog do
   @impl EMCP.Tool
   def description,
     do:
-      "Read what a sandbox with an egress policy looked up and connected to (default the last 24 hours, `since` up to 30 days back), by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. `suggested_egress` is the policy plus what observe mode let through, ready for `update_sandbox_egress`. Requires an account member."
+      "Read what a sandbox with an egress policy looked up and connected to (default the last 24 hours, `since` up to 30 days back), by destination and verdict: `allowed`, `denied`, or `observed`, which observe mode let through but enforcing would refuse. `suggested_egress` is the policy plus what observe mode let through, ready for `update_sandbox_egress`; review its names, which the sandbox's own code chose. Requires guest access, like `start_sandbox_command`."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:egress_log, conn, args)
 end

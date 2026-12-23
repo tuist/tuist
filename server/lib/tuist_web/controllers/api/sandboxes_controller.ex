@@ -107,9 +107,13 @@ defmodule TuistWeb.API.SandboxesController do
   ]
 
   # The actions that run code in the guest, read what ran there or hand it
-  # files. A snapshot copies everything the guest holds.
+  # files. A snapshot copies everything the guest holds, its egress policy
+  # keeps what it holds in, and its egress log is what ran there reached.
   @guest_actions [
     :create_snapshot,
+    :update_egress,
+    :open_egress,
+    :egress_log,
     :view,
     :exec,
     :connect_port,
@@ -2616,7 +2620,16 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def delete_egress_policy(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:delete_egress_policy, account, string_keys(params)))
+    do:
+      respond(
+        conn,
+        Query.run(
+          :delete_egress_policy,
+          account,
+          string_keys(params),
+          TuistWeb.Authentication.authenticated_subject(conn)
+        )
+      )
 
   operation(:egress_log,
     tags: ["Sandboxes"],
@@ -2633,8 +2646,12 @@ defmodule TuistWeb.API.SandboxesController do
       })
   )
 
-  def egress_log(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:egress_log, account, string_keys(params)))
+  def egress_log(%{assigns: %{selected_account: account}} = conn, params) do
+    with_sandbox(conn, account, params.sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "egress log")
+      respond(conn, Query.run(:egress_log, account, string_keys(params)))
+    end)
+  end
 
   operation(:delete,
     tags: ["Sandboxes"],

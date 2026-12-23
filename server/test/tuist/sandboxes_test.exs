@@ -2807,8 +2807,16 @@ defmodule Tuist.SandboxesTest do
       assert Repo.reload!(sandbox).egress == policy
 
       stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true, egress_changes: true}} end)
-      expect(Nodes, :call, fn "node-a", "set_egress", _args, _opts -> {:error, "iptables-restore failed"} end)
-      assert {:error, {:egress_change_failed, "iptables-restore failed"}} = Sandboxes.update_egress(sandbox, nil, nil)
+      expect(Nodes, :call, fn "node-a", "set_egress", _args, _opts -> {:error, :timeout} end)
+      user = user_fixture()
+
+      # A lost answer can hide a change the guest already has.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, {:egress_change_failed, :timeout}} = Sandboxes.update_egress(sandbox, nil, user)
+        end)
+
+      assert log =~ "to nil by user #{user.id} failed and may be in force"
       assert Repo.reload!(sandbox).egress == policy
     end
 
@@ -2820,6 +2828,52 @@ defmodule Tuist.SandboxesTest do
       assert {:error, {:invalid_input, "`egress` " <> _}} = Sandboxes.update_egress(archived, %{"mode" => "log"}, nil)
       assert {:error, :egress_linux_only} = Sandboxes.update_egress(sandbox_fixture(platform: :darwin), %{}, nil)
       assert {:error, {:invalid_state, :error}} = Sandboxes.update_egress(sandbox_fixture(state: :error), %{}, nil)
+    end
+  end
+
+  describe "egress change limits" do
+    test "an account's policy and sandbox changes share a limit a minute; what changes nothing is free" do
+      sandbox = sandbox_fixture(state: :archived, node_name: nil)
+
+      {:ok, policy} =
+        Sandboxes.EgressPolicies.create(sandbox.account_id, %{name: "ci", egress: %{"domains" => ["0.test"]}})
+
+      for _ <- 1..130, do: assert({:ok, _} = Sandboxes.EgressPolicies.update(policy, %{name: "ci"}))
+
+      # 130 changes reach the limit of 60 even when a new minute starts on the way.
+      results =
+        for i <- 1..130 do
+          egress = %{"domains" => ["#{i}.test"]}
+
+          if rem(i, 2) == 0,
+            do: Sandboxes.update_egress(sandbox, egress, nil),
+            else: Sandboxes.EgressPolicies.update(policy, %{egress: egress})
+        end
+
+      {changed, refused} = Enum.split_with(results, &match?({:ok, _}, &1))
+      assert length(changed) in 59..120
+      assert Enum.all?(refused, &match?({:error, {:egress_change_limit, seconds}} when seconds in 1..60, &1))
+
+      changes = from(c in Sandboxes.EgressChange, where: c.account_id == ^sandbox.account_id)
+      assert Repo.aggregate(changes, :count) == length(changed) + 1
+
+      # Another account has its own.
+      other = sandbox_fixture(state: :archived, node_name: nil)
+      assert {:ok, _} = Sandboxes.update_egress(other, %{}, nil)
+    end
+
+    test "a refused change reaches neither the node nor the sandbox" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", egress: nil)
+      day = to_timeout(day: 1)
+
+      stub(Tuist.RateLimit.InMemory, :hit, fn
+        _key, ^day, _limit, _increment -> {:deny, 1_500}
+        _key, _window, _limit, _increment -> {:allow, 1}
+      end)
+
+      reject(&Nodes.call/4)
+      assert {:error, {:egress_change_limit, 2}} = Sandboxes.update_egress(sandbox, %{}, nil)
+      assert Repo.reload!(sandbox).egress == nil
     end
   end
 
@@ -2889,6 +2943,53 @@ defmodule Tuist.SandboxesTest do
              }
 
       assert %{records: []} = Sandboxes.EgressLog.traffic(elsewhere)
+    end
+
+    test "suggests only names a policy can hold, as many as fit, whatever the guest looked up" do
+      own = for i <- 1..498, do: "own#{i}.test"
+
+      sandbox =
+        sandbox_fixture(node_name: "node-a", egress: %{"cidrs" => [], "domains" => own, "mode" => "observe"})
+
+      now = System.system_time(:millisecond)
+
+      # `*.com` would allow every .com name, and a policy trims spaces; the
+      # rest are no domains at all.
+      lookups = [
+        {"*.com", 9},
+        {" *.net", 9},
+        {"\t*.org", 9},
+        {"a-.example.com", 8},
+        {"sp ace.test", 7},
+        {"b.test", 3},
+        {"a.test", 2},
+        {"c.test", 1}
+      ]
+
+      :ok =
+        Sandboxes.EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{
+              "sandbox_id" => sandbox.id,
+              "records" =>
+                for {host, count} <- lookups do
+                  %{
+                    "kind" => "dns",
+                    "host" => host,
+                    "verdict" => "observed",
+                    "count" => count,
+                    "first_seen_ms" => now,
+                    "last_seen_ms" => now
+                  }
+                end
+            }
+          ]
+        })
+
+      assert %{records: records, suggested_egress: suggested} = Sandboxes.EgressLog.traffic(sandbox)
+      assert length(records) == 8
+      # 500 entries at most: the sandbox's own, then the busiest.
+      assert suggested == %{"cidrs" => [], "domains" => own ++ ["b.test", "a.test"], "mode" => "enforce"}
     end
   end
 

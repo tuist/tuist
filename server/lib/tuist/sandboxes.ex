@@ -37,6 +37,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Egress
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
@@ -4942,7 +4943,8 @@ defmodule Tuist.Sandboxes do
   archived one restores with it. `policy_id` names the egress policy
   (`EgressPolicies`) the rules were copied from, nil for rules of its own.
   Refused on macOS and for a sandbox on a node that is away or predates
-  changes (`egress_changes`). `actor` is logged with the change.
+  changes (`egress_changes`). `actor` is recorded with the change
+  (`Tuist.Sandboxes.EgressChange`).
   """
   def update_egress(%Sandbox{id: id}, egress, actor, policy_id \\ nil) do
     with {:ok, egress} <- normalize_egress(egress) do
@@ -4962,21 +4964,58 @@ defmodule Tuist.Sandboxes do
   defp do_update_egress(%Sandbox{state: state}, _egress, _actor, _policy_id)
        when state not in [:running, :paused, :archived], do: {:error, {:invalid_state, state}}
 
-  defp do_update_egress(%Sandbox{egress: egress} = sandbox, egress, _actor, policy_id) do
-    if sandbox.egress_policy_id == policy_id,
-      do: {:ok, sandbox},
-      else: sandbox |> Ecto.Changeset.change(egress_policy_id: policy_id) |> Repo.update()
+  defp do_update_egress(%Sandbox{egress: egress, egress_policy_id: policy_id} = sandbox, egress, _actor, policy_id),
+    do: {:ok, sandbox}
+
+  # Following another policy with the same rules changes nothing on the node.
+  defp do_update_egress(sandbox, egress, actor, policy_id) do
+    change =
+      "from #{inspect(sandbox.egress)} to #{inspect(egress)}#{if actor, do: " by #{guest_actor(actor, nil)}"}"
+
+    with :ok <- EgressPolicies.allow_change(sandbox.account_id, [sandbox.egress, egress]),
+         :ok <- if(sandbox.egress == egress, do: :ok, else: set_node_egress(sandbox, egress)),
+         {:ok, updated} <- store_egress(sandbox, egress, actor, policy_id) do
+      Logger.info("sandboxes: egress policy of sandbox #{sandbox.id} changed #{change}")
+      {:ok, updated}
+    else
+      # The node may have applied it and only its answer got lost, which no
+      # `EgressChange` row then shows.
+      {:error, {:egress_change_failed, reason}} = error ->
+        Logger.warning(
+          "sandboxes: egress policy change of sandbox #{sandbox.id} #{change} failed and may be in force: #{inspect(reason)}"
+        )
+
+        error
+
+      error ->
+        error
+    end
   end
 
-  defp do_update_egress(sandbox, egress, actor, policy_id) do
-    with :ok <- set_node_egress(sandbox, egress),
-         {:ok, updated} <- sandbox |> Ecto.Changeset.change(egress: egress, egress_policy_id: policy_id) |> Repo.update() do
-      Logger.info(
-        "sandboxes: egress policy of sandbox #{sandbox.id} changed from #{inspect(sandbox.egress)} to #{inspect(egress)}#{if actor, do: " by #{guest_actor(actor, nil)}"}"
-      )
+  defp store_egress(sandbox, egress, actor, policy_id) do
+    state = &%{"egress" => &1.egress, "egress_policy_id" => &1.egress_policy_id}
 
-      {:ok, updated}
-    end
+    Repo.transaction(fn ->
+      case sandbox |> Ecto.Changeset.change(egress: egress, egress_policy_id: policy_id) |> Repo.update() do
+        {:ok, updated} ->
+          EgressPolicies.record_change(
+            :sandbox_updated,
+            %{
+              account_id: sandbox.account_id,
+              sandbox_id: sandbox.id,
+              policy_id: policy_id,
+              before: state.(sandbox),
+              after: state.(updated)
+            },
+            actor
+          )
+
+          updated
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
   end
 
   # An archived sandbox's node no longer holds it: its restore sends the

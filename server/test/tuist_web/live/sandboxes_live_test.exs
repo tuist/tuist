@@ -9,6 +9,7 @@ defmodule TuistWeb.SandboxesLiveTest do
 
   alias Tuist.Accounts
   alias Tuist.FeatureFlags
+  alias Tuist.RateLimit.InMemory
   alias Tuist.Repo
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.EgressLog
@@ -651,7 +652,11 @@ defmodule TuistWeb.SandboxesLiveTest do
       refute has_element?(lv, "#sandbox-network-destination-tab-connections")
     end
 
-    test "admins create, edit and delete egress policies; members only read them", %{conn: conn, account: account} do
+    test "admins create, edit and delete egress policies; members only read them", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network")
       lv |> element("#sandbox-egress-policy-new") |> render_click()
       # The modal's form renders through a portal, which selectors don't reach.
@@ -683,10 +688,32 @@ defmodule TuistWeb.SandboxesLiveTest do
       Process.flag(:trap_exit, true)
       catch_exit(render_click(member_lv, "request_delete_policy", %{"id" => policy.id}))
 
+      # Too many changes: the form and the delete say so and change nothing.
+      stub(InMemory, :hit, fn _key, _window, _limit, _increment -> {:deny, 90_000} end)
+      render_click(lv, "edit_policy", %{"id" => policy.id})
+      assert save.(%{"name" => "renamed", "entries" => ""}) =~ "too often. Retry in 2 minutes."
+      render_click(lv, "request_delete_policy", %{"id" => policy.id})
+      render_click(lv, "confirm_delete_policy")
+      assert has_element?(lv, "#sandbox-flash-error", "too often. Retry in 2 minutes.")
+      assert {:ok, _policy} = EgressPolicies.get(account.id, "ci")
+      stub(InMemory, :hit, fn _key, _window, _limit, _increment -> {:allow, 1} end)
+
       render_click(lv, "request_delete_policy", %{"id" => policy.id})
       render_click(lv, "confirm_delete_policy")
       assert {:error, :egress_policy_not_found} = EgressPolicies.get(account.id, "ci")
       refute has_element?(lv, "#sandbox-egress-policies-table [data-policy-name]")
+      refute has_element?(lv, "#sandbox-flash-error")
+
+      by = "user #{user.id}"
+
+      assert [{:policy_created, ^by}, {:policy_updated, ^by}, {:policy_deleted, ^by}] =
+               Repo.all(
+                 from(c in Tuist.Sandboxes.EgressChange,
+                   where: c.policy_id == ^policy.id,
+                   order_by: c.id,
+                   select: {c.action, c.actor}
+                 )
+               )
     end
   end
 
@@ -706,6 +733,41 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert %Sandbox{egress: %{"domains" => ["github.com"]}, egress_policy_id: policy_id} = Repo.reload!(sandbox)
       assert policy_id == policy.id
       assert has_element?(lv, "#sandbox-network-card", "Policy: ci")
+    end
+
+    test "only those who may reach inside a sandbox change its network access or see its traffic", %{
+      conn: conn,
+      account: account
+    } do
+      egress = %{"cidrs" => [], "domains" => ["github.com"], "mode" => "enforce"}
+      creator_only = sandbox_fixture(account: account, state: :archived, node_name: nil, egress: egress)
+      member = log_in_with_role(conn, account, :user)
+
+      {:ok, lv, _html} = live(member, ~p"/#{account.name}/sandboxes/#{creator_only.id}")
+      assert has_element?(lv, "#sandbox-egress-open")
+      assert has_element?(lv, "#sandbox-egress-log")
+
+      # The setting applies to pages already open.
+      render_click(lv, "edit_egress")
+      assert has_element?(lv, "#sandbox-egress-form")
+      account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
+      render_click(lv, "open_egress")
+      render_async(lv, 5_000)
+      send(lv.pid, :refresh)
+      refute has_element?(lv, "#sandbox-egress-form")
+      refute has_element?(lv, "#sandbox-egress-log")
+      assert Repo.reload!(creator_only).egress == egress
+      orb = sandbox_fixture(account: account, state: :archived, node_name: nil, egress: egress, amp_orb_id: "orb-1")
+
+      for sandbox <- [creator_only, orb] do
+        {:ok, lv, _html} = live(member, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
+        for id <- ~w(edit open log), do: refute(has_element?(lv, "#sandbox-egress-#{id}"))
+        assert has_element?(lv, "#sandbox-network-card", "Only people who can run commands in this sandbox")
+        render_click(lv, "open_egress")
+        render_submit(lv, "save_egress", %{"egress" => %{"entries" => "evil.test"}})
+        render_async(lv, 5_000)
+        assert Repo.reload!(sandbox).egress == egress
+      end
     end
 
     test "a macOS sandbox's Screen tab streams its screen as it opens", %{conn: conn, account: account} do

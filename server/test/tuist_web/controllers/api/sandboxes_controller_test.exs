@@ -22,6 +22,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.EgressChange
   alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
@@ -2243,7 +2244,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end
 
     # Every request that reaches inside a sandbox: runs a command in it,
-    # reads or drives one, or hands it files.
+    # reads or drives one, hands it files, or changes or reads what it reaches.
     defp guest_requests(sandbox) do
       command = Ecto.UUID.generate()
 
@@ -2259,7 +2260,10 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         {:post, "#{sandbox.id}/commands/#{command}/cancel", %{}},
         {:post, "#{sandbox.id}/uploads", %{}},
         {:put, "#{sandbox.id}/files?path=/etc/hosts", "127.0.0.1 tuist.dev"},
-        {:get, "#{sandbox.id}/files?path=/etc/hosts", %{}}
+        {:get, "#{sandbox.id}/files?path=/etc/hosts", %{}},
+        {:put, "#{sandbox.id}/egress", %{egress: nil}},
+        {:delete, "#{sandbox.id}/egress", %{}},
+        {:get, "#{sandbox.id}/egress/log", %{}}
       ]
     end
 
@@ -2480,6 +2484,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
       assert %{"exit_code" => 0} = creator |> as.() |> exec.(id) |> json_response(:ok)
+      creator |> as.() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}/egress/log") |> json_response(:ok)
 
       # A shared account token is its own creator: the token that made the
       # sandbox reaches inside, another token of the account does not.
@@ -4105,6 +4110,64 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                conn |> get(path <> "/log") |> json_response(:ok)
 
       assert %{"code" => "invalid_input"} = conn |> get(path <> "/log?since=yesterday") |> json_response(:bad_request)
+    end
+
+    test "every policy change is recorded with who made it and what it replaced", %{
+      conn: conn,
+      account: account,
+      user: user
+    } do
+      policies = ~p"/api/accounts/#{account.name}/sandboxes/egress-policies"
+      sandbox = sandbox_fixture(account: account, state: :archived, node_name: nil)
+      egress = ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/egress"
+      rules = &%{"cidrs" => [], "domains" => [&1], "mode" => "enforce"}
+
+      %{"id" => old} =
+        conn |> post(policies, %{name: "old", egress: rules.("a.test"), default: true}) |> json_response(:created)
+
+      %{"id" => ci} = conn |> post(policies, %{name: "ci", egress: rules.("a.test")}) |> json_response(:created)
+      conn |> put(egress, %{egress: rules.("a.test")}) |> json_response(:ok)
+      # The same rules, now followed from a policy, and then no change at all.
+      conn |> put(egress, %{egress_policy: "ci"}) |> json_response(:ok)
+      conn |> put(egress, %{egress_policy: "ci"}) |> json_response(:ok)
+      conn |> patch(policies <> "/ci", %{egress: rules.("b.test"), default: true}) |> json_response(:ok)
+      conn |> patch(policies <> "/ci", %{name: "ci"}) |> json_response(:ok)
+      conn |> delete(policies <> "/ci") |> json_response(:ok)
+      conn |> delete(egress) |> json_response(:ok)
+
+      policy = &%{"name" => &1, "egress" => rules.(&2), "default" => &3}
+      followed = &%{"egress" => &1, "egress_policy_id" => &2}
+
+      changes =
+        Repo.all(from(c in EgressChange, where: c.account_id == ^account.id, order_by: c.id))
+
+      assert Enum.map(changes, &{&1.action, &1.policy_id || &1.sandbox_id, &1.before, &1.after}) == [
+               {:policy_created, old, nil, policy.("old", "a.test", true)},
+               {:policy_created, ci, nil, policy.("ci", "a.test", false)},
+               {:sandbox_updated, sandbox.id, followed.(nil, nil), followed.(rules.("a.test"), nil)},
+               {:sandbox_updated, ci, followed.(rules.("a.test"), nil), followed.(rules.("a.test"), ci)},
+               # The default moves from one policy to the other.
+               {:policy_updated, old, policy.("old", "a.test", true), policy.("old", "a.test", false)},
+               {:policy_updated, ci, policy.("ci", "a.test", false), policy.("ci", "b.test", true)},
+               {:policy_deleted, ci, policy.("ci", "b.test", true), nil},
+               {:sandbox_updated, sandbox.id, followed.(rules.("a.test"), nil), followed.(nil, nil)}
+             ]
+
+      assert changes |> Enum.map(& &1.actor) |> Enum.uniq() == ["user #{user.id}"]
+    end
+
+    test "too many changes answer rate_limited with when to retry", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :archived, node_name: nil)
+
+      stub(Tuist.RateLimit.InMemory, :hit, fn
+        "sandboxes:egress:changes:" <> _, _window, _limit, _increment -> {:deny, 30_000}
+        _key, _window, _limit, _increment -> {:allow, 1}
+      end)
+
+      conn = put(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/egress", %{egress: %{}})
+      assert %{"code" => "rate_limited"} = json_response(conn, :too_many_requests)
+      assert get_resp_header(conn, "retry-after") == ["30"]
+      assert Repo.reload!(sandbox).egress == nil
     end
   end
 end

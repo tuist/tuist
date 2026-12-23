@@ -163,14 +163,6 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]), do: {:ok, egress_policy(policy)}
   end
 
-  def run(:delete_egress_policy, account, params) do
-    with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]),
-         {:ok, _deleted} <- EgressPolicies.delete(policy) do
-      Logger.info("sandboxes: egress policy #{policy.name} of account #{account.id} deleted")
-      {:ok, egress_policy(policy)}
-    end
-  end
-
   # What the sandbox looked up and connected to (`EgressLog.traffic/2`).
   def run(:egress_log, account, params) do
     with {:ok, found} <- find(account, params),
@@ -473,7 +465,7 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   # The whole new policy, of its own (`egress`; null opens the sandbox) or
-  # copied from a named one (`egress_policy`). `actor` is logged.
+  # copied from a named one (`egress_policy`). `actor` is recorded.
   def run(:update_egress, account, %{"egress_policy" => ref} = params, actor) when is_binary(ref) do
     with :ok <- one_egress(params),
          {:ok, policy} <- EgressPolicies.get(account.id, ref),
@@ -499,11 +491,7 @@ defmodule Tuist.Sandboxes.Query do
   def run(:create_egress_policy, account, params, actor) do
     attrs = Map.take(params, ["name", "egress", "default"])
 
-    with {:ok, policy} <- account.id |> EgressPolicies.create(attrs, creator_user_id(actor)) |> policy_result() do
-      Logger.info(
-        "sandboxes: egress policy #{policy.name} of account #{account.id} created by #{Sandboxes.guest_actor(actor, nil)}"
-      )
-
+    with {:ok, policy} <- account.id |> EgressPolicies.create(attrs, creator_user_id(actor), actor) |> policy_result() do
       {:ok, egress_policy(policy)}
     end
   end
@@ -512,12 +500,15 @@ defmodule Tuist.Sandboxes.Query do
   def run(:update_egress_policy, account, params, actor) do
     with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]),
          {:ok, updated} <-
-           policy |> EgressPolicies.update(Map.take(params, ["name", "egress", "default"])) |> policy_result() do
-      Logger.info(
-        "sandboxes: egress policy #{policy.name} of account #{account.id} changed by #{Sandboxes.guest_actor(actor, nil)}"
-      )
-
+           policy |> EgressPolicies.update(Map.take(params, ["name", "egress", "default"]), actor) |> policy_result() do
       {:ok, egress_policy(updated)}
+    end
+  end
+
+  def run(:delete_egress_policy, account, params, actor) do
+    with {:ok, policy} <- EgressPolicies.get(account.id, params["policy"]),
+         {:ok, deleted} <- EgressPolicies.delete(policy, actor) do
+      {:ok, egress_policy(deleted)}
     end
   end
 
@@ -1090,7 +1081,7 @@ defmodule Tuist.Sandboxes.Query do
     answer = %{status: status, code: code, message: message}
 
     cond do
-      match?({:rate_limited, _seconds}, reason) ->
+      match?({limit, _seconds} when limit in [:rate_limited, :egress_change_limit], reason) ->
         Map.put(answer, :retry_after, elem(reason, 1))
 
       # Another server answers the retry at once, unlike a refusal for room.
@@ -1271,19 +1262,19 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:guest_grant_exceeded),
     do:
       {:forbidden, "forbidden",
-       "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it or reach its files."}
+       "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it, reach its files, or change or read what it reaches on the network."}
 
   # `forbidden`, as the other access refusals, so released clients that
   # decode the code as an enum read it.
   defp describe(:creator_only),
     do:
       {:forbidden, "forbidden",
-       "The account limits sandboxes to their creator: only whoever created this sandbox can run commands in it, reach its files and ports or use its devices. Members and administrators can still list, pause, resume and delete it."}
+       "The account limits sandboxes to their creator: only whoever created this sandbox can run commands in it, reach its files and ports, use its devices, or change or read what it reaches on the network. Members and administrators can still list, pause, resume and delete it."}
 
   defp describe(:integration_sandbox),
     do:
       {:forbidden, "forbidden",
-       "The sandbox serves an agent environment, an Amp Orb or remote execution. Only account administrators can run commands in it or reach its files."}
+       "The sandbox serves an agent environment, an Amp Orb or remote execution. Only account administrators can run commands in it, reach its files, or change or read what it reaches on the network."}
 
   # A simulator's Mac or an emulator's host is billed as its simulators, not
   # as a sandbox, so only the device and simulator tools reach inside it.
@@ -1354,6 +1345,11 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:too_many_requests, "rate_limited",
        "The account created too many sandboxes in the last minute. Wait #{seconds} seconds before creating another, and reuse a sandbox instead of creating one per command."}
+
+  defp describe({:egress_change_limit, seconds}),
+    do:
+      {:too_many_requests, "rate_limited",
+       "The account changed its egress policies or its sandboxes' egress too often. Nothing changed. Wait #{seconds} seconds before changing them again."}
 
   defp describe(:sandbox_account_busy),
     do:

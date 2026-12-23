@@ -658,7 +658,15 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   so editing a policy changes only later sandboxes, and deleting one nils the
   ID and keeps the copies. A create from a snapshot takes its policy's rules
   as they are then, or the snapshot's copy once the policy is gone. Darwin
-  refuses both keys. `Sandboxes.update_egress/4` changes a policy under the
+  refuses both keys. Every change to a policy or to a sandbox's egress writes a
+  `sandbox_egress_changes` row (`EgressPolicies.record_change/3`) in its
+  transaction, with its actor and the state before and after.
+  A node change that fails writes none and is logged, since the node may have
+  applied it before its answer was lost. Rows are kept a year
+  (`PruneEgressChangesWorker`), so `EgressPolicies.allow_change/2` limits an
+  account's changes by count a minute and by size a day: call it before any
+  new write to that table.
+  `Sandboxes.update_egress/4` changes a policy under the
   sandbox's lock: a running sandbox's node gets `set_egress` first (only
   nodes whose hello says `egress_changes`), paused and archived ones are
   stored and get it on resume. Placement (`Capacity.place/3`,
@@ -668,7 +676,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   rather than run open. Nodes send `egress_log` frames about every 15 s;
   `EgressLog.ingest/2` drops records for sandboxes the node doesn't host and
   writes `sandbox_egress_events` (ClickHouse, 30-day TTL); `EgressLog.traffic/2`
-  sums them for the API, MCP and dashboard and suggests an enforcing policy;
+  sums them for the API, MCP and dashboard and suggests an enforcing policy
+  (the guest chose the names, so ones no policy can hold and `*.` names are
+  left out);
   `account_traffic/2` and `destination_detail/3` feed the account's
   Network page and its destination pages (`SandboxNetworkLive`,
   `SandboxNetworkDestinationLive`), which counts a name's lookups, not the
@@ -1223,8 +1233,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
 - Creator-only access (`Sandboxes.creator_access?/2`, account
   `sandbox_creator_only_access`, off by default; set with the per-member
   limit's settings surfaces): while on, only a plain sandbox's creator reaches
-  inside it (exec, commands, uploads, files, ports, SSH, MCP command and device
-  tools), administrators included, refused with `:creator_only` (403
+  inside it (exec, commands, uploads, files, ports, SSH, egress changes and
+  log, MCP command and device tools), administrators included, refused with `:creator_only` (403
   `forbidden`). Listing and managing stay with every member (a customer's
   request, 2026-12). The creator is `created_by_user_id` (a session user, an MCP user,
   or an OAuth token's `issued_by`), else `created_by_account_token_id`, the
@@ -1698,7 +1708,8 @@ socket, the poller and the caller share a replica:
   (`Sandboxes.member_sandbox?/1`), and manage (show, pause, resume, extend,
   archive, delete) the ones that serve an agent environment, an Amp Orb, a
   provider environment or remote execution. Reaching inside those (exec,
-  commands, uploads, files) stays admin-only (`require_guest_access/2`): their guest
+  commands, uploads, files, changing its egress policy or reading its egress
+  log) stays admin-only (`require_guest_access/2`): their guest
   holds someone's checkout and the integration's credentials, such as a
   Claude Code session's work order, which `exec` (root in the guest) reads,
   and a Claude Code session or an Orb exchanges its own token for
