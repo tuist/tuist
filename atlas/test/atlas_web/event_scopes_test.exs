@@ -35,9 +35,11 @@ defmodule AtlasWeb.EventScopesTest do
     assert Enum.sort(Enum.uniq(handled) -- classified) == []
     assert Enum.sort(classified -- handled) == []
 
-    scopes = for {_view, _name, scope} <- EventScopes.all(), is_binary(scope), uniq: true, do: scope
-    assert scopes -- Authorization.all_scopes() == []
-    assert Enum.all?(scopes, &String.ends_with?(&1, ":write"))
+    requirements =
+      for {_view, _name, scopes} <- EventScopes.all(), not is_atom(scopes), uniq: true, do: List.wrap(scopes)
+
+    assert List.flatten(requirements) -- Authorization.all_scopes() == []
+    assert Enum.all?(requirements, fn scopes -> Enum.any?(scopes, &String.ends_with?(&1, ":write")) end)
   end
 
   test "an event nobody classified is refused", %{conn: conn} do

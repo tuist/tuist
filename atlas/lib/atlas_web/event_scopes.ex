@@ -11,7 +11,8 @@ defmodule AtlasWeb.EventScopes do
 
   Events are grouped per page under:
 
-    * a write scope, for events that change shared data or send something;
+    * a write scope, or a list of scopes that are all required, for events that change
+      shared data or send something;
     * `:signed_in`, for writes any Atlas user may make: their own records, and the
       tasks and moodboard every teammate shares. The domain checks ownership;
     * `:view`, for events that only change what this page shows.
@@ -204,7 +205,8 @@ defmodule AtlasWeb.EventScopes do
     },
     AtlasWeb.LabelsLive => %{"assets:write" => ~w(approve relay_token)},
     AtlasWeb.LicensesLive => %{
-      "licenses:write" => ~w(create_license extend_license),
+      # Members hold licenses:write. Issuing is for executives, as in MCP and workflows.
+      ["admin:read", "licenses:write"] => ~w(create_license extend_license),
       :view => ~w(
         search add_filter update_filter validate_license filter_license_customers select_license_customer
         close_new_license_modal new_license_modal_open_changed open_extend_license validate_extension
@@ -332,19 +334,22 @@ defmodule AtlasWeb.EventScopes do
     end
   end
 
-  @doc "A write scope, `:signed_in`, `:view`, or `nil` for an event nobody classified."
+  @doc "A write scope or list of scopes, `:signed_in`, `:view`, or `nil` for an event nobody classified."
   def requirement(view, event) do
     Enum.find_value(Map.get(@requirements, view, []), fn {name, requirement} ->
       if matches?(name, event), do: requirement
     end)
   end
 
+  @doc "Whether the current user may send `event`, for pages that hide controls they would refuse."
+  def allowed?(socket, event), do: socket.view |> requirement(event) |> permitted?(socket.assigns.current_user)
+
   @doc "Every classified event, as `{view, name, requirement}`."
   def all, do: for({view, events} <- @requirements, {name, requirement} <- events, do: {view, name, requirement})
 
   defp permitted?(nil, _user), do: false
   defp permitted?(requirement, _user) when requirement in [:view, :signed_in], do: true
-  defp permitted?(scope, user), do: Users.has_scope?(user, scope)
+  defp permitted?(scopes, user), do: scopes |> List.wrap() |> Enum.all?(&Users.has_scope?(user, &1))
 
   defp matches?(name, event) do
     case String.split_at(name, -1) do
@@ -355,6 +360,9 @@ defmodule AtlasWeb.EventScopes do
 
   defp refusal(nil), do: gettext("This action is not available.")
 
-  defp refusal(scope),
-    do: gettext("Your role does not allow this. Ask an Atlas administrator for %{scope}.", scope: scope)
+  defp refusal(scopes) do
+    gettext("Your role does not allow this. Ask an Atlas administrator for %{scope}.",
+      scope: scopes |> List.wrap() |> Enum.join(", ")
+    )
+  end
 end
