@@ -1163,6 +1163,7 @@ defmodule Tuist.Runners do
           image: Map.get(pod, :image),
           guest: pod.guest,
           site: pod.site,
+          pod: pod,
           candidate: candidate,
           affinity_outcome: affinity_outcome,
           quiet_host_outcome: quiet_host_outcome,
@@ -1459,19 +1460,18 @@ defmodule Tuist.Runners do
            namespace: namespace,
            sa_name: sa_name,
            fleet_name: fleet_name,
-           node_name: node_name,
-           guest: guest,
-           site: site,
+           pod: pod,
            retry_context: retry_context,
            candidate: candidate
-         } = context,
+         },
          exclusion_scope
        ) do
     retry_claim_and_serve(
       namespace,
       sa_name,
       fleet_name,
-      %{node_name: node_name, image: Map.get(context, :image), guest: guest, site: site},
+      # Whole, so the retry keeps to the jobs this Pod may run.
+      pod,
       retry_context,
       candidate,
       exclusion_scope

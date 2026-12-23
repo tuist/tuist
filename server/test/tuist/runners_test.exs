@@ -153,6 +153,38 @@ defmodule Tuist.RunnersTest do
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
+    # Without the scope the retry would hand it any image's job, such as
+    # another account's, to run inside this image.
+    test "an image pool's Pod still looks only for its image's jobs after its first pick is refused" do
+      account = account_fixture()
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+
+      candidate = %{
+        workflow_job_id: 90_001,
+        account_id: account.id,
+        fleet_name: fleet,
+        repository: "acme/cli",
+        platform: "linux",
+        vcpus: 4,
+        memory_gb: 16,
+        runner_image: image,
+        enqueued_at: DateTime.utc_now()
+      }
+
+      stub(K8sClient, :get_service_account, fn _, _ -> {:ok, sa_with_pool_label("pod-1", fleet)} end)
+      stub(K8sClient, :get_pod, fn _, _ -> {:ok, pod_with_image("pod-1", image)} end)
+      stub(Claims, :attempt, fn _, _, _, _, _, _ -> {:error, :lost_race} end)
+      reject(&Jobs.pick_queued_top_k/5)
+
+      expect(Jobs, :pick_queued_top_k, 2, fn
+        ^fleet, _, _, [], _, [runner_image: ^image] -> {:ok, [candidate]}
+        ^fleet, _, _, [90_001], _, [runner_image: ^image] -> {:error, :empty}
+      end)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "refuses a Pod that is already gone before attempting a claim" do
       expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
         {:ok, sa_with_pool_label("pod-1", "fleet-a")}
