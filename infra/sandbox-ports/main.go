@@ -213,6 +213,15 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A public exposure admits a request without credentials; a members
 		// one answers 401 and the viewer signs in.
 		relay, status, err := g.control(r.Context(), id, "connect", map[string]string{})
+		if err == nil && relay.CrossOrigin {
+			// Desktop apps such as T3 Code strip `Origin` and `Sec-Fetch-*`
+			// from their window's requests, which still enforces CORS, so an
+			// exposure that opted in serves every credential-free request
+			// as one from another origin.
+			w.Header().Del("Cross-Origin-Resource-Policy")
+			g.proxy(w, r, id, map[string]string{"cross_origin": "true"}, relay)
+			return
+		}
 		if err == nil {
 			g.proxy(w, r, id, map[string]string{}, relay)
 			return

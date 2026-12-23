@@ -54,7 +54,11 @@ the sandbox, and the gateway proxies only once control confirms
 them. Every 30-second validation carries the mark. Those responses keep the
 application's `Access-Control-*` headers and send
 `Cross-Origin-Resource-Policy: cross-origin`; Tuist cookies and tokens never
-reach the application.
+reach the application. Control confirms `cross_origin` on every admission to
+such an exposure, and the gateway serves a credential-free request the same
+way when it carries no `Origin`, because the T3 Code desktop app strips
+`Origin` and `Sec-Fetch-*` from its window's requests, which still enforces
+CORS.
 Keep applications' own authentication enabled, especially serve-sim remote
 authentication; never enable its host-shell features solely because the URL is
 authenticated. URL fragments stay in tab-local storage during interactive

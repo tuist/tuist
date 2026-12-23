@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,7 +121,8 @@ func fixtureServer(t *testing.T, handler http.Handler, public, crossOrigin, lega
 			w.WriteHeader(401)
 			return
 		}
-		confirmed := payload["cross_origin"] == "true" && !legacy
+		// The server confirms every admission to an opted-in exposure.
+		confirmed := public && crossOrigin && !legacy
 		_ = json.NewEncoder(w).Encode(admission{Host: "127.0.0.1", Port: addr.Port, Ticket: "once-only", CrossOrigin: confirmed})
 	}))
 	t.Cleanup(control.Close)
@@ -515,6 +517,26 @@ func TestCrossOriginOnlyForOptedInPublicExposures(t *testing.T) {
 		payload := <-payloads
 		if payload["cross_origin"] != "true" || payload["token"] != "" || payload["access_token"] != "" {
 			t.Fatalf("%s: control got credentials: %v", method, payload)
+		}
+	}
+
+	// T3 Code's desktop window strips Origin and Sec-Fetch-* but still
+	// enforces CORS, so an opted-in exposure keeps the guest's headers on
+	// any credential-free request; one without the option still drops them.
+	for _, optedIn := range []bool{true, false} {
+		_, plain, _ := fixtureOrigins(t, guest, true, optedIn, payloads)
+		res := request(t, plain, "GET", "/.well-known/t3/environment", http.Header{"Cookie": {"app=own"}})
+		<-seen
+		<-payloads
+		if res.StatusCode != 200 {
+			t.Fatalf("opted in=%v, originless: %d", optedIn, res.StatusCode)
+		}
+		corp := res.Header.Values("Cross-Origin-Resource-Policy")
+		if optedIn && (res.Header.Get("Access-Control-Allow-Origin") != "*" || len(corp) != 1 || corp[0] != "cross-origin") {
+			t.Fatalf("originless request to an opted-in exposure: %v", res.Header)
+		}
+		if !optedIn && (res.Header.Get("Access-Control-Allow-Origin") != "" || slices.Contains(corp, "cross-origin")) {
+			t.Fatalf("originless request without the option kept CORS: %v", res.Header)
 		}
 	}
 
