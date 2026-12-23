@@ -89,7 +89,7 @@ spec:
       - name: githubActionsOIDCAudience
         value: tuist-k8s-staging
       - name: githubActionsOIDCEnvironments
-        value: [server-k8s-staging, eso-token-staging]
+        value: [server-k8s-staging]
       # Staging accepts deploys from branches, as it does today; canary and
       # production accept only runs on main.
       - name: githubActionsOIDCRequireMain
