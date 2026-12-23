@@ -2218,6 +2218,8 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.xcodeBuildProducts.targetName),
                     .target(name: Module.constants.targetName),
                     .target(name: Module.environment.targetName),
+                    .target(name: Module.logging.targetName),
+                    .target(name: Module.loggerTesting.targetName),
                     .target(name: Module.opener.targetName),
                     .target(name: Module.xcodeGraph.targetName),
                     .external(name: "FileSystem"),

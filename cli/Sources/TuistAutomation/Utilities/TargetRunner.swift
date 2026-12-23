@@ -140,7 +140,8 @@ public struct TargetRunner: TargetRunning {
 
     private func runExecutable(_ executablePath: AbsolutePath, arguments: [String]) async throws {
         Logger.current.notice("Running executable \(executablePath.basename)", metadata: .section)
-        Logger.current.debug("Forwarding arguments: \(arguments.joined(separator: ", "))")
+        // The arguments can be secrets, and the session log records debug messages.
+        Logger.current.debug("Forwarding \(arguments.count) arguments")
         try await commandRunner.runAndPrint(arguments: [executablePath.pathString] + arguments)
     }
 
@@ -171,7 +172,7 @@ public struct TargetRunner: TargetRunning {
             )
 
             Logger.current
-                .debug("Running app \(appPath.pathString) with arguments [\(arguments.joined(separator: ", "))]")
+                .debug("Running app \(appPath.pathString) with \(arguments.count) arguments")
             Logger.current.notice("Running app \(bundleId) on \(simulator.device.name)", metadata: .section)
             try await simulatorController.installApp(at: appPath, device: simulator.device)
             try await simulatorController.launchApp(bundleId: bundleId, device: simulator.device, arguments: arguments)

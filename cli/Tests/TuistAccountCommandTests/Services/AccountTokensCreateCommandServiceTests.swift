@@ -14,6 +14,11 @@ struct AccountTokensCreateCommandServiceTests {
     private let serverEnvironmentService = MockServerEnvironmentServicing()
     private let configLoader = MockConfigLoading()
     private let serverURL: URL
+    private let output = Output()
+
+    private final class Output {
+        var lines: [String] = []
+    }
 
     init() {
         serverURL = URL(string: "https://test.tuist.dev")!
@@ -26,11 +31,12 @@ struct AccountTokensCreateCommandServiceTests {
         subject = AccountTokensCreateCommandService(
             createAccountTokenService: createAccountTokenService,
             serverEnvironmentService: serverEnvironmentService,
-            configLoader: configLoader
+            configLoader: configLoader,
+            write: { [output] in output.lines.append($0) }
         )
     }
 
-    @Test(.withMockedEnvironment(), .withMockedNoora) func create_account_token() async throws {
+    @Test(.withMockedEnvironment(), .withMockedNoora) func prints_the_token_without_an_alert_that_logs_it() async throws {
         // Given
         given(createAccountTokenService)
             .createAccountToken(
@@ -54,7 +60,8 @@ struct AccountTokensCreateCommandServiceTests {
         )
 
         // Then
-        #expect(ui().contains("generated-token-value") == true)
+        #expect(output.lines == ["generated-token-value"])
+        #expect(!ui().contains("generated-token-value"))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora) func create_account_token_json() async throws {
@@ -114,7 +121,7 @@ struct AccountTokensCreateCommandServiceTests {
         )
 
         // Then
-        #expect(ui().contains("expiring-token") == true)
+        #expect(output.lines == ["expiring-token"])
     }
 
     @Test(
@@ -144,7 +151,7 @@ struct AccountTokensCreateCommandServiceTests {
         )
 
         // Then
-        #expect(ui().contains("project-specific-token") == true)
+        #expect(output.lines == ["project-specific-token"])
     }
 
     @Test(

@@ -145,12 +145,17 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
         }
     }
 
-    func withLoggerForNoora(logFilePath: AbsolutePath, _ action: () async throws -> Void) async throws {
+    /// - Parameter redact: Applied to what the session's log file records, not to what the terminal shows.
+    func withLoggerForNoora(
+        logFilePath: AbsolutePath,
+        redact: @escaping @Sendable (String) -> String = { CredentialRedactor.redact(message: $0) },
+        _ action: () async throws -> Void
+    ) async throws {
         let loggerHandler: (@Sendable (String) -> any LogHandler)?
         do {
             let fileSystem = FileSystem()
             try await fileSystem.touch(logFilePath)
-            loggerHandler = try Logger.loggerHandlerForNoora(logFilePath: logFilePath)
+            loggerHandler = try Logger.loggerHandlerForNoora(logFilePath: logFilePath, redact: redact)
         } catch {
             loggerHandler = nil
         }
@@ -176,6 +181,8 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
         if !fileManager.fileExists(atPath: sessionDirectory.pathString) {
             try fileManager.createDirectory(atPath: sessionDirectory.pathString, withIntermediateDirectories: true)
         }
+        // Logs can hold secrets, so other users of the machine can't read them. Some file systems have no permissions.
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.pathString)
         fileManager.createFile(atPath: logFilePath.pathString, contents: nil)
 
         let sessionPaths = SessionPaths(
@@ -238,12 +245,17 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
         }
     }
 
-    func withLoggerForNoora(logFilePath: AbsolutePath, _ action: () async throws -> Void) async throws {
+    /// - Parameter redact: Applied to what the session's log file records, not to what the terminal shows.
+    func withLoggerForNoora(
+        logFilePath: AbsolutePath,
+        redact: @escaping @Sendable (String) -> String = { CredentialRedactor.redact(message: $0) },
+        _ action: () async throws -> Void
+    ) async throws {
         let loggerHandler: (@Sendable (String) -> any LogHandler)?
         do {
             let fileSystem = FileSystem()
             try await fileSystem.touch(logFilePath)
-            loggerHandler = try Logger.loggerHandlerForNoora(logFilePath: logFilePath)
+            loggerHandler = try Logger.loggerHandlerForNoora(logFilePath: logFilePath, redact: redact)
         } catch {
             loggerHandler = nil
         }

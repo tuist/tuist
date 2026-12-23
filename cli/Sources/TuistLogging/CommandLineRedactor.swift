@@ -1,14 +1,13 @@
 import Foundation
-import TuistLogging
 
 /// Hides the values on a command line that can be secrets, such as `--password`, a sandbox's `--env NAME=VALUE`, a
-/// forwarded command, or an Xcode build setting, before a run reports it. Everyone who can read a run reads its command
-/// line: for a public project, everyone.
+/// forwarded command, or an Xcode build setting, before a run reports it or the session log records it. Everyone who can
+/// read a run reads its command line: for a public project, everyone.
 ///
 /// Values are hidden unless they are known to be harmless, so an option missing from the lists below shows its name only.
 /// The server applies the same rules to what older versions report (`Tuist.CommandEvents.CommandLine`; keep the lists in
 /// sync).
-struct CommandLineRedactor {
+public struct CommandLineRedactor: Sendable {
     /// Commands whose operands are targets, schemes, paths and build settings. The operands of any other command are
     /// hidden after its subcommand.
     private static let commandsWithVisibleOperands: Set<String> = [
@@ -76,13 +75,15 @@ struct CommandLineRedactor {
     private static let harmlessValues: Set<String> = ["YES", "NO", "true", "false", CredentialRedactor.placeholder]
 
     /// The command line to report.
-    let arguments: [String]
+    public let arguments: [String]
     private let hiddenValues: [String]
+    private let echoedSettings: (expression: NSRegularExpression, template: String)?
     private let isRun: Bool
 
-    init(_ arguments: [String]) {
+    public init(_ arguments: [String]) {
         var output: [String] = []
         var hidden: [String] = []
+        var settings: [(name: String, value: String)] = []
         let showsOperands = arguments.first.map(Self.commandsWithVisibleOperands.contains) ?? false
         // The option the next argument is the value of.
         var option: String?
@@ -152,6 +153,7 @@ struct CommandLineRedactor {
                 if value.isEmpty || Self.harmlessValues.contains(value) {
                     output.append(argument)
                 } else {
+                    settings.append((name: String(argument[name].dropLast()), value: value))
                     hide(value, prefix: String(argument[name]))
                 }
             } else if Self.isPlain(argument),
@@ -165,14 +167,46 @@ struct CommandLineRedactor {
 
         self.arguments = output
         hiddenValues = hidden
+        echoedSettings = Self.echoedSettings(settings)
         isRun = arguments.first == "run"
     }
 
     /// Hides the command line's secrets in the error its run failed with, any child command line in it (a failed process
     /// reports its own arguments), and what looks like a secret in the output of a tool.
-    func redact(errorMessage: String) -> String {
+    public func redact(errorMessage: String) -> String {
+        redact(logMessage: String(errorMessage.prefix(Self.maximumErrorMessageLength)))
+    }
+
+    /// Hides the same as `redact(errorMessage:)` in a message of any length, whose end often holds the cause.
+    public func redact(logMessage: String) -> String {
+        let message = Self.pieces(hideChildCommands(logMessage)).map(hideSecrets).joined(separator: "\n")
+        // A placeholder in a child command's name ends the name, so that redacting the result again changes nothing.
+        return hideChildCommands(message)
+    }
+
+    /// The lines of `message` in pieces the regular expression engine can match. Cuts lines longer than that.
+    private static func pieces(_ message: String) -> [String] {
+        guard message.utf16.count > maximumErrorMessageLength else { return [message] }
+        var pieces: [String] = []
+        var piece: [Substring] = []
+        var length = 0
+        for line in message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let line = line.prefix(maximumErrorMessageLength)
+            if length + line.count > maximumErrorMessageLength {
+                pieces.append(piece.joined(separator: "\n"))
+                piece = []
+                length = 0
+            }
+            piece.append(line)
+            length += line.count + 1
+        }
+        return pieces + [piece.joined(separator: "\n")]
+    }
+
+    private func hideSecrets(_ message: String) -> String {
         let placeholder = CredentialRedactor.placeholder
-        let message = hideChildCommands(String(errorMessage.prefix(Self.maximumErrorMessageLength)))
+        // Before the values, which would hide a part of a value xcodebuild escaped.
+        let message = redact(buildOutput: message)
         // A tool can print the value of `--env NAME=VALUE` alone.
         let values = hiddenValues.flatMap { value in
             [value] + (value.firstIndex(of: "=").map { [String(value[value.index(after: $0)...])] } ?? [])
@@ -184,8 +218,7 @@ struct CommandLineRedactor {
         let withoutSecrets = Self.secretsInOutput.reduce(withoutValues) {
             $0.replacingOccurrences(of: $1, with: "$1" + placeholder, options: .regularExpression)
         }
-        // A placeholder in a child command's name ends the name, so that redacting the result again changes nothing.
-        return hideChildCommands(withoutSecrets)
+        return CredentialRedactor.redact(message: withoutSecrets)
     }
 
     private func hideChildCommands(_ message: String) -> String {
@@ -202,6 +235,58 @@ struct CommandLineRedactor {
                 (isRun ? Self.hideOutput(rest) : rest)
         }
         return (parts.prefix(1) + commands).joined(separator: "The command '")
+    }
+
+    /// Hides the values of the command line's build settings where xcodebuild's output repeats them after their names:
+    /// `"NAME=VALUE"` in the command line it was invoked with, `NAME = VALUE` in the settings it got from it, and
+    /// `export NAME\=VALUE` or `export NAME="VALUE"` for a script phase. Values elsewhere, such as in a path, stay readable.
+    public func redact(buildOutput: String) -> String {
+        guard let echoedSettings else { return buildOutput }
+        return echoedSettings.expression.stringByReplacingMatches(
+            in: buildOutput,
+            range: NSRange(buildOutput.startIndex..., in: buildOutput),
+            withTemplate: echoedSettings.template
+        )
+    }
+
+    private static func echoedSettings(
+        _ settings: [(name: String, value: String)]
+    ) -> (expression: NSRegularExpression, template: String)? {
+        let alternatives = settings.flatMap { setting -> [(name: String, value: String)] in
+            var alternatives = [setting]
+            // xcodebuild lists `NAME[sdk=iphoneos*]=VALUE` as `NAME = iphoneos*]=VALUE`.
+            if let condition = setting.name.firstIndex(of: "["), let equals = setting.name.firstIndex(of: "=") {
+                let rest = setting.name[setting.name.index(after: equals)...]
+                alternatives.append((name: String(setting.name[..<condition]), value: "\(rest)=\(setting.value)"))
+            }
+            return alternatives
+        }
+        .sorted { $0.value.count > $1.value.count }
+        guard !alternatives.isEmpty else { return nil }
+        let pattern = alternatives.map {
+            "(\(NSRegularExpression.escapedPattern(for: $0.name))(?: = |\\\\?=[\"']?))\(echoedPattern($0.value))"
+        }
+        guard let expression = try? NSRegularExpression(pattern: "\\b(?:\(pattern.joined(separator: "|")))") else { return nil }
+        // Only the group of the alternative that matched holds a name.
+        let names = alternatives.indices.map { "$\($0 + 1)" }.joined()
+        return (expression, names + NSRegularExpression.escapedTemplate(for: CredentialRedactor.placeholder))
+    }
+
+    /// Matches `value` with and without the backslashes a quoted argument or a script phase's `export` adds.
+    private static func echoedPattern(_ value: String) -> String {
+        var pattern = ""
+        var followsBackslash = false
+        for character in value {
+            if character == "\\" {
+                if !followsBackslash { pattern += #"\\+"# }
+                followsBackslash = true
+            } else {
+                if !followsBackslash, !character.isLetter, !character.isNumber { pattern += #"\\*"# }
+                pattern += NSRegularExpression.escapedPattern(for: String(character))
+                followsBackslash = false
+            }
+        }
+        return pattern
     }
 
     /// What an app started by `tuist run` prints can repeat its arguments, in pieces or changed.
