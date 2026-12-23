@@ -203,7 +203,8 @@ the digests it verified to the charts, so nodes pull those whatever the tag
 names later. The `vmm` images are not verified, because the current ones predate
 attestations: the managed values pin them as `<tag>@<digest>` instead. Move both
 parts together (`scripts/ghcr-manifest-digest.sh tuist/sandboxd <tag>` prints the
-digest). Every
+digest); `scripts/sandbox-vmm-pins.sh` checks the pairs in `helm.yml`, which does
+not hold a deploy back, so run it before pushing a new pin. Every
 caller up to the cascade must grant `id-token: write` and
 `attestations: write`, or GitHub refuses the run. A tag published before
 attestations existed can be allowed through the

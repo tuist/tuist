@@ -48,6 +48,7 @@ on:
       - .github/scripts/cascade-queue-guard*
       - .github/scripts/cascade-hotfix*
       - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/sandbox-vmm-pins*
       - .github/scripts/cilium-health-pairs*
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
@@ -78,6 +79,7 @@ on:
       - .github/scripts/cascade-queue-guard*
       - .github/scripts/cascade-hotfix*
       - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/sandbox-vmm-pins*
       - .github/scripts/cilium-health-pairs*
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
@@ -517,6 +519,11 @@ jobs:
               -f "infra/helm/platform/$overlay" > rack-cache-gateways.yaml
             kubeconform -strict -summary rack-cache-gateways.yaml
           done
+      # Last: it reads GHCR, whose outage must not skip the checks above.
+      - name: Pinned vmm tags and digests name the same image
+        run: |
+          mise use -g yq@4.52.5
+          bash .github/scripts/sandbox-vmm-pins.sh
 
   k3s:
     name: K3s Smoke Install
