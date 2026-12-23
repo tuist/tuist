@@ -1,6 +1,6 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-FROM rust:1.94.1-bookworm AS build
+FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS build
 
 ARG TARGETARCH
 
@@ -42,7 +42,7 @@ RUN --mount=type=cache,id=kura-target-${TARGETARCH},target=/app/target,sharing=l
     cargo build --release --locked && \
     cp /app/target/release/kura /usr/local/bin/kura
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
