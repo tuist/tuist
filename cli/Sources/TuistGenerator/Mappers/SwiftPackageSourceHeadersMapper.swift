@@ -17,8 +17,9 @@ public struct SwiftPackageSourceHeadersMapper: GraphMapping {
         for (origin, dependencies) in graph.dependencies {
             guard case .target = origin else { continue }
             for dependency in dependencies {
-                guard case .target = dependency else { continue }
-                dependents[dependency, default: []].insert(origin)
+                // The edge carries the linking status its dependent declared, while targets are looked up with the default one.
+                guard case let .target(name, path, _) = dependency else { continue }
+                dependents[.target(name: name, path: path), default: []].insert(origin)
             }
         }
         var dependenciesByTarget: [GraphDependency: Set<GraphDependency>] = [:]
