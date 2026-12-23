@@ -113,9 +113,12 @@ jobs:
       - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked tuist 1password-cli jq yq"
+          install_args: "--locked tuist jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Authenticate with Tuist
         run: tuist auth login
       - name: Setup Tuist
@@ -229,9 +232,12 @@ jobs:
         run: defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidation -bool YES
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked tuist 1password-cli"
+          install_args: "--locked tuist"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Authenticate with Tuist
         run: tuist auth login
       - name: Setup Tuist
@@ -275,9 +281,12 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked java gradle 1password-cli tuist"
+          install_args: "--locked java gradle tuist"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
 
       - name: Authenticate with Tuist
         working-directory: android
@@ -332,7 +341,7 @@ jobs:
           ref: ${{ needs.check-releases.outputs.source-sha }}
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff 1password-cli"
+          install_args: "--locked git-cliff"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - name: Get release notes
