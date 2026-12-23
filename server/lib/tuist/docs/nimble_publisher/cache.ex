@@ -4,8 +4,17 @@ defmodule Tuist.Docs.NimblePublisher.Cache do
   alias Tuist.ContentCache
   alias Tuist.Docs.Loader
 
+  require Logger
+
+  # Loads the page index before the endpoint accepts requests. The scan makes
+  # thousands of sequential file server calls, each waiting for a scheduler, so
+  # on a busy node it can outlast the load timeout. Pages still load on first
+  # request, and a failed preload leaves the index to the next request.
   def start_link(_opts) do
-    ContentCache.start_link(name: __MODULE__)
+    with {:ok, pid} <- ContentCache.start_link(name: __MODULE__) do
+      preload_page_sources()
+      {:ok, pid}
+    end
   end
 
   def child_spec(opts) do
@@ -38,6 +47,12 @@ defmodule Tuist.Docs.NimblePublisher.Cache do
 
   def reload do
     ContentCache.reload(__MODULE__)
+  end
+
+  defp preload_page_sources do
+    page_sources()
+  rescue
+    error -> Logger.error("Docs page index preload failed: #{Exception.message(error)}")
   end
 
   defp page_sources do
