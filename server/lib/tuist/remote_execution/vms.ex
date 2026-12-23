@@ -312,6 +312,8 @@ defmodule Tuist.RemoteExecution.VMs do
   defp run(sandbox, request, project_id, token) do
     # The action's guarantee weighs the VM while it runs (sandboxd's exec).
     {guarantee, request} = Map.pop(request, :cpu_guarantee_milli)
+    # Only the usage log names the invocation; the executor has no use for it.
+    {invocation_id, request} = Map.pop(request, :invocation_id)
 
     args = %{
       sandbox_id: sandbox.id,
@@ -340,7 +342,7 @@ defmodule Tuist.RemoteExecution.VMs do
 
     # The VM ran the executor whatever it printed, so its time counts even
     # when the result cannot be decoded.
-    with {:ok, data} <- result, do: record_usage(sandbox, project_id, data)
+    with {:ok, data} <- result, do: record_usage(sandbox, request, invocation_id, project_id, data, stdout)
 
     case result do
       {:ok, %{"exit_code" => 0}} when byte_size(stdout) <= @max_stdout_bytes -> decode(stdout)
@@ -357,17 +359,35 @@ defmodule Tuist.RemoteExecution.VMs do
 
   # macOS remote execution is not billed yet: its price is still open, so
   # its actions are logged for the pricing work instead of recorded on the
-  # Linux meter (`Usage`).
-  defp record_usage(%Sandbox{platform: :darwin} = sandbox, project_id, data) do
+  # Linux meter (`Usage`). A shared macOS VM runs many actions, each as its
+  # own UID, so the line also carries what attributes an artifact a later
+  # action finds in the VM to the action that left it: the action's UID
+  # (reported by the executor), its action digest and the Bazel invocation
+  # that asked for it.
+  defp record_usage(%Sandbox{platform: :darwin} = sandbox, request, invocation_id, project_id, data, stdout) do
     Logger.info("remote execution: macOS action usage",
       account_id: sandbox.account_id,
       project_id: project_id,
       sandbox_id: sandbox.id,
+      action_uid: action_uid(stdout),
+      action_digest: "#{request[:hash]}/#{request[:size]}",
+      # The client's own string: quoted, so a line break cannot forge a line.
+      invocation_id: invocation_id && inspect(invocation_id),
       duration_ms: data["duration_ms"]
     )
   end
 
-  defp record_usage(sandbox, project_id, data), do: Usage.record(sandbox, project_id, "scheduled", data)
+  defp record_usage(sandbox, _request, _invocation_id, project_id, data, _stdout),
+    do: Usage.record(sandbox, project_id, "scheduled", data)
+
+  # The action's UID, as the executor reports it in its result JSON
+  # (`internal/executor/executor.go`); nil when the output cannot be read.
+  defp action_uid(stdout) do
+    case JSON.decode(stdout) do
+      {:ok, %{"uid" => uid}} when is_integer(uid) and uid > 0 -> uid
+      _ -> nil
+    end
+  end
 
   # A macOS executor whose cleanup it could not verify asks for its VM to be
   # retired (`drain`), after answering the action it ran.

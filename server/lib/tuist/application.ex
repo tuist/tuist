@@ -277,6 +277,10 @@ defmodule Tuist.Application do
         :recv_oct,
         :send_oct,
         :req_body_bytes,
+        :sandbox_id,
+        :action_uid,
+        :action_digest,
+        :invocation_id,
         :request_span_context,
         :connection_span_context
       ]

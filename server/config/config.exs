@@ -470,6 +470,10 @@ config :logger, :console,
     :reconciling,
     # Tuist.Sandboxes structured fields
     :sandbox_id,
+    # What ties a macOS action to its VM (`Tuist.RemoteExecution.VMs`)
+    :action_uid,
+    :action_digest,
+    :invocation_id,
     :assigned_node,
     :reported_state,
     :agent_environment_id,

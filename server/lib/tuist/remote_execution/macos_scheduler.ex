@@ -385,7 +385,8 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
       size: op.size,
       image: vm.sandbox.template,
       memory_gb: op.slots * @slot_memory_gb,
-      xcode_version: op.xcode_version
+      xcode_version: op.xcode_version,
+      invocation_id: op.invocation_id
     }
 
     request = if op.inputs, do: Map.put(request, :inputs, op.inputs), else: request

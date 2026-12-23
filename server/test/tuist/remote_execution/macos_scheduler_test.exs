@@ -4,6 +4,7 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
   use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
+  import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.BillingFixtures
   import TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -124,6 +125,36 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     assert first.sandbox_id == second.sandbox_id
     assert [%{platform: :darwin, state: :running}] = vm_rows(project)
     assert Tuist.ClickHouseRepo.all(from(e in UsageEvent, where: e.account_id == ^project.account_id)) == []
+  end
+
+  test "logs a per-action record tying the action's UID, digest and VM together", %{project: project} do
+    # Each action in a shared macOS VM runs as its own UID; the executor
+    # reports it so the control plane can attribute an artifact a later action
+    # finds in the VM to the action that left it.
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true, "uid" => 700_123})
+
+    # The test environment runs Logger at :warning, which would filter the
+    # info line before any handler sees it; lower the level for the capture.
+    previous = Logger.level()
+    Logger.configure(level: :info)
+    on_exit(fn -> Logger.configure(level: previous) end)
+
+    # The configured allowlist, so a field missing from it fails here.
+    metadata = Application.fetch_env!(:logger, :console)[:metadata]
+
+    log =
+      capture_log([metadata: metadata], fn ->
+        assert {:ok, %{done: true, code: 0}} = submit(project, %{"size" => 10, "invocation_id" => "bazel\nrun"})
+      end)
+
+    [%{id: sandbox_id}] = vm_rows(project)
+    assert log =~ "remote execution: macOS action usage"
+    assert log =~ "sandbox_id=#{sandbox_id}"
+    assert log =~ "action_uid=700123"
+    assert log =~ "action_digest=#{@hash}/10"
+    assert log =~ ~S(invocation_id="bazel\nrun")
+    assert_received {:node, "exec", %{env: env}}
+    refute Map.has_key?(JSON.decode!(env["SBX_EXECUTION_REQUEST"]), "invocation_id")
   end
 
   test "a VM runs three one-slot actions at once, and a fourth gets a VM of its own", %{project: project} do
