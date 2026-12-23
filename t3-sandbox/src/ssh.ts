@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { SandboxAPI } from './api.js';
-import { defaultName, environmentLabel, findOrCreate, shellQuote, type OpenOptions, type Platform } from './t3.js';
+import { defaultName, environmentLabel, findOrCreate, ROOT_ENV, shellQuote, type OpenOptions, type Platform } from './t3.js';
 
 export const SSH_HOST = 'tuist.run';
 
@@ -43,11 +43,14 @@ async function editConfig(edit: (config: string) => string): Promise<void> {
 
 export const forget = (alias: string) => editConfig(config => removeHost(config, alias));
 
-/** Names the machine, which T3 Code shows as the environment's name when it starts its own server. */
-export const nameScript = (platform: Platform, label: string) =>
+/**
+ * Names the machine, which T3 Code shows as the environment's name when it starts its own server.
+ * On Linux it also sets that server's variables, which T3 Code reads through a login shell.
+ */
+export const prepareScript = (platform: Platform, label: string) =>
   platform === 'macos'
     ? `sudo scutil --set ComputerName ${shellQuote(label)}`
-    : `printf 'PRETTY_HOSTNAME="%s"\\n' ${shellQuote(label)} > /etc/machine-info`;
+    : `printf 'PRETTY_HOSTNAME="%s"\\n' ${shellQuote(label)} > /etc/machine-info && echo 'export ${ROOT_ENV}' > /etc/profile.d/t3-code.sh`;
 
 export type SetUpOptions = Pick<OpenOptions, 'server' | 'account' | 'name' | 'platform' | 'retentionDays'> & { host: string };
 
@@ -63,8 +66,8 @@ export async function setUp(options: SetUpOptions, log: (message: string) => voi
   const alias = sshAlias(options.platform, options.name);
   const { sandbox, created } = await findOrCreate(api, options, log);
   if (!created && sandbox.state !== 'running') log(`Waking ${options.name}...`);
-  const named = await api.exec(sandbox.id, nameScript(options.platform, label));
-  if (named.exitCode !== 0) throw new Error(`Naming the sandbox failed:\n${named.stderr.trim()}`);
+  const prepared = await api.exec(sandbox.id, prepareScript(options.platform, label));
+  if (prepared.exitCode !== 0) throw new Error(`Preparing the sandbox failed:\n${prepared.stderr.trim()}`);
   await editConfig(config => addHost(config, alias, options.host, options.name));
 
   log(`Connecting to ${alias}...`);

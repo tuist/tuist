@@ -59,8 +59,10 @@ export type Opened = {
   created: boolean;
 };
 
-// Linux images run commands as root, where T3's own browser sandbox refuses to start.
-const T3_ENV = 'export PATH="$HOME/.local/bin:$PATH" T3CODE_SERVER_BROWSER_SANDBOX=0';
+// Linux images run commands as root, where T3's own browser sandbox refuses to start, and Claude Code
+// refuses T3's full access mode (--dangerously-skip-permissions) unless IS_SANDBOX is set.
+export const ROOT_ENV = 'T3CODE_SERVER_BROWSER_SANDBOX=0 IS_SANDBOX=1';
+const T3_ENV = `export PATH="$HOME/.local/bin:$PATH" ${ROOT_ENV}`;
 
 // Installs T3 Code once. The installer is the one t3.codes publishes; there is no npm package.
 export const installScript = `set -euo pipefail
