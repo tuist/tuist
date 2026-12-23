@@ -54,8 +54,14 @@ ARG TART_DEFAULT_VERSION=2.32.1
 # build. The default's stage is left as it was, so its tarball, and with
 # it every unpinned host's config hash, does not change when the next
 # release is added. See "Host Tailscale upgrades" in AGENTS.md.
+#
+# Each _COMMIT is the commit its tag points to, checked in the
+# tailscale-verified stages. Bump it with the version:
+#   git ls-remote https://github.com/tailscale/tailscale 'v<version>^{}'
 ARG TAILSCALE_VERSION=1.96.5
+ARG TAILSCALE_COMMIT=88200dbb4515f7396384b8f1c9e0a80566d18834
 ARG TAILSCALE_NEXT_VERSION=1.106.4
+ARG TAILSCALE_NEXT_COMMIT=495fc46e0376ace00c2c941cafd9d43a7be01e73
 
 # node_exporter version, pulled as a pre-built darwin/arm64 binary
 # from upstream's GitHub release. Prometheus publishes per-OS/arch
@@ -243,6 +249,15 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/tailscaled ./cmd/tailscaled
 RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
 
+# A tag can be moved upstream, so the image only takes binaries built from
+# the pinned commit. The check is a stage on top of the builder because an
+# edit to the builder rebuilds its tarball with new timestamps, and that
+# changes the config hash of every host running it. Copy the tarball from
+# this stage only.
+FROM tailscale-builder AS tailscale-verified
+ARG TAILSCALE_COMMIT
+RUN test "$(git rev-parse HEAD)" = "${TAILSCALE_COMMIT}"
+
 
 # The same build at TAILSCALE_NEXT_VERSION, on the Go its go.mod
 # requires (1.106 needs at least Go 1.27.4; the golang images refuse to fetch
@@ -260,6 +275,10 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/tailscaled ./cmd/tailscaled
 RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
+
+FROM tailscale-next-builder AS tailscale-next-verified
+ARG TAILSCALE_NEXT_COMMIT
+RUN test "$(git rev-parse HEAD)" = "${TAILSCALE_NEXT_COMMIT}"
 
 
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
@@ -367,9 +386,9 @@ COPY --from=kubelet-builder /out/tart-kubelet-darwin-arm64 /opt/tart-kubelet/tar
 COPY --from=tart-fetcher /out/ /opt/tart/
 ARG TAILSCALE_VERSION
 ARG TAILSCALE_NEXT_VERSION
-COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/tailscale-darwin-arm64.tar.gz
-COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_VERSION}/tailscale-darwin-arm64.tar.gz
-COPY --from=tailscale-next-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_NEXT_VERSION}/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-verified /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-verified /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_VERSION}/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-next-verified /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_NEXT_VERSION}/tailscale-darwin-arm64.tar.gz
 COPY --from=node-exporter-fetcher /out/node_exporter-darwin-arm64 /opt/node-exporter/node_exporter-darwin-arm64
 COPY --from=log-shipper-builder /out/tuist-log-shipper-darwin-arm64 /opt/log-shipper/tuist-log-shipper-darwin-arm64
 COPY --from=host-sensors-builder /out/tuist-host-sensors-darwin-arm64 /opt/host-sensors/tuist-host-sensors-darwin-arm64

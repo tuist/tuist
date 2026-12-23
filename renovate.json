@@ -83,6 +83,17 @@
         "ARG [A-Z_]+_IMAGE=\"\\$\\{DOCKER(?:_OFFICIAL)?_IMAGE_PREFIX\\}(?<depName>[a-z0-9._/-]+):(?<currentValue>[^\"@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Tailscale releases built into the CAPI operator image, each with the commit its tag must point to. Version and commit move together, or the image build fails its commit check.",
+      "fileMatch": ["^infra/cluster-api-provider-tuist/Dockerfile$"],
+      "matchStrings": [
+        "ARG TAILSCALE_(?:NEXT_)?VERSION=(?<currentValue>\\S+)\\s+ARG TAILSCALE_(?:NEXT_)?COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "tailscale/tailscale",
+      "extractVersionTemplate": "^v?(?<version>.+)$"
     }
   ],
   "packageRules": [
@@ -211,6 +222,26 @@
       "commitMessageTopic": "GitHub Actions runner (builder hosts)",
       "prPriority": 10,
       "automerge": true
+    },
+    {
+      "description": "Tailscale on the Mac hosts. Not automerged: a new TAILSCALE_VERSION restarts tailscaled on every unpinned host, and the release it replaces leaves the image, so no environment or annotation may still select it (\"Host Tailscale upgrades\" in infra/cluster-api-provider-tuist/AGENTS.md).",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["infra/cluster-api-provider-tuist/Dockerfile"],
+      "matchPackageNames": ["tailscale/tailscale"],
+      "commitMessagePrefix": "fix(infra):",
+      "commitMessageTopic": "Tailscale (Mac hosts)",
+      "separateMinorPatch": true,
+      "prBodyNotes": [
+        "Before merging: nothing may still select the release this replaces (`macosFleet.tailscale.version`, `tuist.dev/tailscale-version` annotations), because it leaves the image. Pull request CI does not build this image, so check that the release's go.mod needs no newer Go than its Dockerfile stage has."
+      ]
+    },
+    {
+      "description": "Digest: the same version at another commit means the upstream tag moved, which the pin exists to refuse. Minor and major: they can need a newer Go stage, which no pull request check builds, so they are bumped by hand.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["infra/cluster-api-provider-tuist/Dockerfile"],
+      "matchPackageNames": ["tailscale/tailscale"],
+      "matchUpdateTypes": ["digest", "minor", "major"],
+      "enabled": false
     },
     {
       "description": "hetzner-robot-controller mgmt-cluster image pin.",
