@@ -16,8 +16,7 @@ defmodule Tuist.Runners.Workers.DispatchWorkerTest do
     Map.merge(
       %{
         "payload" => %{"action" => "queued", "workflow_job" => %{"id" => 1}},
-        "installation_id" => 42,
-        "delivery_guid" => "guid-1"
+        "installation_id" => 42
       },
       overrides
     )

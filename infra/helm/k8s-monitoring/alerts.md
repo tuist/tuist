@@ -5770,8 +5770,8 @@ max by (cluster) (cnpg_tuist_oban_jobs_args_index_bytes{cluster="tuist-productio
 
 The index was about 70 MB after the rebuild on 2026-12-17 and 20 GB before the
 incident. Nothing rebuilds it automatically: VACUUM never shrinks an index, so
-it grows with every job whose `args` hold a value no other job has, such as
-`delivery_guid` (about 33 MB a day in December 2026). Oban's Reindexer can't
+it grows with every job whose `args` hold a value no other job has, such as a
+webhook delivery or workflow run ID, however small. Oban's Reindexer can't
 help because the server's role doesn't own `oban_jobs`, and on PostgreSQL 16
 only the owner may REINDEX.
 

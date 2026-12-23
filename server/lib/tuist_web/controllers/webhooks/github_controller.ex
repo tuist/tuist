@@ -316,13 +316,10 @@ defmodule TuistWeb.Webhooks.GitHubController do
   end
 
   defp enqueue_dispatch(conn, params, installation_id, delivery_guid) do
-    args =
-      Map.merge(
-        %{"installation_id" => installation_id, "delivery_guid" => delivery_guid},
-        bound_account_args(conn)
-      )
+    args = Map.merge(%{"installation_id" => installation_id}, bound_account_args(conn))
+    meta = %{"payload" => params, "delivery_guid" => delivery_guid}
 
-    case args |> DispatchWorker.new(meta: %{"payload" => params}) |> Oban.insert() do
+    case args |> DispatchWorker.new(meta: meta) |> Oban.insert() do
       {:ok, _job} ->
         conn |> put_status(:ok) |> json(%{status: "ok"})
 
@@ -344,17 +341,10 @@ defmodule TuistWeb.Webhooks.GitHubController do
     with %{"action" => "requested", "installation" => %{"id" => installation_id}} when is_integer(installation_id) <-
            params,
          %{} = run <- WorkflowRuns.from_webhook(params) do
-      args =
-        Map.merge(
-          %{
-            "run" => run,
-            "installation_id" => installation_id,
-            "delivery_guid" => conn |> get_req_header("x-github-delivery") |> List.first()
-          },
-          bound_account_args(conn)
-        )
+      args = Map.merge(%{"run" => run, "installation_id" => installation_id}, bound_account_args(conn))
+      meta = %{"delivery_guid" => conn |> get_req_header("x-github-delivery") |> List.first()}
 
-      case args |> RecordWorkflowRunWorker.new() |> Oban.insert() do
+      case args |> RecordWorkflowRunWorker.new(meta: meta) |> Oban.insert() do
         {:ok, _job} ->
           conn |> put_status(:ok) |> json(%{status: "ok"})
 

@@ -46,6 +46,11 @@ defmodule Tuist.Runners.Workers.DispatchWorker do
   `args` bloated it and made every query that reads `args` slower.
   Jobs enqueued before this change still carry it in `args`, so the
   worker falls back to it.
+
+  GitHub's `delivery_guid` is in `meta` for the same reason: it is
+  different for every job, and the index keeps an entry for each value
+  after the job is deleted. The worker doesn't read it; it is there to
+  match a job to its GitHub delivery.
   """
 
   use Oban.Worker,

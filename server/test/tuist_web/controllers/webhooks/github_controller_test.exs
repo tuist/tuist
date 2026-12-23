@@ -1126,15 +1126,12 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       assert_enqueued(
         worker: DispatchWorker,
-        args: %{
-          "installation_id" => installation_id,
-          "delivery_guid" => delivery_guid
-        },
-        meta: %{"payload" => params}
+        args: %{"installation_id" => installation_id},
+        meta: %{"payload" => params, "delivery_guid" => delivery_guid}
       )
 
       assert [%Oban.Job{args: args}] = all_enqueued(worker: DispatchWorker)
-      refute Map.has_key?(args, "payload")
+      assert args == %{"installation_id" => installation_id}
     end
 
     test "enqueues for action=waiting", %{conn: conn} do
@@ -1159,11 +1156,8 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       assert_enqueued(
         worker: DispatchWorker,
-        args: %{
-          "installation_id" => installation_id,
-          "delivery_guid" => delivery_guid
-        },
-        meta: %{"payload" => params}
+        args: %{"installation_id" => installation_id},
+        meta: %{"payload" => params, "delivery_guid" => delivery_guid}
       )
     end
 
@@ -1227,11 +1221,8 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       assert_enqueued(
         worker: DispatchWorker,
-        args: %{
-          "installation_id" => installation_id,
-          "delivery_guid" => delivery_guid
-        },
-        meta: %{"payload" => params}
+        args: %{"installation_id" => installation_id},
+        meta: %{"payload" => params, "delivery_guid" => delivery_guid}
       )
     end
 
@@ -1299,11 +1290,8 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       assert_enqueued(
         worker: DispatchWorker,
-        args: %{
-          "installation_id" => installation_id,
-          "delivery_guid" => delivery_guid
-        },
-        meta: %{"payload" => params}
+        args: %{"installation_id" => installation_id},
+        meta: %{"payload" => params, "delivery_guid" => delivery_guid}
       )
     end
   end
@@ -1340,7 +1328,6 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
         worker: RecordWorkflowRunWorker,
         args: %{
           "installation_id" => 42,
-          "delivery_guid" => "run-delivery",
           "run" => %{
             "id" => 30_433_642,
             "run_attempt" => 1,
@@ -1350,8 +1337,12 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
             "pull_requests" => [],
             "repository" => %{"id" => 123, "full_name" => "org/repo", "default_branch" => "main"}
           }
-        }
+        },
+        meta: %{"delivery_guid" => "run-delivery"}
       )
+
+      assert [%Oban.Job{args: args}] = all_enqueued(worker: RecordWorkflowRunWorker)
+      refute Map.has_key?(args, "delivery_guid")
     end
 
     test "200s without enqueueing other actions", %{conn: conn} do
