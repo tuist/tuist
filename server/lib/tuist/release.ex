@@ -215,6 +215,24 @@ defmodule Tuist.Release do
   end
 
   @doc """
+  Moves one archived sandbox's in-rack archive to its account's storage,
+  such as one under the retired Garage store's ID, which the periodic
+  offload never moves. Run it once per sandbox, one at a time:
+
+      bin/tuist rpc 'Tuist.Release.sandbox_archive_offload("<sandbox id>")'
+
+  The copy is read back and checked against the recorded size and SHA-256
+  before the row switches to it; the rack copy is deleted two hours later.
+  Raises, so the command exits nonzero, unless the row switched.
+  """
+  def sandbox_archive_offload(sandbox_id) when is_binary(sandbox_id) do
+    case Archives.offload_archive(sandbox_id) do
+      :ok -> IO.puts("#{sandbox_id}: moved to account storage; the rack copy is deleted in two hours")
+      other -> raise "#{sandbox_id} was not moved: #{inspect(other)}"
+    end
+  end
+
+  @doc """
   The sandbox drain check before a Linux runner box's Machine is deleted:
   lists the sandboxes the box still holds and queues the next archive, on a
   live node:

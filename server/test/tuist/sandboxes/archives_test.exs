@@ -3055,6 +3055,57 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       for cleanup <- all_enqueued(worker: DeleteArchiveCopyWorker), do: assert(cleanup.args["store"] == nil)
     end
 
+    test "an operator moves one archive under a retired store ID, which the periodic offload skips", %{
+      account: account
+    } do
+      # A RustFS alias of Garage's retired ID: same buckets, no placements.
+      alias_store = Map.merge(@store, %{"private_network_ready" => false, "archive_budget_bytes" => 1})
+      stub(Environment, :shard_storage_targets, fn -> %{"gra-v1" => @store, "gra-old" => alias_store} end)
+      moved = archived_orb(account, Keyword.put(copy_metadata(account, "original"), :archive_store, "gra-old"))
+
+      other =
+        archived_orb(
+          account,
+          account
+          |> copy_metadata("another")
+          |> Keyword.put(:archive_store, "gra-old")
+          |> Keyword.put(:amp_orb_id, "other")
+        )
+
+      paused = sandbox_fixture(account: account, state: :paused, archive_store: "gra-old", archive_key: "k")
+      copy_storage(["original"])
+
+      assert :ok = Archives.offload_oldest("gra-old", 0)
+      assert Repo.reload!(moved).archive_store == "gra-old"
+
+      # A copy that does not read back as the original keeps the rack route.
+      stub(Storage, :stream_object, fn
+        _key, %S3Target{} -> ["original"]
+        _key, %Account{} -> ["corrupt!"]
+      end)
+
+      assert {:error, :archive_copy_mismatch} = Archives.offload_archive(moved.id)
+      assert %Sandbox{archive_store: "gra-old", archive_key: key} = Repo.reload!(moved)
+      assert key == moved.archive_key
+
+      copy_storage(["original"])
+      assert :ok = Archives.offload_archive(moved.id)
+
+      assert %Sandbox{archive_store: nil, archive_key: new_key} = Repo.reload!(moved)
+      assert new_key != moved.archive_key
+      assert Repo.reload!(other).archive_store == "gra-old"
+
+      # The rack copy is deleted only after the grace period, through the alias.
+      assert [rack_copy] =
+               Enum.filter(all_enqueued(worker: DeleteArchiveCopyWorker), &(&1.args["store"] == "gra-old"))
+
+      assert rack_copy.args["key"] == moved.archive_key
+      assert DateTime.diff(rack_copy.scheduled_at, DateTime.utc_now()) in 7190..7200
+
+      assert {:error, :not_offloadable} = Archives.offload_archive(paused.id)
+      assert {:error, :not_found} = Archives.offload_archive(Ecto.UUID.generate())
+    end
+
     test "upload failure and worker death leave durable cleanup without changing the route", %{account: account} do
       original = archived_orb(account, copy_metadata(account, "original"))
       store = Map.put(@store, "archive_budget_bytes", 1)

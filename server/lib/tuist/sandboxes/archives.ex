@@ -2215,6 +2215,28 @@ defmodule Tuist.Sandboxes.Archives do
     if result == :aborted, do: {:snooze, 60}, else: result
   end
 
+  @doc """
+  Moves one archived sandbox's in-rack archive to its account's storage the
+  way `offload_oldest/2` does, for an operator moving archives one at a time.
+  It also takes archives under a retired store's ID (a RustFS alias), which
+  `offload_oldest/2` never selects because that ID takes no placements. The
+  copy is verified against the recorded size and SHA-256 before the row
+  switches, and the rack copy is deleted only after the grace period.
+  """
+  def offload_archive(sandbox_id) do
+    case Repo.get(Sandbox, sandbox_id) do
+      %Sandbox{state: :archived, archive_store: store, archive_upload_id: nil, archive_key: key} = sandbox
+      when is_binary(store) and is_binary(key) ->
+        offload(sandbox)
+
+      %Sandbox{} ->
+        {:error, :not_offloadable}
+
+      nil ->
+        {:error, :not_found}
+    end
+  end
+
   defp offload_needed(store, config, max_bytes) do
     with :ok <- offload_cold(store), do: offload_pressured(store, config, max_bytes)
   end
