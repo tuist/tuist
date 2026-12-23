@@ -212,10 +212,16 @@ clickhouse:
   replicaCount: 1
   image:
     repository: clickhouse/clickhouse-server
-    tag: 26.1.2.11
+    # 26.3 LTS at or after 26.3.62.3, which fixes CVE-2026-116366; 26.1 is
+    # out of support and has no fix. Same build the Tuist clusters run.
+    tag: 26.3.77.6
     pullPolicy: IfNotPresent
   database: atlas
   username: default
+  # Ingress NetworkPolicy admitting only the web pods and the backup job to
+  # ClickHouse's HTTP and native ports.
+  ingressPolicy:
+    enabled: true
   # Key in the app Secret holding the ClickHouse password, for the server, its
   # backup job, and Atlas (which reads ATLAS_CLICKHOUSE_PASSWORD and falls back
   # to SECRET_KEY_BASE). Defaults to SECRET_KEY_BASE, which also signs Atlas

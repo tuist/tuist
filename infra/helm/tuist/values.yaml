@@ -5100,7 +5100,10 @@ clickhouse:
   embedded:
     image:
       repository: clickhouse/clickhouse-server
-      tag: "26.1"
+      # 26.3 LTS: 26.1 is out of support and unpatched for CVE-2026-116366
+      # (fixed in 26.3.62.3). Pinned to a full build, because a floating tag
+      # with IfNotPresent keeps whatever 26.3 build a node already cached.
+      tag: "26.3.77.6"
       pullPolicy: IfNotPresent
     service:
       # Exposed service port for ClickHouse's native protocol.

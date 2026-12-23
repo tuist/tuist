@@ -510,7 +510,8 @@ clickhouse:
   replicaCount: 1
   image:
     repository: clickhouse/clickhouse-server
-    tag: "26.1.2.11"
+    # 26.3 LTS >= 26.3.62.3 fixes CVE-2026-116366; 26.1 has no fix.
+    tag: "26.3.77.6"
     pullPolicy: IfNotPresent
   database: atlas
   username: default

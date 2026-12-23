@@ -1,0 +1,33 @@
+{{- if and .Values.clickhouse.enabled .Values.clickhouse.ingressPolicy.enabled }}
+# Ingress allowlist for ClickHouse: only Atlas's web pods (server and the
+# migration init container) and the backup CronJob, whose pods carry the
+# ClickHouse selector labels, may open its HTTP and native ports. Without it any
+# pod in the cluster reaches 8123/9000, and pre-authentication bugs in the
+# native protocol (CVE-2026-116366) leave the password as no defence. Kubelet
+# probes come from the local host, which Cilium admits without a rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "atlas.clickhouseName" . }}-ingress
+  labels:
+    {{- include "atlas.clickhouseLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "atlas.clickhouseSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "atlas.webSelectorLabels" . | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "atlas.clickhouseSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+        - protocol: TCP
+          port: native
+{{- end }}
