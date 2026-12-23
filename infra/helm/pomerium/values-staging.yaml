@@ -10,7 +10,8 @@ orbAccess:
   hostname: kube-orb-staging.tuist.dev
 
 # Write-tier admission fence (templates/write-tier-boundary-policy.yaml) in
-# observe mode: refused requests succeed but return a warning and land in the
-# audit log. Switch to Deny once the warnings show nothing legitimate is caught.
+# observe mode: it refuses nothing. Requests Deny would refuse are counted, and
+# all but exec, attach and port-forward also return a warning. infra/AGENTS.md
+# has the query and what has to move before Deny.
 writeTierBoundary:
   validationActions: [Warn, Audit]

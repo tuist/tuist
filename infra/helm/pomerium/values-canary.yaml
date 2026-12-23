@@ -9,7 +9,9 @@ orbAccess:
   enabled: true
   hostname: kube-orb-canary.tuist.dev
 
-# Write-tier admission fence (templates/write-tier-boundary-policy.yaml): off
-# here until staging's Warn period shows nothing legitimate is caught.
+# Write-tier admission fence (templates/write-tier-boundary-policy.yaml) in
+# observe mode: it refuses nothing. Requests Deny would refuse are counted, and
+# all but exec, attach and port-forward also return a warning. infra/AGENTS.md
+# has the query and what has to move before Deny.
 writeTierBoundary:
-  enabled: false
+  validationActions: [Warn, Audit]

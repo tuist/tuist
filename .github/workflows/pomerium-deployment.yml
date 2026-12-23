@@ -201,6 +201,13 @@ jobs:
             -f infra/helm/pomerium/values-${{ matrix.environment }}.yaml \
             --set kubeImpersonator.image.tag="$KUBE_IMPERSONATOR_TAG" \
             --atomic --timeout 10m --wait
+      # The view tier cannot read admission policies, so this log is where a
+      # person or an agent sees which mode the write-tier fence runs in.
+      - name: Show the live write-tier fence
+        run: |
+          kubectl --request-timeout=30s get validatingadmissionpolicies,validatingadmissionpolicybindings \
+            -l app.kubernetes.io/instance=pomerium-kube \
+            -o custom-columns='KIND:.kind,NAME:.metadata.name,ACTIONS:.spec.validationActions,CHECKED:.status.observedGeneration,WARNINGS:.status.typeChecking.expressionWarnings' || true
       - name: Diagnostics on failure
         if: failure()
         run: |
