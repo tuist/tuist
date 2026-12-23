@@ -208,6 +208,10 @@ jobs:
             fi
 
             echo "::warning::Linux CLI dependency resolution attempt ${attempt} failed; clearing SwiftPM state before retrying."
+            # The failed attempt rewrote the timed-out pins to source control.
+            # Without the committed pins, the next attempt reuses them, never
+            # queries the registry, and passes the check above.
+            git checkout -- Package.resolved
             ACCOUNT_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
             # .build and the SwiftPM cache are volume mount points, so they
             # are emptied in place rather than removed.
