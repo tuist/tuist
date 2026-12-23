@@ -16,7 +16,8 @@ defmodule TuistWeb.LargeBodyLimiter do
   `TuistWeb.Plugs.DeflateBodyReader` takes the share for an uncompressed body
   once it has it, and for a compressed body that inflates past the
   pre-authentication limit it measures the inflated size in constant memory and
-  reserves exactly that before inflating, so a burst of tiny gzip bombs cannot
+  reserves the larger of that and the compressed size before inflating, so a
+  burst of tiny gzip bombs cannot
   each hold tens of megabytes before any is refused.
   `TuistWeb.Plugs.BoundedParsersPlug` gives the share back
   before the response is sent, or when parsing fails. A share whose request
@@ -63,9 +64,6 @@ defmodule TuistWeb.LargeBodyLimiter do
   end
 
   def admit(_name, _bytes), do: :ok
-
-  @doc "Whether the calling process currently holds a share."
-  def holding?, do: Process.get(@slot_key) != nil
 
   @doc "Gives back the share the calling process holds, if any."
   def release_held do

@@ -42,30 +42,27 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
       ["deflate"] -> read_deflated_body(conn, opts, reader_opts, -15)
       # OTLP/HTTP receivers must take gzip, and Sentry SDKs send it.
       ["gzip"] -> read_deflated_body(conn, opts, reader_opts, 31)
-      _ -> Plug.Conn.read_body(conn, opts)
+      _ -> read_plain_body(conn, opts, reader_opts)
     end
-    |> admit(reader_opts)
+  end
+
+  defp read_plain_body(conn, opts, reader_opts) do
+    with {:ok, body, conn} <- Plug.Conn.read_body(conn, opts) do
+      admit!(conn, byte_size(body), reader_opts)
+      {:ok, body, conn}
+    end
   end
 
   # With `large_body_limiter:`, a large body takes a share of the node's budget
-  # before it is parsed (`TuistWeb.LargeBodyLimiter`). A compressed body that
-  # inflates past the anonymous limit already reserved its exact inflated size
-  # up front (`reserve_large_inflate!/4`), measured without allocating the
-  # bytes, so a burst of tiny gzip bombs cannot each hold tens of megabytes
-  # before any is refused; nothing more to take here. Every other large body
-  # (uncompressed, or compressed within the anonymous limit) takes its share
-  # now that it is in memory.
-  defp admit({:ok, body, conn} = result, reader_opts) do
+  # before it is parsed (`TuistWeb.LargeBodyLimiter`).
+  defp admit!(conn, bytes, reader_opts) do
     with {:ok, limiter} <- Keyword.fetch(reader_opts, :large_body_limiter),
-         false <- LargeBodyLimiter.holding?(),
-         {:error, :overloaded} <- LargeBodyLimiter.admit(limiter, byte_size(body)) do
+         {:error, :overloaded} <- LargeBodyLimiter.admit(limiter, bytes) do
       raise LargeBodyLimiter.OverloadedError, conn: conn
     else
-      _ -> result
+      _ -> :ok
     end
   end
-
-  defp admit(result, _reader_opts), do: result
 
   defp network_limit, do: Environment.network_trusted_insights_max_body_bytes()
 
@@ -94,43 +91,27 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   end
 
   # Inflating to the smaller limit first keeps small bodies, such as most Git
-  # history uploads, from costing a credential lookup. Before inflating past
-  # that limit, reserve the node's budget for the whole `:length`: the inflated
-  # size is not known yet, and reserving before allocating the bytes is what
-  # bounds how much memory concurrent large inflations hold.
+  # history uploads, from costing a credential lookup. A body past that limit is
+  # measured without keeping its bytes and takes its share of the node's budget
+  # before it is inflated for real, so requests waiting for room hold only their
+  # compressed bodies. Reserving the measured size, not the whole `:length`,
+  # leaves room for other uploads. Empty gzip members add compressed bytes and
+  # no output, so the share covers whichever of the two is larger.
   defp inflate_within(conn, compressed, limit, anonymous_limit, window_bits, reader_opts)
        when is_integer(anonymous_limit) and anonymous_limit < limit do
-    case inflate(compressed, anonymous_limit, window_bits) do
-      :too_large ->
-        if may_inflate_past_anonymous_limit?(conn) do
-          # Measure the inflated size without allocating it, reserve exactly
-          # that much of the budget, then inflate for real. Reserving the real
-          # size (not the whole `:length`) keeps legitimate concurrent uploads
-          # admitted while still reserving before the bytes exist.
-          with {:ok, size} <- inflate_size(compressed, limit, window_bits) do
-            reserve_large_inflate!(conn, size, reader_opts)
-            inflate(compressed, limit, window_bits)
-          end
-        else
-          :too_large
-        end
-
-      result ->
-        result
+    with :too_large <- inflate(compressed, anonymous_limit, window_bits),
+         true <- may_inflate_past_anonymous_limit?(conn),
+         {:ok, size} <- inflate_size(compressed, limit, window_bits) do
+      admit!(conn, max(size, byte_size(compressed)), reader_opts)
+      inflate(compressed, limit, window_bits)
+    else
+      false -> :too_large
+      result -> result
     end
   end
 
   defp inflate_within(_conn, compressed, limit, _anonymous_limit, window_bits, _reader_opts),
     do: inflate(compressed, limit, window_bits)
-
-  defp reserve_large_inflate!(conn, size, reader_opts) do
-    with {:ok, limiter} <- Keyword.fetch(reader_opts, :large_body_limiter),
-         {:error, :overloaded} <- LargeBodyLimiter.admit(limiter, size) do
-      raise LargeBodyLimiter.OverloadedError, conn: conn
-    else
-      _ -> :ok
-    end
-  end
 
   defp may_inflate_past_anonymous_limit?(conn) do
     if network_report?(conn) do
@@ -211,6 +192,7 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
       # `inflateEnd` raises unless the stream (and a gzip trailer) is complete.
       status == :finished ->
         :ok = :zlib.inflateEnd(z)
+
         case mode do
           :build -> {:ok, IO.iodata_to_binary([acc, output])}
           :measure -> {:ok, size}
