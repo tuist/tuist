@@ -210,6 +210,10 @@ cancellable and leaves the reserve intact. See
     `tuist_runners_pool_preempted_pods_total{fleet_selector,pool}`
     (runners dashboard, "Idle runners preempted for a starved sibling
     pool"). A mark older than `preemptionSettle` is ignored.
+  - A marked Linux runner, like one a reservation clears, is deleted with
+    grace period 0 (`retireIdleRunnerForSeat`): the scheduler counts a
+    deleting Pod until Kata has torn its VM down, about 14 s, and the
+    starved Pod binds only after that. macOS runners keep the graceful delete.
 
   A runner image candidate pool (`tuist.dev/runner-image-candidate=true`, the
   chart's `…-candidate` pools) scales like any pool, but it never counts as

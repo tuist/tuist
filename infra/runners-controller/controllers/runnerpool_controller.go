@@ -786,7 +786,11 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 					pool.Spec.FleetSelector, preemptedFor)
 			}
 		}
-		if err := r.reapAlivePod(ctx, p); err != nil {
+		reap := r.reapAlivePod
+		if preempted {
+			reap = r.retireIdleRunnerForSeat
+		}
+		if err := reap(ctx, p); err != nil {
 			logger.Error(err, "scale-down delete; will retry", "pod", p.Name)
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
@@ -992,10 +996,10 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 // the faster path (it fires on the phase transition, ahead of the reap)
 // and the two are idempotent, MIN-biased on the server, so a double
 // report cannot extend a billed window.
-func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod) error {
+func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod, opts ...client.DeleteOption) error {
 	r.reportStopped(ctx, pod)
 
-	if err := r.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.Delete(ctx, pod, opts...); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete pod %s: %w", pod.Name, err)
 	}
 	sa := &corev1.ServiceAccount{
@@ -1061,6 +1065,33 @@ func (r *RunnerPoolReconciler) forceReapRunner(ctx context.Context, pod *corev1.
 // once Pod.DeletionTimestamp is set.
 func (r *RunnerPoolReconciler) reapAlivePod(ctx context.Context, pod *corev1.Pod) error {
 	return r.reapRunner(ctx, pod)
+}
+
+// retireIdleRunnerForSeat deletes an idle Linux runner another Pod is waiting
+// to take the seat of, with grace period 0, so the scheduler sees the seat free
+// at once. A graceful delete keeps the Pod's CPU and memory counted until Kata
+// has torn the VM down: on 2026-12-23 every container of a retired 8 vCPU
+// runner had exited within a second of the stop, but the shim cleaned them up
+// one after another and then hit its 3 s shutdown deadline, so the Pod stayed
+// 14 s and the 16 vCPU runner waiting for the host bound only after it went.
+//
+// Dropping the object is safe for an idle runner. It holds no job, the kubelet
+// still stops its containers, and the kubelet releases its exclusive CPUs as
+// soon as the Pod leaves the API, so the waiting Pod is admitted on the same
+// host while the old VM finishes stopping (on staging, the replacement bound
+// in the same second and started its containers 3 s later). The cache-volume
+// agent waits for the runtime to report no live container of the Pod before
+// touching its volume, and an idle runner has none allocated. A job claimed in
+// the instant before the delete is lost either way: the runner's containers
+// exit on SIGTERM.
+//
+// macOS Pods keep the graceful delete: their VMs stop through a different
+// runtime, and none of the above was measured there.
+func (r *RunnerPoolReconciler) retireIdleRunnerForSeat(ctx context.Context, pod *corev1.Pod) error {
+	if isMacOSPod(pod) {
+		return r.reapRunner(ctx, pod)
+	}
+	return r.reapRunner(ctx, pod, client.GracePeriodSeconds(0))
 }
 
 // reportStopped closes the Pod's billing session before the Pod is

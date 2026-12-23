@@ -19,6 +19,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -982,8 +983,22 @@ func TestReservation_RetiresIdleLinuxPodsButNeverRunningJobs(t *testing.T) {
 	owned := placedPod("small-owned", linuxSmallPoolName, "bm-0", "acme")
 
 	r := reservationReconciler(pool, linuxSmallPool(), node, starved, idle, owned)
+	// The large Pod binds only once the retired runner leaves the API, so the
+	// retire drops it at once rather than waiting out Kata's teardown.
+	graces := map[string]*int64{}
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*corev1.Pod); ok {
+				graces[obj.GetName()] = (&client.DeleteOptions{}).ApplyOptions(opts).GracePeriodSeconds
+			}
+			return cl.Delete(ctx, obj, opts...)
+		},
+	})
 	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
 		t.Fatalf("reconcileReservation: %v", err)
+	}
+	if grace, ok := graces["small-idle"]; !ok || grace == nil || *grace != 0 {
+		t.Errorf("small-idle delete grace = %v, want 0", grace)
 	}
 
 	remaining := &corev1.PodList{}
