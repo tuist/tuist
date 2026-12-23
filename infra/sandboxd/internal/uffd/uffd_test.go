@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -142,7 +143,10 @@ func guest(sock string) error {
 		}
 	}
 	fmt.Println(hex.EncodeToString(hash.Sum(nil)))
-	return nil
+	// Stay alive until the parent closes stdin, as Firecracker outlives the
+	// guest's first reads: once the memory is gone, every install fails.
+	_, err = io.Copy(io.Discard, os.Stdin)
+	return err
 }
 
 type memSource struct {
@@ -242,6 +246,7 @@ func (r *run) touch(t *testing.T, what string) string {
 func (r *run) touchWith(t *testing.T, what string, ended <-chan struct{}) string {
 	t.Helper()
 	fmt.Fprintln(r.stdin, what)
+	r.stdin.Close()
 	waited := make(chan error, 1)
 	go func() { waited <- r.cmd.Wait() }()
 	select {
@@ -359,19 +364,8 @@ func TestTheFillWaitsWhileTheGuestWaitsOnAFault(t *testing.T) {
 		t.Fatalf("the fill read %d chunks while the guest waited on its fault", n)
 	}
 	released()
-	waited := make(chan error, 1)
-	go func() { waited <- r.cmd.Wait() }()
-	select {
-	case err := <-waited:
-		if err != nil {
-			t.Fatalf("guest: %v: %s", err, r.out)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatalf("guest still waiting on its memory: %+v", r.srv.Stats())
-	}
-	if got := strings.TrimSpace(r.out.String()); got != digest(src.data[at:at+pageSize]) {
-		t.Fatalf("guest read the wrong page")
-	}
+	// The guest stays up until its stdin closes, so the fill has memory to
+	// install into.
 	deadline := time.Now().Add(20 * time.Second)
 	for r.srv.Stats().Filled < 8 {
 		if time.Now().After(deadline) {
@@ -381,6 +375,10 @@ func TestTheFillWaitsWhileTheGuestWaitsOnAFault(t *testing.T) {
 	}
 	if s := r.srv.Stats(); s.Faulted != 1 || s.YieldWait < 100*time.Millisecond {
 		t.Fatalf("stats %+v, expected one faulted chunk and the fill's wait on it", s)
+	}
+	// Touching nothing more closes the guest's stdin, and it exits.
+	if got := r.touch(t, ""); got != digest(src.data[at:at+pageSize]) {
+		t.Fatalf("guest read the wrong page")
 	}
 }
 
