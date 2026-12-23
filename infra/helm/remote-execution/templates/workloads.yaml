@@ -138,7 +138,7 @@ spec:
       {{- end }}
       containers:
         - name: gateway
-          image: "{{ .Values.gateway.image }}:{{ .Values.gateway.tag }}"
+          image: "{{ .Values.gateway.image }}:{{ .Values.gateway.tag }}{{ with .Values.gateway.digest }}@{{ . }}{{ end }}"
           ports: [{name: grpc, containerPort: 50051}, {name: metrics, containerPort: 9090}]
           env:
             - {name: TUIST_URL, value: {{ $server | quote }}}
@@ -312,7 +312,7 @@ spec:
       {{- end }}
       initContainers:
         - name: template
-          image: "{{ .Values.workers.templateImage }}:{{ .Values.workers.templateTag }}"
+          image: "{{ .Values.workers.templateImage }}:{{ .Values.workers.templateTag }}{{ with .Values.workers.templateDigest }}@{{ . }}{{ end }}"
           env:
             - {name: TEMPLATE_NAME, value: bazel}
             - {name: TEMPLATE_TAG, value: {{ .Values.workers.templateTag | quote }}}
@@ -320,7 +320,7 @@ spec:
           volumeMounts: [{name: data, mountPath: /host}]
       containers:
         - name: sandboxd
-          image: "{{ .Values.workers.image }}:{{ .Values.workers.tag }}"
+          image: "{{ .Values.workers.image }}:{{ .Values.workers.tag }}{{ with .Values.workers.digest }}@{{ . }}{{ end }}"
           securityContext: {privileged: true}
           env:
             {{- if $vmm }}

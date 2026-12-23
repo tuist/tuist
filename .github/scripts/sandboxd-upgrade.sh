@@ -14,9 +14,10 @@ set -euo pipefail
 # a first rollout) replaces the Pod, which pauses its sandboxes as before.
 # A Pod on the current revision whose daemon loaded an older ConfigMap
 # (`sandboxd_config_info`) restarts the same way: the kubelet refreshes the
-# mounted file, but the daemon reads it only at startup. Its patch toggles
-# the image between `<tag>` and `<tag>@<digest it runs>`, the same image, so
-# the kubelet restarts the container for a spec change. A daemon that exited
+# mounted file, but the daemon reads it only at startup. Its patch names the
+# same image another way (`<tag>@<digest>` and `<tag>` or, when the DaemonSet
+# pins a digest, `<repository>@<digest>`), so the kubelet restarts the
+# container for a spec change. A daemon that exited
 # instead (a SIGTERM) would be restarted under the kubelet's crash back-off,
 # which holds the second restart within ten minutes for 10 s or more.
 #
@@ -103,6 +104,28 @@ log_lines() { k logs "$1" -c "$container" --since="${2:-10m}" 2>/dev/null || tru
 bare_image() {
   local ref=${1%@sha256:*}
   if [ "$ref" != "$1" ] && [[ ${ref##*/} == *:* ]]; then echo "$ref"; else echo "$1"; fi
+}
+
+# <repository>@<digest> of an image pinned by digest.
+digest_image() {
+  local ref=${1%@sha256:*}
+  if [[ ${ref##*/} == *:* ]]; then ref=${ref%:*}; fi
+  echo "$ref@${1##*@}"
+}
+
+# runs_wanted <Pod's image> <image ID it runs>: whether the Pod runs the
+# DaemonSet's image, however either names it. Against a pinned digest, a Pod
+# that names only the tag counts by the digest it runs, so the first deploy
+# that pins one restarts no daemon.
+runs_wanted() {
+  local image=$1 image_id=$2
+  if [[ $want_image != *@sha256:* ]]; then
+    [ "$(bare_image "$image")" = "$want_image" ]
+  elif [[ $image == *@sha256:* ]]; then
+    [ "$(digest_image "$image")" = "$(digest_image "$want_image")" ]
+  else
+    [ "$image" = "$(bare_image "$want_image")" ] && [ "${image_id##*@}" = "${want_image##*@}" ]
+  fi
 }
 
 lazy_count() {
@@ -313,12 +336,12 @@ for pass in first deferred; do
     # Same daemon image and a template that differs only in init containers
     # or NoSchedule tolerations: nothing to restart, so the Pod only moves to
     # the current revision.
-    if [ "$hash" != "$current_hash" ] && [ "$(bare_image "$image")" = "$want_image" ] && [ "$(have_spec "$hash")" = "$want_spec" ]; then
+    if [ "$hash" != "$current_hash" ] && runs_wanted "$image" "$image_id" && [ "$(have_spec "$hash")" = "$want_spec" ]; then
       echo "Adopting $pod on $node into revision $current_hash: only its init containers or NoSchedule tolerations differ"
       k patch pod "$pod" --type=merge -p "$(jq -cn --arg h "$current_hash" '{metadata: {labels: {"controller-revision-hash": $h}}}')" >/dev/null
       hash=$current_hash
     fi
-    if [ "$hash" = "$current_hash" ] && [ "$(bare_image "$image")" = "$want_image" ]; then
+    if [ "$hash" = "$current_hash" ] && runs_wanted "$image" "$image_id"; then
       loaded=$(loaded_config "$pod")
       if [ -z "$loaded" ]; then
         echo "::warning::$pod does not report the configuration it loaded; leaving it"
@@ -329,7 +352,9 @@ for pass in first deferred; do
       digest=${image_id##*@}
       if [ "$image" != "$want_image" ]; then
         restart_image=$want_image
-      elif [[ $want_image != *@* && $digest == sha256:* ]]; then
+      elif [[ $want_image == *@sha256:* ]]; then
+        restart_image=$(digest_image "$want_image")
+      elif [[ $digest == sha256:* ]]; then
         restart_image=$want_image@$digest
       else
         restart_image=""

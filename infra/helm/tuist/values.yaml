@@ -3394,10 +3394,16 @@ sandboxes:
   image:
     repository: ghcr.io/tuist/sandboxd
     tag: ""
+    # The digest whose provenance the deploy verified; nodes pull it, and the
+    # tag only names the version. Empty pulls the tag.
+    digest: ""
     pullPolicy: IfNotPresent
   templateImage:
     repository: ghcr.io/tuist/tuist-sandbox-template
     tag: ""
+    # Likewise for each image published under the tag: `default`, `ci`,
+    # `android`, `provider` and `claudeCodeProvider`.
+    digests: {}
     pullPolicy: IfNotPresent
   templateName: default
   # The CI-parity template (`ci`): the Linux runner image, through the

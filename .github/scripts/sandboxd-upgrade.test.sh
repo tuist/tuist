@@ -33,7 +33,8 @@ template() {
 # sum, default the ConfigMap's]; the
 # DaemonSet always wants daemon sha-new and vmm sha-vmm. NODE_TAINTS (a JSON
 # array) gives the Pod's node those taints; without it the node is unreadable.
-# POD_IMAGE overrides
+# WANT_IMAGE overrides the DaemonSet's daemon image (its Pod is then on the old
+# revision unless POD_HASH says new), POD_IMAGE
 # the Pod's daemon image, IMAGE_ID the image it runs (default
 # $repo@$digest), LAZY how many restores the daemon reports streaming disks
 # (one fewer on each read), BUSY how many sandboxes it holds (one fewer on
@@ -46,12 +47,14 @@ scenario() {
   want=$(template sha-new sha-vmm "${WANT_INIT:-}")
   [ -z "${WANT_TOLERATIONS:-}" ] || want=$(jq -c --argjson t "$WANT_TOLERATIONS" '.spec.tolerations = $t' <<< "$want")
   have=$(template "$1" "$2" "${HAVE_INIT:-}")
+  [ -z "${WANT_IMAGE:-}" ] || want=$(jq -c --arg i "$WANT_IMAGE" '.spec.containers[0].image = $i' <<< "$want")
   jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
   jq -n --argjson old "$have" --argjson new "$want" '{items: [
     {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: ($old + {"$patch": "replace"})}}},
     {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: ($new + {"$patch": "replace"})}}}]}' > "$state/revisions.json"
   local hash=old
   [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && [ -z "${WANT_TOLERATIONS:-}" ] && hash=new
+  [ -z "${WANT_IMAGE:-}" ] || hash=${POD_HASH:-old}
   [ -n "${POD_IMAGE:-}" ] && have=$(jq -c --arg i "$POD_IMAGE" '.spec.containers[0].image = $i' <<< "$have")
   jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" '{items: [
     {metadata: {name: "sandboxd-x", labels: {"controller-revision-hash": $h}}, spec: ($t.spec + {nodeName: "node-1"}),
@@ -194,6 +197,41 @@ check "the next config-only restart patches the digest away again" \
 POD_IMAGE=$repo:sha-new@$digest scenario sha-new sha-vmm yes
 check "a Pod running its image by digest is current" \
   '! grep -qE "^(delete|patch|annotate)" "$state/calls"'
+
+# The DaemonSet pins the digest its deploy verified (WANT_IMAGE).
+pinned=$repo:sha-new@$digest
+other=sha256:$(printf 'e%.0s' $(seq 64))
+WANT_IMAGE=$pinned POD_IMAGE=$repo:sha-new scenario sha-new sha-vmm yes
+check "the first deploy that pins the digest a Pod already runs only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_IMAGE=$repo:sha-new@$other POD_IMAGE=$repo:sha-new scenario sha-new sha-vmm yes
+check "a Pod whose tag served another image than the pinned one is upgraded in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new@$other" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned IMAGE_ID="" POD_IMAGE=$repo:sha-new scenario sha-new sha-vmm yes
+check "a Pod that does not report its digest is upgraded in place to the pinned one" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$pinned" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$repo:sha-old@$other scenario sha-old sha-vmm yes
+check "a daemon change between pinned images patches the Pod in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$pinned" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$pinned POD_HASH=new scenario sha-new sha-vmm yes "$stale"
+check "a config-only restart of a pinned Pod drops the tag and keeps the digest" \
+  '[ ! -e "$state/killed" ] && jq -e --arg i "$repo@$digest" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$repo@$digest POD_HASH=new scenario sha-new sha-vmm yes "$stale"
+check "the next config-only restart of a pinned Pod names the tag again" \
+  '[ ! -e "$state/killed" ] && jq -e --arg i "$pinned" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$repo@$digest POD_HASH=new scenario sha-new sha-vmm yes
+check "a pinned Pod running its image without the tag is current" \
+  '! grep -qE "^(delete|patch|annotate)" "$state/calls"'
+
+POD_IMAGE=$pinned scenario sha-old sha-vmm yes
+check "going back to a DaemonSet without a digest keeps a Pod that runs the same tag" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
 
 IMAGE_ID="" scenario sha-new sha-vmm yes "$stale"
 check "without the running digest, a config-only change falls back to a SIGTERM" \

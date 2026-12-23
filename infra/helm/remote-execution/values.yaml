@@ -24,6 +24,9 @@ gateway:
   replicas: 2
   image: ghcr.io/tuist/tuist-remote-execution
   tag: ""
+  # The digest whose provenance the deploy verified; nodes pull it, and the
+  # tag only names the version. Empty pulls the tag. Likewise below.
+  digest: ""
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
@@ -47,8 +50,10 @@ gateway:
 workers:
   image: ghcr.io/tuist/sandboxd
   tag: ""
+  digest: ""
   templateImage: ghcr.io/tuist/tuist-sandbox-template
   templateTag: ""
+  templateDigest: ""
   perNodeConcurrency: 4
   # Opt into native link/address/route setup after qualifying the daemon image.
   # Both backends retain fresh namespaces and the same firewall/teardown path.

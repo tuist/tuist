@@ -305,10 +305,10 @@ environment.
             - name: TUIST_AMP_PROVIDER_URL
               value: {{ .Values.ampOrbProvider.url | quote }}
             - name: TUIST_AMP_PROVIDER_IMAGE
-              value: {{ printf "%s:%s-provider" .Values.ampOrbProvider.image.repository .Values.sandboxes.templateImage.tag | quote }}
+              value: "{{ .Values.ampOrbProvider.image.repository }}:{{ .Values.sandboxes.templateImage.tag }}-provider{{ with (.Values.sandboxes.templateImage.digests | default dict).provider }}@{{ . }}{{ end }}"
             # Claude Code orchestrators share the provider namespace and identity review.
             - name: TUIST_CLAUDE_CODE_PROVIDER_IMAGE
-              value: {{ printf "%s:%s-claude-code-provider" .Values.ampOrbProvider.image.repository .Values.sandboxes.templateImage.tag | quote }}
+              value: "{{ .Values.ampOrbProvider.image.repository }}:{{ .Values.sandboxes.templateImage.tag }}-claude-code-provider{{ with (.Values.sandboxes.templateImage.digests | default dict).claudeCodeProvider }}@{{ . }}{{ end }}"
             - name: TUIST_AMP_PROVIDER_NODE_SELECTOR
               value: {{ .Values.ampOrbProvider.nodeSelector | toJson | quote }}
             {{- end }}

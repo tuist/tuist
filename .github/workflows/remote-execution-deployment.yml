@@ -180,53 +180,64 @@ jobs:
       # Every sandbox image this deploy rolls out must carry the build
       # provenance attestation that sandbox-image.yml or sandboxd-image.yml
       # signed when it pushed it, so an image pushed under the tag by anything
-      # else does not reach the nodes. Overlapping runs reuse a tag before the
-      # run that pushed it has signed it, hence the wait. A tag published
-      # before attestations existed (rollbacks to it) can be allowed in the
-      # SANDBOX_UNATTESTED_IMAGE_TAGS repository variable, space-separated,
-      # which only admins can set.
+      # else does not reach the nodes. The deploy then pins the digests this
+      # step verified: nodes pull later, when the tag may name another image.
+      # Overlapping runs reuse a tag before the run that pushed it has signed
+      # it, hence the wait. A tag published before attestations existed
+      # (rollbacks to it) can be allowed in the SANDBOX_UNATTESTED_IMAGE_TAGS
+      # repository variable, space-separated, which only admins can set; it
+      # deploys by tag.
       - name: Verify sandbox image provenance
         env:
           GH_TOKEN: ${{ github.token }}
           UNATTESTED_TAGS: ${{ vars.SANDBOX_UNATTESTED_IMAGE_TAGS }}
           ENVIRONMENT: ${{ inputs.environment }}
-          # Environments listed (space-separated) in this repository variable
-          # fail the deploy on a missing attestation; others only warn. Roll
-          # out canary, then production; clearing it reverts at once.
-          ENFORCE: ${{ contains(format(' {0} ', vars.SANDBOX_PROVENANCE_ENFORCE), format(' {0} ', inputs.environment)) }}
         run: |
           set -euo pipefail
-          level=$([ "$ENFORCE" = true ] && echo error || echo warning)
-          # Only an enforcing check waits for a late signature: tags published
-          # before attestations existed would hold every reporting deploy.
-          if [ "$ENFORCE" = true ]; then deadline=$((SECONDS + 300)); else deadline=$SECONDS; fi
+          deadline=$((SECONDS + 300))
           # Production only accepts images signed by a run on main.
           ref_args=()
           if [ "$ENVIRONMENT" = production ]; then ref_args=(--source-ref refs/heads/main); fi
           error_file=$(mktemp)
           failed=0
+          # Sets `digest` to the digest gh resolved the tag to and verified, or
+          # leaves it empty.
           verify() {
-            local image=ghcr.io/$1 workflow=$2 tag=$3
+            local image=ghcr.io/$1 workflow=$2 tag=$3 attested
+            digest=""
             if [[ " ${UNATTESTED_TAGS:-} " == *" $tag "* ]]; then
               echo "::warning::$image: provenance not checked, $tag is in SANDBOX_UNATTESTED_IMAGE_TAGS"
               return 0
             fi
-            until gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$workflow" "${ref_args[@]}" >/dev/null 2>"$error_file"; do
+            until attested=$(gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$workflow" "${ref_args[@]}" --format json 2>"$error_file"); do
               if (( SECONDS >= deadline )); then
                 cat "$error_file" >&2
-                echo "::$level::$image has no build provenance attestation signed by $workflow"
+                echo "::error::$image has no build provenance attestation signed by $workflow"
                 failed=1
                 return 0
               fi
               sleep 20
             done
-            echo "$image: provenance signed by $workflow"
+            # The attest jobs sign one image per attestation, so the subject
+            # is the image gh checked; anything else is ambiguous.
+            digest=$(jq -r '[.[].verificationResult.statement.subject[].digest.sha256] | unique
+              | if length == 1 then "sha256:\(.[0])" else "" end' <<< "$attested")
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::$image: its attestation does not name exactly one image digest"
+              digest=""
+              failed=1
+              return 0
+            fi
+            echo "$image: provenance signed by $workflow for $digest"
           }
           verify "tuist/tuist-sandbox-template:$TEMPLATE_IMAGE_TAG" sandbox-image.yml "$TEMPLATE_IMAGE_TAG"
+          echo "TEMPLATE_IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
           verify "tuist/tuist-remote-execution:$TEMPLATE_IMAGE_TAG" sandbox-image.yml "$TEMPLATE_IMAGE_TAG"
+          echo "GATEWAY_IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
           verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
-          if [ "$failed" = 1 ] && [ "$ENFORCE" = true ]; then exit 1; fi
+          echo "SANDBOXD_IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
+          [ "$failed" = 0 ] || exit 1
       # The deployed ref can predate the action, so check it out from the
       # workflow's own commit.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -281,6 +292,9 @@ jobs:
             --set gateway.tag="$TEMPLATE_IMAGE_TAG" \
             --set workers.templateTag="$TEMPLATE_IMAGE_TAG" \
             --set workers.tag="$SANDBOXD_IMAGE_TAG" \
+            --set gateway.digest="$GATEWAY_IMAGE_DIGEST" \
+            --set workers.templateDigest="$TEMPLATE_IMAGE_DIGEST" \
+            --set workers.digest="$SANDBOXD_IMAGE_DIGEST" \
             --force-conflicts \
             --atomic --timeout 20m --wait=legacy
       # The chart's vmm container holds the VMs while the daemon container
@@ -330,7 +344,7 @@ jobs:
         if: env.WORKERS_IN_PLACE != 'true' && inputs.replace_workers && inputs.environment != 'production'
         run: |
           set -euo pipefail
-          want_image="$(yq '.workers.image // "ghcr.io/tuist/sandboxd"' "$HELM_CHART_PATH/values.yaml"):$SANDBOXD_IMAGE_TAG"
+          want_image="$(yq '.workers.image // "ghcr.io/tuist/sandboxd"' "$HELM_CHART_PATH/values.yaml"):$SANDBOXD_IMAGE_TAG${SANDBOXD_IMAGE_DIGEST:+@$SANDBOXD_IMAGE_DIGEST}"
           stale=$(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" -o json | jq -r \
             --arg image "$want_image" --arg tag "$TEMPLATE_IMAGE_TAG" '
             .items[]

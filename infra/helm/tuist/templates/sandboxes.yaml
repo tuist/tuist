@@ -9,6 +9,16 @@
 {{- if not $templateTag }}
 {{- fail "sandboxes.templateImage.tag is required: the tag names the guest template version on every node. Pin a sha-<git-sha> tag built by sandbox-image.yml." }}
 {{- end }}
+{{- /* What nodes pull: the tag, plus the digest the deploy verified for it. */}}
+{{- $imageVersion := $imageTag }}
+{{- with .Values.sandboxes.image.digest }}
+{{- $imageVersion = printf "%s@%s" $imageTag . }}
+{{- end }}
+{{- $templateDigests := .Values.sandboxes.templateImage.digests | default dict }}
+{{- $templateVersion := $templateTag }}
+{{- with $templateDigests.default }}
+{{- $templateVersion = printf "%s@%s" $templateTag . }}
+{{- end }}
 {{- if not .Values.sandboxes.nodePools }}
 {{- fail "sandboxes.nodePools is required: restrict the privileged DaemonSet to the bare-metal pools that run sandboxes" }}
 {{- end }}
@@ -159,9 +169,9 @@ with new configuration (a Pod's environment cannot change).
 */}}
 {{- $vmm := .Values.sandboxes.vmm.enabled }}
 {{- $inPlace := and $vmm .Values.sandboxes.vmm.inPlaceUpgrades }}
-{{- $vmmImageTag := .Values.sandboxes.vmm.image.tag | default $imageTag }}
+{{- $vmmImageVersion := .Values.sandboxes.vmm.image.tag | default $imageVersion }}
 {{- $encrypted := .Values.sandboxes.encryptedData.enabled }}
-{{- $dataKeyImageTag := .Values.sandboxes.encryptedData.image.tag | default $imageTag }}
+{{- $dataKeyImageVersion := .Values.sandboxes.encryptedData.image.tag | default $imageVersion }}
 {{- $dataKeyPublic := .Values.sandboxes.encryptedData.keyServicePublicKey | default .Values.kuraVolumesCSI.keyServicePublicKey }}
 {{- if and .Values.sandboxes.encryptedData.rollout.enabled (or (not $encrypted) (not .Values.sandboxes.encryptedData.nodeLabel)) }}
 {{- fail "sandboxes.encryptedData.rollout needs encryptedData.enabled and a nodeLabel." }}
@@ -277,6 +287,20 @@ metadata:
 data:
   config.env: |
     {{- $configData | nindent 4 }}
+  {{- /* The digests of the on-demand templates' images, which sandboxd rereads
+  (internal/template, ImageDigests). Kept out of config.env, whose hash
+  restarts the daemons: these change with every template tag. */}}
+  {{- $installableDigests := "" }}
+  {{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand $templateDigests.ci }}
+  {{- $installableDigests = printf "%s%s%s %s\n" $installableDigests $templateTag .Values.sandboxes.ciTemplate.tagSuffix $templateDigests.ci }}
+  {{- end }}
+  {{- if and .Values.sandboxes.androidTemplate.enabled $templateDigests.android }}
+  {{- $installableDigests = printf "%s%s%s %s\n" $installableDigests $templateTag .Values.sandboxes.androidTemplate.tagSuffix $templateDigests.android }}
+  {{- end }}
+  {{- with $installableDigests }}
+  template-digests: |
+    {{- . | nindent 4 }}
+  {{- end }}
   {{- if $internalTLS }}
   server-ca.crt: {{ get (include "tuist.internalTLSData" . | fromJson) "ca.crt" | quote }}
   {{- end }}
@@ -392,7 +416,7 @@ spec:
           # Its own tag, not vmm's: sandboxd-upgrade.sh leaves running Pods
           # alone when only init containers change, so moving this never
           # moves vmm or restarts a sandbox. It runs on the Pod's next start.
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           # With encryptedData.nodeLabel set, only nodes labeled
           # <nodeLabel>=true create the volume; a node that already has one
@@ -445,7 +469,7 @@ spec:
         # grants keep their daemon image, and with it their running sandboxes.
         - name: cache-image-dir
           # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command: ["mkdir", "-p", "-m", "0700", "/data/sandboxes/cache-images"]
           volumeMounts:
@@ -454,7 +478,7 @@ spec:
       {{- end }}
       containers:
         - name: sandboxd
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $imageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $imageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           env:
             - name: NODE_NAME
@@ -703,7 +727,7 @@ spec:
         # namespaces and lazy-disk mounts without propagating any mount to
         # the host. See infra/sandboxd/AGENTS.md, "Process model".
         - name: vmm
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command: ["/usr/local/bin/vmm"]
           env:
@@ -874,7 +898,7 @@ spec:
         # one: a node emptied to opt in, until its volume is mounted,
         # whichever Pod starts first.
         - name: wait-for-encrypted-data
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command:
             - /bin/sh
@@ -895,7 +919,7 @@ spec:
               mountPropagation: HostToContainer
         {{- end }}
         - name: template
-          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}"
+          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
           env:
             - name: TEMPLATE_TAG
@@ -914,7 +938,7 @@ spec:
         # tag. The daemon serves it to creates that name it and prunes its
         # older tags itself; the default template stays what creates get.
         - name: ci-template
-          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}{{ .Values.sandboxes.ciTemplate.tagSuffix }}"
+          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}{{ .Values.sandboxes.ciTemplate.tagSuffix }}{{ with $templateDigests.ci }}@{{ . }}{{ end }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
           env:
             - name: TEMPLATE_TAG
@@ -933,7 +957,7 @@ spec:
         # Keeps the Pod, and with it the installed version, until the next
         # template upgrade replaces it.
         - name: installed
-          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}"
+          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
           command: ["/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"]
           resources:

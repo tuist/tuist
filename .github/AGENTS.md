@@ -192,19 +192,18 @@ zips), `atlas/mise.toml`, `atlas/mise.lock`,
 (GitHub build provenance) in a separate `attest` job, so the OIDC token that
 signs is never in the build job. Both deploy workflows run "Verify sandbox image
 provenance" before they touch a cluster: each image the deploy rolls out must
-be signed by the publishing workflow. Every caller up to the cascade must grant
-`id-token: write` and `attestations: write`, or GitHub refuses the run. A tag
-published before attestations existed can be allowed through the
-`SANDBOX_UNATTESTED_IMAGE_TAGS` repository variable. Production accepts only
+be signed by the publishing workflow, in every environment, and the step hands
+the digests it verified to the charts, so nodes pull those whatever the tag
+names later. The `vmm` images are not covered: values pin them by tag. Every
+caller up to the cascade must grant `id-token: write` and
+`attestations: write`, or GitHub refuses the run. A tag published before
+attestations existed can be allowed through the
+`SANDBOX_UNATTESTED_IMAGE_TAGS` repository variable; it deploys by tag. Production accepts only
 images signed by a run on main (`--source-ref`). The deploy workflows grant
-`attestations: read` for the check. The step's `ENFORCE` decides whether a
-missing attestation fails the deploy (after waiting up to five minutes for a
-late signature) or only warns at once. It is true for the environments listed,
-space-separated, in the `SANDBOX_PROVENANCE_ENFORCE` repository variable: roll
-out canary, then production, and clear the variable to revert without a
-deploy. A failed `attest` job does not fail its publisher (`continue-on-error`);
-an enforcing deploy then stops on the unsigned image. Re-run the failed attest
-job, not the whole workflow: a full re-run reuses the pushed tag and signs
+`attestations: read` for the check. A missing attestation fails the deploy
+after waiting up to five minutes for a late signature. A failed `attest` job
+does not fail its publisher (`continue-on-error`); the deploy then stops on
+the unsigned image. Re-run the failed attest job, not the whole workflow: a full re-run reuses the pushed tag and signs
 nothing, which leaves allowlisting or deleting the tag.
 
 ## Server production deployment

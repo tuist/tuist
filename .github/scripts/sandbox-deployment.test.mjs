@@ -371,9 +371,98 @@ test('publishers attest every image they push, and deploys verify the images the
     assert.ok(verify >= 0 && (kubeconfig < 0 || verify < kubeconfig), name);
     for (const image of images) assert.match(steps[verify].run, new RegExp(`verify "tuist/${image}`), `${name} ${image}`);
     assert.match(steps[verify].run, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/\$workflow"/);
-    assert.equal(steps[verify].env.ENFORCE,
-      "${{ contains(format(' {0} ', vars.SANDBOX_PROVENANCE_ENFORCE), format(' {0} ', inputs.environment)) }}", name);
   }
+});
+
+const digestOf = (char) => `sha256:${char.repeat(64)}`;
+
+// Runs a deploy workflow's verify step with a gh that attests what `attested`
+// (reference without ghcr.io/tuist/ to digests) names.
+function verifyImages(t, name, attested, overrides = {}) {
+  const dir = fixture(t);
+  writeFileSync(join(dir, 'attested.json'), JSON.stringify(attested));
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+echo "$*" >> "${dir}/calls"
+jq -ce --arg ref "\${3#oci://ghcr.io/tuist/}" '.[$ref] // empty
+  | map({verificationResult: {statement: {subject: [{digest: {sha256: ltrimstr("sha256:")}}]}}})' "${dir}/attested.json"
+`, { mode: 0o755 });
+  const step = workflow(name).jobs.deploy.steps.find((s) => s.name === 'Verify sandbox image provenance');
+  writeFileSync(join(dir, 'env'), '');
+  // A deadline already passed: an unsigned image fails without the wait.
+  const result = spawnSync('bash', ['-c', step.run.replace('SECONDS + 300', 'SECONDS')], {
+    cwd: root,
+    env: {
+      ...env, PATH: `${dir}:${env.PATH}`, GITHUB_ENV: join(dir, 'env'), GITHUB_REPOSITORY: 'tuist/tuist',
+      HELM_CHART_PATH: 'infra/helm/tuist', ENVIRONMENT: 'production', UNATTESTED_TAGS: '',
+      SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-aaaaaaaaaaaa', TEMPLATE_IMAGE_TAG: 'sha-aaaaaaaaaaaa', SANDBOXD_IMAGE_TAG: 'sha-bbbbbbbbbbbb',
+      ...overrides,
+    },
+    encoding: 'utf8',
+  });
+  const exported = Object.fromEntries(readFileSync(join(dir, 'env'), 'utf8').trim().split('\n').filter(Boolean)
+    .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  return { ...result, exported, calls: () => readFileSync(join(dir, 'calls'), 'utf8') };
+}
+
+const attestedImages = {
+  'tuist-sandbox-template:sha-aaaaaaaaaaaa': [digestOf('1')],
+  'tuist-sandbox-template:sha-aaaaaaaaaaaa-ci': [digestOf('2')],
+  'tuist-sandbox-template:sha-aaaaaaaaaaaa-provider': [digestOf('3')],
+  'tuist-sandbox-template:sha-aaaaaaaaaaaa-claude-code-provider': [digestOf('4')],
+  // Signed twice, as when a failed attest job is re-run.
+  'tuist-sandbox-template:sha-aaaaaaaaaaaa-android': [digestOf('5'), digestOf('5')],
+  'tuist-remote-execution:sha-aaaaaaaaaaaa': [digestOf('6')],
+  'sandboxd:sha-bbbbbbbbbbbb': [digestOf('7')],
+};
+
+test('deploys hand on the digests whose provenance they verified', (t) => {
+  const server = verifyImages(t, 'server-deployment.yml', attestedImages);
+  assert.equal(server.status, 0, server.stdout + server.stderr);
+  assert.deepEqual(JSON.parse(server.exported.SANDBOX_TEMPLATE_IMAGE_DIGESTS), {
+    default: digestOf('1'), ci: digestOf('2'), provider: digestOf('3'), claudeCodeProvider: digestOf('4'), android: digestOf('5'),
+  });
+  assert.equal(server.exported.SANDBOXD_IMAGE_DIGEST, digestOf('7'));
+  assert.match(server.calls(), /sandboxd-image\.yml --source-ref refs\/heads\/main/);
+  const execution = verifyImages(t, 'remote-execution-deployment.yml', attestedImages);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  assert.deepEqual(execution.exported, {
+    TEMPLATE_IMAGE_DIGEST: digestOf('1'), GATEWAY_IMAGE_DIGEST: digestOf('6'), SANDBOXD_IMAGE_DIGEST: digestOf('7'),
+  });
+});
+
+test('deploys stop on an unsigned or ambiguous image in every environment', (t) => {
+  for (const name of ['server-deployment.yml', 'remote-execution-deployment.yml']) {
+    for (const environment of ['staging', 'canary', 'production']) {
+      for (const sandboxd of [undefined, [digestOf('7'), digestOf('8')]]) {
+        const result = verifyImages(t, name, { ...attestedImages, 'sandboxd:sha-bbbbbbbbbbbb': sandboxd }, { ENVIRONMENT: environment });
+        assert.equal(result.status, 1, `${name} ${environment}`);
+        assert.match(result.stdout, /::error::ghcr\.io\/tuist\/sandboxd:sha-bbbbbbbbbbbb/);
+      }
+    }
+    // Allowed by hand: deploys, by tag.
+    const allowed = verifyImages(t, name, { ...attestedImages, 'sandboxd:sha-bbbbbbbbbbbb': undefined }, { UNATTESTED_TAGS: 'sha-c sha-bbbbbbbbbbbb' });
+    assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
+    assert.equal(allowed.exported.SANDBOXD_IMAGE_DIGEST, '');
+  }
+});
+
+test('remote execution pulls the verified digests and still renders without them', () => {
+  const chart = join(root, 'infra/helm/remote-execution');
+  const upgrade = workflow('remote-execution-deployment.yml').jobs.deploy.steps.find((s) => s.name === 'helm upgrade --install').run;
+  const sets = [...upgrade.matchAll(/--set (\S+)="\$(\w+)"/g)].map(([, key, variable]) => [key, variable]);
+  const render = (values) => {
+    const result = spawnSync('helm', ['template', 'remote-execution', chart, '--namespace', 'tuist-sandboxes',
+      '-f', `${chart}/values-managed-production.yaml`, '-f', `${chart}/values-ci.yaml`,
+      ...sets.flatMap(([key, variable]) => ['--set', `${key}=${values[variable] ?? ''}`])], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.match(/image: "?ghcr\.io\/tuist\/[^"\s]+/g).map((image) => image.replace(/image: "?ghcr\.io\/tuist\//, ''));
+  };
+  const tags = { TEMPLATE_IMAGE_TAG: 'sha-aaaaaaaaaaaa', SANDBOXD_IMAGE_TAG: 'sha-bbbbbbbbbbbb' };
+  const byTag = render(tags);
+  assert.ok(byTag.includes('sandboxd:sha-bbbbbbbbbbbb') && byTag.every((image) => !image.includes('@')), byTag.join());
+  const pinned = render({ ...tags, TEMPLATE_IMAGE_DIGEST: digestOf('1'), GATEWAY_IMAGE_DIGEST: digestOf('6'), SANDBOXD_IMAGE_DIGEST: digestOf('7') });
+  for (const image of [`tuist-sandbox-template:sha-aaaaaaaaaaaa@${digestOf('1')}`, `tuist-remote-execution:sha-aaaaaaaaaaaa@${digestOf('6')}`,
+    `sandboxd:sha-bbbbbbbbbbbb@${digestOf('7')}`]) assert.ok(pinned.includes(image), image);
 });
 
 test('the template publisher exercises a new guest before pushing it', () => {
@@ -410,13 +499,17 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     const deploy = workflow('server-deployment.yml').jobs.deploy;
     const shell = deploy.steps.find((s) => s.name === 'helm upgrade --install').run;
     // Execute the workflow's actual selector and tag helper against Helm output.
-    const selector = shell.slice(shell.indexOf('sandbox_namespace='), shell.indexOf('rm -f "$registry_render"'));
+    const selector = shell.slice(shell.indexOf('sandbox_namespace='), shell.indexOf('rm -f "$registry_render"')).replaceAll('.kube-oidc/', '');
     assert.ok(selector.length > 0);
-    const selected = spawnSync('bash', ['-euc', 'add_set() { printf "%s=%s\\n" "$1" "$2"; }\nvmm_render_sets=()\n' + selector], {
+    const select = (overrides) => spawnSync('bash', ['-euc', 'add_set() { printf "%s=%s\\n" "$1" "$2"; }\nvmm_render_sets=()\n' + selector], {
       cwd: root,
-      env: { ...env, registry_render: rendered, GITHUB_ENV: join(dir, 'github-env'), SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-abcdef012345', SANDBOXD_IMAGE_TAG: 'sha-0123456789ab' },
+      env: {
+        ...env, registry_render: rendered, GITHUB_ENV: join(dir, 'github-env'), HELM_RELEASE_NAME: 'custom', NAMESPACE: `tuist-${overlay}`,
+        SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-abcdef012345', SANDBOXD_IMAGE_TAG: 'sha-0123456789ab', ...overrides,
+      },
       encoding: 'utf8',
     });
+    const selected = select({});
     assert.equal(selected.status, 0, selected.stderr);
     if (environment === 'disabled') {
       assert.equal(selected.stdout, '');
@@ -440,5 +533,48 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     for (const pin of pins) assert.match(pin, /"sha-abcdef012345"$/);
     assert.doesNotMatch(daemon, /name: TEMPLATE_TAG\b/);
     assert.match(updated.stdout, /image: "ghcr.io\/tuist\/sandboxd:sha-0123456789ab"/);
+    assert.doesNotMatch(updated.stdout, /template-digests/);
+
+    // With the digests the provenance step verified, nodes pull those.
+    const digests = { default: digestOf('1'), ci: digestOf('2'), provider: digestOf('3'), claudeCodeProvider: digestOf('4'), android: digestOf('5') };
+    const pinned = select({ SANDBOX_TEMPLATE_IMAGE_DIGESTS: JSON.stringify(digests), SANDBOXD_IMAGE_DIGEST: digestOf('7') });
+    assert.equal(pinned.status, 0, pinned.stderr);
+    const pinnedSets = pinned.stdout.trim().split('\n');
+    const render = spawnSync('helm', [...args, ...pinnedSets.flatMap((set) => ['--set', set])], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    assert.equal(render.status, 0, render.stderr);
+    const template = 'ghcr.io/tuist/tuist-sandbox-template:sha-abcdef012345';
+    assert.ok(render.stdout.includes(`image: "${template}@${digests.default}"`));
+    assert.ok(!render.stdout.includes(`"${template}"`));
+    assert.ok(render.stdout.includes(`image: "ghcr.io/tuist/sandboxd:sha-0123456789ab@${digestOf('7')}"`));
+    assert.ok(!render.stdout.includes('"ghcr.io/tuist/sandboxd:sha-0123456789ab"'));
+    if (/TUIST_AMP_PROVIDER_IMAGE/.test(render.stdout)) {
+      assert.ok(render.stdout.includes(`value: "${template}-provider@${digests.provider}"`));
+      assert.ok(render.stdout.includes(`value: "${template}-claude-code-provider@${digests.claudeCodeProvider}"`));
+    }
+    // sandboxd learns the on-demand templates' digests from the ConfigMap,
+    // outside config.env, whose hash restarts the daemons.
+    const config = (output) => output.split(/^---$/m).find((doc) => /kind: ConfigMap/.test(doc) && /name: custom-tuist-sandboxd-config$/m.test(doc));
+    assert.match(config(render.stdout), new RegExp(`template-digests: \\|\\s+sha-abcdef012345-ci ${digests.ci}\n`));
+    assert.equal(config(render.stdout).includes(`sha-abcdef012345-android ${digests.android}`), environment !== 'canary');
+    const loaded = (output) => config(output).match(/config\.env: \|\n((?: {4}.*\n|\s*\n)+)/)[1].trim();
+    assert.equal(loaded(render.stdout), loaded(updated.stdout));
+
+    // A server-only deploy names no sandbox tags: the live ones stay, with
+    // the digests their own deploy pinned, and only those.
+    writeFileSync(join(dir, 'kubectl'), `#!/bin/sh
+case "$*" in
+  *sandboxd-template*) echo "${template}@${digests.default}" ;;
+  *sandboxd*) echo "ghcr.io/tuist/sandboxd:sha-0123456789ab$DAEMON_DIGEST" ;;
+esac
+`, { mode: 0o755 });
+    writeFileSync(join(dir, 'helm'), `#!/bin/sh
+[ "$1 $2" = "get values" ] && echo '${JSON.stringify({ sandboxes: {
+    templateImage: { tag: 'sha-abcdef012345', digests } } })}'
+`, { mode: 0o755 });
+    for (const daemonDigest of ['', `@${digestOf('7')}`]) {
+      const live = select({ PATH: `${dir}:${env.PATH}`, SANDBOX_TEMPLATE_IMAGE_TAG: '', SANDBOXD_IMAGE_TAG: '', DAEMON_DIGEST: daemonDigest });
+      assert.equal(live.status, 0, live.stderr);
+      assert.deepEqual(live.stdout.trim().split('\n'), pinnedSets.filter((set) => daemonDigest || !set.startsWith('sandboxes.image.digest=')));
+    }
   });
 }
