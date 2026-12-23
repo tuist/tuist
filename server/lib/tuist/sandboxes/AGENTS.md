@@ -2099,6 +2099,41 @@ socket, the poller and the caller share a replica:
   views on its Mac were active in the last 5 minutes, since six full-size
   streams saturate the Mac's encoder. Reopening a view that already serves
   skips the wait exec.
+  Density at full packing (staging, 2026-12-22, rack host b01, iOS 27.3
+  iPhone 18 Pro, measured from an orb through the staging ports gateway with
+  `infra/simstream/tools/lat.mjs`'s method, 35–40 taps per run): tap to first
+  changed frame was 75–80 ms p50 and 84–99 ms p90 on an idle Mac, and the
+  same (76 / 89 ms) with three other simulators each streaming a full-screen
+  canvas animation at 60 fps. Rendering alone loads a Mac lightly (load
+  average about 7). Only CPU saturation hurts: with three simulators each
+  pinning two cores in Web Workers (0.4% idle), taps took 138 ms p50, 248 ms
+  p90 and 386 ms max, and the three streams fell from 60 to 38 fps. Two
+  simulator VMs on one host, four simulators each, six animated streams split
+  between them: every stream held 58–59 fps (6–9 Mbit/s each) and taps took
+  80 and 94 ms p50 (99 and 109 ms p90), so the VMs do not starve each other's
+  encoder at four simulators each. A Mac with four booted simulators sits at
+  24 GB used with about 11 GB in the compressor and no swap. Four creates at
+  once on one Mac hit a load average of 180–265 for about two minutes and took
+  41–67 s to `ready`. That run predates packing onto a booting Mac: three
+  of the four creates each tried to boot a Mac of their own and, with one
+  rack slot free, answered `fleet_busy`.
+  Android density is set by disk, not memory or CPU: an emulator host
+  reserves about 48 GiB of a node's sandbox disk budget (16 GiB workspace,
+  8 GiB memory image, the 24 GiB android rootfs and overhead), so a
+  production 32 vCPU / 128 GiB runner node (`diskGiB: 280`) holds at most 5
+  on an otherwise empty node, against 7 by its 64 GiB memory carve-out and 8
+  by its 16-core CPU ceiling, and Orbs share all three. Staging's node
+  (`diskGiB: 60`, a 48.3 GB budget) holds none, so every staging Android
+  create answers `fleet_busy`. One production emulator (2026-12-22, Android
+  14 `pixel_7` under `swiftshader_indirect`, 720x1600 stream, measured from an
+  orb through the ports gateway) streamed about 54 changed frames per second
+  (57 sent, 12 Mbit/s) through a loop of drawer swipes and Home presses, and
+  sent nothing while idle. A tap on a home screen icon reached the first
+  changed frame in 145 ms p50 and 164 ms p90; a swipe's first frame arrived
+  124 ms p50 after touch-down. The adb-backed device tools, timed through the
+  MCP server, took about 460 ms for a tap, 1.2 s for a screenshot and 2.4 s
+  for the UI tree. The create claimed a warm emulator and answered `ready` in
+  0.65 s; cold create to ready on a 4 vCPU / 8 GiB host was not measured.
   Device input and the accessibility tree of an iOS simulator go through its
   resident helper first: `simstream agent` on the simulator's `helper_port`
   (3400–3499), which the create script installs as a launch agent in the
