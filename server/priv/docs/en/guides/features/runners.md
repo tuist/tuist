@@ -140,5 +140,5 @@ Put together:
 
 - **Shared across every environment.** The runner reads and writes the same cache as your developer machines, CI, and coding agents, so work done anywhere warms the cache everywhere.
 - **Colocated with the compute.** Cache traffic stays on the internal network next to the runner, not over a public ingress.
-- **Snapshots stay on the rack.** <.localized_link href="/guides/features/snapshots">Snapshot</.localized_link> uploads and baselines stay on the same private network as the runner.
+- **Snapshots can use the runners' storage.** <.localized_link href="/guides/features/snapshots">Snapshot</.localized_link> images can be uploaded to and downloaded from the runners' own storage, once we turn it on for your account.
 - **One system, not bolted-on.** Caching, <.localized_link href="/guides/features/selective-testing">selective testing</.localized_link>, <.localized_link href="/guides/features/test-sharding">test sharding</.localized_link>, and <.localized_link href="/guides/features/build-insights">build insights</.localized_link> all run against the same project and account, so the runner isn't a separate silo of build data.
