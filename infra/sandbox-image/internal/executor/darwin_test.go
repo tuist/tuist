@@ -13,7 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
@@ -175,6 +177,33 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 		}
 	})
 
+	t.Run("shares a project's files with its later actions", func(t *testing.T) {
+		content := fmt.Sprintf("module %d\n", time.Now().UnixNano())
+		if _, code, finished, err := runConfined(request{}, "printf '"+strings.TrimSuffix(content, "\n")+"\\n' > out", nil); err != nil || code != 0 || finished != nil {
+			t.Fatalf("writing the output: exit %d, %v, cleanup %v", code, err, finished)
+		}
+		d := digestOf([]byte(content))
+		blob := filepath.Join(darwinBlobs, d.Hash+"-"+strconv.FormatInt(d.SizeBytes, 10))
+		info, err := os.Stat(blob)
+		if err != nil {
+			t.Fatalf("the output was not kept: %v", err)
+		}
+		if st := info.Sys().(*syscall.Stat_t); st.Uid != 0 || info.Mode().Perm() != 0o644 {
+			t.Fatalf("kept blob is UID %d, mode %v; want root's 0644", st.Uid, info.Mode().Perm())
+		}
+		// This action's cache lacks the blob, so only the VM's copy can
+		// provide its input.
+		inputs := &re.Directory{Files: []*re.FileNode{{Name: "in", Digest: d}}}
+		script := `test "$(cat in)" = "` + strings.TrimSuffix(content, "\n") + `" && ! sh -c 'echo x >> in' 2>/dev/null && ! ls ` + darwinBlobs + ` 2>/dev/null && ! cat ` + blob + ` 2>/dev/null`
+		_, code, finished, err := runConfinedIn(request{}, script, inputs, nil)
+		if err != nil || code != 0 || finished != nil {
+			t.Fatalf("reading the kept input: exit %d, %v, cleanup %v", code, err, finished)
+		}
+		if b, err := os.ReadFile(blob); err != nil || string(b) != content {
+			t.Fatalf("the blob changed: %q, %v", b, err)
+		}
+	})
+
 	t.Run("refuses actions once draining", func(t *testing.T) {
 		drain()
 		defer os.Remove(darwinDrain)
@@ -187,6 +216,12 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 // runConfined runs script as a macOS action; it returns its UID, exit code
 // and cleanup error.
 func runConfined(r request, script string, extra *re.Platform_Property, env ...*re.Command_EnvironmentVariable) (int, int32, error, error) {
+	return runConfinedIn(r, script, &re.Directory{}, extra, env...)
+}
+
+// runConfinedIn is runConfined with an input root, whose files' blobs the
+// action's cache does not hold.
+func runConfinedIn(r request, script string, inputs *re.Directory, extra *re.Platform_Property, env ...*re.Command_EnvironmentVariable) (int, int32, error, error) {
 	env = append(env, &re.Command_EnvironmentVariable{Name: "PATH", Value: "/usr/bin:/bin:/usr/sbin:/sbin"})
 	slices.SortFunc(env, func(a, b *re.Command_EnvironmentVariable) int { return strings.Compare(a.Name, b.Name) })
 	cas := loopbackCAS{blobs: map[string][]byte{}}
@@ -199,7 +234,7 @@ func runConfined(r request, script string, extra *re.Platform_Property, env ...*
 		EnvironmentVariables: env,
 		OutputPaths:          []string{"out"},
 	})
-	action := cas.putMessage(&re.Action{CommandDigest: command, InputRootDigest: cas.putMessage(&re.Directory{}), Platform: &re.Platform{Properties: properties}})
+	action := cas.putMessage(&re.Action{CommandDigest: command, InputRootDigest: cas.putMessage(inputs), Platform: &re.Platform{Properties: properties}})
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, 0, nil, err

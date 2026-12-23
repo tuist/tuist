@@ -61,6 +61,14 @@ type Worker struct {
 	// <hash>-<size> after their Directory digest, on the input root's
 	// filesystem (the node's inputs image); see takeTree.
 	Dirs string
+	// Keep, when set, is told about each input file the worker downloaded and
+	// each output file it collected: its path below the input root, its
+	// digest and whether it is executable. It may be called concurrently.
+	Keep func(p string, d *re.Digest, executable bool)
+	// SharedInputs marks Inputs as shared by actions running at once (a
+	// macOS VM's blob store): an input whose blob there has the other mode is
+	// downloaded instead of changing the blob's mode under another action.
+	SharedInputs bool
 	// Meter measures the command's usage, reported in the result's
 	// auxiliary metadata (UsageKind); nil measures nothing.
 	Meter   Meter
@@ -966,7 +974,10 @@ func (w *Worker) materializeContent(root *os.Root, p string, f *re.FileNode, rea
 	if closeErr != nil {
 		return closeErr
 	}
-	return w.own(root, p)
+	if err = w.own(root, p); err == nil && w.Keep != nil {
+		w.Keep(p, f.Digest, f.IsExecutable)
+	}
+	return err
 }
 
 func (w *Worker) collect(root *os.Root, p, output string, result *re.ActionResult, uploads *outputUploads) error {
@@ -1008,6 +1019,9 @@ func (w *Worker) collect(root *os.Root, p, output string, result *re.ActionResul
 	digest, err := uploads.file(root, p)
 	if err != nil {
 		return err
+	}
+	if w.Keep != nil {
+		w.Keep(p, digest, info.Mode()&0111 != 0)
 	}
 	result.OutputFiles = append(result.OutputFiles, &re.OutputFile{Path: output, Digest: digest, IsExecutable: info.Mode()&0111 != 0})
 	return nil
@@ -1062,6 +1076,9 @@ func (w *Worker) outputDirectory(root *os.Root, p string, tree *re.Tree, depth i
 				digest, err := uploads.file(root, child)
 				if err != nil {
 					return nil, err
+				}
+				if w.Keep != nil {
+					w.Keep(child, digest, info.Mode()&0111 != 0)
 				}
 				dir.Files = append(dir.Files, &re.FileNode{Name: e.Name(), Digest: digest, IsExecutable: info.Mode()&0111 != 0})
 			default:
@@ -1181,6 +1198,9 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 			mode = 0o755
 		}
 		if info.Mode().Perm() != mode {
+			if w.SharedInputs {
+				return nil
+			}
 			// A materialized tree shares this inode (see takeTree), and
 			// another mode would change its file; download instead.
 			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
