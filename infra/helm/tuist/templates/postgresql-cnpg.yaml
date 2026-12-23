@@ -125,6 +125,24 @@ spec:
   {{- end }}
   {{- end }}
 
+  {{- if .Values.postgresql.cnpg.activeEndpoint.enabled }}
+  # CNPG's server certificate lists only the cluster's own Services. Adding
+  # the chart's `pg-active` Services lets clients that cannot override the
+  # TLS server name, such as Grafana's Postgres datasources, dial them with
+  # sslmode=verify-full. CNPG reissues the certificate and the instances
+  # reload it without a restart.
+  certificates:
+    serverAltDNSNames:
+      {{- $ns := .Release.Namespace }}
+      {{- range $component := list "pg-active-rw" "pg-active-ro" "pg-active-pooler-rw" }}
+      {{- $svc := include "tuist.componentName" (dict "root" $ "component" $component) }}
+      - {{ $svc }}
+      - {{ printf "%s.%s" $svc $ns }}
+      - {{ printf "%s.%s.svc" $svc $ns }}
+      - {{ printf "%s.%s.svc.cluster.local" $svc $ns }}
+      {{- end }}
+  {{- end }}
+
   resources:
     requests:
       cpu: {{ .Values.postgresql.cnpg.resources.requests.cpu | quote }}
