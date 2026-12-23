@@ -30,6 +30,7 @@ defmodule TuistWeb.SimulatorLive do
 
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
+  alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.Simulators
@@ -45,17 +46,18 @@ defmodule TuistWeb.SimulatorLive do
   # Entries loaded at first and per "Show more" past them; the hook shows as
   # many as fit beside the device.
   @activity_page 100
-  # What the hook reports of the viewer's gestures, and the detail each keeps.
+  # What the hook reports of the viewer's gestures, and the details each
+  # keeps with their values, those of `device_control_groups/1`'s buttons.
   @dashboard_activities %{
-    "tap" => [],
-    "swipe" => [],
-    "type" => [],
-    "paste" => [],
-    "button" => ["button"],
-    "rotate" => ["direction"],
-    "shake" => [],
-    "app_switcher" => [],
-    "screenshot" => []
+    "tap" => %{},
+    "swipe" => %{},
+    "type" => %{},
+    "paste" => %{},
+    "button" => %{"button" => ~w(back home lock)},
+    "rotate" => %{"direction" => ~w(left right)},
+    "shake" => %{},
+    "app_switcher" => %{},
+    "screenshot" => %{}
   }
 
   @previews_page 20
@@ -97,6 +99,7 @@ defmodule TuistWeb.SimulatorLive do
           device: %{device_type: latest.device_type, platform: latest.platform},
           can_manage: false,
           can_capture: false,
+          confirm_preview: nil,
           capturing: false
         )
         |> load_artifacts()
@@ -134,6 +137,7 @@ defmodule TuistWeb.SimulatorLive do
         # A Preview to launch once the device is ready, which the preview
         # page's Run in simulator sends as `?preview=`.
         launch_preview: if(is_binary(params["preview"]) and can_manage?(user, account), do: params["preview"]),
+        confirm_preview: nil,
         deleting: false,
         restoring_since: nil,
         moving?: false,
@@ -278,7 +282,7 @@ defmodule TuistWeb.SimulatorLive do
       {:noreply,
        socket
        |> push_event("close-modal", %{id: "simulator-install-modal"})
-       |> launch(id, preview && (preview.display_name || preview.bundle_identifier))}
+       |> launch(id, preview && preview_name(preview))}
     else
       {:noreply, socket}
     end
@@ -298,6 +302,19 @@ defmodule TuistWeb.SimulatorLive do
 
   def handle_event("resume", _params, %{assigns: %{simulator: %{state: :paused}}} = socket),
     do: {:noreply, socket |> assign(restoring_since: nil, moving?: false) |> open_when_ready()}
+
+  def handle_event(
+        "confirm_launch",
+        _params,
+        %{assigns: %{installing: nil, launch_preview: id, confirm_preview: %{} = preview}} = socket
+      )
+      when is_binary(id) do
+    socket = socket |> assign(launch_preview: nil) |> push_event("close-modal", %{id: "simulator-confirm-launch"})
+    {:noreply, if(allowed?(socket), do: launch(socket, id, preview_name(preview)), else: socket)}
+  end
+
+  def handle_event("cancel_launch", _params, socket),
+    do: {:noreply, socket |> assign(launch_preview: nil) |> push_event("close-modal", %{id: "simulator-confirm-launch"})}
 
   def handle_event("request_delete", _params, %{assigns: %{can_manage: true}} = socket),
     do: {:noreply, push_event(socket, "open-modal", %{id: "simulator-confirm-delete"})}
@@ -322,16 +339,21 @@ defmodule TuistWeb.SimulatorLive do
     end
   end
 
-  # The viewer's own gestures, which go to simstream without passing the
-  # server: only the kinds the hook sends, and never their text.
   # The hook asks for older entries once every loaded one shows.
   def handle_event("show_more_activity", _params, %{assigns: %{activity_more?: true}} = socket),
     do: {:noreply, load_activity(socket, socket.assigns.activity_limit + @activity_page)}
 
+  # The viewer's own gestures, which go to simstream without passing the
+  # server: only the kinds and details the hook sends, never their text, and
+  # only from who may use the simulator, as its stream requires.
   def handle_event("activity", %{"action" => action} = params, socket) when is_map_key(@dashboard_activities, action) do
-    %{simulator: simulator, current_user: user} = socket.assigns
-    details = params |> Map.take(@dashboard_activities[action]) |> Map.filter(fn {_key, value} -> is_binary(value) end)
-    Simulators.record_activity(simulator, action, source: :dashboard, user_id: user.id, details: details)
+    if allowed?(socket) do
+      %{simulator: simulator, current_user: user} = socket.assigns
+      kept = @dashboard_activities[action]
+      details = params |> Map.take(Map.keys(kept)) |> Map.filter(fn {key, value} -> value in kept[key] end)
+      Simulators.record_activity(simulator, action, source: :dashboard, user_id: user.id, details: details)
+    end
+
     {:noreply, socket}
   end
 
@@ -711,10 +733,18 @@ defmodule TuistWeb.SimulatorLive do
   end
 
   # The page opened to launch a Preview streams the device and launches it
-  # at once, under the stage's launching banner.
+  # at once, under the stage's launching banner. Anyone can write such a
+  # link, so on a simulator the viewer did not create, which
+  # `Simulators.reusable/3` leaves alone too, the page asks first.
   defp open_when_ready(%{assigns: %{launch_preview: id}} = socket) when is_binary(id) do
-    socket = socket |> assign(launch_preview: nil) |> open()
-    if allowed?(socket), do: launch(socket, id, nil), else: socket
+    %{simulator: simulator, current_user: user} = socket.assigns
+    socket = open(socket)
+
+    cond do
+      not allowed?(socket) -> assign(socket, launch_preview: nil)
+      simulator.created_by_user_id == user.id -> socket |> assign(launch_preview: nil) |> launch(id, nil)
+      true -> confirm_launch(socket, id)
+    end
   end
 
   defp open_when_ready(socket), do: open(socket)
@@ -812,6 +842,18 @@ defmodule TuistWeb.SimulatorLive do
     end
   end
 
+  defp confirm_launch(%{assigns: %{selected_account: account, current_user: user}} = socket, id) do
+    case Simulators.preview(account, id, user) do
+      {:ok, preview} ->
+        socket |> assign(confirm_preview: preview) |> push_event("open-modal", %{id: "simulator-confirm-launch"})
+
+      {:error, reason} ->
+        socket |> assign(launch_preview: nil) |> put_flash(:error, action_error_message(reason))
+    end
+  end
+
+  defp preview_name(preview), do: preview.display_name || preview.bundle_identifier
+
   defp launch(%{assigns: %{selected_account: account, current_user: user, simulator: simulator}} = socket, id, name) do
     params = %{"simulator_id" => simulator.id, "preview_id" => id, "launch" => true}
     page = self()
@@ -824,6 +866,10 @@ defmodule TuistWeb.SimulatorLive do
       # as every API and MCP action is.
       installed =
         with {:ok, current} <- Simulators.wake(simulator) do
+          # Logged like the API's installs: the timeline goes with the simulator.
+          with {:ok, host} <- Sandboxes.get_sandbox(account, current.sandbox_id),
+               do: Sandboxes.log_guest_action(host, "dashboard simulator install", user)
+
           Simulators.install(current, {:preview, id}, launch: true, subject: user, on_progress: on_progress)
         end
 

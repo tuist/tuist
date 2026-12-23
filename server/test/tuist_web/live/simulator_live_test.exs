@@ -4,8 +4,10 @@ defmodule TuistWeb.SimulatorLiveTest do
   use Mimic
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
+  alias Tuist.Accounts
   alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Sandboxes
@@ -493,8 +495,9 @@ defmodule TuistWeb.SimulatorLiveTest do
     refute html =~ "Loading more previews"
   end
 
-  test "launches the preview it was opened with once the simulator boots, over its stream", %{
+  test "launches the preview it was opened with once the viewer's simulator boots, over its stream", %{
     conn: conn,
+    user: user,
     account: account,
     simulator: simulator
   } do
@@ -505,7 +508,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     preview_id = preview.id
     simulator_id = simulator.id
     test_pid = self()
-    booting = simulator |> Ecto.Changeset.change(state: :creating) |> Repo.update!()
+    booting = simulator |> Ecto.Changeset.change(state: :creating, created_by_user_id: user.id) |> Repo.update!()
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?#{[preview: preview.id]}")
     assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds})
@@ -532,13 +535,75 @@ defmodule TuistWeb.SimulatorLiveTest do
     refute render(view) =~ "The preview was installed and launched."
   end
 
-  test "streams the simulator and says why when the preview it was opened with does not install", %{
+  test "launches the preview a link names on someone else's simulator only once the viewer confirms", %{
     conn: conn,
     account: account,
     simulator: simulator
   } do
     stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    teammate = AccountsFixtures.user_fixture()
+    simulator |> Ecto.Changeset.change(created_by_user_id: teammate.id) |> Repo.update!()
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+    preview =
+      AppBuildsFixtures.preview_fixture(project: project, display_name: "Linked", supported_platforms: [:ios_simulator])
+
+    preview_id = preview.id
+    test_pid = self()
+
+    stub(Simulators, :install, fn _simulator, {:preview, id}, _opts ->
+      send(test_pid, {:installed, id})
+      {:ok, %{app_id: "dev.tuist.Linked", launched: true}}
+    end)
+
+    installs = fn -> simulator |> Simulators.activity() |> Enum.filter(&(&1.action == "installed")) end
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?#{[preview: preview.id]}")
+    render_async(view, 5_000)
+    refute_received {:installed, _id}
+    assert installs.() == []
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
+    assert_push_event(view, "open-modal", %{id: "simulator-confirm-launch"})
+    assert render(view) =~ "Linked"
+
+    render_click(view, "cancel_launch")
+    render_click(view, "confirm_launch")
+    render_async(view, 5_000)
+    refute_received {:installed, _id}
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?#{[preview: preview.id]}")
+    render_click(view, "confirm_launch")
+    render_async(view, 5_000)
+    assert_received {:installed, ^preview_id}
+    assert [_install] = installs.()
+  end
+
+  test "logs who installed a preview from the page", %{conn: conn, user: user, account: account, simulator: simulator} do
+    Logger.put_module_level(Sandboxes, :info)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    stub(Simulators, :install, fn _simulator, _source, _opts -> {:ok, %{app_id: "dev.tuist.App", launched: true}} end)
+
+    log =
+      capture_log([level: :info], fn ->
+        {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+        render_click(view, "install_preview", %{"id" => Ecto.UUID.generate()})
+        render_async(view, 5_000)
+      end)
+
+    assert log =~
+             "sandboxes: dashboard simulator install in #{simulator.sandbox_id} of account #{account.id} by user #{user.id}"
+  end
+
+  test "streams the simulator and says why when the preview it was opened with does not install", %{
+    conn: conn,
+    user: user,
+    account: account,
+    simulator: simulator
+  } do
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    simulator |> Ecto.Changeset.change(created_by_user_id: user.id) |> Repo.update!()
     expect(Simulators, :install, fn _simulator, {:preview, "missing"}, _opts -> {:error, :preview_not_found} end)
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?preview=missing")
@@ -824,6 +889,37 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-activity li", "Turned off headers and bodies")
     assert has_element?(view, "#simulator-activity li", "Paused network capture")
     assert has_element?(view, "#simulator-activity li", "Cleared the network requests")
+  end
+
+  test "a viewer, who cannot use the simulator, adds nothing to its timeline", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    viewer = AccountsFixtures.user_fixture()
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+    conn = conn |> recycle() |> assign(:selected_account, account) |> log_in_user(viewer)
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    render_hook(view, "activity", %{"action" => "button", "button" => "home"})
+    render_hook(view, "activity", %{"action" => "tap"})
+    assert Simulators.activity(simulator) == []
+  end
+
+  test "the timeline keeps only the buttons and directions the page has", %{
+    conn: conn,
+    account: account,
+    simulator: simulator
+  } do
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+    render_hook(view, "activity", %{"action" => "button", "button" => String.duplicate("A", 100_000)})
+    render_hook(view, "activity", %{"action" => "rotate", "direction" => "a message for whoever reads this"})
+    render_hook(view, "activity", %{"action" => "rotate", "direction" => "left"})
+    render_hook(view, "activity", %{"action" => "button", "button" => "lock"})
+
+    assert [%{"button" => "lock"}, %{"direction" => "left"}, %{}, %{}] ==
+             simulator |> Simulators.activity() |> Enum.map(& &1.details)
   end
 
   test "the activity timeline loads older entries past its first page", %{

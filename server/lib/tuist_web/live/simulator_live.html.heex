@@ -847,6 +847,42 @@
   </.modal>
 
   <.modal
+    :if={@confirm_preview}
+    id="simulator-confirm-launch"
+    title={dgettext("dashboard_sandboxes", "Launch this preview?")}
+    description={
+      dgettext(
+        "dashboard_sandboxes",
+        "The link you opened installs and launches %{name} from %{project} on this simulator. You did not create the simulator, so this may interrupt what someone else is doing on it.",
+        name: preview_name(@confirm_preview),
+        project: @confirm_preview.project.name
+      )
+    }
+    on_dismiss="cancel_launch"
+  >
+    <:trigger><span hidden></span></:trigger>
+    <.content_divider />
+    <:footer>
+      <.modal_footer>
+        <:action>
+          <.button
+            label={dgettext("dashboard_sandboxes", "Cancel")}
+            variant="secondary"
+            phx-click="cancel_launch"
+          />
+        </:action>
+        <:action>
+          <.button
+            id="simulator-confirm-launch-button"
+            label={dgettext("dashboard_sandboxes", "Launch")}
+            phx-click="confirm_launch"
+          />
+        </:action>
+      </.modal_footer>
+    </:footer>
+  </.modal>
+
+  <.modal
     :if={@can_manage}
     id="simulator-confirm-delete"
     title={dgettext("dashboard_sandboxes", "Delete simulator")}

@@ -70,9 +70,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :egress_log
                    ] ++ Map.keys(@simulator_tools)
 
-  # The guest actions that aren't the fixed device scripts: a simulator's Mac
-  # or an emulator's host refuses them, since its simulators are billed, not
-  # it, as the HTTP API's `require_guest_access/2` does.
+  # The guest actions a simulator's Mac or an emulator's host refuses, since
+  # its simulators are billed, not it, as the HTTP API's
+  # `require_guest_access/2` does: everything but the scripts that drive or
+  # read a simulator it already has. A device made or booted beside those has
+  # no `simulators` row, so nothing would bill or reap it.
   @host_actions @command_actions ++
                   [
                     :expose_port,
@@ -81,7 +83,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                     :open_sandbox_view,
                     :create_snapshot,
                     :update_egress,
-                    :egress_log
+                    :egress_log,
+                    :create_device,
+                    :boot_device,
+                    :delete_device
                   ]
 
   # Prebuilds keep their script's output, which can hold secrets: only

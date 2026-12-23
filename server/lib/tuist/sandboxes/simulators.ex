@@ -1029,6 +1029,20 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   @doc """
+  The Preview `id` of one of the account's projects, with its builds and
+  project, when `subject` may read it.
+  """
+  def preview(%Account{id: account_id}, id, subject) do
+    with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
+         true <- preview.project.account_id == account_id,
+         :ok <- Authorization.authorize(:preview_read, subject, preview.project) do
+      {:ok, preview}
+    else
+      _ -> {:error, :preview_not_found}
+    end
+  end
+
+  @doc """
   The simulator platform a Preview runs on: `:ios` when it has a simulator
   .app, `:android` when it has an APK, else `nil`. Its `app_builds` are
   loaded.
@@ -1540,10 +1554,8 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # A Preview of another account, or one the subject may not read, is not
   # found, so its existence does not leak.
-  defp source_url(%Account{id: account_id}, host, {:preview, id}, subject, platform) do
-    with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
-         true <- preview.project.account_id == account_id,
-         :ok <- Authorization.authorize(:preview_read, subject, preview.project),
+  defp source_url(%Account{} = account, host, {:preview, id}, subject, platform) do
+    with {:ok, preview} <- preview(account, id, subject),
          {:ok, build} <- simulator_build(preview, platform) do
       key =
         AppBuilds.storage_key(%{
@@ -1553,9 +1565,6 @@ defmodule Tuist.Sandboxes.Simulators do
         })
 
       {:ok, RackStorage.download_url(key, preview.project.account, host.node_name, expires_in: 10 * 60)}
-    else
-      {:error, :preview_not_runnable} = error -> error
-      _ -> {:error, :preview_not_found}
     end
   end
 

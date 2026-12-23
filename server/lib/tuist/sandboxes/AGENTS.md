@@ -1925,11 +1925,13 @@ socket, the poller and the caller share a replica:
   to its `simulator_stopped` (`remove/1`) or the host's own `deleted` or
   `failed`, which ends them all since a host's delete cascades to its
   simulator rows without their events (`Analytics.simulator_runs/3`). So
-  nothing but the device and simulator tools reaches inside
+  nothing but the simulator tools and the device tools that drive or read a
+  device it already has reaches inside
   it: the API's guest actions (`require_guest_access/2`), the ports API, the
-  MCP command, port, view and snapshot tools and SSH refuse it
+  MCP command, port, view and snapshot tools, the MCP tools that create,
+  boot or delete a device, and SSH refuse it
   (`:simulator_host`, code `forbidden`), or a simulator would buy a whole
-  Mac. The API and MCP also refuse to pause, resume, archive or extend it
+  Mac, or more devices that no `simulators` row bills or reaps. The API and MCP also refuse to pause, resume, archive or extend it
   (`Query.not_simulator_host/1`): paused or archived, its simulators would
   bill while unusable; extended, they could outlive billing's 7-day
   lookback. When its day-long lifetime ends, `expire_sandboxes/0` pauses its
@@ -2286,7 +2288,10 @@ socket, the poller and the caller share a replica:
   with their `code` included, through `Query.record_activity/6`, which also
   catches the device tools when their `session` is a simulator on that Mac; the
   CLI is told apart by `x-tuist-cli-version`; the dashboard's Create and
-  Preview install call it with `:dashboard`. Reads are not recorded. A live
+  Preview install call it with `:dashboard`. The page also logs each install
+  with its user (`Sandboxes.log_guest_action/4`), since the timeline goes with
+  the simulator, and a `?preview=` link installs at once only on the viewer's
+  own simulator; on any other the page asks first. Reads are not recorded. A live
   view's touches and keys go to simstream without passing the server, so the
   `SimulatorScreen` hook reports their kind (`activity` events, one per tap,
   swipe or burst of typing) and the page records them. Never store typed or

@@ -1301,7 +1301,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:simulator_host),
     do:
       {:forbidden, "forbidden",
-       "The sandbox hosts cloud simulators or emulators: drive them with the simulator and device tools. Commands, files, ports, shells and snapshots need a sandbox of your own, and it isn't paused, archived or extended: it lives until its last simulator is deleted, for at most a day."}
+       "The sandbox hosts cloud simulators or emulators: drive them with the simulator and device tools, and add another with `create_simulator`. Commands, files, ports, shells, snapshots and other devices need a sandbox of your own, and it isn't paused, archived or extended: it lives until its last simulator is deleted, for at most a day."}
 
   defp describe({:invalid_cwd, cwd}),
     do: {:bad_request, "invalid_cwd", "The working directory #{cwd} does not exist in the sandbox or is not a directory."}

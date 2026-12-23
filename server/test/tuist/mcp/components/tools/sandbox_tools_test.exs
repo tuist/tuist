@@ -433,7 +433,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
   # Simulators bill per simulator, not their Mac, so a command there would
   # be a whole Mac at a simulator's price.
-  test "a simulator's Mac refuses commands, ports, its view and snapshots, and still runs the device tools",
+  test "a simulator's Mac refuses commands, ports, its view, snapshots and devices of its own, and still runs the device tools",
        %{account: account} do
     conn = %Plug.Conn{assigns: %{current_user: AccountsFixtures.user_fixture()}}
     stub(Tuist.Authorization, :authorize, fn _action, %User{}, _account -> :ok end)
@@ -449,7 +449,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
           expose_port: %{"port" => 3400},
           list_ports: %{},
           open_sandbox_view: %{},
-          create_snapshot: %{}
+          create_snapshot: %{},
+          create_device: %{"device" => "iPhone 18 Pro", "session" => "free"},
+          boot_device: %{"device" => "iPhone Air"},
+          delete_device: %{"device" => "7D2C1E40-5A3B-4C6D-8E9F-0A1B2C3D4E5F"}
         ] do
       assert {:error, "code: forbidden\n" <> message} = SandboxTools.execute(action, conn, Map.merge(args, extra)),
              "#{action}"
