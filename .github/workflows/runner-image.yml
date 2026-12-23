@@ -32,6 +32,9 @@ on:
       runner_version:
         description: "Override the actions/runner version baked into the image. Leave empty to use `runner_version`'s default in runner.pkr.hcl, which is the Renovate-tracked pin."
         required: false
+      runner_sha256:
+        description: "SHA-256 of `actions-runner-osx-arm64-<version>.tar.gz` for `runner_version`, from its release notes. The image build verifies the archive against it, so an overridden version needs it."
+        required: false
       stacked:
         description: "Build the runner layer as a stacked image on the macOS 27 builder (`macos-27` label) and push it as `:macos-<dashes>-<git-sha>-stacked`. Only macOS 27 hosts with Tart 2.36 or newer can run it."
         type: boolean
@@ -79,6 +82,7 @@ jobs:
         env:
           XCODE: ${{ inputs.xcode_version }}
           RUNNER_VERSION_OVERRIDE: ${{ inputs.runner_version }}
+          RUNNER_SHA256_OVERRIDE: ${{ inputs.runner_sha256 }}
           STACKED: ${{ inputs.stacked }}
         run: |
           set -euo pipefail
@@ -104,6 +108,7 @@ jobs:
             -var "stacked=${STACKED}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             ${RUNNER_VERSION_OVERRIDE:+-var runner_version=$RUNNER_VERSION_OVERRIDE} \
+            ${RUNNER_SHA256_OVERRIDE:+-var runner_sha256_darwin_arm64=$RUNNER_SHA256_OVERRIDE} \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "base=${BASE_IMAGE}" >> "$GITHUB_OUTPUT"

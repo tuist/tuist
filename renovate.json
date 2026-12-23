@@ -18,13 +18,22 @@
     "luft/vendor/**",
     "pulse/**"
   ],
+  "customDatasources": {
+    "actions-runner-osx-arm64": {
+      "description": "actions/runner releases with the SHA-256 GitHub records for each osx-arm64 archive, so a bump moves the version and its checksum together. The built-in github-release-attachments datasource can't: it looks releases up by the pinned value, and the tags carry a `v` the pins don't.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/actions/runner/releases?per_page=30",
+      "transformTemplates": [
+        "{\"sourceUrl\": \"https://github.com/actions/runner\", \"releases\": [$[draft = false and prerelease = false].($version := $substringAfter(tag_name, \"v\"); $digest := assets[name = \"actions-runner-osx-arm64-\" & $version & \".tar.gz\"].digest; {\"version\": $version, \"releaseTimestamp\": published_at, \"digest\": $digest ? $substringAfter($digest, \"sha256:\")})]}"
+      ]
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",
-      "description": "GitHub Actions runner version baked into the Tart runner image. Bumps land as `fix(runner-image): …` commits which runner-image-release.yml picks up to rebuild the image and push a new `runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
+      "description": "GitHub Actions runner version baked into the Tart runner image. The runner's SHA-256 variable directly follows its version, and the actions-runner-osx-arm64 custom datasource moves both. Bumps land as `fix(runner-image): …` commits which runner-image-release.yml picks up to rebuild the image and push a new `runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
       "fileMatch": ["^infra/runner-image/runner\\.pkr\\.hcl$"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+default\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+        "# renovate: datasource=(?<datasource>[a-z0-9.-]+) depName=(?<depName>[^\\s]+)\\s+default\\s*=\\s*\"(?<currentValue>[^\"]+)\"(?:\\s+\\}\\s+variable \"runner_sha256_darwin_arm64\" \\{[^}]+?default\\s*=\\s*\"(?<currentDigest>[a-f0-9]{64})\")?"
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
     },
@@ -68,10 +77,10 @@
     },
     {
       "customType": "regex",
-      "description": "actions/runner version seeded onto bare-metal vm-image-builder hosts at first bootstrap (buildersFleet.ghRunnerVersion). Not a guest-image pin: the host agent runs without `--disableupdate` and self-updates from here. Tracked so a freshly adopted host never lands on a release GitHub has already retired, and so it can't drift away from the guest pin it is supposed to match.",
+      "description": "actions/runner version seeded onto bare-metal vm-image-builder hosts at first bootstrap (buildersFleet.ghRunnerVersion). Not a guest-image pin: the host agent runs without `--disableupdate` and self-updates from here. Tracked so a freshly adopted host never lands on a release GitHub has already retired, and so it can't drift away from the guest pin it is supposed to match. ghRunnerSHA256 moves with it, as in the runner image.",
       "fileMatch": ["^infra/helm/tuist/values\\.yaml$"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+ghRunnerVersion:\\s*\"(?<currentValue>[^\"]+)\""
+        "# renovate: datasource=(?<datasource>[a-z0-9.-]+) depName=(?<depName>[^\\s]+)\\s+ghRunnerVersion:\\s*\"(?<currentValue>[^\"]+)\"\\s+ghRunnerSHA256:\\s*\"(?<currentDigest>[a-f0-9]{64})\""
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
     },
@@ -139,14 +148,13 @@
       "enabled": false
     },
     {
-      "description": "actions/runner bumps: route through the runner-image release flow. prPriority puts them at the head of the queue — GitHub retires runner releases on a deadline, so these are the one bump class where being held behind a backlog of routine updates ends in broken CI rather than lag.",
+      "description": "actions/runner bumps: route through the runner-image release flow. prPriority puts them at the head of the queue — GitHub retires runner releases on a deadline, so these are the one bump class where being held behind a backlog of routine updates ends in broken CI rather than lag. Not automerged: the agent receives every macOS job's token and secrets, so a person checks the new SHA-256 against the release notes.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/runner-image/runner.pkr.hcl"],
       "matchPackageNames": ["actions/runner"],
       "commitMessagePrefix": "fix(runner-image):",
       "commitMessageTopic": "GitHub Actions runner",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
     },
     {
       "description": "Tuist CLI preinstalled in the macOS runner image for sandboxes. tuist/tuist tags every component, so only bare versions are CLI releases. Weekly, because each bump rebuilds every runner image.",
@@ -214,14 +222,13 @@
       "prPriority": 10
     },
     {
-      "description": "Host-side actions/runner seed in the chart values. Same deadline pressure as the image pins, but no image to rebuild — merging the chart bump is the whole change.",
+      "description": "Host-side actions/runner seed in the chart values. Same deadline pressure as the image pins, but no image to rebuild — merging the chart bump is the whole change. Not automerged, for the same reason as the image pin.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/helm/tuist/values.yaml"],
       "matchPackageNames": ["actions/runner"],
       "commitMessagePrefix": "fix(infra):",
       "commitMessageTopic": "GitHub Actions runner (builder hosts)",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
     },
     {
       "description": "Tailscale on the Mac hosts. Not automerged: a new TAILSCALE_VERSION restarts tailscaled on every unpinned host, and the release it replaces leaves the image, so no environment or annotation may still select it (\"Host Tailscale upgrades\" in infra/cluster-api-provider-tuist/AGENTS.md).",

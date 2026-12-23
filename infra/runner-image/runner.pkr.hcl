@@ -117,19 +117,27 @@ variable "runner_version" {
   # Renovate watches actions/runner releases (see renovate.json's
   # custom regex manager keyed off the marker comment below) and
   # opens `fix(runner-image): …` PRs which runner-image-release.yml
-  # picks up to rebuild + bump the chart's image pin. Renovate PRs
-  # auto-merge on green CI, same flow we use for other external
-  # deps; falling more than ~1 release behind would re-introduce
-  # the v2.328-style deprecation risk so the cadence is
-  # load-bearing.
+  # picks up to rebuild + bump the chart's image pin. A person
+  # merges them, after checking the new digest below against the
+  # release notes. Falling more than ~1 release behind would
+  # re-introduce the v2.328-style deprecation risk so the cadence
+  # is load-bearing.
   #
   # That cadence is only as good as Renovate's PR budget: a backlog
   # of unreviewed PRs once filled the concurrency limit and this pin
   # silently sat three releases behind until GitHub retired it. See
   # renovate.json for the limits and the dependency dashboard that
   # now make a withheld bump visible.
-  # renovate: datasource=github-releases depName=actions/runner
+  # renovate: datasource=custom.actions-runner-osx-arm64 depName=actions/runner
   default = "2.337.0"
+}
+
+variable "runner_sha256_darwin_arm64" {
+  type        = string
+  description = "SHA256 of actions-runner-osx-arm64-<version>.tar.gz, from the release notes (also the asset's digest on GitHub)."
+  # Carried with `runner_version`, and Renovate updates both: its
+  # regex reads this block right after that one, so keep them adjacent.
+  default = "5a2cd92908a93d7276a194e1de6008099f3e7946f3f8e14aa7a1a7b4a31fdec2"
 }
 
 variable "buildkite_agent_sha256_darwin_arm64" {
@@ -636,6 +644,7 @@ build {
       "cd /Users/runner/actions-runner",
       "sudo -u runner rm -rf ./*",
       "sudo -u runner curl -sSL -o actions-runner.tar.gz https://github.com/actions/runner/releases/download/v${var.runner_version}/actions-runner-osx-arm64-${var.runner_version}.tar.gz",
+      "echo '${var.runner_sha256_darwin_arm64}  actions-runner.tar.gz' | shasum -a 256 -c -",
       "sudo -u runner tar xzf actions-runner.tar.gz",
       "sudo -u runner rm actions-runner.tar.gz",
       # Sanity check: configure script exists. We don't run
