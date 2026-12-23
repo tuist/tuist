@@ -8,8 +8,10 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   a macOS execution VM is not single-use. It belongs to one project and one
   Xcode, runs up to three actions at a time by default
   (`Environment.remote_execution_macos_slots/0`; an 8 GB action takes two of its
-  slots), and is retired when it has been idle for two minutes, after an
-  hour, after 1,000 actions, or as soon as its executor asks to be drained.
+  slots), and stays warm between builds: it retires when it has been idle
+  for `Environment.remote_execution_macos_idle_seconds/0` (ten minutes by
+  default), or for 15 seconds once CI has reserved its Mac, after an hour,
+  after 1,000 actions, or as soon as its executor asks to be drained.
   Each action runs as its own user inside the VM
   (`infra/sandbox-image/remote-execution-macos.md`).
 
@@ -27,6 +29,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   alias Tuist.Environment
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.VMs
+  alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Xcode
 
   require Logger
@@ -34,7 +37,8 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   @supervisor Tuist.RemoteExecution.Schedulers
   @tasks Tuist.RemoteExecution.Tasks
   @slot_memory_gb 4
-  @idle_retire_ms 120_000
+  # An idle VM gives its Mac back this soon once CI has reserved the host.
+  @ci_yield_ms 15_000
   @max_age_ms 3_600_000
   @max_actions 1_000
   @max_preparing 2
@@ -518,13 +522,19 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   defp retire_drained(state, _vm), do: state
 
   # Ready VMs idle past the retention, with nothing queued for them, retire.
+  # The retention keeps a project's VMs warm between builds, so a build
+  # rarely waits for a boot or for a retired VM's room on the Mac; CI, which
+  # shares the Macs, gets an idle VM's host back within seconds.
   defp retire_idle(state, now) do
     waiting = MapSet.new(state.queue, &vm_key(Map.fetch!(state.ops, &1)))
+    retention_ms = Environment.remote_execution_macos_idle_seconds() * 1000
 
     Enum.reduce(Map.values(state.vms), state, fn vm, state ->
       cond do
-        vm.state == :ready and vm.busy == 0 and now - vm.idle_since >= @idle_retire_ms and
-            not MapSet.member?(waiting, vm.key) ->
+        vm.state == :ready and vm.busy == 0 and not MapSet.member?(waiting, vm.key) and
+            (now - vm.idle_since >= retention_ms or
+               (now - vm.idle_since >= min(retention_ms, @ci_yield_ms) and
+                  MacosCapacity.ci_reserved?(vm.sandbox.node_name))) ->
           retire(state, vm)
 
         vm.state == :ready and vm.busy == 0 and now - vm.started_mono >= @max_age_ms ->
