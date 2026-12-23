@@ -32,6 +32,7 @@ const (
 	darwinActions   = darwinState + "/actions"
 	darwinDrain     = darwinState + "/drain"
 	darwinNextUID   = darwinState + "/next-uid"
+	darwinBlobs     = darwinState + "/blobs"
 	firstActionUID  = 700000
 	maxActionsPerVM = 10000
 )
@@ -57,7 +58,9 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 	credential := &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid)}
 	home := filepath.Join(darwinActions, strconv.Itoa(uid))
 	folders := ""
-	finish := func() error { return cleanup(uid, home, folders) }
+	var kept keptFiles
+	root := filepath.Join(home, "root")
+	finish := func() error { return cleanup(uid, home, folders, func() { keepBlobs(root, kept.take()) }) }
 	if err = os.Mkdir(home, 0o700); err != nil {
 		drain()
 		return nil, err
@@ -71,7 +74,10 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 		return nil, err
 	}
 	profile := seatbeltProfile(home, folders)
-	w.Root = filepath.Join(home, "root")
+	w.Root = root
+	if os.Mkdir(darwinBlobs, 0o700) == nil || isDir(darwinBlobs) {
+		w.Inputs, w.SharedInputs, w.Keep = darwinBlobs, true, kept.add
+	}
 	w.Darwin = true
 	w.Xcode = r.Xcode
 	w.Credential = credential
@@ -348,7 +354,7 @@ func seatbeltProfile(home, folders string) string {
 // cleanup kills every process of the action's UID, including any that left
 // its process group, and removes its directories. It verifies both; a VM
 // whose action cleanup failed takes no more actions.
-func cleanup(uid int, home, folders string) error {
+func cleanup(uid int, home, folders string, keep func()) error {
 	u := strconv.Itoa(uid)
 	gone := false
 	for i := 0; i < 40 && !gone; i++ {
@@ -364,6 +370,8 @@ func cleanup(uid int, home, folders string) error {
 		drain()
 		return errors.New("processes of the action outlived it")
 	}
+	// Nothing of the action runs any more, so its files hold what they will.
+	keep()
 	for _, dir := range []string{home, folders} {
 		if dir == "" {
 			continue
@@ -390,3 +398,6 @@ func withDefault(env []string, name, value string) []string {
 	}
 	return append(env, name+"="+value)
 }
+
+// keepBlobs adds an action's verified files to the VM's blob store (blobs.go).
+func keepBlobs(root string, files []keptFile) { keepBlobsIn(darwinBlobs, root, files, blobStoreFloor) }

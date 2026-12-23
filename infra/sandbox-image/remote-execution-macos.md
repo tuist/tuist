@@ -55,10 +55,12 @@ Linux VMs. The server's `Tuist.RemoteExecution.MacosScheduler` runs them.
 `MacosScheduler` is one process per account, beside the Linux scheduler, and
 like it keeps operations only in memory. Its VMs:
 
-- Belong to one project and one Xcode. A VM is 8 vCPUs and 16 GB with three
-  slots of 2 vCPUs and 4 GB; an 8 GB action takes two slots, and a larger
-  one is refused. Queued actions take the busiest VM with room, and one VM is
-  prepared for every three slots still waiting, at most two at a time.
+- Belong to one project and one Xcode. A VM is 8 vCPUs and 16 GB and runs
+  `TUIST_REMOTE_EXECUTION_MACOS_SLOTS` actions at once (2 to 8, default 3);
+  an action of more than 4 GB takes two slots, and one of more than 8 GB is
+  refused. Queued actions take the busiest VM with room, and one VM is
+  prepared for every VM's worth of slots still waiting, at most two at a
+  time.
 - Charge the account's remote execution limits once per VM, beside its Linux
   VMs (`VMs.reserve_macos/4`). A free account's limits (8 vCPUs, 16 GB) hold
   one macOS VM; limits below one VM refuse macOS actions with a message.
@@ -112,6 +114,19 @@ then, for every action:
    the process group, and verifies none remain; then removes both directories
    and verifies they are gone. If either check fails, it writes the drain
    marker and answers with `drain: true`, and the scheduler retires the VM.
+
+Before step 5 removes the directories, and only once every process of the
+UID is gone, the executor copies each input it downloaded and each output
+file the action wrote into the VM's blob store, `/private/var/tuist-rbe/blobs`
+(root's, mode 0700), named `<sha256>-<size>`. It hashes every copy and drops
+one that does not match its digest, so an action can add only blobs whose
+content is what their names say. Later actions of the VM, which are the same
+project's, hard-link their inputs from the store instead of reading the
+cache (`linkInputs`): the links are root's, mode 0644 or 0755, so an action
+can read but not change them, and it cannot list or open the store itself.
+An input whose stored blob has the other executable mode is downloaded
+rather than changing the mode under another action. The store stops growing
+16 GB short of a full disk and goes with the VM.
 
 The executor process holds the CAS credential; the action cannot read it
 because it runs as another UID and its profile denies reading other
