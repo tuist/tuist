@@ -40,7 +40,7 @@ func dialPTY(t *testing.T, server *httptest.Server, ticket string) (net.Conn, *b
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	command := base64.RawURLEncoding.EncodeToString([]byte("uname -a"))
 	_, _ = io.WriteString(conn, "GET /v1/pty HTTP/1.1\r\nHost: node\r\nConnection: Upgrade\r\nUpgrade: tuist-pty\r\n"+
-		"Authorization: Ticket "+ticket+"\r\nX-Tuist-Pty-Term: xterm\r\nX-Tuist-Pty-Size: 50x132\r\nX-Tuist-Pty-Command: "+command+"\r\n\r\nearly")
+		"Authorization: Ticket "+ticket+"\r\nX-Tuist-Pty-Term: xterm\r\nX-Tuist-Pty-Size: 50x132\r\nX-Tuist-Pty-Pipes: true\r\nX-Tuist-Pty-Command: "+command+"\r\n\r\nearly")
 	reader := bufio.NewReader(conn)
 	res, err := http.ReadResponse(reader, nil)
 	if err != nil {
@@ -60,7 +60,7 @@ func TestPTYSplicesTheTicketsTerminal(t *testing.T) {
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d", res.StatusCode)
 	}
-	if ptys.req != (vsock.PTYRequest{Cmd: "uname -a", Term: "xterm", Rows: 50, Cols: 132}) {
+	if ptys.req != (vsock.PTYRequest{Cmd: "uname -a", Term: "xterm", Rows: 50, Cols: 132, Pipes: true}) {
 		t.Fatalf("request = %+v", ptys.req)
 	}
 

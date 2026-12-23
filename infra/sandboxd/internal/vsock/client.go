@@ -86,6 +86,7 @@ type request struct {
 	Signal          int               `json:"signal,omitempty"`
 	Rows            uint16            `json:"rows,omitempty"`
 	Cols            uint16            `json:"cols,omitempty"`
+	Pipes           bool              `json:"pipes,omitempty"`
 	Port            int               `json:"port,omitempty"`
 }
 
@@ -95,6 +96,9 @@ type PTYRequest struct {
 	Cmd        string
 	Term       string
 	Rows, Cols uint16
+	// Pipes runs Cmd without a terminal, with stderr in frames of its own.
+	// Agents before protocol version 4 ignore it and use a terminal.
+	Pipes bool
 }
 
 // OpenPTY starts a terminal in the guest and returns the connection, which
@@ -108,7 +112,7 @@ func (c *Client) OpenPTY(ctx context.Context, req PTYRequest) (net.Conn, error) 
 	}
 	stop := watchContext(ctx, cn)
 	defer stop()
-	pty := request{ID: c.nextID(), Op: "pty", Rows: req.Rows, Cols: req.Cols}
+	pty := request{ID: c.nextID(), Op: "pty", Rows: req.Rows, Cols: req.Cols, Pipes: req.Pipes}
 	if req.Cmd != "" {
 		pty.Cmd = []string{req.Cmd}
 	}

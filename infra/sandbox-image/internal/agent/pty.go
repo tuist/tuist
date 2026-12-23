@@ -9,9 +9,12 @@ import (
 	"os"
 	osexec "os/exec"
 	"os/user"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 
@@ -32,6 +35,9 @@ const (
 // started frame is out. The session ends when the command exits.
 func (h *Handler) pty(ctx context.Context, req *protocol.Request, conn io.ReadWriter, w *protocol.Writer) error {
 	cmd := ptyCommand(req)
+	if req.Pipes {
+		return h.pipes(req, cmd, conn, w)
+	}
 	rows, cols := req.Rows, req.Cols
 	if rows == 0 || cols == 0 {
 		rows, cols = 24, 80
@@ -82,21 +88,133 @@ func (h *Handler) pty(ctx context.Context, req *protocol.Request, conn io.ReadWr
 	// background job that keeps it open must not hold the session.
 	_ = terminal.Close()
 	<-output
-	code := 0
-	if waitErr != nil {
-		var exitErr *osexec.ExitError
-		if !errors.As(waitErr, &exitErr) {
-			return fmt.Errorf("pty: %w", waitErr)
-		}
-		code = exitErr.ExitCode()
-		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-			code = 128 + int(status.Signal())
+	code, err := exitCode(waitErr)
+	if err != nil {
+		return err
+	}
+	_ = send(protocol.PTYExit, exitPayload(code))
+	return nil
+}
+
+// pipesWaitDelay is how long output may trail the command's exit: a
+// background job that inherited the pipes must not hold the session.
+const pipesWaitDelay = 2 * time.Second
+
+// pipes runs one command without a terminal, as sshd does for `ssh host
+// command`: stdin arrives unechoed and stdout and stderr stay apart and
+// byte-exact, which clients that script a host over SSH depend on.
+func (h *Handler) pipes(req *protocol.Request, cmd *osexec.Cmd, conn io.ReadWriter, w *protocol.Writer) error {
+	cmd.SysProcAttr.Setctty = false
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool { return strings.HasPrefix(entry, "TERM=") })
+	cmd.WaitDelay = pipesWaitDelay
+	var writeMu sync.Mutex
+	cmd.Stdout = &frameWriter{conn: conn, typ: protocol.PTYData, mu: &writeMu}
+	cmd.Stderr = &frameWriter{conn: conn, typ: protocol.PTYStderr, mu: &writeMu}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("pty: %w", err)
+	}
+	// Held until started is out, so no output frame precedes it.
+	writeMu.Lock()
+	if err := cmd.Start(); err != nil {
+		writeMu.Unlock()
+		return fmt.Errorf("pty: %w", err)
+	}
+	err = w.Send(protocol.Started(req.ID, ""))
+	writeMu.Unlock()
+	if err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return nil
+	}
+
+	// Signals reach the whole group, but never one whose leader was reaped:
+	// jobs the command left behind outlive the session, as under sshd.
+	var procMu sync.Mutex
+	exited := false
+	signal := func(number syscall.Signal) {
+		procMu.Lock()
+		defer procMu.Unlock()
+		if !exited {
+			_ = syscall.Kill(-cmd.Process.Pid, number)
 		}
 	}
-	var payload [4]byte
-	binary.BigEndian.PutUint32(payload[:], uint32(int32(code)))
-	_ = send(protocol.PTYExit, payload[:])
+	go func() {
+		readPipesInput(conn, stdin, signal)
+		signal(syscall.SIGHUP)
+	}()
+
+	waitErr := cmd.Wait()
+	procMu.Lock()
+	exited = true
+	procMu.Unlock()
+	if errors.Is(waitErr, osexec.ErrWaitDelay) {
+		waitErr = nil // It exited 0; only a job it left holds the pipes.
+	}
+	code, err := exitCode(waitErr)
+	if err != nil {
+		return err
+	}
+	_, _ = (&frameWriter{conn: conn, typ: protocol.PTYExit, mu: &writeMu}).Write(exitPayload(code))
 	return nil
+}
+
+// frameWriter sends what is written to it as frames of one type.
+type frameWriter struct {
+	conn io.Writer
+	typ  byte
+	mu   *sync.Mutex
+}
+
+func (f *frameWriter) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := writePTYFrame(f.conn, f.typ, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// readPipesInput feeds the caller's frames to the command until the caller
+// closes the connection or sends something malformed. A command that closed
+// its stdin still gets signals.
+func readPipesInput(conn io.Reader, stdin io.WriteCloser, signal func(syscall.Signal)) {
+	for {
+		typ, payload, err := readPTYFrame(conn)
+		if err != nil {
+			return
+		}
+		switch typ {
+		case protocol.PTYData:
+			_, _ = stdin.Write(payload)
+		case protocol.PTYEOF:
+			_ = stdin.Close()
+		case protocol.PTYSignal:
+			if len(payload) == 1 {
+				signal(syscall.Signal(payload[0]))
+			}
+		}
+	}
+}
+
+// exitCode is a finished command's status as a shell reports it: 128 plus
+// the signal for one that a signal ended.
+func exitCode(waitErr error) (int, error) {
+	if waitErr == nil {
+		return 0, nil
+	}
+	var exitErr *osexec.ExitError
+	if !errors.As(waitErr, &exitErr) {
+		return 0, fmt.Errorf("pty: %w", waitErr)
+	}
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal()), nil
+	}
+	return exitErr.ExitCode(), nil
+}
+
+func exitPayload(code int) []byte {
+	return binary.BigEndian.AppendUint32(nil, uint32(int32(code)))
 }
 
 func ptyCommand(req *protocol.Request) *osexec.Cmd {

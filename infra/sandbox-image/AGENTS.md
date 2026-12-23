@@ -104,7 +104,10 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   shell, or one `bash -lc` command, on a new terminal as `user` in
   `/workspace` and, after its `started` frame, carries binary PTY frames
   both ways (`internal/protocol`: data, resize, EOF, signal; exit last); a
-  caller that goes away hangs the shell up. `connect` (protocol version 3)
+  caller that goes away hangs the shell up. With `pipes` (protocol version
+  4) the command runs without a terminal, as under sshd: stdout and stderr
+  come in frames of their own, and jobs it leaves behind outlive the
+  session. `connect` (protocol version 3)
   dials `port` on the guest's loopback (`127.0.0.1`, then `::1`) and, after
   its `started` frame, carries that TCP connection's bytes both ways. The
   caller's half-close reaches the guest's port as one, but the guest's end

@@ -105,6 +105,9 @@ func TestAgentCompat(t *testing.T) {
 			if pong.ProtocolVersion >= 3 {
 				checkConnect(ctx, t, c)
 			}
+			if pong.ProtocolVersion >= 4 {
+				checkPipes(ctx, t, c)
+			}
 		})
 	}
 }
@@ -172,5 +175,39 @@ func checkConnect(ctx context.Context, t *testing.T, c *Client) {
 	}
 	if out, err := io.ReadAll(conn); err != nil || string(out) != "echo:ping\n" {
 		t.Fatalf("connect read %q, %v", out, err)
+	}
+}
+
+// checkPipes runs a command without a terminal: stderr comes in frames of its
+// own (5), and stdout byte-exact.
+func checkPipes(ctx context.Context, t *testing.T, c *Client) {
+	conn, err := c.OpenPTY(ctx, PTYRequest{Cmd: `cat; echo oops >&2; exit 6`, Pipes: true})
+	if err != nil {
+		t.Fatalf("pipes: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	// Data "a\nb\x04", then the end of input.
+	if _, err := conn.Write([]byte{0, 0, 0, 0, 4, 'a', '\n', 'b', 4, 2, 0, 0, 0, 0}); err != nil {
+		t.Fatalf("pipes write: %v", err)
+	}
+	output := map[byte]string{}
+	for {
+		var header [5]byte
+		if _, err := io.ReadFull(conn, header[:]); err != nil {
+			t.Fatalf("pipes read after %q: %v", output, err)
+		}
+		payload := make([]byte, binary.BigEndian.Uint32(header[1:]))
+		if _, err := io.ReadFull(conn, payload); err != nil {
+			t.Fatalf("pipes read: %v", err)
+		}
+		if header[0] != 4 {
+			output[header[0]] += string(payload)
+			continue
+		}
+		if code := binary.BigEndian.Uint32(payload); code != 6 || output[0] != "a\nb\x04" || !strings.Contains(output[5], "oops\n") {
+			t.Fatalf("pipes ended with %d after %q", code, output)
+		}
+		return
 	}
 }

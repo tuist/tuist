@@ -916,7 +916,9 @@ minutes ahead) admits one `ssh tuist.run` terminal in a running sandbox and
 answers at once. The SSH gateway then sends `GET /v1/pty` to
 `DIRECT_EXEC_ADDR` with `Authorization: Ticket <ticket>`,
 `Upgrade: tuist-pty` and optionally `X-Tuist-Pty-Term`, `X-Tuist-Pty-Size`
-(`<rows>x<cols>`) and `X-Tuist-Pty-Command` (base64url). A ticket opens one
+(`<rows>x<cols>`), `X-Tuist-Pty-Command` (base64url) and `X-Tuist-Pty-Pipes:
+true`, which runs the command without a terminal (agent protocol 4; older
+agents use a terminal). A ticket opens one
 terminal once (404 otherwise); the daemon starts sbx-agent's `pty` op and,
 after `101`, splices the connection to it, so a terminal's bytes never cross
 the server's WebSocket. The sandbox counts as busy, and refuses a pause,
@@ -926,16 +928,16 @@ the SSH gateway's Pods as well as the execution gateway's.
 `open_port` (`{sandbox_id, port, ticket_sha256, expires_at_ms}`, at most two
 minutes ahead; `session` may only be empty or `"new"`, since Linux has no
 resumable sessions) admits one TCP connection to a port on a running
-sandbox's loopback and answers `{}` at once. The server or the HTTPS port
-gateway then connects to `PORT_RELAY_ADDR` (advertised as
+sandbox's loopback and answers `{}` at once. The server, the HTTPS port
+gateway or the SSH gateway then connects to `PORT_RELAY_ADDR` (advertised as
 `port_relay_endpoint` in `hello`) and sends `tuist-port-ticket <ticket>\n`
 within 10 s, then the connection's bytes: the same relay protocol as a macOS
 host. The daemon starts sbx-agent's `connect` op (protocol 3) and splices
 the two for at most an hour; the guest's end of stream ends the
 connection, and a caller's half-close reaches the guest. A refused ticket, or
 nothing listening on the port, closes the connection without an answer. The
-port relay's network policy has to admit the server's and the port
-gateway's Pods.
+port relay's network policy has to admit the server's, the port gateway's
+and the SSH gateway's Pods.
 
 An `exec` with a `claim` waits up to `claim.timeout_ms` for a caller to post
 `{sandbox_id, nonce, value}` to `POST /v1/claims` on `DIRECT_EXEC_ADDR`

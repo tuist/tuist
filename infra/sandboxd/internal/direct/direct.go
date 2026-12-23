@@ -89,7 +89,7 @@ func servePTY(w http.ResponseWriter, r *http.Request, ptys PTYOpener) {
 		http.Error(w, "invalid terminal request", http.StatusBadRequest)
 		return
 	}
-	req := vsock.PTYRequest{Term: r.Header.Get("X-Tuist-Pty-Term")}
+	req := vsock.PTYRequest{Term: r.Header.Get("X-Tuist-Pty-Term"), Pipes: r.Header.Get("X-Tuist-Pty-Pipes") == "true"}
 	if size := r.Header.Get("X-Tuist-Pty-Size"); size != "" {
 		if _, err := fmt.Sscanf(size, "%dx%d", &req.Rows, &req.Cols); err != nil {
 			http.Error(w, "invalid terminal size", http.StatusBadRequest)

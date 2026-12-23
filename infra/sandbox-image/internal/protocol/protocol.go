@@ -23,7 +23,8 @@ const (
 	// Cols with TERM from Env, as the guest's `user` in /workspace. After a
 	// started frame the connection stops carrying JSON and carries PTY
 	// frames both ways (see PTYFrame): sandboxd splices it to the `ssh
-	// tuist.run` gateway.
+	// tuist.run` gateway. With Pipes it runs Cmd on plain pipes instead, as
+	// sshd does for a client without a terminal, with stderr apart.
 	OpPTY = "pty"
 	// OpConnect dials Port on the guest's loopback (127.0.0.1, then ::1).
 	// After a started frame the connection stops carrying JSON and carries
@@ -35,14 +36,16 @@ const (
 // PTY frames are a type byte, a big-endian uint32 payload length and the
 // payload. Towards the guest: PTYData (terminal input), PTYResize (uint16
 // rows, uint16 cols), PTYEOF (no more input) and PTYSignal (one byte, the
-// signal number). From the guest: PTYData (terminal output) and PTYExit
-// (int32 exit code, the last frame).
+// signal number). From the guest: PTYData (terminal output, or stdout with
+// Pipes), PTYStderr (Pipes only) and PTYExit (int32 exit code, the last
+// frame).
 const (
 	PTYData   byte = 0
 	PTYResize byte = 1
 	PTYEOF    byte = 2
 	PTYSignal byte = 3
 	PTYExit   byte = 4
+	PTYStderr byte = 5
 	// MaxPTYFrame bounds one frame's payload.
 	MaxPTYFrame = 1 << 20
 )
@@ -57,7 +60,8 @@ const (
 //	1  the same ops; first agent to report its protocol version
 //	2  pty
 //	3  connect
-const ProtocolVersion = 3
+//	4  pty's pipes; older agents ignore it and use a terminal
+const ProtocolVersion = 4
 
 const (
 	TypePong    = "pong"
@@ -104,8 +108,9 @@ type Request struct {
 	Signal int    `json:"signal,omitempty"`
 
 	// pty
-	Rows uint16 `json:"rows,omitempty"`
-	Cols uint16 `json:"cols,omitempty"`
+	Rows  uint16 `json:"rows,omitempty"`
+	Cols  uint16 `json:"cols,omitempty"`
+	Pipes bool   `json:"pipes,omitempty"`
 
 	// connect
 	Port int `json:"port,omitempty"`
