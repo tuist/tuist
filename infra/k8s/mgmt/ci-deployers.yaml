@@ -68,6 +68,7 @@ subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cnpg-restore-drill.yml"}
   # Applies this file; creating RBAC needs bind/escalate, so cluster-admin.
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:ci-deployers-apply.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cluster-maintenance.yml"}
 ---
 # What the namespace-scoped app charts render (Slack, Noora, Typesense, MDM,
 # tuist-ops, Luft, Pulse) and what Helm needs to install them. Bound per

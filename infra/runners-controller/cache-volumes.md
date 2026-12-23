@@ -177,46 +177,25 @@ XFS grows while mounted, so a host keeps its masters, checkouts and Docker
 caches, and needs no cordon or drain. The agent reads capacity and free space
 with `statfs` on every admission, so it uses the new room at once, and the init
 container keeps the grown file on its next start because it then matches
-`sizeGB`. Writes to canary or production need elevation (infra/AGENTS.md).
+`sizeGB`.
 
-Save this as `grow-cache.sh`, with `new` set to the new `sizeGB` in bytes. It
-takes the provisioning script's lock, checks that the mount is this backing
-file, and refuses a grow that would leave less than `keep` free on `/data`
-(the host's peak use outside the cache plus kubelet's 15% margin; 200 GB on the
-889 GB production hosts):
+Deploy the new `sizeGB`, then run the "Cluster maintenance" workflow for one
+host, check its output, and do the rest one at a time. A reviewer approves each
+run; an elevation cannot do this once the write-tier fence denies:
 
 ```bash
-set -euo pipefail
-img=/var/lib/kubelet/tuist-runner-cache.img mnt=/var/lib/kubelet/tuist-runner-cache
-new=350000000000 keep=200000000000
-exec 9>"$img.lock"; flock -x 9
-dev=$(losetup --noheadings --output NAME -j "$img")
-[[ -n $dev && $(findmnt -n -o SOURCE --mountpoint "$mnt") == "$dev" ]] || { echo "skip: mount does not match $img"; exit 1; }
-grow=$(( new - $(stat -c %s "$img") ))
-avail=$(df -B1 --output=avail "$(dirname "$img")" | tail -1 | tr -d ' ')
-(( grow > 0 && avail - grow >= keep )) || { echo "skip: grow=$grow avail=$avail"; exit 1; }
-fallocate -l "$new" "$img"   # preallocate the added bytes on /data
-losetup -c "$dev"            # the loop device picks up the new length
-xfs_growfs "$mnt" | tail -1  # grow XFS online
-df -B1G --output=size,avail "$mnt" | tail -1
-df -B1G --output=size,avail "$(dirname "$img")" | tail -1
+gh workflow run cluster-maintenance.yml -f environment=<env> -f action=runner-cache-grow -f node=<node>
 ```
 
-Run it on one host, check it, then do the rest one at a time:
-
-```bash
-kubectl -n tuist-runners debug node/<node> --image=ubuntu --profile=sysadmin -i -q -- \
-  nsenter -t 1 -m -- bash -s < grow-cache.sh
-kubectl -n tuist-runners logs <node-debugger pod>
-kubectl -n tuist-runners delete pod <node-debugger pod>
-```
-
-The attached session can end before it prints anything, so read the result from
-the debugger Pod's log: `data blocks changed from … to …` followed by the cache's
-and `/data`'s size and free GiB. The debugger Pod stays behind; delete it. A
-rerun on a grown host prints `skip` and changes nothing. Afterwards the agent's
-log should show attaches succeeding and prefetch restoring listed masters it
-had refused with `no_space`.
+It takes the size from the live DaemonSet and the provisioning script's lock,
+checks that the mount is this backing file, and refuses a grow that would leave
+less than 22.5% of `/data` free (the host's peak use outside the cache plus
+kubelet's 15% margin; 200 GB on the 889 GB production hosts). The run prints
+`data blocks changed from … to …` followed by the cache's and `/data`'s size
+and free GiB. A rerun on a grown host changes nothing. With GitHub down, run
+`KUBE_CONTEXT="" mise run k8s:cluster-maintenance <env> runner-cache-grow <node>`
+with the admin kubeconfig in `KUBECONFIG`. Afterwards the agent's log should show attaches succeeding
+and prefetch restoring listed masters it had refused with `no_space`.
 
 #### Shrinking
 
@@ -226,24 +205,20 @@ prefetch and jobs refill it. Do one host at a time.
 
 1. `kubectl cordon <node>` and wait until no runner Pod is left on it.
 2. Wait until the host's agent has published every job: its log shows no
-   `publish`, `upload` or `delete` operation for ten minutes, and
-   `kubectl debug node/<node> --image=busybox --profile=sysadmin -q -- ls /host/var/lib/kubelet/tuist-runner-cache/state`
-   lists no journals.
+   `publish`, `upload` or `delete` operation for ten minutes.
 3. Move the agent off with a taint it does not tolerate:
    `kubectl taint node <node> tuist.dev/cache-rebuild=true:NoExecute`, and
    wait for its `runner-cache-volumes` Pod to go.
-4. In a sysadmin debug shell (`kubectl debug node/<node> --image=ubuntu --profile=sysadmin -it -- chroot /host bash`):
-   `systemctl stop "$(systemd-escape --path --suffix=mount /var/lib/kubelet/tuist-runner-cache)"`,
-   confirm `findmnt /var/lib/kubelet/tuist-runner-cache` and
-   `losetup -j /var/lib/kubelet/tuist-runner-cache.img` print nothing and the
-   directory is empty, then `rm /var/lib/kubelet/tuist-runner-cache.img`.
+4. Run the "Cluster maintenance" workflow, which a reviewer approves:
+   `gh workflow run cluster-maintenance.yml -f environment=<env> -f action=runner-cache-remove -f node=<node>`.
+   It refuses a host that skipped a step above or still holds a job journal
+   (then remove the taint, let the agent finish and start again), unmounts the
+   cache and deletes its backing file.
 5. `kubectl taint node <node> tuist.dev/cache-rebuild-`. The agent's init
    container provisions the new size (it needs that size plus 40 GB free on
    `/data`), and the agent becomes ready.
-6. Check the new size with
-   `kubectl debug node/<node> --image=busybox --profile=sysadmin -q -- df -B1G /host/var/lib/kubelet/tuist-runner-cache`
-   (the agents' capacity metric does not keep a node label), then
-   `kubectl uncordon <node>`.
+6. Check the new size by running `runner-cache-grow` for the host, which changes
+   nothing at the configured size and prints it, then `kubectl uncordon <node>`.
 
 ## Trust, publication and recovery
 

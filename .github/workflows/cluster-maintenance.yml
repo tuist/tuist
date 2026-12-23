@@ -1,0 +1,123 @@
+# Runs one fixed maintenance action on a workload cluster: the steps a write
+# elevation cannot run once the write-tier fence denies. The actions, and why
+# each is safe to repeat, are in infra/mise/tasks/k8s/cluster-maintenance.sh;
+# there is no input for a command, an image or a size.
+#
+# `approve` waits in `ci-deployers-<env>`, the environment that guards
+# ci-deployers-apply.yml: required reviewers, main only, admins cannot bypass.
+# `run` then signs in to the cluster with the job's GitHub OIDC token, valid
+# for minutes. See infra/k8s/ci-deployers.md.
+name: Cluster maintenance
+run-name: "${{ inputs.action }} ${{ inputs.node }} (${{ inputs.environment }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Cluster
+        type: choice
+        required: true
+        options: [staging, canary, production]
+      action:
+        description: Action
+        type: choice
+        required: true
+        options:
+          - tls-serve
+          - tls-off
+          - tls-clear
+          - runner-cache-grow
+          - runner-cache-remove
+          - egress-shaping-remove
+      node:
+        description: Node name, for the runner-cache actions only
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check inputs
+    # The variable is true only while the reviewed environments exist: GitHub
+    # creates a missing environment on first use, with no protection rules.
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check inputs
+        env:
+          CHECK_ONLY: "1"
+          ENVIRONMENT: ${{ inputs.environment }}
+          ACTION: ${{ inputs.action }}
+          NODE: ${{ inputs.node }}
+        run: infra/mise/tasks/k8s/cluster-maintenance.sh "$ENVIRONMENT" "$ACTION" "$NODE"
+
+  approve:
+    name: Approve
+    needs: check
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Holds no credential: the reviewers' approval is the whole job.
+    outputs:
+      attempt: ${{ steps.approved.outputs.attempt }}
+    environment: ci-deployers-${{ inputs.environment }}
+    permissions: {}
+    steps:
+      - id: approved
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  run:
+    name: Run
+    needs: approve
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: this job holds cluster-admin, and our runner
+    # fleet also runs customer jobs, whose host could ask for its OIDC token.
+    runs-on: ubuntu-latest
+    # The TLS revert's waits alone can take over two hours.
+    timeout-minutes: 350
+    environment: server-k8s-${{ inputs.environment }}
+    concurrency:
+      group: cluster-maintenance-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      # Re-running this job alone keeps the previous attempt's approval. Fail
+      # instead of skipping: a skipped job would turn a failed run green.
+      - name: Require this attempt's approval
+        env:
+          APPROVED_ATTEMPT: ${{ needs.approve.outputs.attempt }}
+        run: |
+          if [ "$APPROVED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::The approval was for another attempt. Use 'Re-run all jobs' to ask for a new one."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq yq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
+      - name: Run the action
+        env:
+          # Use the kubeconfig's only context, the cluster signed in to above.
+          KUBE_CONTEXT: ""
+          ENVIRONMENT: ${{ inputs.environment }}
+          ACTION: ${{ inputs.action }}
+          NODE: ${{ inputs.node }}
+        run: infra/mise/tasks/k8s/cluster-maintenance.sh "$ENVIRONMENT" "$ACTION" "$NODE"

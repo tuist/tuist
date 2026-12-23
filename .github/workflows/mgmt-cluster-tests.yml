@@ -14,6 +14,9 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - 'infra/mise/tasks/k8s/cluster-maintenance.sh'
+      - 'infra/mise/tasks/k8s/internal-tls-cap.sh'
+      - '.github/workflows/cluster-maintenance.yml'
       - 'infra/helm/pomerium/**'
       - '.github/workflows/ci-deployers-apply.yml'
       - '.github/scripts/ci-deployers-manifest.sh'
@@ -31,6 +34,9 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - 'infra/mise/tasks/k8s/cluster-maintenance.sh'
+      - 'infra/mise/tasks/k8s/internal-tls-cap.sh'
+      - '.github/workflows/cluster-maintenance.yml'
       - 'infra/helm/pomerium/**'
       - '.github/workflows/ci-deployers-apply.yml'
       - '.github/scripts/ci-deployers-manifest.sh'
@@ -62,7 +68,7 @@ jobs:
       # These linters are not in the repository's mise.lock. Pin their
       # versions explicitly instead of asking --locked to resolve them.
       - run: CI=1 mise exec shellcheck@0.11.0 -- shellcheck infra/mise/tasks/mgmt/{test-health,check-pod-network,reconcile-flannel,reconcile-talos,reconcile-hetzner,cleanup-ha-secrets,verify-etcd-snapshot}.sh
-      - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml .github/workflows/ci-deployers-apply.yml
+      - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml .github/workflows/{ci-deployers-apply,cluster-maintenance}.yml
 
   # The GitHub Actions deployer RBAC and admission policies, checked against a
   # disposable kube-apiserver: no deployer below cluster-admin may impersonate,
@@ -76,7 +82,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked helm"
+          install_args: "--locked helm yq"
           cache: "false"
       - uses: actions/setup-go@v5
         with:
@@ -86,4 +92,6 @@ jobs:
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.22
           echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.36.0 --bin-dir /tmp/envtest -p path)" >> "$GITHUB_ENV"
+      # The runner cache checks grow and remove a loop-mounted XFS.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xfsprogs
       - run: infra/mise/tasks/k8s/test-ci-deployers.sh
