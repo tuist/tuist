@@ -65,6 +65,35 @@ struct REAPIDirectoryTests {
         #expect(second.tree == snapshot.tree)
     }
 
+    @Test(.inTemporaryDirectory) func materializesLinksToLaterDirectoriesUnderCanonicalRoot() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let fileSystem = FileSystem()
+        let source = directory.appending(component: "source")
+        try await fileSystem.makeDirectory(at: source.appending(component: "Headers"))
+        try await fileSystem.makeDirectory(at: source.appending(component: "Utility"))
+        try await fileSystem.writeText("header", at: source.appending(components: ["Utility", "Header.h"]))
+        try FileManager.default.createSymbolicLink(
+            atPath: source.appending(components: ["Headers", "Header.h"]).pathString,
+            withDestinationPath: "../Utility/Header.h"
+        )
+        let scratch = directory.appending(component: "scratch")
+        try await fileSystem.makeDirectory(at: scratch)
+        let snapshot = try await REAPIDirectory.snapshot(at: source.url, scratch: scratch.url)
+        let tree = try REAPI.Tree(serializedBytes: await fileSystem.readFile(
+            at: AbsolutePath(validating: try #require(snapshot.blobs[snapshot.tree]).path)
+        ))
+        // On macOS the temporary directory lives under /private, which Foundation hides for existing paths only.
+        let canonical = try #require(realpath(directory.pathString, nil))
+        defer { free(canonical) }
+        let output = URL(fileURLWithPath: String(cString: canonical)).appendingPathComponent("output")
+
+        try await REAPIDirectory.materialize(tree, at: output) { try #require(snapshot.blobs[$0]) }
+
+        #expect(try await fileSystem.readTextFile(
+            at: AbsolutePath(validating: output.appendingPathComponent("Headers/Header.h").path)
+        ) == "header")
+    }
+
     @Test(.inTemporaryDirectory) func rejectsEscapeThroughChainedSymlinks() async throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)
         let child = REAPI.Directory.with {
