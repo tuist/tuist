@@ -14,6 +14,9 @@ w="$PRESYNC_TEST_WORK"
 echo "$*" >> "$w/calls"
 if [[ "$*" == *' apply '* ]]; then
   cat >> "$w/applied"
+elif [[ "$*" == *' patch '* ]]; then
+  # The JSON patch is the last argument.
+  jq -c --arg n "$6" '{name: $n, patch: .}' <<< "${@: -1}" >> "$w/patched"
 elif [[ "$*" == *' get '* ]]; then
   # Before the apply the cluster holds state 0; each read after it moves on.
   n=0
@@ -35,12 +38,13 @@ es() { # es <name> <refresh> <ready status> [reason] [hook: still annotated as a
     '{metadata: ({name: $n} + if $hook != "" then {annotations: {"helm.sh/hook": "pre-upgrade"}} else {} end),
       status: {refreshTime: $r, conditions: [{type: "Ready", status: $s, reason: $why, message: "m"}]}}'
 }
-reset() { rm -rf "$work/states" "$work/calls" "$work/applied" "$work/reads"; mkdir "$work/states"; }
+reset() { rm -rf "$work/states" "$work/calls" "$work/applied" "$work/patched" "$work/reads"; mkdir "$work/states"; }
 state() { local i=$1; shift; jq -s . <<< "$*" > "$work/states/$i.json"; }
 run() { bash "$root/.github/scripts/external-secrets-presync.sh" "$work/render.json" tuist tuist run-7 > "$work/out" 2>&1; }
 
 jq -n '[
-  {apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", metadata: {name: "config", annotations: {"tuist.dev/presync": "true"}, labels: {a: "b"}}},
+  {apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", metadata: {name: "config", annotations: {"tuist.dev/presync": "true"}, labels: {a: "b"}},
+    spec: {target: {template: {data: {KEPT: "{{ .kept }}"}}}, data: [{secretKey: "kept"}]}},
   {apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", metadata: {name: "fleet", annotations: {"tuist.dev/presync": "true"}}},
   {apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", metadata: {name: "new", annotations: {"tuist.dev/presync": "true"}}},
   {apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", metadata: {name: "unmarked"}},
@@ -69,7 +73,13 @@ jq -se 'all(.metadata.namespace == "tuist"
   and .metadata.annotations["meta.helm.sh/release-namespace"] == "tuist"
   and .metadata.labels["app.kubernetes.io/managed-by"] == "Helm")' "$work/applied" >/dev/null
 jq -se '.[] | select(.metadata.name == "config") | .metadata.labels.a == "b"' "$work/applied" >/dev/null
+# Only a whole-spec replace drops template keys the chart no longer renders,
+# which a server-side apply as Helm keeps; `new` does not exist yet.
+test "$(jq -sc 'map(.name)' "$work/patched")" = '["config","fleet"]'
+jq -se '.[0].patch == [{op: "replace", path: "/spec", value: {target: {template: {data: {KEPT: "{{ .kept }}"}}}, data: [{secretKey: "kept"}]}}]' "$work/patched" >/dev/null
+test "$(grep -n ' patch ' "$work/calls" | tail -1 | cut -d: -f1)" -lt "$(grep -n ' apply ' "$work/calls" | cut -d: -f1)"
 echo 'ok - waits for a refresh newer than the apply on every marked ExternalSecret'
+echo 'ok - replaces each existing spec whole before the apply'
 echo 'ok - drops leftover hook annotations once and applies as Helm'"'"'s field manager'
 
 # A fresh refresh that failed (a missing 1Password item) keeps it pending,

@@ -46,13 +46,24 @@ refreshes() {
 }
 
 before="$(refreshes)"
+live="$(k get externalsecrets.external-secrets.io "${names[@]}" --ignore-not-found -o json)"
+live_items() { jq -c '(if .kind == "List" then .items else [.] end)[]' <<< "$live"; }
 # Once per ExternalSecret: drop what Helm set when it created it as a hook,
 # or the upgrade would strip it and ESO would sync once more.
-mapfile -t hooked < <(k get externalsecrets.external-secrets.io "${names[@]}" --ignore-not-found -o json |
-  jq -r '(if .kind == "List" then .items else [.] end)[] | select(.metadata.annotations["helm.sh/hook"] != null) | .metadata.name')
+mapfile -t hooked < <(live_items | jq -r 'select(.metadata.annotations["helm.sh/hook"] != null) | .metadata.name')
 if [ "${#hooked[@]}" -gt 0 ]; then
   k annotate externalsecrets.external-secrets.io "${hooked[@]}" helm.sh/hook- helm.sh/hook-weight- helm.sh/hook-delete-policy- >/dev/null
 fi
+# A server-side apply removes only the fields its own Apply manager set, and
+# Helm's upgrades own these specs as an Update manager. A template key the
+# chart drops would outlive the apply, which still replaces the atomic `data`
+# list, and ESO would fail on a template reading data that is gone. So replace
+# each existing spec whole first.
+mapfile -t existing < <(live_items | jq -r '.metadata.name')
+for n in "${existing[@]}"; do
+  k patch externalsecrets.external-secrets.io "$n" --type=json --field-manager=helm \
+    -p "$(jq -c --arg n "$n" '[.[] | select(.metadata.name == $n) | {op: "replace", path: "/spec", value: .spec}]' <<< "$objects")" >/dev/null
+done
 # As Helm's own field manager, so the upgrade owns what this applies and
 # never conflicts with it, whether it applies client- or server-side.
 jq -c '.[]' <<< "$objects" | k apply --server-side --field-manager=helm --force-conflicts -f - >/dev/null
