@@ -2,7 +2,7 @@ name: Notify Slack of community contributions
 
 on:
   issues:
-    types: [opened]
+    types: [opened, labeled]
   pull_request_target:
     types: [opened]
 
@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   notify:
-    if: github.repository == 'tuist/tuist'
+    if: >-
+      github.repository == 'tuist/tuist' &&
+      (github.event.action == 'opened' || github.event.label.name == 'agent:investigate')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,34 +42,25 @@ jobs:
           script: |
             const { writeFile } = require('node:fs/promises');
             const { join } = require('node:path');
-            const { communityNotification } = require('./.github/scripts/community-notifications.cjs');
-            const payload = await communityNotification({
-              github,
-              context,
-              hasTeamToken: Boolean(process.env.TEAM_TOKEN),
-            });
+            const { communityNotification, investigationRequest } = require('./.github/scripts/community-notifications.cjs');
+            const input = { github, context, hasTeamToken: Boolean(process.env.TEAM_TOKEN) };
+            // Opening an issue only notifies Slack. An Amp agent starts on it (through
+            // .amp/plugins/github-community-issues.ts) once a staff member adds the label.
+            if (context.payload.action === 'labeled') {
+              const request = await investigationRequest(input);
+              if (!request) {
+                core.warning('Not started: only @tuist/company and @tuist/external members can request an investigation.');
+                return;
+              }
+              await writeFile(join(process.env.RUNNER_TEMP, 'amp-issue-event.json'), JSON.stringify(request));
+              core.setOutput('amp', 'true');
+              core.setOutput('issue_id', String(context.payload.issue.id));
+              return;
+            }
+            const payload = await communityNotification(input);
             if (!payload) {
               core.info('No community notification needed.');
               return;
-            }
-            // Community issues also go to the Amp community issue listener
-            // (.amp/plugins/github-community-issues.ts), which hands each one to the
-            // Support Space. It takes GitHub's issues webhook format.
-            if (context.eventName === 'issues') {
-              const { issue, repository } = context.payload;
-              const body = {
-                action: context.payload.action,
-                repository: { full_name: repository.full_name },
-                issue: {
-                  number: issue.number,
-                  title: issue.title,
-                  html_url: issue.html_url,
-                  user: { login: issue.user.login, type: issue.user.type },
-                },
-              };
-              await writeFile(join(process.env.RUNNER_TEMP, 'amp-issue-event.json'), JSON.stringify(body));
-              core.setOutput('amp', 'true');
-              core.setOutput('issue_id', String(issue.id));
             }
             if (!process.env.SLACK_WEBHOOK_URL) {
               throw new Error('Configure the COMMUNITY_SLACK_WEBHOOK_URL repository secret.');
@@ -98,9 +91,8 @@ jobs:
             -H "Idempotency-Key: community-issue-$ISSUE_ID" \
             -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
             --data-binary "@$BODY" "$AMP_SUPPORT_WEBHOOK_URL"
-      # Community issues go only to the Amp Support Space; Slack gets pull requests.
       - name: Send to the community triage channel
-        if: steps.notification.outputs.send == 'true' && github.event_name == 'pull_request_target'
+        if: steps.notification.outputs.send == 'true'
         uses: slackapi/slack-github-action@v2
         with:
           errors: true

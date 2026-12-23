@@ -246,9 +246,9 @@ profiles in the disposable validation directory, outside uploaded artifacts.
 
 ## Community notifications
 
-`workflows/community-notifications.yml` sends new community PRs to Slack and
-new community issues to the Amp listener in
-`.amp/plugins/github-community-issues.ts`. Filtering and payload construction live in
+`workflows/community-notifications.yml` sends new community issues and PRs to
+Slack, and issues a staff member labels `agent:investigate` to the Amp listener
+in `.amp/plugins/github-community-issues.ts`. Filtering and payload construction live in
 `scripts/community-notifications.cjs`; setup and operational limitations are
 documented in `COMMUNITY_NOTIFICATIONS.md`.
 
@@ -256,6 +256,9 @@ documented in `COMMUNITY_NOTIFICATIONS.md`.
   listed legacy automation accounts. Do not use repository association as an
   employment signal.
 - Membership lookup errors must fail visibly, not produce staff notifications.
+- Never start an Amp agent from an event an outsider can cause. Its orb can push
+  to `main`; check that the actor is staff, not that a label is present. Never add
+  `agent:investigate` yourself.
 - The privileged PR workflow must only check out trusted event code, never a
   PR head or merge ref. Keep contributor text in plain-text Slack blocks.
 - Validate changes with `node --test scripts/community-notifications.test.cjs`
