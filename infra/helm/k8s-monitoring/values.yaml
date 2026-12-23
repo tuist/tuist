@@ -896,6 +896,19 @@ k8s-monitoring:
         regex = "true"
         action = "drop"
       }
+      // sandboxd and remote execution worker Pods run Firecracker in a
+      // second container, vmm, which declares no port and serves no
+      // metrics. Pod discovery still emits a target for it, and the
+      // prometheus.io/port rewrite points that target at the daemon's
+      // port, so every sandboxd_* series arrived twice, once labelled
+      // container="vmm". Dropped here rather than with a
+      // prometheus.io/port-name annotation, because any change to these
+      // Pods' template replaces them and pauses their sandboxes.
+      rule {
+        source_labels = ["__meta_kubernetes_pod_container_name", "__meta_kubernetes_pod_container_port_number"]
+        regex = "vmm;"
+        action = "drop"
+      }
       // Hubble counters belong to individual agents, not the Service. The
       // dedicated pod scrape below collects every node without also scraping
       // one arbitrary backend through the headless Service's DNS name.

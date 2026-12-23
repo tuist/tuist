@@ -1433,7 +1433,12 @@ resident share of its guest memory in `sandboxd_vm_resident_share`.
 `sandboxd_lifecycle_phase_seconds{phase}` breaks down fixed lifecycle phases;
 `sandboxd_config_info{sha256}` names the configuration file the daemon loaded;
 `sandboxd_handover_blocked{reason}` counts running sandboxes a handover would pause (`lazy_disks`, `memory_loading`, which includes `UFFD_RESUMES` resumes still filling, phase `memory_fill`).
-`sandboxd_blob_cache_requests_total{result}`, `sandboxd_blob_cache_fetched_bytes_total` and `sandboxd_blob_cache_bytes` cover the blob cache. sandbox IDs are never labels. Delete overlaps process exit and network teardown,
+`sandboxd_blob_cache_requests_total{result}`, `sandboxd_blob_cache_fetched_bytes_total` and `sandboxd_blob_cache_bytes` cover the blob cache. sandbox IDs are never labels.
+Remote execution workers run this daemon too and export the same names under
+`job="remote-execution-workers"` (also `container="sandboxd"`), one create and
+delete per Bazel action, which no `sandbox_events` row records. Select
+`job="sandboxd"` for the sandboxes the server places.
+Delete overlaps process exit and network teardown,
 but retains files, the instance reference and slot until both succeed.
 
 ### Development
