@@ -39,12 +39,13 @@ permissions:
   contents: read
 
 concurrency:
-  # Pull requests group by branch. Pushes to main group by ref, so a newer
-  # merge cancels the older one's run instead of queueing beside it on the
-  # shared Linux runners; the newer run tests a tree that contains it.
-  # Merge groups keep a group per run.
+  # Pull requests group by branch, and a new commit cancels the run in
+  # progress. Pushes to main group by ref: the run in progress finishes, and
+  # one more waits. A newer push replaces the waiting run, whose changes its
+  # own tree contains, so main never holds more than one run's worth of the
+  # shared Linux runners. Merge groups keep a group per run.
   group: tuist-server-${{ github.head_ref || (github.event_name == 'push' && github.ref) || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
