@@ -556,6 +556,8 @@ defmodule Tuist.Tests.Coverage do
   """
   def insert_timeout, do: to_timeout(minute: 2)
 
+  # `Tuist.Processor.XCResultTempDirs` sweeps the file by name when a killed
+  # job leaves it.
   defp with_scratch_file(fun) do
     path = Path.join(System.tmp_dir!(), "tuist-coverage-#{UUIDv7.generate()}.rowbinary")
 

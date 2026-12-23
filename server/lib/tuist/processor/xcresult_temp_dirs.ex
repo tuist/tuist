@@ -1,6 +1,7 @@
 defmodule Tuist.Processor.XCResultTempDirs do
   @moduledoc """
-  Owns the directories xcresult jobs download and extract uploads into.
+  Owns the directories xcresult jobs download and extract uploads into, and
+  sweeps the coverage files those jobs leave beside them.
 
   A job removes its directory when it ends, but a job that Oban kills at its
   timeout never runs that cleanup, and a removal can fail. Started where the
@@ -9,13 +10,21 @@ defmodule Tuist.Processor.XCResultTempDirs do
   uploader cannot fill the processor's disk across retries.
 
   Each directory's name carries its creation time, so the sweep never relies
-  on a modification time the extracted archive could have set.
+  on a modification time the extracted archive could have set. The coverage
+  files are ones the server writes itself, so their modification time is when
+  a job last wrote them.
   """
   use GenServer
 
   require Logger
 
   @prefix "tuist_xcresult_processor_"
+
+  # What a job keeps outside its directories while it stores a run: the parsed
+  # coverage (`Tuist.Processor.XCResultProcessor`), its encoded rows
+  # (`Tuist.Tests.Coverage`) and downloaded evidence
+  # (`Tuist.Tests.Coverage.Evidence`).
+  @coverage_files ["tuist-coverage-*.{ndjson,rowbinary}", "coverage_evidence_*.deflate"]
 
   # Well past `ProcessXcresultWorker`'s 25-minute job timeout, so no running
   # job's directory is old enough to sweep, even after a wall-clock step.
@@ -65,14 +74,19 @@ defmodule Tuist.Processor.XCResultTempDirs do
 
   @doc """
   Removes the extraction directories under `root` created more than
-  `max_age_ms` before `now_ms`, and returns how many it removed.
+  `max_age_ms` before `now_ms`, and the coverage files last written before
+  then. Returns how many it removed.
   """
   def sweep(root \\ System.tmp_dir!(), now_ms \\ System.os_time(:millisecond), max_age_ms \\ @max_age_ms) do
-    root
-    |> Path.join(@prefix <> "*")
-    |> Path.wildcard(match_dot: false)
-    |> Enum.filter(&stale?(&1, now_ms - max_age_ms))
-    |> Enum.count(fn path ->
+    cutoff_ms = now_ms - max_age_ms
+    directories = root |> Path.join(@prefix <> "*") |> Path.wildcard() |> Enum.filter(&stale?(&1, cutoff_ms))
+
+    coverage_files =
+      @coverage_files
+      |> Enum.flat_map(&Path.wildcard(Path.join(root, &1)))
+      |> Enum.filter(&stale_file?(&1, cutoff_ms))
+
+    Enum.count(directories ++ coverage_files, fn path ->
       case remove(path) do
         :ok ->
           true
@@ -94,6 +108,13 @@ defmodule Tuist.Processor.XCResultTempDirs do
     # Directories from before names carried a time fall back to their mtime.
     created_ms = created_ms || mtime_ms(path)
     is_integer(created_ms) and created_ms < cutoff_ms and match?({:ok, %File.Stat{type: :directory}}, File.lstat(path))
+  end
+
+  defp stale_file?(path, cutoff_ms) do
+    case File.lstat(path, time: :posix) do
+      {:ok, %File.Stat{type: :regular, mtime: mtime}} -> mtime * 1000 < cutoff_ms
+      _ -> false
+    end
   end
 
   defp parse_ms(value) do
@@ -128,7 +149,7 @@ defmodule Tuist.Processor.XCResultTempDirs do
 
   defp sweep_and_schedule(state) do
     removed = sweep(state.root)
-    if removed > 0, do: Logger.warning("swept #{removed} stale xcresult extraction directories")
+    if removed > 0, do: Logger.warning("swept #{removed} stale xcresult extraction directories and coverage files")
     Process.send_after(self(), :sweep, state.interval)
     state
   end

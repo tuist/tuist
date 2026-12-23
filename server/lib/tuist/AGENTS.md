@@ -115,10 +115,12 @@
   extractor's byte and entry limits before writing each entry and reports
   `archive_too_large`, which fails once like the zip path.
 - `Processor.XCResultTempDirs` creates extraction directories, with their
-  creation time in the name, and sweeps those older than 30 minutes (longer
+  creation time in the name, and sweeps those older than 45 minutes (longer
   than `ProcessXcresultWorker`'s job timeout) at start and every 10 minutes,
   wherever the `process_xcresult` queue runs. A job Oban kills at its timeout
-  never runs its own cleanup.
+  never runs its own cleanup. The sweep also removes the coverage files a job
+  keeps outside those directories, by name and last write: a new kind of temp
+  file in that path needs a name the sweep matches.
 - `Processor.BuildProcessor` maps known archive-corruption errors from
   extraction (`:bad_eocd`, `:bad_eocd64`, `:bad_central_directory`,
   `:bad_local_file_header`, and per-entry `:bad_crc`) to

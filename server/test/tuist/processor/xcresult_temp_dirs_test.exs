@@ -59,6 +59,27 @@ defmodule Tuist.Processor.XCResultTempDirsTest do
     refute File.exists?(path)
   end
 
+  test "sweeps the coverage files a killed job left, and nothing else", %{tmp_dir: root} do
+    now = System.os_time(:millisecond)
+    max_age = XCResultTempDirs.max_age_ms()
+
+    file = fn name, written_ms ->
+      path = Path.join(root, name)
+      File.write!(path, "rows")
+      File.touch!(path, div(written_ms, 1000))
+      path
+    end
+
+    names = ["tuist-coverage-1.ndjson", "tuist-coverage-1.rowbinary", "coverage_evidence_1.deflate"]
+    old = Enum.map(names, &file.(&1, now - max_age - 2000))
+    in_use = Enum.map(names, &file.("#{Path.rootname(&1)}2#{Path.extname(&1)}", now - max_age + 60_000))
+    unrelated = file.("coverage_report.ndjson", now - 10 * max_age)
+
+    assert XCResultTempDirs.sweep(root, now) == length(names)
+    refute Enum.any?(old, &File.exists?/1)
+    assert Enum.all?([unrelated | in_use], &File.exists?/1)
+  end
+
   test "sweeps on start", %{tmp_dir: root} do
     old = dir(root, System.os_time(:millisecond) - XCResultTempDirs.max_age_ms() - 1)
 

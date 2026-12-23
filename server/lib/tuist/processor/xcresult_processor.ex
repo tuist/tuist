@@ -95,8 +95,9 @@ defmodule Tuist.Processor.XCResultProcessor do
   # object per source file, rather than returning it as a term. That directory
   # is removed on the way out, so the file moves to a place of its own; whoever
   # gets `coverage_path` owns it from here (see `Tuist.Tests.Coverage.rows/2`).
+  # `XCResultTempDirs` sweeps it by this name if the job ends without removing it.
   defp relocate_coverage(%{"coverage_path" => path} = parsed_data) when is_binary(path) do
-    destination = Path.join(System.tmp_dir!(), "coverage_#{System.unique_integer([:positive])}.ndjson")
+    destination = Path.join(System.tmp_dir!(), "tuist-coverage-#{UUIDv7.generate()}.ndjson")
 
     case File.rename(path, destination) do
       :ok ->

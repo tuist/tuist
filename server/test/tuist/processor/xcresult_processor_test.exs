@@ -6,6 +6,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
   alias Tuist.Processor.XCResultNIF
   alias Tuist.Processor.XCResultProcessor
+  alias Tuist.Processor.XCResultTempDirs
 
   defp handle_multipart_request(op, opts \\ %{}) do
     case op do
@@ -227,6 +228,13 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       on_exit(fn -> File.rm(relocated) end)
       assert File.read!(relocated) == ~s({"path":"Sources/A.swift"}\n)
+
+      # A job killed before it removes the file leaves it to the sweep.
+      swept_dir = Path.join(fixture_dir, "swept")
+      File.mkdir_p!(swept_dir)
+      File.cp!(relocated, Path.join(swept_dir, Path.basename(relocated)))
+      later = System.os_time(:millisecond) + XCResultTempDirs.max_age_ms() + 2000
+      assert XCResultTempDirs.sweep(swept_dir, later) == 1
       refute String.contains?(relocated, Path.basename(fixture_dir))
     end
 

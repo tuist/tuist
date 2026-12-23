@@ -204,7 +204,9 @@ defmodule Tuist.Tests.Coverage.Evidence do
   end
 
   defp read_uploaded(attrs, evidence, key, fun) do
-    compressed = Path.join(System.tmp_dir!(), "coverage_evidence_#{System.unique_integer([:positive])}.deflate")
+    # `Tuist.Processor.XCResultTempDirs` sweeps this file by name when a killed
+    # job leaves it, so the name is never reused, even after a restart.
+    compressed = Path.join(System.tmp_dir!(), "coverage_evidence_#{UUIDv7.generate()}.deflate")
     evidence = Map.delete(evidence, :storage_key)
 
     try do
