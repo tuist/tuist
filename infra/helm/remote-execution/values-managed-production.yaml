@@ -83,7 +83,7 @@ workers:
     inPlaceUpgrades: true
     # vmm holds Firecracker under the running VMs; moving it replaces every
     # worker, so it moves only on purpose.
-    tag: sha-70ff16fcc8b8
+    tag: sha-70ff16fcc8b8@sha256:a27e762ea9c342879ff3cb7e36b21ae350ec95108768ae9b105d89c69bae1335
     # 100m, not the chart's 250m: it comes out of the floor slot's 2 vCPUs.
     # The daemon used 16m on average in the week to 2026-11-30; it bursts
     # into idle cores above it.

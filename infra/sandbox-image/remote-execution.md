@@ -611,7 +611,8 @@ enable it. Enable it one environment at a time (staging, canary,
 production), each in its own deploy, preferably when the environment has no
 remote execution traffic, and check that every worker reports
 `sandboxd_config_info` and has both containers ready before the next
-environment. Moving `workers.vmm.tag` later is a replacement roll too.
+environment. Moving `workers.vmm.tag` (with its digest) later is a replacement
+roll too.
 
 ## Observability
 

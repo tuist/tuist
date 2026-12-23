@@ -81,7 +81,9 @@ workers:
     # stay in vmm (.github/scripts/sandboxd-upgrade.sh). Needs vmm.tag.
     inPlaceUpgrades: false
     # vmm's own sandboxd image tag, pinned apart from workers.tag once
-    # upgrades are in place. Empty: workers.tag.
+    # upgrades are in place, as sha-<commit>@sha256:<digest>: no deploy
+    # verifies this image, so the digest keeps a moved tag from changing it.
+    # Empty: workers.tag.
     tag: ""
     # The daemon container's own, fixed resources; the VMs' capacity is
     # vmm's.

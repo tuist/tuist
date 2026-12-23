@@ -450,17 +450,23 @@ test('remote execution pulls the verified digests and still renders without them
   const chart = join(root, 'infra/helm/remote-execution');
   const upgrade = workflow('remote-execution-deployment.yml').jobs.deploy.steps.find((s) => s.name === 'helm upgrade --install').run;
   const sets = [...upgrade.matchAll(/--set (\S+)="\$(\w+)"/g)].map(([, key, variable]) => [key, variable]);
-  const render = (values) => {
+  const render = (values, environment = 'production') => {
     const result = spawnSync('helm', ['template', 'remote-execution', chart, '--namespace', 'tuist-sandboxes',
-      '-f', `${chart}/values-managed-production.yaml`, '-f', `${chart}/values-ci.yaml`,
+      '-f', `${chart}/values-managed-${environment}.yaml`, '-f', `${chart}/values-ci.yaml`,
       ...sets.flatMap(([key, variable]) => ['--set', `${key}=${values[variable] ?? ''}`])], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.match(/image: "?ghcr\.io\/tuist\/[^"\s]+/g).map((image) => image.replace(/image: "?ghcr\.io\/tuist\//, ''));
   };
   const tags = { TEMPLATE_IMAGE_TAG: 'sha-aaaaaaaaaaaa', SANDBOXD_IMAGE_TAG: 'sha-bbbbbbbbbbbb' };
   const byTag = render(tags);
-  assert.ok(byTag.includes('sandboxd:sha-bbbbbbbbbbbb') && byTag.every((image) => !image.includes('@')), byTag.join());
-  const pinned = render({ ...tags, TEMPLATE_IMAGE_DIGEST: digestOf('1'), GATEWAY_IMAGE_DIGEST: digestOf('6'), SANDBOXD_IMAGE_DIGEST: digestOf('7') });
+  // Only vmm, whose digest the values pin, has one without the deploy's.
+  assert.ok(byTag.includes('sandboxd:sha-bbbbbbbbbbbb') && byTag.filter((image) => image.includes('@')).length === 1, byTag.join());
+  const digests = { TEMPLATE_IMAGE_DIGEST: digestOf('1'), GATEWAY_IMAGE_DIGEST: digestOf('6'), SANDBOXD_IMAGE_DIGEST: digestOf('7') };
+  for (const environment of ['staging', 'canary', 'production']) {
+    const images = render({ ...tags, ...digests }, environment);
+    assert.ok(images.every((image) => /@sha256:[0-9a-f]{64}$/.test(image)), images.join());
+  }
+  const pinned = render({ ...tags, ...digests });
   for (const image of [`tuist-sandbox-template:sha-aaaaaaaaaaaa@${digestOf('1')}`, `tuist-remote-execution:sha-aaaaaaaaaaaa@${digestOf('6')}`,
     `sandboxd:sha-bbbbbbbbbbbb@${digestOf('7')}`]) assert.ok(pinned.includes(image), image);
 });
@@ -546,7 +552,8 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     assert.ok(render.stdout.includes(`image: "${template}@${digests.default}"`));
     assert.ok(!render.stdout.includes(`"${template}"`));
     assert.ok(render.stdout.includes(`image: "ghcr.io/tuist/sandboxd:sha-0123456789ab@${digestOf('7')}"`));
-    assert.ok(!render.stdout.includes('"ghcr.io/tuist/sandboxd:sha-0123456789ab"'));
+    // Every sandboxd image, vmm's included, whose digest the values pin.
+    assert.doesNotMatch(render.stdout, /image: "ghcr\.io\/tuist\/sandboxd:[^"@]*"/);
     if (/TUIST_AMP_PROVIDER_IMAGE/.test(render.stdout)) {
       assert.ok(render.stdout.includes(`value: "${template}-provider@${digests.provider}"`));
       assert.ok(render.stdout.includes(`value: "${template}-claude-code-provider@${digests.claudeCodeProvider}"`));

@@ -50,7 +50,8 @@ receive no snapshot-induced page faults. Memory tests protect discarded pages
 with `PROT_NONE` to reject guest reads and check a failed write followed by retry.
 
 Moving only the daemon image does not update Firecracker when `vmm` is enabled:
-the separately pinned `sandboxes.vmm.image.tag` selects the binary VMs run.
+the separately pinned `sandboxes.vmm.image.tag`, with its digest, selects the
+binary VMs run.
 Promote the new image through the managed environment pins and the normal
 deployment gates. Changing the vmm pin replaces the Pod through the existing
 pause-and-restore updater, rather than handing VMs over to the old vmm.

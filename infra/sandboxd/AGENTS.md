@@ -1321,7 +1321,9 @@ Pod runs, so adding or dropping that digest after the tag only moves the Pod
 to the new revision; another digest replaces it. Deploys run the updater of
 the workflow's own commit, also for an older `commit_sha`. Do not revert that
 updater while the DaemonSets pin a vmm digest: the one before it replaces
-every Pod.
+every Pod. For the same reason, do not re-run a deploy run from before
+`5c25b251d3`, which uses its own old updater: dispatch the workflow from `main`
+with that `commit_sha` instead.
 
 Remote execution workers (`infra/helm/remote-execution`,
 `workers.vmm.{enabled,inPlaceUpgrades,tag}`) use the same layout and

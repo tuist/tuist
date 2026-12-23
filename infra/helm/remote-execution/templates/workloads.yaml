@@ -55,7 +55,8 @@ infra/sandboxd/AGENTS.md, "Process model". */}}
 {{- fail "workers.vmm.tag is required with workers.vmm.inPlaceUpgrades: vmm holds Firecracker under the running VMs, so a daemon upgrade must not move it." }}
 {{- end }}
 {{- $vmmTag := .Values.workers.vmm.tag | default .Values.workers.tag }}
-{{- range $tag := list .Values.gateway.tag .Values.workers.tag .Values.workers.templateTag $vmmTag }}
+{{- /* vmm's tag carries its digest (values.yaml). */}}
+{{- range $tag := list .Values.gateway.tag .Values.workers.tag .Values.workers.templateTag (regexReplaceAll "@sha256:[a-f0-9]{64}$" $vmmTag "") }}
 {{- if not (regexMatch "^sha-[a-f0-9]{12,40}$" $tag) }}
 {{- fail "gateway, daemon, vmm and template images must have immutable sha-<commit> tags" }}
 {{- end }}

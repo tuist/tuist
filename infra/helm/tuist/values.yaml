@@ -3663,7 +3663,9 @@ sandboxes:
     image:
       # vmm's own image, which holds Firecracker. Pinned on its own once
       # upgrades are in place: changing it replaces every daemon Pod and
-      # pauses their sandboxes. Empty: the daemon's tag.
+      # pauses their sandboxes. Written sha-<commit>@sha256:<digest>: no
+      # deploy verifies this image, so the digest keeps a moved tag from
+      # changing it. Empty: the daemon's tag.
       tag: ""
     # The daemon container's own, fixed resources: the server's 512 MiB
     # daemon reserve, with room for page cache from archives and restores.

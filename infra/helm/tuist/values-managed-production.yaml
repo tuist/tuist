@@ -3072,7 +3072,7 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-327d6c82fb10
+      tag: sha-327d6c82fb10@sha256:be0db4f39bf51f5e96c7fab3a4306b4762a58f29d9646c0a6cfa51e25852b27b
     # 100m, not 250m, so the shared Pods fit beside a 16 vCPU runner on 15
     # dedicated cores. The daemon bursts to about 0.6 CPU in archives and
     # restores, into idle shared cores above its request. The DaemonSet is

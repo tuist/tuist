@@ -197,7 +197,10 @@ signs is never in the build job. Both deploy workflows run "Verify sandbox image
 provenance" before they touch a cluster: each image the deploy rolls out must
 be signed by the publishing workflow, in every environment, and the step hands
 the digests it verified to the charts, so nodes pull those whatever the tag
-names later. The `vmm` images are not covered: values pin them by tag. Every
+names later. The `vmm` images are not verified, because the current ones predate
+attestations: the managed values pin them as `<tag>@<digest>` instead. Move both
+parts together (`scripts/ghcr-manifest-digest.sh tuist/sandboxd <tag>` prints the
+digest). Every
 caller up to the cascade must grant `id-token: write` and
 `attestations: write`, or GitHub refuses the run. A tag published before
 attestations existed can be allowed through the

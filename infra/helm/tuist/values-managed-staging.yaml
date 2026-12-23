@@ -1222,7 +1222,7 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-327d6c82fb10
+      tag: sha-327d6c82fb10@sha256:be0db4f39bf51f5e96c7fab3a4306b4762a58f29d9646c0a6cfa51e25852b27b
   # Qualifying the encrypted macOS sandbox store and its rollout, which
   # converts the lent rack hosts one at a time.
   macos:
