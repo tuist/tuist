@@ -51,12 +51,10 @@ ARG TART_DEFAULT_VERSION=2.32.1
 # macosFleet.tailscale.version or a Machine is annotated
 # tuist.dev/tailscale-version. Both live under
 # /opt/tailscale/releases/<version>/, so a rollback never needs an image
-# build. The default's stage is left as it was, so its tarball, and with
-# it every unpinned host's config hash, does not change when the next
-# release is added. See "Host Tailscale upgrades" in AGENTS.md.
+# build. See "Host Tailscale upgrades" in AGENTS.md.
 #
-# Each _COMMIT is the commit its tag points to, checked in the
-# tailscale-verified stages. Bump it with the version:
+# Each _COMMIT is the commit its tag points to, checked after the clone
+# because a tag can be moved upstream. Bump it with the version:
 #   git ls-remote https://github.com/tailscale/tailscale 'v<version>^{}'
 ARG TAILSCALE_VERSION=1.96.5
 ARG TAILSCALE_COMMIT=88200dbb4515f7396384b8f1c9e0a80566d18834
@@ -237,26 +235,27 @@ FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS tailscale-builder
 # golang.org/x/sys/unix for utun device allocation, no Apple SDK
 # headers needed.
 ARG TAILSCALE_VERSION
+ARG TAILSCALE_COMMIT
 RUN apk add --no-cache git
 WORKDIR /src
 RUN git clone --depth 1 --branch "v${TAILSCALE_VERSION}" \
-    https://github.com/tailscale/tailscale .
+    https://github.com/tailscale/tailscale . \
+    && test "$(git rev-parse HEAD)" = "${TAILSCALE_COMMIT}"
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/tailscale ./cmd/tailscale && \
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/tailscaled ./cmd/tailscaled
-RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
-
-# A tag can be moved upstream, so the image only takes binaries built from
-# the pinned commit. The check is a stage on top of the builder because an
-# edit to the builder rebuilds its tarball with new timestamps, and that
-# changes the config hash of every host running it. Copy the tarball from
-# this stage only.
-FROM tailscale-builder AS tailscale-verified
-ARG TAILSCALE_COMMIT
-RUN test "$(git rev-parse HEAD)" = "${TAILSCALE_COMMIT}"
+# The tarball's hash is part of every host's config hash, so its bytes must
+# depend only on the source and the toolchain: a rebuild that changed them
+# would restart tailscaled on every host. Hence the commit's date on both
+# files, and no name or time in the gzip header.
+RUN set -eu; \
+    touch -d "@$(git log -1 --format=%ct)" /out/tailscale /out/tailscaled; \
+    cd /out; \
+    tar cf tailscale-darwin-arm64.tar tailscale tailscaled; \
+    gzip -n tailscale-darwin-arm64.tar
 
 
 # The same build at TAILSCALE_NEXT_VERSION, on the Go its go.mod
@@ -264,21 +263,23 @@ RUN test "$(git rev-parse HEAD)" = "${TAILSCALE_COMMIT}"
 # another toolchain).
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS tailscale-next-builder
 ARG TAILSCALE_NEXT_VERSION
+ARG TAILSCALE_NEXT_COMMIT
 RUN apk add --no-cache git
 WORKDIR /src
 RUN git clone --depth 1 --branch "v${TAILSCALE_NEXT_VERSION}" \
-    https://github.com/tailscale/tailscale .
+    https://github.com/tailscale/tailscale . \
+    && test "$(git rev-parse HEAD)" = "${TAILSCALE_NEXT_COMMIT}"
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/tailscale ./cmd/tailscale && \
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/tailscaled ./cmd/tailscaled
-RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
-
-FROM tailscale-next-builder AS tailscale-next-verified
-ARG TAILSCALE_NEXT_COMMIT
-RUN test "$(git rev-parse HEAD)" = "${TAILSCALE_NEXT_COMMIT}"
+RUN set -eu; \
+    touch -d "@$(git log -1 --format=%ct)" /out/tailscale /out/tailscaled; \
+    cd /out; \
+    tar cf tailscale-darwin-arm64.tar tailscale tailscaled; \
+    gzip -n tailscale-darwin-arm64.tar
 
 
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
@@ -386,9 +387,9 @@ COPY --from=kubelet-builder /out/tart-kubelet-darwin-arm64 /opt/tart-kubelet/tar
 COPY --from=tart-fetcher /out/ /opt/tart/
 ARG TAILSCALE_VERSION
 ARG TAILSCALE_NEXT_VERSION
-COPY --from=tailscale-verified /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/tailscale-darwin-arm64.tar.gz
-COPY --from=tailscale-verified /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_VERSION}/tailscale-darwin-arm64.tar.gz
-COPY --from=tailscale-next-verified /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_NEXT_VERSION}/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_VERSION}/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-next-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_NEXT_VERSION}/tailscale-darwin-arm64.tar.gz
 COPY --from=node-exporter-fetcher /out/node_exporter-darwin-arm64 /opt/node-exporter/node_exporter-darwin-arm64
 COPY --from=log-shipper-builder /out/tuist-log-shipper-darwin-arm64 /opt/log-shipper/tuist-log-shipper-darwin-arm64
 COPY --from=host-sensors-builder /out/tuist-host-sensors-darwin-arm64 /opt/host-sensors/tuist-host-sensors-darwin-arm64
