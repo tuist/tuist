@@ -7,6 +7,7 @@ defmodule Atlas.InboxTest do
   alias Atlas.Accounts.Agents.EmailEventAgent
   alias Atlas.Accounts.Contact
   alias Atlas.Accounts.Event
+  alias Atlas.Agents.Sessions
   alias Atlas.Documents.Document
   alias Atlas.Documents.Workers.ProcessDocument
   alias Atlas.Inbox
@@ -14,6 +15,7 @@ defmodule Atlas.InboxTest do
   alias Atlas.Inbox.EmailParser
   alias Atlas.Inbox.InboxEmail
   alias Atlas.Inbox.Workers.IngestEmail
+  alias Atlas.LLMs.Runner
   alias Atlas.Repo
   alias Atlas.Users.User
 
@@ -788,6 +790,206 @@ defmodule Atlas.InboxTest do
     end
   end
 
+  # A signature proves who wrote a message, not that it was sent to Atlas:
+  # anyone who received it can replay it. These tests sign real messages and
+  # run the agent's real tools the way the most permissive model would, with
+  # every participant.
+  describe "what a verified email may change" do
+    setup do
+      n = System.unique_integer([:positive])
+      key = :public_key.generate_key({:rsa, 2048, 65_537})
+
+      {:SubjectPublicKeyInfo, der, :not_encrypted} =
+        :public_key.pem_entry_encode(:SubjectPublicKeyInfo, {:RSAPublicKey, elem(key, 2), elem(key, 3)})
+
+      stub(Dkim.Resolver, :public_keys, fn _selector, _domain -> [%{key_type: :rsa, der: der}] end)
+
+      %{
+        key: key,
+        acme: insert_account!(%{primary_domain: "acme#{n}.example"}),
+        beta: insert_account!(%{primary_domain: "beta#{n}.example"}),
+        sender: "maya@acme#{n}.example",
+        colleague: "buyer@acme#{n}.example",
+        outsider: "outsider#{n}@elsewhere.example",
+        beta_domain: "beta#{n}.example"
+      }
+    end
+
+    test "a replayed message does not turn its recipient into a contact", ctx do
+      %{sender: sender, outsider: outsider} = ctx
+
+      for headers <- [
+            [{"To", outsider}],
+            # Atlas parses the envelope recipient, the inbox, when To holds no address.
+            [{"Cc", outsider}],
+            [{"To", "undisclosed-recipients:;"}, {"Cc", outsider}],
+            # A display name is the other party's own text, not a recipient.
+            [{"To", ~s("e\\" <x@tuist.dev>, \\"" <#{outsider}>)}, {"Cc", outsider}],
+            [{"To", "x@tuist.dev <#{outsider}>"}],
+            [{"To", ~s(" <x@tuist.dev>, <#{outsider}>)}, {"Cc", outsider}],
+            # A product invitation sent to the inbox on the outsider's behalf.
+            [{"To", "inbox@atlas.tuist.dev"}, {"Reply-To", outsider}]
+          ] do
+        assert {:ok, %Event{} = event} = ingest_signed(ctx, [{"From", sender} | headers])
+        assert event.account_id == ctx.acme.id
+        assert contact_emails(ctx.acme) == [sender]
+      end
+
+      assert Inbox.sender_check(EmailParser.parse(sign_email(ctx, [{"From", outsider}]))) == {:error, "unknown_sender"}
+    end
+
+    test "a staff reply adds the customer it copies but not the stranger it answers", ctx do
+      for headers <- [
+            [{"To", ctx.outsider}, {"Cc", "#{ctx.sender}, colleague@tuist.dev"}],
+            [{"To", ctx.sender}, {"Cc", "inbox@atlas.tuist.dev, #{ctx.outsider}"}]
+          ] do
+        assert {:ok, %Event{} = event} = ingest_signed(ctx, [{"From", "staff@tuist.dev"} | headers])
+        assert event.account_id == ctx.acme.id
+        assert contact_emails(ctx.acme) == [ctx.sender]
+      end
+
+      smuggled = ~s("e\\" <#{ctx.sender}>, \\"" <#{ctx.outsider}>)
+      assert {:ignored, _reason} = ingest_signed(ctx, [{"From", "staff@tuist.dev"}, {"To", smuggled}])
+    end
+
+    test "a customer cannot file mail on another account or claim its people", ctx do
+      known = "known@#{ctx.beta_domain}"
+      insert_contact!(ctx.beta, %{email: known})
+      vendor = "sales@vendor#{System.unique_integer([:positive])}.example"
+      [_, vendor_domain] = String.split(vendor, "@")
+
+      headers = [{"From", ctx.sender}, {"To", "inbox@atlas.tuist.dev"}, {"Cc", "#{known}, new@#{ctx.beta_domain}"}]
+      assert {:ok, %Event{} = event} = ingest_signed(ctx, headers)
+      assert event.account_id == ctx.acme.id
+      assert contact_emails(ctx.acme) == [ctx.sender]
+      assert contact_emails(ctx.beta) == [known]
+
+      vendor_account = insert_account!(%{primary_domain: vendor_domain})
+      vendor_account |> Ecto.Changeset.change(not_an_account_at: DateTime.utc_now(:second)) |> Repo.update!()
+      email = EmailParser.parse(sign_email(ctx, [{"From", ctx.sender}, {"To", "inbox@atlas.tuist.dev, #{vendor}"}]))
+      email = Map.put(email, :introduced_addresses, Inbox.introduced_addresses(email))
+      assert vendor in email.introduced_addresses
+      refute Inbox.contact_allowed?(email, ctx.acme.id, vendor)
+    end
+
+    test "attachments never join another sender's event with the same Message-ID", ctx do
+      headers = fn from ->
+        [{"Message-ID", "<shared-#{ctx.beta_domain}>"}, {"From", from}, {"To", "inbox@atlas.tuist.dev"}]
+      end
+
+      assert {:ok, %Event{} = event} = ingest_signed(ctx, headers.("ceo@#{ctx.beta_domain}"))
+      assert event.account_id == ctx.beta.id
+
+      stub(EmailEventAgent, :run, fn _email -> {:ok, %{status: "captured", event_id: event.id}} end)
+      pdf = {"Content-Type", ~s(application/pdf; name="contract.pdf")}
+      raw = sign_email(ctx, headers.(ctx.sender) ++ [pdf, {"Content-Disposition", "attachment"}])
+      assert {:ok, %{status: :documents_captured, documents: [document]}} = Inbox.ingest_email(raw)
+      assert document.account_id == nil
+      refute Map.has_key?(Repo.reload!(event).metadata, "attachment_document_ids")
+    end
+
+    test "a second copy of a message with a rewritten From is filed with the first", ctx do
+      headers = fn from ->
+        [
+          {"Message-ID", "<twice-#{ctx.beta_domain}>"},
+          {"From", from},
+          {"To", ctx.colleague},
+          {"Cc", "inbox@atlas.tuist.dev"}
+        ]
+      end
+
+      assert {:ok, %Event{id: id}} = ingest_signed(ctx, headers.("Maya <#{ctx.sender}>"))
+      assert {:ok, %Event{id: ^id}} = ingest_signed(ctx, headers.("'Maya' via Sales <sales@tuist.dev>"))
+    end
+
+    test "an account that shares its domain with an older one still gets colleagues", ctx do
+      newer = insert_account!(%{primary_domain: ctx.acme.primary_domain})
+      insert_contact!(newer, %{email: ctx.sender})
+
+      headers = [{"From", ctx.sender}, {"To", "inbox@atlas.tuist.dev"}, {"Cc", ctx.colleague}]
+      assert {:ok, %Event{} = event} = ingest_signed(ctx, headers)
+      assert event.account_id == newer.id
+      assert contact_emails(newer) == Enum.sort([ctx.sender, ctx.colleague])
+    end
+
+    test "mail sent to the inbox or a teammate still adds colleagues and outside participants", ctx do
+      %{sender: sender, colleague: colleague, outsider: outsider} = ctx
+
+      for {headers, i} <-
+            Enum.with_index([
+              [{"To", "inbox@atlas.tuist.dev"}, {"Cc", "#{colleague}, OUTSIDER"}],
+              [
+                {"To", ~s("Consultant, Lead \(Agency\)" <OUTSIDER>)},
+                {"Cc", "Atlas <inbox@atlas.tuist.dev>, #{colleague}"}
+              ],
+              [{"To", "teammate@tuist.dev, #{colleague}"}, {"Cc", "=?utf-8?Q?Jos=C3=A9?= <OUTSIDER>"}]
+            ]) do
+        outsider = "#{i}#{outsider}"
+        headers = Enum.map(headers, fn {name, value} -> {name, String.replace(value, "OUTSIDER", outsider)} end)
+
+        assert {:ok, %Event{} = event} = ingest_signed(ctx, [{"From", ~s("Chen, Maya" <#{sender}>)} | headers])
+        assert event.account_id == ctx.acme.id
+        assert Enum.all?([sender, colleague, outsider], &(&1 in contact_emails(ctx.acme)))
+      end
+    end
+
+    test "staff mail with the inbox in Bcc is filed on the recipient's account", ctx do
+      assert {:ok, %Event{} = event} = ingest_signed(ctx, [{"From", "staff@tuist.dev"}, {"To", ctx.sender}])
+      assert event.account_id == ctx.acme.id
+      assert contact_emails(ctx.acme) == [ctx.sender]
+    end
+
+    test "mail from a contact of two accounts is filed on the one it addresses", ctx do
+      insert_contact!(ctx.beta, %{email: ctx.outsider})
+      older = insert_contact!(ctx.acme, %{email: ctx.outsider})
+      older |> Ecto.Changeset.change(inserted_at: NaiveDateTime.add(older.inserted_at, -60)) |> Repo.update!()
+
+      for {account, domain} <- [{ctx.acme, ctx.acme.primary_domain}, {ctx.beta, ctx.beta_domain}] do
+        headers = [{"From", ctx.outsider}, {"To", "buyer@#{domain}"}, {"Cc", "inbox@atlas.tuist.dev"}]
+        assert {:ok, %Event{} = event} = ingest_signed(ctx, headers)
+        assert event.account_id == account.id
+        assert contact_emails(account) == Enum.sort([ctx.outsider, "buyer@#{domain}"])
+        # The agent keeps updating people the account already has.
+        assert Enum.all?(Inbox.list_account_contacts(account.id), &(&1.full_name == "Someone"))
+      end
+    end
+
+    test "a display name cannot stand in for the sender", ctx do
+      stranger = "mallory@#{ctx.acme.primary_domain}"
+      contact = "alice@mail#{ctx.beta_domain}"
+      insert_contact!(ctx.beta, %{email: contact})
+      stranger_at_provider = String.replace(contact, "alice", "mallory")
+
+      for from <- [
+            ~s("e\\" <#{contact}>, \\"" <#{stranger_at_provider}>),
+            "(#{contact}) <#{stranger_at_provider}>",
+            "(a (b) <#{contact}>) <#{stranger_at_provider}>",
+            ~s(" <#{contact}>, <#{stranger_at_provider}>),
+            # Must stay linear: a quadratic scan runs into the test timeout.
+            String.duplicate("(", 100_000) <> "<#{contact}>, <#{stranger_at_provider}>"
+          ] do
+        email = EmailParser.parse(sign_email(ctx, [{"From", from}]))
+        assert Inbox.sender_check(email) == {:error, "no_single_from"}
+      end
+
+      for from <- [~s("#{contact}" <#{stranger}>), "Mallory (Acme) <#{stranger}>", "Mallory :) <#{stranger}>", stranger] do
+        assert Inbox.sender_check(EmailParser.parse(sign_email(ctx, [{"From", from}]))) == :ok
+      end
+    end
+
+    test "mail a person accepted adds the outside participants the page listed", ctx do
+      raw = "Message-ID: <a@#{ctx.beta_domain}>\nFrom: #{ctx.sender}\nTo: #{ctx.outsider}\nSubject: Hi\n\nBody"
+      {:ok, row} = Inbox.persist_inbound(raw)
+      assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
+      {:ok, _row} = Inbox.accept_unverified_email(row.id, insert_user!([:"accounts:write"]))
+
+      stub_permissive_agent(raw)
+      assert {:ok, %Event{} = event} = Inbox.process_inbound(row.id)
+      assert event.account_id == ctx.acme.id
+      assert contact_emails(ctx.acme) == Enum.sort([ctx.sender, ctx.outsider])
+    end
+  end
+
   # Backfill helper for reprocessing inbox_emails rows that landed in `failed`
   # before the agent shortcut / no-result fallback were in place. Only `failed`
   # rows are re-enqueued; `pending` rows can already have an in-flight Oban
@@ -892,6 +1094,54 @@ defmodule Atlas.InboxTest do
       assert %{enqueued: 0} = Inbox.reenqueue_failed()
       assert all_enqueued(worker: IngestEmail) == []
     end
+  end
+
+  defp contact_emails(account), do: account.id |> Inbox.list_account_contacts() |> Enum.map(& &1.email) |> Enum.sort()
+
+  defp ingest_signed(ctx, headers) do
+    raw = sign_email(ctx, headers)
+    stub_permissive_agent(raw)
+    Inbox.ingest_email(raw, envelope: %{"from" => "bounce@relay.example", "to" => "inbox@atlas.tuist.dev"})
+  end
+
+  # Signs every header with the domain of the address the message is from.
+  defp sign_email(%{key: key}, headers) do
+    {"From", from} = List.keyfind(headers, "From", 0)
+    [domain] = Regex.run(~r/@([^\s@<>]+)>?\z/, from, capture: :all_but_first)
+    headers = headers ++ [{"Subject", "Hi"}]
+    names = Enum.map_join(headers, ":", fn {name, _value} -> String.downcase(name) end)
+    body_hash = Base.encode64(:crypto.hash(:sha256, "Body\r\n"))
+    tags = "v=1; a=rsa-sha256; c=relaxed/relaxed; d=#{domain}; s=test; h=#{names}; bh=#{body_hash}; b="
+    signed = Enum.map_join(headers, fn {name, value} -> "#{String.downcase(name)}:#{value}\r\n" end)
+    signature = Base.encode64(:public_key.sign(signed <> "dkim-signature:" <> tags, :sha256, key))
+
+    Enum.map_join([{"DKIM-Signature", tags <> signature} | headers], fn {name, value} -> "#{name}: #{value}\r\n" end) <>
+      "\r\nBody\r\n"
+  end
+
+  defp stub_permissive_agent(raw) do
+    stub(Runner, :fetch_config, fn -> {:ok, %{model: "test", api_key: "test"}} end)
+    stub(Runner, :client_opts, fn _llm -> [] end)
+
+    stub(Sessions, :run, fn _module, _prompt, opts ->
+      tools = Map.new(opts[:tools], &{&1.name, &1.call})
+      emails = raw |> EmailParser.parse(%{}) |> EmailParser.participant_emails()
+
+      case tools["find_account"].(%{"emails" => emails}, %{assigns: %{}}) do
+        {:ok, %{account: %{id: id}}, assigns} ->
+          for email <- emails do
+            params = %{"account_id" => id, "email" => email, "full_name" => "Someone"}
+            {:ok, _} = tools["upsert_contact"].(params, %{assigns: assigns})
+          end
+
+          params = %{"account_id" => id, "title" => "Mail", "summary" => "Mail."}
+          {:ok, event, _assigns} = tools["store_email_event"].(params, %{assigns: assigns})
+          {:ok, Map.put(event, :status, "captured")}
+
+        {:ok, %{found: false}} ->
+          {:ok, %{status: "ignored", reason: "no_matching_account"}}
+      end
+    end)
   end
 
   defp parse_from(from) do

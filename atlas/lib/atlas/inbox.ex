@@ -5,6 +5,7 @@ defmodule Atlas.Inbox do
 
   import Ecto.Query
 
+  alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.EmailEventAgent
   alias Atlas.Accounts.Event
   alias Atlas.Accounts.EventRouting
@@ -92,31 +93,124 @@ defmodule Atlas.Inbox do
   sender covers.
 
   Unsigned headers can be added to a replayed, genuinely signed message, so
-  the email agent only routes by and creates contacts from these addresses.
+  the email agent only considers these addresses. `routing_addresses/2` and
+  `contact_allowed?/3` then decide what each may do.
   """
   def trusted_addresses(email) do
     case sender_address(email) do
-      nil ->
-        []
-
-      sender ->
-        domain = EmailParser.email_domain(sender)
-
-        signed =
-          email
-          |> Map.get(:raw)
-          |> Dkim.verified_signatures()
-          |> Enum.filter(&domains_aligned?(domain, &1.domain))
-          |> Enum.flat_map(& &1.signed_headers)
-
-        [to: "to", cc: "cc", reply_to: "reply-to"]
-        |> Enum.filter(fn {_field, header} -> header in signed end)
-        |> Enum.flat_map(fn {field, _header} -> email |> Map.get(field) |> List.wrap() |> Enum.map(& &1.email) end)
-        |> Enum.map(&normalize_address/1)
-        |> then(&[sender | &1])
-        |> Enum.reject(&is_nil/1)
-        |> Enum.uniq()
+      nil -> []
+      sender -> Enum.uniq([sender | signed_addresses(email, sender, to: "to", cc: "cc", reply_to: "reply-to")])
     end
+  end
+
+  defp signed_addresses(email, sender, fields) do
+    domain = EmailParser.email_domain(sender)
+
+    signed =
+      email
+      |> Map.get(:raw)
+      |> Dkim.verified_signatures()
+      |> Enum.filter(&domains_aligned?(domain, &1.domain))
+      |> Enum.flat_map(& &1.signed_headers)
+
+    # Only addresses written in the header itself count. The parser fills an
+    # empty To from the SMTP envelope, which no signature covers, and reads
+    # addresses out of some quoted display names.
+    fields
+    |> Enum.filter(fn {_field, header} -> header in signed end)
+    |> Enum.flat_map(fn {field, header} ->
+      written = written_addresses(email.raw, header)
+      email |> Map.get(field) |> List.wrap() |> Enum.map(&normalize_address(&1.email)) |> Enum.filter(&(&1 in written))
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc """
+  The addresses that decide which account an email is filed on.
+
+  A sender who matches an account files on that account. Otherwise a customer
+  could name another customer's contact in `Cc` and write to that account's
+  timeline. The given `addresses` decide only when the sender matches no
+  account, as with mail from staff, or is already a contact of the account
+  they match, as with a consultant who works for two customers.
+  """
+  def routing_addresses(_email, []), do: []
+
+  def routing_addresses(email, addresses) do
+    sender = sender_address(email)
+    others = Enum.reject(addresses, &(normalize_address(&1) == sender))
+
+    cond do
+      is_nil(sender) or is_nil(EventRouting.find_account([sender])) -> addresses
+      shares_account?(sender, EventRouting.find_account(others)) -> others
+      true -> [sender]
+    end
+  end
+
+  defp shares_account?(_sender, nil), do: false
+  defp shares_account?(sender, %{account: account}), do: contact_of?(account.id, sender)
+
+  @doc """
+  Whether the email agent may save `address`, one of the email's trusted
+  addresses, as a contact of the account the email is filed on.
+
+  A contact authorizes that person's later mail, so a signature over the
+  address is not enough: anyone who received a signed message can replay it to
+  the inbox, and its signed `To` is then the attacker. The address must belong
+  to this account already, or belong to nobody and be introduced by a customer
+  (see `introduced_addresses/1`). An address of another account is refused,
+  because the contact would pull that person's mail onto this one.
+
+  Mail a person accepted on the review page may add every participant: the
+  page listed them.
+  """
+  def contact_allowed?(%{sender_accepted: true}, _account_id, _address), do: true
+
+  def contact_allowed?(email, account_id, address) do
+    address = normalize_address(address)
+
+    cond do
+      contact_of?(account_id, address) ->
+        true
+
+      EventRouting.find_non_account([address]) ->
+        false
+
+      match = EventRouting.find_account([address]) ->
+        match.account.id == account_id or at_domain_of?(account_id, address)
+
+      true ->
+        address in Map.get(email, :introduced_addresses, [])
+    end
+  end
+
+  @doc """
+  The addresses an authorized email introduces to us, which may become contacts
+  although they belong to no account yet.
+
+  A customer introduces an outsider, such as a consultant, by copying them on a
+  message to us. Staff mail introduces nobody: a support reply to a stranger can
+  copy a customer without anyone at that customer vouching for them. Reply-To
+  does not count either, because it names no recipient.
+  """
+  def introduced_addresses(email) do
+    with sender when is_binary(sender) <- sender_address(email),
+         %{} <- EventRouting.find_account([sender]),
+         recipients = signed_addresses(email, sender, to: "to", cc: "cc"),
+         true <- Enum.any?(recipients, &EventRouting.internal_email?/1) do
+      recipients
+    else
+      _ -> []
+    end
+  end
+
+  # Two accounts can share a primary domain, and a lookup returns only one.
+  defp at_domain_of?(account_id, address) do
+    normalize_domain(Repo.get!(Account, account_id).primary_domain) == EmailParser.email_domain(address)
+  end
+
+  defp contact_of?(account_id, address) do
+    account_id |> list_account_contacts() |> Enum.any?(&(&1.email == address))
   end
 
   def verify_timestamp(nil), do: {:error, :stale_timestamp}
@@ -463,20 +557,34 @@ defmodule Atlas.Inbox do
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
-  # Mail a person accepted is processed as before the sender check existed:
-  # every participant may route it and become a contact. The review page
-  # lists those same participants before anyone accepts.
+  # Every participant of mail a person accepted may become a contact. The
+  # review page lists those same participants before anyone accepts.
   defp ingest_authorized_email(email, check) do
+    accepted? = check == :accepted
+
     trusted =
-      if check == :accepted,
+      if accepted?,
         do: email |> EmailParser.participant_emails() |> Enum.map(&normalize_address/1) |> Enum.reject(&is_nil/1),
         else: trusted_addresses(email)
 
-    case EmailEventAgent.run(Map.put(email, :trusted_addresses, trusted)) do
+    account = email |> routing_addresses(trusted) |> EventRouting.find_account()
+
+    verified = %{
+      trusted_addresses: trusted,
+      introduced_addresses: introduced_addresses(email),
+      sender_accepted: accepted?
+    }
+
+    case EmailEventAgent.run(Map.merge(email, verified)) do
       {:ok, %{status: "captured"} = result} ->
-        with {:ok, event} <- fetch_captured_event(email, result),
+        with {:ok, event} <- fetch_captured_event(email, account, result),
              {:ok, documents} <- store_pdf_attachments(email, event) do
           attach_document_ids(event, documents)
+        else
+          # A retry cannot free the Message-ID, so keep the attachments
+          # unmatched instead of running the agent again.
+          {:error, :message_id_taken} -> ingest_ignored_email(email, %{"reason" => "no_matching_account"})
+          error -> error
         end
 
       {:ok, %{status: "ignored"} = result} ->
@@ -523,19 +631,28 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp fetch_captured_event(email, result) do
+  defp fetch_captured_event(email, account, result) do
     maybe_log_invalid_captured_ids(result)
 
-    event =
+    # Senders choose their Message-ID, so another account's event can carry the
+    # same one. Attachments may only join an event of the account this email
+    # routes to, or one stored for this sender. A copy delivered through a
+    # mailing list has the same Message-ID but a rewritten From.
+    from = EmailParser.participant_metadata(email.from)
+
+    events =
       Event
       |> where([event], event.source == "email" and event.external_id == ^external_id(email))
       |> order_by([event], desc: event.inserted_at)
-      |> limit(1)
-      |> Repo.one()
+      |> Repo.all()
 
-    case event do
-      %Event{} = event -> {:ok, event}
-      nil -> {:error, {:invalid_agent_result, result}}
+    ours =
+      Enum.find(events, &((account && &1.account_id == account.account.id) || (&1.metadata || %{})["from"] == from))
+
+    cond do
+      ours -> {:ok, ours}
+      events == [] -> {:error, {:invalid_agent_result, result}}
+      true -> {:error, :message_id_taken}
     end
   end
 
@@ -859,49 +976,90 @@ defmodule Atlas.Inbox do
   # anything but exactly one plainly written From field is refused.
   defp sender_address(email) do
     with raw when is_binary(raw) <- Map.get(email, :raw),
-         true <- single_plain_from_field?(raw),
+         [written] when is_binary(written) <- plain_from_addresses(raw),
          # The parser fills `from` from the envelope when it reads no From
          # header (a leading blank line hides every header from it), so the
          # parsed headers must hold the From the raw check saw.
          true <- Map.has_key?(Map.get(email, :headers) || %{}, "from"),
          [%{email: address}] <- List.wrap(email.from),
-         address when is_binary(address) <- normalize_address(address) do
-      address
+         ^written <- normalize_address(address) do
+      written
     else
       _ -> nil
     end
   end
 
-  # The MIME parser keeps only the first address of `From: a, b`, so the raw
-  # field must hold exactly one address too: one `@` outside quoted strings
-  # and comments, so `"john@acme.example" <john@acme.example>` still counts.
-  defp single_plain_from_field?(raw) do
-    fields =
-      raw
-      |> String.split(~r/\r?\n\r?\n/, parts: 2)
-      |> hd()
-      |> String.split(~r/\r?\n(?![ \t])/)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(&(&1 |> String.split(":", parts: 2) |> List.to_tuple()))
+  # The addresses of the single plainly written From field, or [] when there
+  # is not exactly one. The MIME parser keeps only the first address of
+  # `From: a, b`, so the raw field must hold exactly one address too.
+  defp plain_from_addresses(raw) do
+    fields = header_fields(raw)
 
-    names = Enum.map(fields, &elem(&1, 0))
-
-    case Enum.filter(fields, &(String.downcase(elem(&1, 0)) == "from")) do
-      [{_name, value}] ->
-        Enum.all?(names, &(&1 == String.trim(&1))) and address_count(value) == 1
+    case Enum.filter(fields, fn {name, _value} -> String.downcase(name) == "from" end) do
+      [_from] ->
+        if Enum.all?(fields, fn {name, _value} -> name == String.trim(name) end),
+          do: written_addresses(raw, "from"),
+          else: []
 
       _ ->
-        false
+        []
     end
   end
 
-  defp address_count(value) do
-    value
-    |> String.replace(~r/"(?:[^"\\]|\\.)*"/s, "")
-    |> String.replace(~r/\((?:[^()\\]|\\.)*\)/s, "")
-    |> String.split("@")
-    |> length()
-    |> Kernel.-(1)
+  # The addresses in every `name` field, without its quoted strings and
+  # comments. The MIME parser reads `"e\" <a@x>, \"" <b@x>` and
+  # `(a@x) <b@x>` as `a@x`, although both come from `b@x`, so a parsed address
+  # counts only when it is also here. A malformed entry is nil.
+  defp written_addresses(raw, name) do
+    for {field, value} <- header_fields(raw),
+        String.downcase(field) == name,
+        entry <- value |> strip_quotes_and_comments() |> String.split(~r/[,;:]/),
+        String.contains?(entry, "@") do
+      case Regex.run(~r/\A(?:[^<>]*<\s*([^\s<>@]+@[^\s<>@]+)\s*>|\s*([^\s<>@]+@[^\s<>@]+))\s*\z/, entry) do
+        nil -> nil
+        match -> match |> List.last() |> normalize_address()
+      end
+    end
+  end
+
+  # Real names hold stray quotes and parentheses, as in `Maya :) <a@x>`. Text
+  # with one `@` has only one address to read, so it is kept as written. With
+  # more, no address can be told apart from quoted text.
+  defp strip_quotes_and_comments(value) do
+    case unquoted(value, :text, []) do
+      :unbalanced -> if length(String.split(value, "@")) == 2, do: value, else: ""
+      stripped -> stripped
+    end
+  end
+
+  # Quotes and comments can contain each other's delimiters, so whichever opens
+  # first wins. One pass over the bytes keeps a hostile header cheap. The state
+  # is `:text`, `:quote` or the depth of nested comments.
+  defp unquoted("", :text, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  defp unquoted("", _open, _acc), do: :unbalanced
+  defp unquoted(<<?\\, _escaped, rest::binary>>, state, acc) when state != :text, do: unquoted(rest, state, acc)
+  defp unquoted(<<?", rest::binary>>, :text, acc), do: unquoted(rest, :quote, [?\s | acc])
+  defp unquoted(<<?", rest::binary>>, :quote, acc), do: unquoted(rest, :text, acc)
+  defp unquoted(<<?(, rest::binary>>, :text, acc), do: unquoted(rest, 1, [?\s | acc])
+  defp unquoted(<<?(, rest::binary>>, depth, acc) when is_integer(depth), do: unquoted(rest, depth + 1, acc)
+  defp unquoted(<<?), _rest::binary>>, :text, _acc), do: :unbalanced
+  defp unquoted(<<?), rest::binary>>, 1, acc), do: unquoted(rest, :text, acc)
+  defp unquoted(<<?), rest::binary>>, depth, acc) when is_integer(depth), do: unquoted(rest, depth - 1, acc)
+  defp unquoted(<<byte, rest::binary>>, :text, acc), do: unquoted(rest, :text, [byte | acc])
+  defp unquoted(<<_byte, rest::binary>>, state, acc), do: unquoted(rest, state, acc)
+
+  defp header_fields(raw) do
+    raw
+    |> String.split(~r/\r?\n\r?\n/, parts: 2)
+    |> hd()
+    |> String.split(~r/\r?\n(?![ \t])/)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn field ->
+      case String.split(field, ":", parts: 2) do
+        [name, value] -> {name, value}
+        [name] -> {name, ""}
+      end
+    end)
   end
 
   defp normalize_address(address) when is_binary(address) do

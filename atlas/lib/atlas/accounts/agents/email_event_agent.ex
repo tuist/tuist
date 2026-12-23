@@ -69,8 +69,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
       },
       call: fn %{"emails" => emails}, ctx ->
         emails = trusted(email, emails)
+        routing = Inbox.routing_addresses(email, emails)
 
-        case Inbox.find_non_account(emails) do
+        case Inbox.find_non_account(emails ++ routing) do
           %{account: account, matched_on: matched_on} ->
             {:ok,
              %{
@@ -82,7 +83,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
              }, %{blocked_non_account: true}}
 
           nil ->
-            case Inbox.find_account(emails) do
+            case Inbox.find_account(routing) do
               nil ->
                 {:ok, %{found: false, blocked: false}}
 
@@ -169,6 +170,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
 
           trusted(email, [params["email"]]) == [] ->
             {:ok, %{skipped: true, reason: "address is not in a signed header of this email"}}
+
+          not Inbox.contact_allowed?(email, account_id, params["email"]) ->
+            {:ok, %{skipped: true, reason: "this email does not show that the address belongs to this account"}}
 
           true ->
             case Inbox.upsert_contact(account_id, params) do
@@ -281,9 +285,8 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
   end
 
   # Only addresses the email's DKIM signatures vouch for (see
-  # `Inbox.trusted_addresses/1`) may route the email or become contacts. A
-  # replayed signed message can carry an unsigned `Cc: attacker@...`, and a
-  # contact created from it would authorize the attacker's later mail.
+  # `Inbox.trusted_addresses/1`) are considered at all. A replayed signed
+  # message can carry an unsigned `Cc: attacker@...`.
   defp trusted(email, addresses) do
     allowed = Map.get(email, :trusted_addresses, [])
 
