@@ -3583,10 +3583,17 @@ runnersFleetLinux:
       # 12-21 within 10 s at p90 (8 missed 18 Dec at 60 s); the two pools
       # apart needed 10 for 16vcpu-32gb alone. The hold window spans the
       # weekday bursts of both shapes, 07:00 to 17:00 UTC.
+      #
+      # The learned floor settles at the pool's burst p90, 5, so a spare cap of
+      # 10 alone never warms more than 5. While the pool is in use it holds at
+      # least 7, one per large-shape host since the seventh joined on
+      # 2026-12-23: warm runners seat only on those hosts, so this rises with
+      # their count, not past it.
       autoscaling:
         minWarmPoolFloor: 5
         protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 10
+        minLearnedWarmPoolFloor: 7
         learnedSpareHoldMinutes: 240
         learnedSpareFromHourUTC: 7
         learnedSpareUntilHourUTC: 17

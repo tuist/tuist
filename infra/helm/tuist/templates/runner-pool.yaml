@@ -881,7 +881,8 @@ core: a 16 vCPU shape on 15 of a RISE-L's 16 cores. */}}
 {{- $isDefault := dig "default" false $shape }}
 {{- $autoscaling := mergeOverwrite (deepCopy $shapeAutoscalingDefaults) (default dict $shape.autoscaling) }}
 {{- if not $os.default }}
-{{- $autoscaling = mergeOverwrite $autoscaling (dict "minWarmPoolFloor" 0) (deepCopy $os.autoscaling) }}
+{{- /* A shape's floors are sized for its default image; another image's pool learns its own. */}}
+{{- $autoscaling = mergeOverwrite $autoscaling (dict "minWarmPoolFloor" 0 "minLearnedWarmPoolFloor" 0) (deepCopy $os.autoscaling) }}
 {{- end }}
 {{- $provisioning := mergeOverwrite (deepCopy ($.Values.runnersFleetLinux.provisioning | default dict)) (default dict $shape.provisioning) }}
 {{- $podRuntimeClass := $shapeRuntimeClass }}
