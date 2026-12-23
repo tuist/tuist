@@ -6,15 +6,16 @@
 //! therefore point a managed pod at an address inside Tuist's network. The
 //! policy lets a managed pod reach a non-public address only through a name its
 //! own deployment configured (its node URL, discovery names, peer gateway and
-//! private URL) or a per-pod name (`<pod>.<service>.<ns>.svc.cluster.local`) in
-//! the Kubernetes namespace those names live in. `KURA_PEERS` is not trusted: on
-//! a managed pod it holds the enrolled self-hosted nodes' URLs. Only
-//! headless Services publish per-pod names, and in Kura's namespace every one
-//! of them fronts Kura pods, which then must pass the account's mTLS. Service
-//! names there, such as the activation Service, are not trusted unless
-//! configured. Every other name must resolve to public addresses only, which
-//! also defeats DNS rebinding: the connection uses the addresses that were
-//! checked.
+//! private URL) or a per-pod name (`<pod>.<instance>-headless.<ns>.svc.
+//! cluster.local`) in the Kubernetes namespace those names live in.
+//! kura-controller names each instance's headless Service that way, and those
+//! pods must then pass the account's mTLS; other workloads in the namespace,
+//! such as replicated shard storage, can publish them under other Services.
+//! `KURA_PEERS` is not trusted: on a managed pod it holds the enrolled
+//! self-hosted nodes' URLs. Service names, such as the activation Service, are
+//! not trusted unless configured. Every other name must resolve to public
+//! addresses only, which also defeats DNS rebinding: the connection uses the
+//! addresses that were checked.
 //!
 //! Self-hosted nodes run without a policy: their operators choose their peers.
 
@@ -57,7 +58,7 @@ pub struct PeerDialPolicy {
 impl PeerDialPolicy {
     /// `trusted` holds the URLs (or bare host names) the deployment itself
     /// configured. Each one's host is trusted, and when it is a Kubernetes
-    /// service or pod name, so is every per-pod name in its namespace.
+    /// service or pod name, so is every Kura per-pod name in its namespace.
     pub fn new<'a>(mode: PeerDialMode, trusted: impl IntoIterator<Item = &'a str>) -> Self {
         let mut trusted_hosts = Vec::new();
         let mut trusted_suffixes = Vec::new();
@@ -88,12 +89,13 @@ impl PeerDialPolicy {
         let host = normalize(host);
         self.trusted_hosts.contains(&host)
             || self.trusted_suffixes.iter().any(|suffix| {
-                // `<pod>.<service>` before the namespace suffix: exactly two
-                // nonempty labels.
+                // `<pod>.<instance>-headless` before the namespace suffix:
+                // exactly two nonempty labels.
                 host.strip_suffix(suffix.as_str())
+                    .and_then(|name| name.strip_suffix("-headless"))
                     .and_then(|name| name.split_once('.'))
-                    .is_some_and(|(pod, service)| {
-                        !pod.is_empty() && !service.is_empty() && !service.contains('.')
+                    .is_some_and(|(pod, instance)| {
+                        !pod.is_empty() && !instance.is_empty() && !instance.contains('.')
                     })
             })
     }
@@ -213,6 +215,7 @@ mod tests {
         for host in [
             "tuist-kura-activation.kura.svc.cluster.local",
             "shard-storage.kura.svc.cluster.local",
+            "shard-storage-0.shard-storage-peers.kura.svc.cluster.local",
             "kura-other-peers.kura.svc.cluster.local",
             "a.b.kura-acme-eu-headless.kura.svc.cluster.local",
             ".kura-acme-eu-headless.kura.svc.cluster.local",
