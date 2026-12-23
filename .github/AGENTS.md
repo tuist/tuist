@@ -285,6 +285,12 @@ documented in `COMMUNITY_NOTIFICATIONS.md`.
   PR head or merge ref. Keep contributor text in plain-text Slack blocks.
 - Validate changes with `node --test scripts/community-notifications.test.cjs`
   from this directory and `actionlint workflows/community-notifications.yml`.
+- The Amp listeners (`.amp/plugins/github-community-issues.ts`,
+  `.amp/plugins/github-ci-failures.ts`) put contributor text in prompts for
+  agents that hold admin GitHub credentials. Keep it quoted and marked as data,
+  and keep unattended CI-fix pushes to first-party code with no `(hotfix)`.
+  Check with `node --test .github/scripts/amp-listener-prompts.test.mjs` from
+  the root.
 
 Cache-volume distribution recovery uses the original immutable source commit from
 a partial release; finish that version before dispatching a release of newer main

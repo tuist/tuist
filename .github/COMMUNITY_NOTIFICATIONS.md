@@ -35,6 +35,10 @@ with `X-Hub-Signature-256`; the URL and secret are read from 1Password
 rerunning the workflow does not start a second investigation. Archiving the
 listener thread stops intake; Slack cards are not affected.
 
+The listener quotes the title so it cannot close its quotes. A synthetic test
+delivery sets `"test": true` in the signed body; the workflow never sends it, so
+no title can turn a real request into a test.
+
 Before restoring an archived listener or repairing its 1Password items, update
 that thread's checkout to `main` and reload its plugins. Do not rerun issue runs
 from before December 23, 2026: a rerun uses the old workflow, which asked an old
@@ -103,6 +107,7 @@ webhook secret if the destination changes or the URL is exposed.
 
 ```sh
 node --test .github/scripts/community-notifications.test.cjs
+node --test .github/scripts/amp-listener-prompts.test.mjs
 actionlint .github/workflows/community-notifications.yml
 ```
 

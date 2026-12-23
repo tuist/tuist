@@ -42,6 +42,9 @@ export const supportSpaceThreadID = 'T-01a1d18c-c405-7575-8e93-a1189b65eb89'
 
 export interface IssuesEvent {
 	action?: string
+	// Set only by the synthetic deliveries that test this listener; community-notifications.yml never
+	// sends it, so no issue title can turn a real request into a test.
+	test?: boolean
 	label?: { name?: string }
 	// Who added the label; the workflow checked that they are staff.
 	sender?: { login?: string }
@@ -69,15 +72,13 @@ export function verifySignature(body: Uint8Array, header: string | undefined, se
 	return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-// Titles and logins come from contributors: keep them on one line and bounded so they read as data.
+// Titles and logins come from contributors: keep them on one line, bounded, and unable to close the
+// double quotes the prompt puts around them, so they read as data.
 function field(value: unknown, max = 300): string {
 	return String(value ?? '')
 		.replace(/[\r\n`]+/g, ' ')
+		.replace(/"/g, "'")
 		.slice(0, max)
-}
-
-function isTest(title: string): boolean {
-	return title.startsWith('Amp listener test')
 }
 
 // Decides what a verified event does. Pure, so it can be tested without Amp.
@@ -99,7 +100,7 @@ export function listenerPrompt(event: IssuesEvent): string {
 	const login = field(issue.user?.login, 60)
 	const requester = field(event.sender?.login, 60)
 	const labeledAt = field(issue.updated_at, 40)
-	if (isTest(title))
+	if (event.test === true)
 		return `Community issue listener test: #${issue.number} "${title}" by ${login}. Reply "Community issue listener test received" and do nothing else: start no thread and post nothing to GitHub.`
 	return [
 		`${requester} asked for an investigation of issue #${issue.number} in ${repository} by adding the ${investigateLabel} label (verified webhook).`,

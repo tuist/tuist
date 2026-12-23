@@ -1,18 +1,21 @@
 name: Amp listeners
 
-# Checks what notify-failure.yml lets contributors' commits say to the agents that fix main.
+# Checks what contributors' issues, commits and CI logs can say to the Amp agents that
+# investigate issues and fix main.
 on:
   push:
     branches:
       - main
     paths:
       - .amp/plugins/**
+      - .github/scripts/amp-listener-prompts.test.mjs
       - .github/scripts/notify-failure.test.mjs
       - .github/workflows/amp-listeners.yml
       - .github/workflows/notify-failure.yml
   pull_request:
     paths:
       - .amp/plugins/**
+      - .github/scripts/amp-listener-prompts.test.mjs
       - .github/scripts/notify-failure.test.mjs
       - .github/workflows/amp-listeners.yml
       - .github/workflows/notify-failure.yml
@@ -34,4 +37,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test .github/scripts/notify-failure.test.mjs
+      - run: node --test .github/scripts/notify-failure.test.mjs .github/scripts/amp-listener-prompts.test.mjs
