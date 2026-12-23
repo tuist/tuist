@@ -301,6 +301,29 @@ jobs:
 
 See the <.localized_link href="/guides/integrations/continuous-integration">Continuous Integration guide</.localized_link> for more examples, including token-based authentication and other CI platforms like Xcode Cloud, CircleCI, Bitrise, and Codemagic.
 
+#### Runners that keep their state between jobs {#persistent-runners}
+
+The cache service that `tuist setup cache` starts keeps running after the job ends. When the job authenticates with `TUIST_TOKEN` (or the deprecated `TUIST_CONFIG_TOKEN`), the service keeps that token in its LaunchAgent configuration and its environment, so any later job that runs as the same macOS user can read it. Runners that are discarded after each job, such as Tuist and GitHub-hosted runners, aren't affected.
+
+On a self-hosted Mac that runs more than one job, stop the service at the end of every job that sets the token, even when the job fails. For example, in GitHub Actions:
+
+```yaml
+      - run: tuist setup cache
+      - # Your build steps
+      - if: always()
+        run: tuist teardown cache
+```
+
+On other providers, use the equivalent step that also runs after a failure. `tuist teardown cache` stops the service and removes its LaunchAgent, and doesn't need the token. Keep the following in mind:
+
+- Uploads continue in the background after a build, and teardown doesn't wait for them. Unfinished uploads stay on disk and are sent after the next `tuist setup cache` on that machine, unless the compilation cache store is deleted or more than an hour has passed.
+- All jobs that run as the same macOS user share one service, so stopping it leaves other running builds with only their local cache. If a Mac runs several jobs at the same time, give each runner its own macOS user.
+- If the runner stops or loses power before the step runs, the token stays on the machine until you run `tuist teardown cache` there. The same applies to machines that already ran such jobs without this step.
+
+Don't run jobs you don't trust, such as pull requests from forks, as the same macOS user as jobs that have secrets. Use a runner that is discarded after each job for them. If untrusted jobs already ran on such a machine, revoke the token and create a new one.
+
+Where your CI provider supports it, prefer <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link>. Its sessions are also stored on the machine, but expire within an hour. Give account tokens only the scopes and projects the job needs, and an expiration date.
+
 ### Compilation cache store on CI {#compilation-cache-store-on-ci}
 
 The compilation cache store is the local directory where Xcode keeps compilation outputs. The `COMPILATION_CACHE_CAS_PATH` build setting sets its location, which defaults to `CompilationCache.noindex` inside `DerivedData`.

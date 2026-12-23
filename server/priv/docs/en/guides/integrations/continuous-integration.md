@@ -46,6 +46,11 @@ For multi-worker suites, follow <.localized_link href="/guides/features/test-sha
 
 ## Examples {#examples}
 
+> [!WARNING]
+> **Self-hosted Macs that run more than one job**
+>
+> When a job sets `TUIST_TOKEN`, the service that `tuist setup cache` starts keeps the token after the job ends, where later jobs of the same macOS user can read it. Run `tuist teardown cache` at the end of each of those jobs, even when they fail, as described in <.localized_link href="/guides/features/cache/xcode-cache#persistent-runners">Runners that keep their state between jobs</.localized_link>.
+
 ### GitHub Actions {#github-actions}
 
 On [GitHub Actions](https://docs.github.com/en/actions) you can use <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link> for secure, secretless authentication:
