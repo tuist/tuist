@@ -59,6 +59,7 @@ defmodule TuistWeb.Utilities.LlmsTxt do
 
   @policy_pages [
     {"/terms", "Terms of service, in their original wording."},
+    {"/acceptable-use-policy", "What the platform may not be used for."},
     {"/privacy", "Privacy policy."},
     {"/cookies", "Cookie policy."},
     {"/data-processing-addendum", "Data processing terms."},

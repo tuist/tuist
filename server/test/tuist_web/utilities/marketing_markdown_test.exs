@@ -102,6 +102,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   test "legal and policy pages retain their original source wording" do
     for slug <- [
           "terms",
+          "acceptable-use-policy",
           "privacy",
           "cookies",
           "imprint",
