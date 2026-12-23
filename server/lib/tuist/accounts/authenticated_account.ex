@@ -18,7 +18,8 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     `{:oidc_trust_policy, id}`, `{:agent_registration, id}` or, once resolved
     from the bearer (`Tuist.Sandboxes.Ports.viewer/2`),
     `{:oauth_grant, client_id, grant_id}`. Anything derived from the token
-    can end with it.
+    can end with it. `:simulators_probe` marks the cloud simulators probe
+    workflow's token, which no record revokes.
   """
   @enforce_keys [:account, :scopes]
   defstruct [

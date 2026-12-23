@@ -82,6 +82,7 @@ defmodule Tuist.Guardian do
   defp connection(%{"agent_environment_id" => id}) when is_integer(id), do: {:agent_environment, id}
   defp connection(%{"oidc_trust_policy_id" => id}) when is_integer(id), do: {:oidc_trust_policy, id}
   defp connection(%{"agent_registration_id" => id}) when is_binary(id), do: {:agent_registration, id}
+  defp connection(%{"simulators_probe" => true}), do: :simulators_probe
   defp connection(_claims), do: nil
 
   defp load_user_from_claims(%{"user_id" => user_id}) when not is_nil(user_id) do

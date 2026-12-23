@@ -21,6 +21,7 @@ defmodule Tuist.Sandboxes.SimulatorCreate do
     field :runtime, Ch, type: "LowCardinality(String)"
     field :duration_ms, Ch, type: "UInt32"
     field :host_simulators, Ch, type: "UInt8"
+    field :probe, Ch, type: "Bool"
     field :inserted_at, Ch, type: "DateTime64(6)"
   end
 end

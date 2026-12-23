@@ -267,7 +267,8 @@ defmodule TuistWeb.API.OIDCControllerTest do
       workflows = "tuist/tuist/.github/workflows"
       probe = %{"job_workflow_ref" => "#{workflows}/simulators-probe.yml@refs/heads/main", "ref" => "refs/heads/main"}
 
-      assert scopes(conn, "tuist/tuist", probe) == ["ci", "account:sandboxes:write"]
+      # Its token is marked, so its creates stay out of the time-to-ready target.
+      assert grant(conn, "tuist/tuist", probe) == {["ci", "account:sandboxes:write"], :simulators_probe}
 
       for {repository, claims} <- [
             {"tuist/tuist", %{}},
@@ -276,17 +277,17 @@ defmodule TuistWeb.API.OIDCControllerTest do
             {"tuist/tuist", %{probe | "ref" => "refs/heads/feature"}},
             {"tuist/other", probe}
           ] do
-        assert scopes(conn, repository, claims) == ["ci"]
+        assert grant(conn, repository, claims) == {["ci"], nil}
       end
     end
 
     test "keeps the simulators probe workflow CI-only on any other account", %{conn: conn} do
       ProjectsFixtures.project_fixture(vcs_connection: [repository_full_handle: "tuist/tuist"])
 
-      assert scopes(conn, "tuist/tuist", %{
+      assert grant(conn, "tuist/tuist", %{
                "job_workflow_ref" => "tuist/tuist/.github/workflows/simulators-probe.yml@refs/heads/main",
                "ref" => "refs/heads/main"
-             }) == ["ci"]
+             }) == {["ci"], nil}
     end
   end
 
@@ -637,10 +638,12 @@ defmodule TuistWeb.API.OIDCControllerTest do
     |> post(~p"/api/auth/oidc/token", body)
   end
 
-  defp scopes(conn, repository, claims) do
+  # The exchanged token's scopes and the `connection` its subject resolves to.
+  defp grant(conn, repository, claims) do
     response = conn |> exchange(repository, claims) |> json_response(:ok)
     {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
-    claims["scopes"]
+    {:ok, subject} = Tuist.Guardian.resource_from_claims(claims)
+    {subject.scopes, subject.connection}
   end
 
   defp exchange(conn, repository, extra_claims \\ %{}) do

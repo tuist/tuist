@@ -1133,7 +1133,8 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     end)
 
     {:ok, _cold} = Simulators.create(account, "iPhone 18 Pro")
-    {:ok, _packed} = Simulators.create(account, "iPhone 18")
+    # The probe's creates are marked, for the time-to-ready target to leave out.
+    {:ok, _packed} = Simulators.create(account, "iPhone 18", probe: true)
     assert %{platform: :ios, pool: :account, hosts: 1, simulators: 2} in Simulators.packing()
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 5, stdout: "", stderr: ""}} end)
@@ -1171,6 +1172,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
             boot_source: c.boot_source,
             error_code: c.error_code,
             host_simulators: c.host_simulators,
+            probe: c.probe,
             duration_ms: c.duration_ms
           }
         )
@@ -1183,6 +1185,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                outcome: "ready",
                boot_source: "cold",
                error_code: "",
+               probe: false,
                host_simulators: 1
              },
              %{
@@ -1191,6 +1194,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                outcome: "ready",
                boot_source: "packed",
                error_code: "",
+               probe: true,
                host_simulators: 2
              },
              %{
@@ -1199,6 +1203,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                outcome: "failed",
                boot_source: "packed",
                error_code: "device_not_found",
+               probe: false,
                host_simulators: 0
              },
              %{
@@ -1207,6 +1212,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                outcome: "refused",
                boot_source: "cold",
                error_code: "fleet_busy",
+               probe: false,
                host_simulators: 0
              },
              %{
@@ -1215,6 +1221,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                outcome: "refused",
                boot_source: "",
                error_code: "allowance_exhausted",
+               probe: false,
                host_simulators: 0
              },
              %{
@@ -1223,6 +1230,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                outcome: "failed",
                boot_source: "",
                error_code: "internal_error",
+               probe: false,
                host_simulators: 0
              }
            ]

@@ -346,12 +346,13 @@ defmodule TuistWeb.API.OIDCController do
   # The cloud simulators probe creates simulators on Tuist's own account. The
   # scope also reaches inside the account's sandboxes, so only that workflow
   # on main gets it: a repository's other workflows and branches stay CI-only,
-  # since anyone who can push a branch runs those.
+  # since anyone who can push a branch runs those. `simulators_probe` keeps
+  # its creates out of the time-to-ready target (`Tuist.Sandboxes.Simulators`).
   defp simulators_probe_grant(%{name: "tuist"}, %{
          repository: "tuist/tuist",
          workflow_ref: @simulators_probe_workflow_ref,
          ref: "refs/heads/main"
-       }), do: %{"scopes" => ["ci", "account:sandboxes:write"]}
+       }), do: %{"scopes" => ["ci", "account:sandboxes:write"], "simulators_probe" => true}
 
   defp simulators_probe_grant(_account, _identity), do: %{}
 

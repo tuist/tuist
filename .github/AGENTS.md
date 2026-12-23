@@ -754,6 +754,8 @@ Its scripts live in `scripts/simulators-probe/`.
   only to that file on main (`TuistWeb.API.OIDCController`), so rename the file
   and the server's pinned ref together, server first. A branch run fails at
   `create`; to try a change, run `probe.mjs` with a `TUIST_TOKEN`.
+- The same grant marks its token, so its creates are recorded with `probe`
+  and left out of the time-to-ready target; a `TUIST_TOKEN` run is not.
 - The post-deploy run asks for an iPhone the warm pool does not hold, since warm
   Macs can predate the deploy by an hour. Change it if the pool's device changes.
 - `runner-image-line-probes.yml` runs `simstream-check.py` on the simulator Macs'

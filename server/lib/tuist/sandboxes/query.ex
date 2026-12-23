@@ -587,7 +587,8 @@ defmodule Tuist.Sandboxes.Query do
              capacity_wait_ms: capacity_wait_ms(),
              wait_ms: wait_ms,
              created_by_user_id: creator_user_id(created_by),
-             created_by_account_token_id: creator_token_id(created_by)
+             created_by_account_token_id: creator_token_id(created_by),
+             probe: match?(%AuthenticatedAccount{connection: :simulators_probe}, created_by)
            ),
          do: {:ok, simulator(created)}
   end

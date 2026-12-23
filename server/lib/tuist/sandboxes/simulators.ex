@@ -1258,7 +1258,10 @@ defmodule Tuist.Sandboxes.Simulators do
   # from the warm pool), `spare` (claimed on the account's running Mac),
   # `packed` (booted on the account's running host), `cold` (a new host),
   # `refill` (a warm pool or spare boot) or empty (refused before placing). `duration_ms` runs from the create call, so a create that
-  # answered `creating` is timed to when it got ready or failed.
+  # answered `creating` is timed to when it got ready or failed. `probe:`
+  # marks the cloud simulators probe's creates, which the time-to-ready
+  # target leaves out: its post-deploy run asks for a device the warm pool
+  # does not hold, so it boots cold on purpose.
   defp record_create(%Simulator{} = simulator, boot_source, result, opts) do
     {outcome, code, message, simulator, host_simulators} = create_outcome(simulator, result)
     duration_ms = max(System.monotonic_time(:millisecond) - Keyword.fetch!(opts, :started_at), 0)
@@ -1277,6 +1280,7 @@ defmodule Tuist.Sandboxes.Simulators do
       runtime: simulator.runtime || opts[:runtime] || "",
       duration_ms: duration_ms,
       host_simulators: min(host_simulators, 255),
+      probe: Keyword.get(opts, :probe, false),
       inserted_at: NaiveDateTime.utc_now()
     })
 
