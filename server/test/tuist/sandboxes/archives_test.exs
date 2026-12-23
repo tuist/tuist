@@ -464,6 +464,8 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       archived = errored.([archive_key: "sandbox-archives/x.sbxa"], 60)
       macos = errored.([platform: :darwin], 60)
       execution = errored.([purpose: :remote_execution], 60)
+      # A failed resume: its pause snapshot may be the only copy.
+      errored_paused = errored.([paused_at: hours_ago(3)], 60)
       elsewhere = sandbox_fixture(account: account, state: :error, node_name: "node-b")
       Repo.update_all(from(s in Sandbox, where: s.id == ^elsewhere.id), set: [updated_at: hours_ago(2)])
       settled_id = settled.id
@@ -473,7 +475,9 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       Archives.delete_errored_on_node("node-a")
 
       refute Repo.get(Sandbox, settled.id)
-      for kept <- [fresh, archived, macos, execution, elsewhere], do: assert(%Sandbox{state: :error} = Repo.reload!(kept))
+
+      for kept <- [fresh, archived, macos, execution, errored_paused, elsewhere],
+          do: assert(%Sandbox{state: :error} = Repo.reload!(kept))
     end
   end
 
@@ -2966,6 +2970,36 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       Repo.update!(Ecto.Changeset.change(source, state: "completed", completed_at: DateTime.utc_now()))
       expect(Storage, :multipart_start, fn _key, %S3Target{id: "gra-v1"} -> {:ok, "upload-1"} end)
       assert {:ok, %{archive_store: "gra-v1"}} = Archives.archive(paused_orb(account))
+    end
+
+    # …-dkf8m kept its private-network label while its link to the store
+    # was down, so every attempt picked the store it could not reach.
+    test "retries a failed upload into the account's storage, which any site restores", %{account: account} do
+      sandbox = paused_orb(account)
+      stub(Storage, :multipart_abort, fn _key, _upload_id, _actor -> :ok end)
+      expect(Storage, :multipart_start, fn _key, %S3Target{id: "gra-v1"} -> {:ok, "upload-1"} end)
+
+      stub(Nodes, :call, fn "node-a", "archive", _args, _opts ->
+        {:error, "dial tcp 10.134.235.54:19443: connect: network is unreachable"}
+      end)
+
+      assert {:error, _} = Archives.archive(sandbox)
+      assert %Sandbox{state: :paused, archive_store: nil, archive_attempted_at: %DateTime{}} = Repo.reload!(sandbox)
+
+      expect(Storage, :multipart_start, fn _key, %Account{id: id} when id == account.id -> {:ok, "upload-1"} end)
+      stub(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, %Account{} -> :ok end)
+      stub(Storage, :object_exists?, fn _key, %Account{} -> true end)
+      stub(Nodes, :call, fn "node-a", op, _args, _opts -> if op == "delete", do: {:ok, %{}}, else: archive_result() end)
+
+      assert {:ok, %Sandbox{state: :archived, archive_store: nil} = archived} = Archives.archive(sandbox)
+      assert Archives.restore_site(archived) == nil
+
+      expect(Storage, :generate_download_url, fn key, %Account{id: id}, _opts when id == account.id ->
+        assert key == archived.archive_key
+        "https://account-storage/archive"
+      end)
+
+      assert {:ok, %{url: "https://account-storage/archive"}} = Archives.restore_source(archived)
     end
 
     test "competing offload callers do not copy the same oldest archive concurrently", %{account: account} do

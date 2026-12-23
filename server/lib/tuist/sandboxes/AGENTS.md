@@ -1034,7 +1034,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   in the account's storage when there is none available, the store's shared
   `archive_budget_bytes` is reached (100 GiB by default, production Gravelines 1,250 GiB,
   canary 100 GiB), or the account has its own
-  S3 storage. The sandboxd NetworkPolicy lets the daemon reach the store
+  S3 storage. A retry after a failed upload (`archive_attempted_at` set) always
+  goes to the account's storage: a node keeps its private-network label while
+  its link to the store is down (…-dkf8m, 2026-12-23). The sandboxd NetworkPolicy lets the daemon reach the store
   and the daemon drops guest traffic to its port. The row
   becomes `archived` with `node_name` nil only after the upload is
   completed and readable, then the jail is deleted; an `archived` row a node
@@ -1556,8 +1558,10 @@ socket, the poller and the caller share a replica:
   replaced, the encryption rollout's maintenance) are deleted, jail and row,
   once errored for 30 minutes (`Archives.delete_errored_on_node/1`, from
   `Capacity.reconcile_allocation/1` while the node's daemon is connected):
-  they cannot be archived and the box loses them anyway. One with an archive
-  and macOS rows are kept for a person.
+  they cannot be archived and the box loses them anyway. One with an archive,
+  one that errored while paused (`paused_at` set: its pause snapshot may be
+  the only copy, and a cordon can be a repair that keeps the disk), and macOS
+  rows are kept for a person.
 - `environment_key` is `Tuist.Vault.Binary` encrypted and never
   serialized by the API. It travels only inside `start_worker` args.
 - `anthropic_api_key` is `Tuist.Vault.Binary` encrypted, never

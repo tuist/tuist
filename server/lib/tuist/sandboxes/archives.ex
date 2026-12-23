@@ -384,7 +384,11 @@ defmodule Tuist.Sandboxes.Archives do
   would delete the row and start afresh (`Router.find_or_create_sandbox/3`);
   left alone, they blocked `encryption_drain/1` until a person deleted them.
   A row that still has an archive keeps it for a person to decide, and macOS
-  rows are left to recovery. Called with each allocation observation
+  rows are left to recovery. So is a row that errored while paused
+  (`paused_at`: a failed resume, a report that missed it): its pause
+  snapshot may be intact and the only copy, and a cordon is not always a
+  replacement (…-dkf8m was cordoned for a network repair on 2026-12-23).
+  Called with each allocation observation
   (`Capacity.reconcile_allocation/1`), never from a node's socket process.
   """
   def delete_errored_on_node(node_name) when is_binary(node_name) do
@@ -393,7 +397,7 @@ defmodule Tuist.Sandboxes.Archives do
     from(s in Sandbox,
       where:
         s.node_name == ^node_name and s.platform == :linux and s.purpose == :agent and s.state == :error and
-          is_nil(s.archive_key) and s.updated_at < ^settled_before
+          is_nil(s.archive_key) and is_nil(s.paused_at) and s.updated_at < ^settled_before
     )
     |> Repo.all()
     |> Enum.each(fn sandbox ->
@@ -1129,11 +1133,17 @@ defmodule Tuist.Sandboxes.Archives do
 
   # Starts the multipart upload of the disks of `subject` (a sandbox or a
   # disk snapshot) on `node` into the store `select_store/3` picks, and
-  # presigns its part URLs for the node.
+  # presigns its part URLs for the node. An attempt that failed since its
+  # last success or cancellation (`archive_attempted_at`) retries into the
+  # account's storage, which any node reaches: a node keeps its
+  # private-network label while its link to the in-rack store is down
+  # (…-dkf8m, 2026-12-23), so its drain would retry that store forever.
   defp start_upload(account, %{name: node_name} = node, subject, key) do
     max_bytes = archive_ceiling_bytes(subject, node) + @kernel_allowance_bytes + memory_allowance(subject)
     max_bytes = max_bytes + div(max_bytes, 100)
-    {store, actor} = select_store(account, node_name, max_bytes)
+
+    {store, actor} =
+      if subject.archive_attempted_at, do: {nil, account}, else: select_store(account, node_name, max_bytes)
 
     if Storage.supports_signed_upload_headers?(actor) do
       {part_size, parts} = parts(max_bytes)
