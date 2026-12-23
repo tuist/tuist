@@ -197,35 +197,40 @@ defmodule Tuist.Runners.ImageReleases do
 
   defp parse_lines(lines) do
     lines
-    |> Enum.reduce_while({:ok, []}, fn
-      %{"line" => line, "candidate_pool" => pool, "target_image" => target} = entry, {:ok, acc}
-      when is_binary(line) and line != "" and is_binary(pool) and is_binary(target) ->
-        baseline = entry["baseline_image"]
-
-        cond do
-          not String.ends_with?(pool, "-candidate") ->
-            {:halt, {:error, :invalid, "#{line}: #{pool} is not a candidate pool"}}
-
-          not ImageRolloutLine.pinned_image?(target) ->
-            {:halt, {:error, :invalid, "#{line}: target_image must be a ghcr.io/tuist image pinned by digest"}}
-
-          # Pinned into `tuist-runner-line-images`, which every deploy renders
-          # the line's pools on, so it is held to the target's standard.
-          not is_nil(baseline) and not ImageRolloutLine.pinned_image?(baseline) ->
-            {:halt, {:error, :invalid, "#{line}: baseline_image must be a ghcr.io/tuist image pinned by digest"}}
-
-          true ->
-            {:cont, {:ok, [%{line: line, candidate_pool: pool, baseline_image: baseline, target_image: target} | acc]}}
-        end
-
-      _entry, _acc ->
-        {:halt, {:error, :invalid, "each line needs line, candidate_pool and target_image"}}
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
+      case parse_line(entry) do
+        {:ok, line} -> {:cont, {:ok, [line | acc]}}
+        error -> {:halt, error}
+      end
     end)
     |> case do
       {:ok, lines} -> {:ok, Enum.reverse(lines)}
       error -> error
     end
   end
+
+  defp parse_line(%{"line" => line, "candidate_pool" => pool, "target_image" => target} = entry)
+       when is_binary(line) and line != "" and is_binary(pool) and is_binary(target) do
+    baseline = entry["baseline_image"]
+
+    cond do
+      not String.ends_with?(pool, "-candidate") ->
+        {:error, :invalid, "#{line}: #{pool} is not a candidate pool"}
+
+      not ImageRolloutLine.pinned_image?(target) ->
+        {:error, :invalid, "#{line}: target_image must be a ghcr.io/tuist image pinned by digest"}
+
+      # Pinned into `tuist-runner-line-images`, which every deploy renders
+      # the line's pools on, so it is held to the target's standard.
+      not is_nil(baseline) and not ImageRolloutLine.pinned_image?(baseline) ->
+        {:error, :invalid, "#{line}: baseline_image must be a ghcr.io/tuist image pinned by digest"}
+
+      true ->
+        {:ok, %{line: line, candidate_pool: pool, baseline_image: baseline, target_image: target}}
+    end
+  end
+
+  defp parse_line(_entry), do: {:error, :invalid, "each line needs line, candidate_pool and target_image"}
 
   defp unique_lines(lines) do
     if lines |> Enum.uniq_by(& &1.line) |> length() == length(lines),
