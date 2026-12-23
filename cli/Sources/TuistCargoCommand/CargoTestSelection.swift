@@ -106,7 +106,7 @@ struct CargoTestQuarantine {
 
 /// Cargo owns compilation, target runners, runtime environments and doctest execution.
 /// Only its package/target selection is changed; compiled products are never launched directly.
-struct CargoTestSelection {
+struct CargoTestSelection { // swiftlint:disable:this type_body_length
     struct Module {
         let name: String
         let arguments: [String]

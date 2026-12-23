@@ -97,7 +97,7 @@ public protocol TestCoverageEvidenceServicing {
     ) async -> TestCoverageEvidence?
 }
 
-public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
+public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing { // swiftlint:disable:this type_body_length
     /// Where TestCoverageAttribution writes; xcodebuild passes it to the test processes with the
     /// `TEST_RUNNER_` prefix.
     static let attributionDirectoryVariable = "TEST_COVERAGE_ATTRIBUTION_DIR"

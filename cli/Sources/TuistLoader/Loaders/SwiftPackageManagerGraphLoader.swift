@@ -64,7 +64,7 @@ public protocol SwiftPackageManagerGraphLoading {
     ) async throws -> (TuistLoader.DependenciesGraph, [LintingIssue])
 }
 
-public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading {
+public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading { // swiftlint:disable:this type_body_length
     private let swiftPackageManagerController: SwiftPackageManagerControlling
     private let packageInfoMapper: PackageInfoMapping
     private let manifestLoader: ManifestLoading

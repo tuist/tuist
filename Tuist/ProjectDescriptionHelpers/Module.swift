@@ -1707,6 +1707,11 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.http.targetName),
                     .external(name: "Noora"),
                     .external(name: "ArgumentParser"),
+                    // SandboxWebSocket's Linux client: `tuist inspect dependencies` reads its imports on macOS too.
+                    .external(name: "Crypto"),
+                    .external(name: "NIOCore"),
+                    .external(name: "NIOPosix"),
+                    .external(name: "NIOSSL"),
                 ]
             case .runnerCommand:
                 [
@@ -1837,7 +1842,7 @@ public enum Module: String, CaseIterable {
                     .external(name: "ArgumentParser"),
                     .external(name: "FileSystem"),
                     .external(name: "FileSystemTesting"),
-                ]
+                ] + (self == .sandboxCommand ? [.external(name: "Crypto")] : [])
             case .xcodeGraph:
                 []
             case .testSupport, .logging, .process:
@@ -2087,6 +2092,7 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.logging.targetName),
                     .target(name: Module.versionCommand.targetName),
                     .target(name: Module.opener.targetName),
+                    .target(name: Module.threadSafe.targetName),
                     .target(name: Module.userInputReader.targetName),
                     .target(name: Module.uniqueIDGenerator.targetName),
                     .target(name: Module.alert.targetName),

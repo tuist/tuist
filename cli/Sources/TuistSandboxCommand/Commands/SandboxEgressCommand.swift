@@ -75,7 +75,11 @@ struct SandboxEgressSetCommand: AsyncParsableCommand, NooraReadyCommand {
 
     func run() async throws {
         if let policy {
-            try await SandboxCommandService().applyEgressPolicy(options: options.values, sandboxID: sandbox.sandboxID, policy: policy)
+            try await SandboxCommandService().applyEgressPolicy(
+                options: options.values,
+                sandboxID: sandbox.sandboxID,
+                policy: policy
+            )
             return
         }
         try await SandboxCommandService().updateEgress(

@@ -641,6 +641,7 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         switch response {
         case let .ok(value):
             // The list's items are their own generated type; decode them as the policy every other answer is.
+            // swiftlint:disable:next identifier_name
             struct Policies: Decodable { let egress_policies: [ServerSandboxEgressPolicy] }
             let policies: Policies = try Self.convert(value.body.json)
             return policies.egress_policies

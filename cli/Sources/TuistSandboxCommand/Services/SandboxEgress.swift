@@ -30,7 +30,11 @@ enum SandboxEgress {
 
     /// One line for a named policy, such as `ci-github (default): api.github.com (and Tuist)`.
     static func policyLine(_ policy: ServerSandboxEgressPolicy) -> String {
-        let rules = describe(cidrs: policy.egress.cidrs, domains: policy.egress.domains, observing: policy.egress.mode == .observe)
+        let rules = describe(
+            cidrs: policy.egress.cidrs,
+            domains: policy.egress.domains,
+            observing: policy.egress.mode == .observe
+        )
         return "\(policy.name)\(policy._default ? " (default)" : ""): \(rules)"
     }
 

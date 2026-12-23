@@ -93,6 +93,7 @@ public struct BuildDependencyInventory: Sendable {
         send: (URLRequest) async throws -> (Int, Data)
     ) async {
         struct Capabilities: Decodable { let version: Int }
+        // swiftlint:disable:next identifier_name
         struct Invocation: Decodable { let invocation_id: String }
         guard let body, !token.isEmpty, !token.contains(where: \.isWhitespace),
               let handles = try? FullHandleService().parse(fullHandle),

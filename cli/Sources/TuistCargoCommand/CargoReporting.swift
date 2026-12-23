@@ -37,7 +37,7 @@ struct CargoBuildOutcome {
     }
 }
 
-struct CargoReporting {
+struct CargoReporting { // swiftlint:disable:this type_body_length
     let process: CargoProcess
     let directory: AbsolutePath
     let environment: [String: String]

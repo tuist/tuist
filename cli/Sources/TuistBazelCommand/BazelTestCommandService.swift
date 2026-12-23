@@ -167,6 +167,7 @@ public struct BazelTestCommandService {
     }
 
     private func quarantinePolicies(directory: AbsolutePath) async throws
+        // swiftlint:disable:next large_tuple
         -> (skipped: [String], muted: Set<BazelTestCaseIdentity>, handle: String, server: URL)
     {
         let config = try await configLoader.loadConfig(path: directory)
