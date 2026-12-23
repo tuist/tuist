@@ -105,12 +105,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     assert text =~ "code: invalid_input"
   end
 
-  test "members list egress policies; only admins create them", %{account: account, conn: conn} do
+  test "members list egress policies; only admins create them", %{account: account} do
+    # A real caller: creating a policy logs who created it.
+    user = AccountsFixtures.user_fixture()
+    conn = %Plug.Conn{assigns: %{current_subject: user}}
     args = %{"account_handle" => account.name, "name" => "ci", "egress" => %{"domains" => ["github.com"]}}
 
     stub(Tuist.Authorization, :authorize, fn
-      :sandboxes_write, :subject, %{id: id} when id == account.id -> :ok
-      _action, :subject, _account -> {:error, :forbidden}
+      :sandboxes_write, ^user, %{id: id} when id == account.id -> :ok
+      _action, ^user, _account -> {:error, :forbidden}
     end)
 
     assert %{"isError" => true, "content" => [%{"text" => "Changing the account's egress policies requires" <> _}]} =
@@ -119,7 +122,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     assert %{"structuredContent" => %{"egress_policies" => []}} =
              ListSandboxEgressPolicies.call(conn, %{"account_handle" => account.name})
 
-    stub(Tuist.Authorization, :authorize, fn _action, :subject, %{id: id} when id == account.id -> :ok end)
+    stub(Tuist.Authorization, :authorize, fn _action, ^user, %{id: id} when id == account.id -> :ok end)
 
     assert %{"structuredContent" => %{"name" => "ci", "default" => false, "egress" => %{"domains" => ["github.com"]}}} =
              CreateSandboxEgressPolicy.call(conn, args)
