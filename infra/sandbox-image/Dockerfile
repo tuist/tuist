@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
 # Firecracker guest template for sandboxd (infra/sandboxd/AGENTS.md).
 #
@@ -18,11 +18,22 @@
 #   final    a small image whose entrypoint installs /template onto the node
 
 ARG KERNEL_URL=https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155
-ARG KERNEL_SHA256=
+# SHA-256 of the file at KERNEL_URL, which the build always checks: a build that
+# passes another KERNEL_URL passes its KERNEL_SHA256 too.
+ARG KERNEL_SHA256=e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2
 ARG NODE_MAJOR=22
+# Each SHA-256 below is of the file its version downloads, so a version bump
+# has to carry it: ant's .deb and mise's linux-x64.tar.gz (both in the release's
+# checksums), amp-linux-x64 (the version's linux-x64-amp.sha256) and the npm
+# registry's agent-browser tarball.
 ARG ANT_VERSION=1.30.0
+ARG ANT_SHA256=63870b802e32c0f25f960e47843d37bbeed2d46e70f5332258785cf872f4ce84
+ARG MISE_VERSION=2026.12.15
+ARG MISE_SHA256=9dc994017cf6af3c8f73cd9ab06539bc76282561259d6b34af4577e36a08eaec
 ARG AMP_VERSION=0.0.1793104576-gc52692
+ARG AMP_SHA256=fdc30a88aeca5aad920ee32af6e87c9875e5e055497911183ed0265f49a53fa0
 ARG AGENT_BROWSER_VERSION=0.38.1
+ARG AGENT_BROWSER_SHA256=89a7df4761ff335e4dd5367e4cf04cecb9ba4e2cc130a0220f798d188414dc6c
 # Amp Desktop's compositor and streamer (labwc, waymote) as Amp's x64 orb image
 # ships them in /opt/amp-wayland. That image builds the directory in its own
 # layer, so the template fetches only that blob (about 6 MB), pinned by its
@@ -62,7 +73,7 @@ ARG TEMPLATE_NAME=default
 # sandbox-image.yml publishes.
 ARG TEMPLATE_SOURCE=rootfs-template
 
-FROM ubuntu:24.04 AS elixir-toolchain
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS elixir-toolchain
 ARG UBUNTU_MIRROR
 RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#" /etc/apt/sources.list.d/ubuntu.sources
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -101,7 +112,7 @@ RUN set -eu; \
     elixir --version; HEX_OFFLINE=true mix hex.info; /opt/mix/rebar3 version; \
     rm -rf /tmp/otp.tar.gz /tmp/elixir.zip /tmp/hex.ez /tmp/hex.tar.gz /tmp/hex /tmp/rebar.tar.gz /tmp/rebar
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS builder
 # sbx-worker's checkout tests build and export real repositories, and its
 # session setup tests run scripts with the guest's /bin/bash.
 RUN apk add --no-cache git bash
@@ -125,7 +136,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 
 # The Tuist CLI, a static musl binary, pinned in tuist-cli.env rather than here
 # so a bump leaves the rootfs source alone; the tools drive carries it.
-FROM alpine:3.21 AS tuist-cli
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS tuist-cli
 RUN apk add --no-cache curl
 COPY tuist-cli.env /tmp/tuist-cli.env
 RUN set -eu; . /tmp/tuist-cli.env; mkdir -p /out; \
@@ -145,7 +156,7 @@ RUN set -eu; . /tmp/tuist-cli.env; mkdir -p /out; \
 # mounts with DAX: that needs page-sized blocks, which -b sets whatever
 # mke2fs.conf says for small file systems, and a size Firecracker maps
 # without padding (a multiple of 2 MiB).
-FROM alpine:3.21 AS tools
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS tools
 RUN apk add --no-cache e2fsprogs libarchive-tools
 COPY --from=builder /out/sbx-boot /out/sbx-initrd /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /tmp/bin/
 COPY scripts/template-prepare.sh /tmp/bin/sbx-template-prepare
@@ -167,7 +178,7 @@ RUN set -eu; \
     bsdtar -tvf /out/initrd | grep -Eq ' sbx-boot-pmem$'; \
     ls -l /out
 
-FROM --platform=$BUILDPLATFORM alpine:3.21 AS amp-wayland
+FROM --platform=$BUILDPLATFORM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS amp-wayland
 RUN apk add --no-cache curl jq tar
 ARG AMP_WAYLAND_LAYER
 RUN set -eu; \
@@ -218,27 +229,39 @@ RUN export LD_LIBRARY_PATH=/opt/amp-wayland/lib/x86_64-linux-gnu:/opt/amp-waylan
     && /opt/amp-wayland/bin/labwc --version
 
 # Node.js from nodesource and the GitHub CLI from its own repo; both signed.
+# The keys are committed (apt-keys/, as https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+# and https://cli.github.com/packages/githubcli-archive-keyring.gpg served them)
+# rather than fetched: a fetched key vouches for whatever its host serves with it.
 ARG NODE_MAJOR
+COPY apt-keys/ /tmp/apt-keys/
 RUN install -d -m 0755 /etc/apt/keyrings \
-    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg < /tmp/apt-keys/nodesource.asc \
     && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
-    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
-    && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+    && install -m 0644 /tmp/apt-keys/githubcli-archive-keyring.gpg /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends nodejs gh \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /tmp/apt-keys
 
 # The Anthropic CLI is the fallback worker when sbx-worker cannot be used.
 ARG ANT_VERSION
+ARG ANT_SHA256
 RUN curl -fsSL --retry 3 -o /tmp/ant.deb \
         "https://github.com/anthropics/anthropic-cli/releases/download/v${ANT_VERSION}/ant_${ANT_VERSION}_linux_amd64.deb" \
+    && echo "${ANT_SHA256}  /tmp/ant.deb" | sha256sum -c - \
     && apt-get update && apt-get install -y --no-install-recommends /tmp/ant.deb \
     && ln -s /usr/ant /usr/local/bin/ant \
     && rm -f /tmp/ant.deb && rm -rf /var/lib/apt/lists/*
 
 # mise for per-project toolchains: shims in scripts, full activation in
-# interactive shells.
-RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+# interactive shells. From mise's CDN, then GitHub, like .github/actions/mise.
+ARG MISE_VERSION
+ARG MISE_SHA256
+RUN mise="mise-v${MISE_VERSION}-linux-x64.tar.gz" \
+    && { curl -fsSL --retry 3 -o /tmp/mise.tar.gz "https://mise.jdx.dev/v${MISE_VERSION}/${mise}" \
+        || curl -fsSL --retry 3 -o /tmp/mise.tar.gz "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/${mise}"; } \
+    && echo "${MISE_SHA256}  /tmp/mise.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/mise.tar.gz --no-same-owner --strip-components=2 -C /usr/local/bin mise/bin/mise \
+    && rm /tmp/mise.tar.gz \
     && cat > /etc/profile.d/mise.sh <<'EOF'
 if [ -x /usr/local/bin/mise ]; then
     case "$-" in
@@ -249,15 +272,15 @@ fi
 EOF
 
 # Amp's custom-image contract requires a glibc Linux binary and a `user`
-# account with passwordless sudo. Pin the CLI and verify its published hash.
+# account with passwordless sudo. The CLI is pinned by version and hash.
 # `user` takes UID/GID 1000 from the base image's `ubuntu` account so it owns
 # what Linux runner jobs (`runner`, UID 1000) write to caches and checkouts,
 # and one custom image's ownership holds on both.
 ARG AMP_VERSION
+ARG AMP_SHA256
 RUN curl -fsSL --retry 3 "https://static.ampcode.com/cli/${AMP_VERSION}/amp-linux-x64" -o /usr/local/bin/amp \
-    && curl -fsSL --retry 3 "https://static.ampcode.com/cli/${AMP_VERSION}/linux-x64-amp.sha256" -o /tmp/amp.sha256 \
-    && echo "$(cat /tmp/amp.sha256)  /usr/local/bin/amp" | sha256sum -c - \
-    && chmod 0755 /usr/local/bin/amp && rm /tmp/amp.sha256 \
+    && echo "${AMP_SHA256}  /usr/local/bin/amp" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/amp \
     && userdel --remove ubuntu \
     && groupadd --gid 1000 user && useradd --uid 1000 --create-home --gid user --shell /bin/bash user \
     && echo 'user ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/amp-user \
@@ -275,9 +298,16 @@ RUN curl -fsSL --retry 3 "https://downloads.claude.ai/claude-code-releases/${CLA
 
 # Amp's own orb image ships agent-browser the same way: a global npm install,
 # then Chrome for Testing and its system libraries installed as `user`, so the
-# browser lives in /home/user/.agent-browser where the CLI looks for it.
+# browser lives in /home/user/.agent-browser where the CLI looks for it. The
+# CLI is pinned by hash (it has no npm dependencies). Chrome is not: `install`
+# takes the current stable build from Google, so a template build also picks up
+# Chrome's security fixes.
 ARG AGENT_BROWSER_VERSION
-RUN npm install -g "agent-browser@${AGENT_BROWSER_VERSION}" \
+ARG AGENT_BROWSER_SHA256
+RUN curl -fsSL --retry 3 -o /tmp/agent-browser.tgz \
+        "https://registry.npmjs.org/agent-browser/-/agent-browser-${AGENT_BROWSER_VERSION}.tgz" \
+    && echo "${AGENT_BROWSER_SHA256}  /tmp/agent-browser.tgz" | sha256sum -c - \
+    && npm install -g /tmp/agent-browser.tgz && rm /tmp/agent-browser.tgz \
     && test "$(agent-browser --version)" = "agent-browser ${AGENT_BROWSER_VERSION}" \
     && runuser -u user -- env -i HOME=/home/user USER=user PATH=/usr/local/bin:/usr/bin:/bin \
         bash -c 'cd /home/user && agent-browser install --with-deps' \
@@ -405,14 +435,14 @@ RUN case "$EMBEDDED_EXECUTOR" in \
 RUN --mount=type=bind,source=scripts/guest-contract.sh,target=/tmp/guest-contract.sh \
     sh /tmp/guest-contract.sh
 
-FROM --platform=$BUILDPLATFORM alpine:3.21 AS kernel
+FROM --platform=$BUILDPLATFORM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS kernel
 RUN apk add --no-cache curl
 ARG KERNEL_URL
 ARG KERNEL_SHA256
 RUN mkdir -p /out \
     && curl -fsSL --retry 3 -o /out/vmlinux "${KERNEL_URL}" \
     && curl -fsSL --retry 3 -o /out/vmlinux.config "${KERNEL_URL}.config" \
-    && if [ -n "${KERNEL_SHA256}" ]; then echo "${KERNEL_SHA256}  /out/vmlinux" | sha256sum -c -; fi
+    && echo "${KERNEL_SHA256}  /out/vmlinux" | sha256sum -c -
 
 # The rootfs stage runs natively: mkfs.ext4 -d produces the same image on any
 # host, and this keeps the multi-gigabyte populate step off the emulator.
@@ -462,7 +492,7 @@ COPY --chmod=0755 scripts/template-prepare.sh /opt/sbx/template-prepare.sh
 ENTRYPOINT ["/opt/sbx/sbx-imagebuild", "-guest-bin", "/opt/sbx", "-template-prepare", "/opt/sbx/template-prepare.sh"]
 
 # Build with --target execution-gateway for the stateless public REAPI service.
-FROM alpine:3.21 AS execution-gateway
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS execution-gateway
 RUN apk add --no-cache ca-certificates
 COPY --from=builder /out/reapi-gateway /usr/local/bin/reapi-gateway
 USER 65534:65534
@@ -477,7 +507,7 @@ COPY --from=rootfs /out/rootfs.ext4 /out/metadata.json /
 
 FROM ${TEMPLATE_SOURCE} AS template
 
-FROM alpine:3.21
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
 COPY --from=kernel /out /template
 COPY --from=tools /out /template

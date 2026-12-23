@@ -139,14 +139,21 @@ docker build --platform linux/amd64 -t sandbox-template:dev .
 tags and the `System` interface. The Dockerfile builds the binaries natively
 and cross-compiles them, assembles the Ubuntu 24.04 guest under emulation when
 the host is not amd64, and formats the rootfs natively with `mkfs.ext4 -d`.
-Build args: `KERNEL_URL` (Firecracker CI 6.1.155 by default), `KERNEL_SHA256`
-(verified when non-empty), `NODE_MAJOR`, `ANT_VERSION`, `AGENT_BROWSER_VERSION`, `AMP_WAYLAND_LAYER`,
-`VERSION` (stamped into `sbx-agent`'s `agent_version`), `AMP_VERSION` (pinned
-Linux amd64 CLI, verified against its published SHA-256), `STRUO_VERSION` and `STRUO_SHA256` (the release's
+Build args: `KERNEL_URL` (Firecracker CI 6.1.155 by default) and `KERNEL_SHA256`
+(always checked, so pass both or neither), `NODE_MAJOR`, `AMP_WAYLAND_LAYER`,
+`VERSION` (stamped into `sbx-agent`'s `agent_version`), `ANT_VERSION`,
+`MISE_VERSION`, `AMP_VERSION` and `AGENT_BROWSER_VERSION`, each with a `_SHA256`
+of the file it downloads that a bump must update with it, `STRUO_VERSION` and `STRUO_SHA256` (the release's
 `struo-<version>-x86_64-unknown-linux-gnu.tar.gz` and its `.sha256`). The
 Tuist CLI is not a build arg: `tuist-cli.env` holds `TUIST_VERSION` and
 `TUIST_SHA256` (the release's `tuist-linux-x86_64.tar.gz` and its line in
-`SHASUMS256.txt`).
+`SHASUMS256.txt`). The nodesource and GitHub CLI apt keys are committed in
+`apt-keys/`; when either repository starts signing with a new key, `apt-get
+update` fails and the file needs replacing. Apart from signed apt and apk
+packages, two downloads have no hash: agent-browser's Chrome, which follows
+Google's stable channel so template builds pick up its security fixes, and the
+kernel's `.config`, a text file nothing runs or reads. mise stays at its pin until
+someone bumps it; Renovate only follows the one in `.github/actions/mise`.
 
 `GUEST_IMAGE` (default `guest`, the stage above) names what the template
 boots, and `TEMPLATE_NAME` (default `default`) what `metadata.json` records.
