@@ -171,7 +171,7 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     stub(Environment, :sandbox_ports_service_account_username, fn -> "system:serviceaccount:tuist:ports" end)
     stub(Client, :create_bound_token_review, fn _, _, _ -> {:ok, %{username: "system:serviceaccount:tuist:ports"}} end)
     # A refused request must not reach open_port, which could wake the sandbox.
-    stub(Sandboxes, :open_port, fn admitted, 3773, _ ->
+    stub(Sandboxes, :open_port, fn admitted, port, _ when port in [3773, 3000] ->
       assert admitted.id == sandbox.id
       {:ok, %{relay_host: "node.internal", relay_port: 5910, ticket: "t"}}
     end)
@@ -190,6 +190,12 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
 
     assert %{"cross_origin" => true} = "validate" |> then(&cross_origin.(exposed["id"], &1)) |> json_response(200)
     assert "connect" |> then(&cross_origin.(plain.id, &1)) |> response(401)
+
+    # T3 Code's desktop app strips Origin, so the gateway sees no mark; the
+    # confirmation still tells it to keep the guest's CORS headers.
+    unmarked = fn id -> post(gateway, "/_internal/sandboxes/ports", %{id: id, operation: "connect"}) end
+    assert %{"cross_origin" => true} = exposed["id"] |> unmarked.() |> json_response(200)
+    refute plain.id |> unmarked.() |> json_response(200) |> Map.has_key?("cross_origin")
 
     # Made members again, it keeps the setting but no longer takes other
     # origins, so open streams close on their next validation.

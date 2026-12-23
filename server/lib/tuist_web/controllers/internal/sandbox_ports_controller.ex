@@ -30,11 +30,11 @@ defmodule TuistWeb.Internal.SandboxPortsController do
         # A wake restores an archived sandbox, which takes 15 to 45 s; the
         # gateway waits for it (`connectTimeout` in infra/sandbox-ports).
         case Sandboxes.open_port(port.sandbox, port.port, resume: wake?) do
-          {:ok, relay} -> json(conn, relay |> Map.take([:relay_host, :relay_port, :ticket]) |> confirm_origin(params))
+          {:ok, relay} -> json(conn, relay |> Map.take([:relay_host, :relay_port, :ticket]) |> confirm_origin(port))
           _ -> send_resp(conn, :service_unavailable, "")
         end
       else
-        json(conn, confirm_origin(%{}, params))
+        json(conn, confirm_origin(%{}, port))
       end
     else
       {:unavailable, body} -> conn |> put_status(:conflict) |> json(body)
@@ -58,9 +58,14 @@ defmodule TuistWeb.Internal.SandboxPortsController do
   defp allow_origin(_port, _params), do: :ok
 
   # The gateway serves another origin only on this confirmation, so a server
-  # that predates `cross_origin` never lets one through.
-  defp confirm_origin(body, %{"cross_origin" => "true"}), do: Map.put(body, :cross_origin, true)
-  defp confirm_origin(body, _params), do: body
+  # that predates `cross_origin` never lets one through. It comes with every
+  # admission to an opted-in exposure, because desktop apps such as T3 Code
+  # strip `Origin` from their requests while their window still enforces CORS.
+  defp confirm_origin(body, port) do
+    if port.cross_origin and port.visibility == "public",
+      do: Map.put(body, :cross_origin, true),
+      else: body
+  end
 
   # Only a viewer the token admits gets the reason, so the gateway can tell
   # them why the application is gone and how to bring it back.
