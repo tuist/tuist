@@ -193,7 +193,8 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 	}
 
 	value := podtemplate.ReservationValue(pool.Name)
-	starvedFor := trackStarvation(pool, pods, now)
+	unplaced := r.unplacedDemand(ctx, pool, pods)
+	starvedFor := trackStarvation(pool, pods, unplaced, now)
 	starved := starvedFor >= reservationGrace
 
 	for _, held := range reservedNodes(nodes, value) {
@@ -201,7 +202,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 			return err
 		}
 	}
-	if err := r.releaseSurplusReservations(ctx, pool, nodes, pods, now); err != nil {
+	if err := r.releaseSurplusReservations(ctx, pool, nodes, unplaced, now); err != nil {
 		return err
 	}
 
@@ -216,7 +217,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return nil
 	}
 	backed := r.reservationBacked(ctx, pool, pods)
-	if !reservationRoom(pool, nodes, pods, backed) {
+	if !reservationRoom(pool, nodes, unplaced, backed) {
 		return nil
 	}
 
@@ -255,7 +256,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 	if err != nil {
 		return err
 	}
-	if !reservationRoom(pool, fresh, pods, backed) {
+	if !reservationRoom(pool, fresh, unplaced, backed) {
 		return nil
 	}
 	// Never close the fleet. The taint is NoSchedule for every pool but
@@ -384,11 +385,11 @@ func (r *RunnerPoolReconciler) releaseSurplusReservations(
 	ctx context.Context,
 	pool *tuistv1.RunnerPool,
 	nodes []corev1.Node,
-	pods []corev1.Pod,
+	unplaced int,
 	now time.Time,
 ) error {
 	held := reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))
-	surplus := len(held) - unplacedDemand(pool, pods)
+	surplus := len(held) - unplaced
 	if surplus <= 0 {
 		return nil
 	}
@@ -409,8 +410,8 @@ func (r *RunnerPoolReconciler) releaseSurplusReservations(
 // host it holds stands for one Pod still to place. The fleet's first
 // reservation is open to any pool; past it, up to maxParallelReservations,
 // only a pool with queued jobs whose shape takes a whole host may take more.
-func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, pods []corev1.Pod, backed bool) bool {
-	if len(reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))) >= unplacedDemand(pool, pods) {
+func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, unplaced int, backed bool) bool {
+	if len(reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))) >= unplaced {
 		return false
 	}
 	total := reservationCount(nodes)
@@ -618,8 +619,8 @@ func (r *RunnerPoolReconciler) canFastReserve(ctx context.Context, pool *tuistv1
 // through draining a host was thrown away. Production, 2026-09-04
 // 08:24:24: a reap and a "pool is served" release in the same second,
 // with the pool going 3 -> 2 -> 1 -> 0 Running across the window.
-func trackStarvation(pool *tuistv1.RunnerPool, pods []corev1.Pod, now time.Time) time.Duration {
-	if !poolUnplaceable(pool, pods) {
+func trackStarvation(pool *tuistv1.RunnerPool, pods []corev1.Pod, unplaced int, now time.Time) time.Duration {
+	if unplaced <= 0 {
 		pool.Status.UnplaceableSince = nil
 		return 0
 	}
@@ -662,23 +663,22 @@ func oldestUnplacedCreation(pods []corev1.Pod) time.Time {
 	return oldest
 }
 
-// poolUnplaceable reports whether the pool is holding demand it has not
-// placed: an unscheduled Pod, or fewer bound Pods than `spec.replicas`.
-//
-// The second clause is what makes the signal survive the reap. Between
-// the reaper deleting an unplaced Pod and the converge loop recreating
-// it, the pool can momentarily own no unplaced Pod at all while being no
-// better served than it was a second earlier. `spec.replicas` is set by
-// the autoscaler from real demand and is untouched by the reap, so it
-// still reports the gap across that window.
-func poolUnplaceable(pool *tuistv1.RunnerPool, pods []corev1.Pod) bool {
-	return unplacedDemand(pool, pods) > 0
-}
-
 // unplacedDemand is how many Pods the pool has yet to place: its unscheduled
 // Pods, or its shortfall of bound Pods against `spec.replicas` when that is
-// larger (between a reap and the recreate).
-func unplacedDemand(pool *tuistv1.RunnerPool, pods []corev1.Pod) int {
+// larger.
+//
+// The shortfall is what makes the signal survive the reap. Between the reaper
+// deleting an unplaced Pod and the converge loop recreating it, the pool can
+// momentarily own no unplaced Pod at all while being no better served than it
+// was a second earlier. `spec.replicas` is set by the autoscaler from real
+// demand and is untouched by the reap, so it still reports the gap.
+//
+// An image pool creates a Pod only for a queued job, while its replicas stay
+// up for as long as an hour after the last one. Its shortfall therefore counts
+// only up to its queued jobs: without that, on 2026-12-23 each finished job
+// left the pool reserving production hosts, and retiring their warm runners,
+// for a Pod it was never going to create.
+func (r *RunnerPoolReconciler) unplacedDemand(ctx context.Context, pool *tuistv1.RunnerPool, pods []corev1.Pod) int {
 	bound := 0
 	unplaced := 0
 	for i := range pods {
@@ -692,7 +692,11 @@ func unplacedDemand(pool *tuistv1.RunnerPool, pods []corev1.Pod) int {
 		}
 		bound++
 	}
-	return max(unplaced, int(pool.Spec.Replicas)-bound)
+	shortfall := int(pool.Spec.Replicas) - bound
+	if pool.Spec.ImagePool && shortfall > unplaced {
+		shortfall = min(shortfall, int(r.unservedQueuedJobs(ctx, pool, pods)))
+	}
+	return max(unplaced, shortfall)
 }
 
 // unplacedPodName names an unplaced Pod for the reservation log line.
@@ -781,7 +785,7 @@ func (r *RunnerPoolReconciler) longerStarvedPool(
 		// holding a host per Pod it has to place, or a small shape once the
 		// fleet's first reservation is out. Yielding to it would leave the
 		// parallel reservation unused.
-		if !reservationRoom(sibling, nodes, siblingPods.Items, siblingBacked) {
+		if !reservationRoom(sibling, nodes, r.unplacedDemand(ctx, sibling, siblingPods.Items), siblingBacked) {
 			continue
 		}
 		return sibling.Name, nil

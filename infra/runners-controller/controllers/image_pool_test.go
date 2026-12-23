@@ -154,3 +154,46 @@ func TestReconcile_ImagePoolPodsAreNeverStale(t *testing.T) {
 		t.Fatalf("pods = %v, want the job-image Pod kept though it differs from spec.image", got)
 	}
 }
+
+// An image pool's replicas outlast its last job, but it creates a Pod only for
+// a queued one, so only a queued job may keep a host reserved for it.
+func TestReservation_ImagePoolReservesOnlyForQueuedJobs(t *testing.T) {
+	for name, tt := range map[string]struct {
+		queued int32
+		want   bool
+	}{
+		"last job finished":                {queued: 0, want: false},
+		"queued job's Pod was just reaped": {queued: 1, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := linuxLargePool()
+			pool.Spec.ImagePool = true
+			pool.Spec.Replicas = 1
+			since := metav1.NewTime(reservationNow.Add(-5 * time.Minute))
+
+			// Nothing held yet: does the pool take a host?
+			fresh := pool.DeepCopy()
+			fresh.Status.UnplaceableSince = &since
+			r := reservationReconciler(fresh, linuxSmallPool(), ax162Node("a"), ax162Node("b"))
+			r.SignalsClient = signalsClientServing(t, scaling.Signals{Fleet: pool.Name, Queued: tt.queued})
+			if err := r.reconcileReservation(context.Background(), fresh, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := isReserved(nodeByName(t, r, "a")) || isReserved(nodeByName(t, r, "b")); got != tt.want {
+				t.Errorf("took a host = %v, want %v", got, tt.want)
+			}
+
+			// One already held: does the pool keep it?
+			holding := pool.DeepCopy()
+			holding.Status.UnplaceableSince = &since
+			r = reservationReconciler(holding, linuxSmallPool(), heldLinuxNode("a", pool.Name, time.Minute), ax162Node("b"))
+			r.SignalsClient = signalsClientServing(t, scaling.Signals{Fleet: pool.Name, Queued: tt.queued})
+			if err := r.reconcileReservation(context.Background(), holding, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := isReserved(nodeByName(t, r, "a")); got != tt.want {
+				t.Errorf("kept its host = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
