@@ -828,6 +828,8 @@ impl Config {
             let private_url = peer_topology
                 .as_ref()
                 .and_then(|topology| topology.private_url.as_deref());
+            // Never `peers`: on a managed pod they are the URLs the account's
+            // self-hosted nodes chose at enrollment.
             crate::peer_dial::PeerDialPolicy::new(
                 mode,
                 node_url
@@ -836,8 +838,7 @@ impl Config {
                     .chain(peer_gateway_url.as_deref())
                     .chain(private_url)
                     .chain(discovery_dns_name.as_deref())
-                    .chain(global_discovery_dns_name.as_deref())
-                    .chain(peers.iter().map(String::as_str)),
+                    .chain(global_discovery_dns_name.as_deref()),
             )
         });
         let accelerated_file_serving_enabled = optional_parsed_value(
@@ -2968,6 +2969,51 @@ mod tests {
         // unset disables tracing rather than failing config validation.
         assert!(error.contains(KURA_OTEL_SERVICE_NAME));
         assert!(error.contains(KURA_OTEL_DEPLOYMENT_ENVIRONMENT));
+    }
+
+    // TUIST-X8-06: on a managed pod `KURA_PEERS` holds the URLs an account's
+    // self-hosted nodes chose at enrollment, so it must not extend the names
+    // the dial policy lets reach private addresses.
+    #[test]
+    fn enrolled_peers_are_not_trusted_by_the_managed_dial_policy() {
+        let policy = config_from(&[
+            (
+                KURA_NODE_URL,
+                "https://kura-acme-0.kura-acme-headless.kura.svc.cluster.local:7443",
+            ),
+            (
+                KURA_DISCOVERY_DNS_NAME,
+                "kura-acme-peers.kura.svc.cluster.local",
+            ),
+            (
+                KURA_PEER_GATEWAY_URL,
+                "https://peers.acme.kura.tuist.dev:7443",
+            ),
+            (
+                KURA_PEERS,
+                "https://kura.acme.example:7443,https://a.b.tuist.svc.cluster.local:7443",
+            ),
+            (KURA_INTERNAL_TLS_CA_CERT_PATH, "/etc/kura/peer-tls/ca.pem"),
+            (KURA_INTERNAL_TLS_CERT_PATH, "/etc/kura/peer-tls/tls.crt"),
+            (KURA_INTERNAL_TLS_KEY_PATH, "/etc/kura/peer-tls/tls.key"),
+            ("KURA_PEER_DIAL_POLICY", "enforce"),
+        ])
+        .expect("managed config should parse")
+        .peer_dial_policy
+        .expect("policy should be set");
+        let private = "10.0.0.7".parse().unwrap();
+
+        assert!(!policy.permits("kura.acme.example", private));
+        assert!(!policy.permits("c.d.tuist.svc.cluster.local", private));
+        assert!(policy.permits("kura.acme.example", "203.0.114.9".parse().unwrap()));
+        for configured in [
+            "kura-acme-0.kura-acme-headless.kura.svc.cluster.local",
+            "kura-acme-1.kura-acme-headless.kura.svc.cluster.local",
+            "kura-acme-peers.kura.svc.cluster.local",
+            "peers.acme.kura.tuist.dev",
+        ] {
+            assert!(policy.permits(configured, private), "{configured}");
+        }
     }
 
     #[test]

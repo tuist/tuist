@@ -5,9 +5,10 @@
 //! advertises in its status response. A peer that passes the account's mTLS can
 //! therefore point a managed pod at an address inside Tuist's network. The
 //! policy lets a managed pod reach a non-public address only through a name its
-//! own deployment configured (its node URL, discovery names, peer gateway,
-//! static peers and private URL) or a per-pod name (`<pod>.<service>.<ns>.svc.
-//! cluster.local`) in the Kubernetes namespace those names live in. Only
+//! own deployment configured (its node URL, discovery names, peer gateway and
+//! private URL) or a per-pod name (`<pod>.<service>.<ns>.svc.cluster.local`) in
+//! the Kubernetes namespace those names live in. `KURA_PEERS` is not trusted: on
+//! a managed pod it holds the enrolled self-hosted nodes' URLs. Only
 //! headless Services publish per-pod names, and in Kura's namespace every one
 //! of them fronts Kura pods, which then must pass the account's mTLS. Service
 //! names there, such as the activation Service, are not trusted unless
@@ -167,7 +168,6 @@ mod tests {
                 "https://kura-acme-eu-0.kura-acme-eu-headless.kura.svc.cluster.local:7443",
                 "kura-acme-peers.kura.svc.cluster.local",
                 "https://peers.acme.kura.tuist.dev:7443",
-                "https://cache.acme.example:7443",
             ],
         )
     }
@@ -237,8 +237,8 @@ mod tests {
     #[test]
     fn configured_hosts_are_trusted_exactly() {
         let policy = managed();
-        assert!(policy.permits("cache.acme.example", ip("10.1.2.3")));
-        assert!(!policy.permits("other.acme.example", ip("10.1.2.3")));
+        assert!(policy.permits("peers.acme.kura.tuist.dev", ip("10.1.2.3")));
+        assert!(!policy.permits("peers.other.kura.tuist.dev", ip("10.1.2.3")));
     }
 
     #[test]
