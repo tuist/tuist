@@ -2102,7 +2102,8 @@ socket, the poller and the caller share a replica:
   :simulators_probe` (`API.OIDCController`). Time to ready has a target, per
   platform: 90% of creates ready within 10 s (p90 under 10 s), counting a
   failure or a `fleet_busy`/`no_node` refusal as a miss and leaving out the
-  account's own refusals, refills and account 0, and the probe. The
+  account's own refusals, refills and account 0, the probe, and the
+  `tuist` account (3), whose testing it must not alert on. The
   dashboard's time-to-ready stats and all three alert rules (failures,
   `fleet_busy`, time to ready) read `simulator_creates`, since a
   PromEx counter series misses its first create on each pod, which at this

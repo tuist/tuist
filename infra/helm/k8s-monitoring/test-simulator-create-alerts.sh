@@ -12,7 +12,7 @@ jq -e '
   def condition: query("C") | .model;
   # A rule'"'"'s A and B count the same creates: only their SELECT differs.
   def same_population: [sql("A"), sql("B")] | map(sub("^SELECT platform, .* AS value FROM"; "FROM")) | unique | length == 1;
-  def people: test("account_id != 0") and test("boot_source != .refill.");
+  def people: test("account_id (!= 0|NOT IN \\(0, 3\\))") and test("boot_source != .refill.");
   length == 3 and all(.[];
     .condition == "C" and .labels.severity == "warning" and .noDataState == "OK" and .execErrState == "Error" and
     ([.data[] | select(.refId != "C") | .datasourceUid] | unique == ["cg1vnyjs65blsc"]) and
@@ -27,5 +27,7 @@ jq -e '
     (sql("A") | people and test("INTERVAL 15 MINUTE") and test("outcome = .refused. AND error_code IN \\(.fleet_busy., .no_node.\\)") and (test("probe") | not))) and
   (.[2] | .uid == "sandboxes-simulator-time-to-ready" and .for == "30m" and same_population and
     (condition | .type == "math" and .expression == "$A < 0.9 && $B >= 10") and
-    (sql("A") | people and test("INTERVAL 24 HOUR") and test("NOT probe") and test("simulator_limit")))
+    # Only the time-to-ready target leaves out the tuist account (3).
+    (sql("A") | people and test("account_id NOT IN \\(0, 3\\)") and test("INTERVAL 24 HOUR") and test("NOT probe") and test("simulator_limit"))) and
+  all(.[0], .[1] | .data[] | select(.refId != "C"); .model.rawSql | test("account_id != 0 "))
 ' "${source}" >/dev/null

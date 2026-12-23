@@ -3773,7 +3773,7 @@ or spare ones.
 ```sql
 SELECT platform, countIf(outcome = 'ready' AND duration_ms <= 10000) / count() AS value
 FROM tuist.simulator_creates
-WHERE inserted_at > now() - INTERVAL 24 HOUR AND account_id != 0 AND boot_source != 'refill' AND NOT probe
+WHERE inserted_at > now() - INTERVAL 24 HOUR AND account_id NOT IN (0, 3) AND boot_source != 'refill' AND NOT probe
   AND error_code NOT IN ('allowance_exhausted', 'account_limit', 'member_limit', 'simulator_limit', 'rate_limited')
 GROUP BY platform
 ```
@@ -3792,6 +3792,13 @@ B is `count()` over the same rows; the math condition is
   probe made 80 of the 95 creates on 2026-12-22/23, and its post-deploy run
   asks for an iPhone the warm pool does not hold, so it boots cold on
   purpose. Rows from before `probe` was recorded read false.
+- Tuist's own `tuist` account (id 3) is left out too, so our testing does
+  not fire it: on 2026-12-23, 7 of its 10 iOS creates were ready within
+  10 s. Only this rule leaves it out; the failure and `fleet_busy` rules and
+  the dashboard count it. Missing the target while the traffic is our own
+  testing is fine; it is the goal once customers use simulators, and does
+  not block GA (Marek, 2026-12-23). With no customer creates yet, the rule
+  has no data and stays Normal.
 - 24 hours and 10 creates: people made about 11 iOS and 4 Android creates a
   day before GA, so a shorter window rarely has enough to judge, and at 10
   one slow create is 10%.
