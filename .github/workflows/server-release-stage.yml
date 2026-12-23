@@ -717,7 +717,7 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff 1password-cli"
+          install_args: "--locked git-cliff"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
@@ -898,10 +898,6 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked 1password-cli"
-          cache: "false"
       # The tags point at github.sha, which main may have moved past; tagging a
       # commit whose workflow files differ from main's needs the workflows
       # permission, which GITHUB_TOKEN never has.
