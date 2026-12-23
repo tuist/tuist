@@ -11,6 +11,7 @@ defmodule Tuist.VCS.RunReportArtifactTest do
   alias Tuist.VCS
   alias Tuist.VCS.RunReportArtifact.Document
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -210,6 +211,34 @@ defmodule Tuist.VCS.RunReportArtifactTest do
 
     assert html =~ "https://github.com/tuist/app/blob/bead/Sources/Core.swift#L5"
     assert text(html) =~ "Nothing failed, one thing to look at"
+  end
+
+  test "doesn't say tests passed when none ran", %{project: project, post: post} do
+    skipped = run(project, status: "success")
+
+    CommandEventsFixtures.command_event_fixture(
+      project_id: project.id,
+      name: "test",
+      test_run_id: skipped.id,
+      test_targets: ["ATests", "BTests"],
+      local_test_target_hits: ["ATests"],
+      remote_test_target_hits: ["BTests"]
+    )
+
+    post.()
+    assert_receive {:artifact, %{html: html}}
+    assert text(html) =~ "No tests needed to run"
+    assert text(html) =~ "Tests run 0 Skipped by selective testing"
+    refute text(html) =~ ~r/everything passed|all passed/i
+
+    # Nothing says why this one reported no tests.
+    run(project, scheme: "OtherTests", status: "success")
+
+    post.()
+    assert_receive {:artifact, %{html: html}}
+    assert text(html) =~ "Nothing failed, no tests ran"
+    assert text(html) =~ "Tests run 0 No results reported"
+    refute text(html) =~ ~r/everything passed|all passed/i
   end
 
   test "keeps the comment when the artifact can't be published", %{project: project, post: post} do

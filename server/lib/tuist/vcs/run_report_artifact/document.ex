@@ -94,15 +94,25 @@ defmodule Tuist.VCS.RunReportArtifact.Document do
   # Failures first, then runs still going, then how many cards ask for attention.
   defp verdict(report) do
     failed_builds = Enum.count(report.builds ++ report.gradle_builds, &(&1.status == "failure"))
-    looks = Enum.count([report.flaky_tests, report.snippets], &(&1 != []))
 
     cond do
       report.failed_count > 0 -> {"failure", "#{count(report.failed_count, "test")} failed"}
       failed_builds > 0 -> {"failure", "#{count(failed_builds, "build")} failed"}
       Enum.any?(report.test_runs, &(&1.status == "failure")) -> {"failure", "A test run failed"}
       Enum.any?(report.test_runs, &running?/1) -> {"flaky", "Tests are still running"}
+      Enum.any?(report.test_runs, &(&1.status == "failed_processing")) -> {"flaky", "A test run couldn't be processed"}
+      true -> verdict_without_failures(report)
+    end
+  end
+
+  defp verdict_without_failures(report) do
+    looks = Enum.count([report.flaky_tests, report.snippets], &(&1 != []))
+
+    cond do
       looks > 0 -> {"flaky", "Nothing failed, #{if looks == 1, do: "one thing", else: "two things"} to look at"}
       report.test_runs == [] -> {"success", "Nothing failed"}
+      unneeded?(report) -> {"success", "No tests needed to run"}
+      report.test_counts.passed == 0 -> {"success", "Nothing failed, no tests ran"}
       true -> {"success", "Everything passed"}
     end
   end
@@ -112,6 +122,18 @@ defmodule Tuist.VCS.RunReportArtifact.Document do
   defp verdict_icon("success"), do: "circle_check"
 
   defp running?(test_run), do: test_run.status in ["in_progress", "processing"]
+
+  # Selective testing skipped every module of every run.
+  defp unneeded?(%{test_counts: %{passed: 0, failed: 0, skipped: 0}} = report) do
+    Enum.all?(report.test_runs, fn run ->
+      match?(
+        %{has_selective_testing_data: true, ran_test_modules: 0, skipped_test_modules: skipped} when skipped > 0,
+        report.test_run_metrics[run.id]
+      )
+    end)
+  end
+
+  defp unneeded?(_report), do: false
 
   defp summary(assigns) do
     assigns = assign(assigns, :widgets, widgets(assigns.report))
@@ -159,6 +181,8 @@ defmodule Tuist.VCS.RunReportArtifact.Document do
         badges != [] -> nil
         Enum.any?(report.test_runs, &running?/1) -> "Still running"
         counts.skipped > 0 -> "#{number(counts.skipped)} skipped"
+        unneeded?(report) -> "Skipped by selective testing"
+        counts.passed == 0 -> "No results reported"
         true -> "All passed"
       end
 
