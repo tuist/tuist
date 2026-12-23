@@ -159,7 +159,7 @@ test('marketing route shapes across locales and guide roots', () => {
   const pages = ['/blog', '/blog/2026/09/09/bazel', '/blog/2026/09/09/bazel/iframe.html',
     '/changelog', '/changelog/2026.09.05-bazel-build-insights', '/customers', '/cache', '/previews', '/pricing',
     '/compute', '/runners', '/sandboxes', '/tests', '/about', '/brand', '/download', '/newsletter', '/newsletter/issues/12', '/privacy',
-    '/data-processing-addendum', '/trademark-guidelines'];
+    '/acceptable-use-policy', '/data-processing-addendum', '/trademark-guidelines'];
   checkPaths([...pages, '/', '/customers/acme', '/blog/rss.xml', '/blog/atom.xml',
     '/changelog/rss.xml', '/changelog/atom.xml', '/rss.xml',
     '/case-studies', '/case-studies/acme', '/flaky-tests', '/test-insights', '/wrapped',
