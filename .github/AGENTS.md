@@ -171,8 +171,9 @@ also builds pull requests gives them a `-pr` job that reuses the steps through a
 YAML alias. `scripts/main-only-secrets-check.py` checks these rules on the
 inputs of workflow steps. It cannot see registry caches that a `run:` script or
 a bake `set:` names, nor a `type=local` cache restored through `actions/cache`,
-so review those by hand. A same-repository branch that edits a workflow can
-still write packages.
+so review those by hand. Cache names with `-v2` replaced ones that unpinned jobs
+could write; never import the old names again. A same-repository branch that
+edits a workflow can still write packages.
 
 Every `1password/install-cli-action` step sets `with: version:` to the
 `1password-cli` version in the root `mise.toml`, and the same check fails on

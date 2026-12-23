@@ -397,7 +397,7 @@ jobs:
           tags: kura-borrowed-server:fixture-${{ github.sha }}
           outputs: type=docker,dest=/tmp/kura-borrowed-server.tar
           secrets: github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:server
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:server-v2
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=borrowed-fixture-${{ github.sha }}

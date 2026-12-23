@@ -281,4 +281,4 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
-          cache-from: type=registry,ref=ghcr.io/tuist/capi-provider-scaleway-applesilicon-buildcache:main
+          cache-from: type=registry,ref=ghcr.io/tuist/capi-provider-scaleway-applesilicon-buildcache:main-v2

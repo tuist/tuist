@@ -241,7 +241,7 @@ jobs:
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
             ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
           # Validation can read the release cache, but never overwrite it.
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2
           cache-to: type=local,dest=${{ runner.temp }}/linux-runner-cache,mode=max
 
       - name: Verify a script-only release adds at most 10 MiB
@@ -308,7 +308,7 @@ jobs:
             OS_VERSION=${{ matrix.os_version }}
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
             ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-${{ matrix.os_version }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-${{ matrix.os_version }}
       # The image's own claims about its OS, which setup actions and the
       # cached checkouts (owned by UID 1000) rely on.
       - name: Verify the release, ImageOS and runner user
@@ -377,7 +377,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.tags.outputs.tags }}
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-sidecar
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-sidecar
       # The dockerd sidecar image. The controller's command skips its package
       # install only when both of these hold (podtemplate.go).
       - name: Check the dind image has its packages

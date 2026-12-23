@@ -21,7 +21,7 @@ build_image() {
     args+=(--build-context "mix-cache=$cache/current")
   fi
   if [[ "$phase" == seed ]]; then
-    source="ghcr.io/$GITHUB_REPOSITORY-buildcache:server"
+    source="ghcr.io/$GITHUB_REPOSITORY-buildcache:server-v2"
   else
     source="$ref-seed-before"
   fi

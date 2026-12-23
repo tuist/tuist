@@ -1,7 +1,7 @@
 # Linux runner image releases
 
 The production release job in `server-production-deployment.yml` imports and
-exports `ghcr.io/tuist/tuist-linux-runner:buildcache` with BuildKit's `mode=max`.
+exports `ghcr.io/tuist/tuist-linux-runner:buildcache-v2` with BuildKit's `mode=max`.
 This retains the Android SDK and Go builder stages across ephemeral builders.
 Only the serialized main release writes this tag. PR and manual builds can read
 it, but export their cache to their existing GHA scope. The first release seeds
@@ -137,7 +137,7 @@ Runner Profiles pick an Ubuntu release (`os_version`), listed in
 OS_VERSION`; each sets its own `ImageOS`, the runtime package names come from
 the base's `/etc/os-release`, and `runner` is UID 1000 on every base. Each
 non-default release keeps its own registry build cache
-(`buildcache-ubuntu-22.04`), so the two builds do not evict each other.
+(`buildcache-v2-ubuntu-22.04`), so the two builds do not evict each other.
 
 One release version publishes all of them from the same commit: the default as
 `<semver>` (and `latest`), every other release as `<semver>-<os-tag>`

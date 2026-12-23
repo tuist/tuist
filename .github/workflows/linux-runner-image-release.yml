@@ -62,7 +62,8 @@ jobs:
     runs-on: tuist-linux
     # Main-only environment: the only place the Tuist Automation App key exists.
     environment: github-automation
-    timeout-minutes: 30
+    # A release without layer caches took 29 minutes.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -98,8 +99,8 @@ jobs:
             ghcr.io/tuist/tuist-linux-runner:latest
           # Only this serialized release writes this cache. Keep all builder
           # stages, especially the Android SDK, across ephemeral runners.
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache,mode=max' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2,mode=max' || '' }}
 
       # Every other Ubuntu release a Runner Profile can pick, tagged
       # `<semver>-<os-tag>` from the same commit, so one release version
@@ -116,8 +117,8 @@ jobs:
           push: true
           build-args: OS_VERSION=ubuntu-22.04
           tags: ghcr.io/tuist/tuist-linux-runner:${{ needs.plan.outputs.version }}-ubuntu-22-04
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-ubuntu-22.04
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-ubuntu-22.04,mode=max' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-ubuntu-22.04
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-ubuntu-22.04,mode=max' || '' }}
 
       # The trusted image the poller, metrics and shell sidecars run in
       # every Linux runner Pod, whichever image the job runs. It also carries
@@ -133,8 +134,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/tuist/tuist-linux-runner:${{ needs.plan.outputs.version }}-sidecar
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-sidecar
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-sidecar,mode=max' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-sidecar
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-sidecar,mode=max' || '' }}
 
       # The dockerd sidecar. The chart pins its digest by hand
       # (runnersController.dindImage), so a release alone changes no Pod.
@@ -148,8 +149,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/tuist/tuist-linux-runner:${{ needs.plan.outputs.version }}-dind
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-dind
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-dind,mode=max' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-dind
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-dind,mode=max' || '' }}
 
       # The chart pulls anonymously from GHCR, so only tag what it can read.
       - name: Verify the images are published

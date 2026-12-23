@@ -178,8 +178,8 @@ jobs:
           # Reuse layers from the previous release. The Dockerfile declares
           # ATLAS_VERSION after compilation, so only the release step and the
           # layers whose inputs changed rebuild.
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas
-          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas,mode=max' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas-v2,mode=max' || '' }}
 
       - name: Publish matching Helm chart
         env:
