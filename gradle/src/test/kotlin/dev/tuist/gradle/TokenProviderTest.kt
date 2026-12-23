@@ -10,6 +10,7 @@ import dev.tuist.gradle.services.RefreshAuthTokenService
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.io.InterruptedIOException
@@ -245,12 +246,14 @@ class TokenProviderTest {
         assertEquals(jwt, provider.getToken())
     }
 
-    @Test
-    fun `expired token with refresh token calls refresh and writes new credentials`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["https://tuist.dev:443", "http://tuist.dev:80"])
+    fun `expired token with refresh token calls refresh and writes new credentials`(origin: String) {
+        val serverURL = URI.create(origin)
         val expiredToken = expiredJwt()
         val newToken = validJwt()
         val store = createCredentialStore()
-        store.write(serverURL, Credentials(expiredToken, "refresh-token", origin = "https://tuist.dev:443"))
+        store.write(serverURL, Credentials(expiredToken, "refresh-token", origin = origin))
 
         val mockRefreshService = object : RefreshAuthTokenService() {
             override fun refreshTokens(serverURL: URI, refreshToken: String, timeoutMs: Long?): AuthenticationTokens {
@@ -258,14 +261,79 @@ class TokenProviderTest {
             }
         }
 
-        val provider = createProvider(refreshService = mockRefreshService, credentialStore = store)
-        assertEquals(newToken, provider.getToken())
+        assertEquals(newToken, originProvider(origin, mockRefreshService).getToken())
 
         val stored = store.read(serverURL)
         assertEquals(newToken, stored?.accessToken)
         assertEquals("new-refresh", stored?.refreshToken)
-        assertEquals("https://tuist.dev:443", stored?.origin)
+        assertEquals(origin, stored?.origin)
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["http://tuist.example", "http://tuist.example:443", "https://tuist.example:8443"])
+    fun `a session stored for another origin of the host is neither sent nor refreshed`(url: String) {
+        for (accessToken in listOf(validJwt(), expiredJwt())) {
+            val file = File(tempDir, "credentials/tuist.example.json").apply { parentFile.mkdirs() }
+            file.writeText("""{"accessToken":"$accessToken","refreshToken":"refresh","origin":"https://tuist.example:443"}""")
+            val before = file.readText()
+
+            assertFailsWith<TokenProvider.NotAuthenticatedException> { originProvider(url).getToken() }
+            assertNull(originProvider(url).getOptionalToken())
+            assertEquals(before, file.readText(), "Another origin must leave the session to the one that owns it")
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "https://tuist.example:443, https://tuist.example",
+        "https://tuist.example:443, HTTPS://TUIST.example.:443/",
+        "https://tuist.example:8443, https://tuist.example:8443",
+        "http://tuist.example:80, http://tuist.example",
+        "http://localhost:8080, http://localhost:8080"
+    )
+    fun `a session is sent to the origin it was stored for`(origin: String, url: String) {
+        val token = validJwt()
+        createCredentialStore().write(URI.create(url), Credentials(token, "refresh", origin = origin))
+        assertEquals(token, originProvider(url).getToken())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "https://tuist.example, https://tuist.example:443",
+        "https://tuist.example:8443, https://tuist.example:8443",
+        "http://tuist.example,",
+        "http://localhost:8080,",
+        "http://[::1]:8080,"
+    )
+    fun `a session without an origin keeps working and records it when refreshed over HTTPS`(url: String, origin: String?) {
+        val store = createCredentialStore()
+        val stored = validJwt()
+        store.write(URI.create(url), Credentials(stored, "refresh"))
+        assertEquals(stored, originProvider(url).getToken())
+
+        store.write(URI.create(url), Credentials(expiredJwt(), "refresh"))
+        val refreshed = validJwt()
+        val service = object : RefreshAuthTokenService() {
+            override fun refreshTokens(serverURL: URI, refreshToken: String, timeoutMs: Long?) =
+                AuthenticationTokens(refreshed, "next-refresh")
+        }
+        assertEquals(refreshed, originProvider(url, service).getToken())
+        assertEquals(Credentials(refreshed, "next-refresh", origin = origin), store.read(URI.create(url)))
+    }
+
+    private fun originProvider(
+        url: String,
+        refreshService: RefreshAuthTokenService = object : RefreshAuthTokenService() {
+            override fun refreshTokens(serverURL: URI, refreshToken: String, timeoutMs: Long?): AuthenticationTokens =
+                throw AssertionError("The refresh token was sent to $serverURL")
+        }
+    ) = TokenProvider(
+        serverURL = URI.create(url),
+        refreshAuthTokenService = refreshService,
+        credentialStore = createCredentialStore(),
+        envProvider = { null },
+        tokenCacheFactory = { CachedValueStore() }
+    )
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
@@ -523,7 +591,7 @@ class TokenProviderTest {
             release.countDown()
             assertEquals(newToken, firstResult.get(5, TimeUnit.SECONDS))
             assertEquals(newToken, secondResult.get(5, TimeUnit.SECONDS))
-            assertEquals(Credentials(newToken, "new-refresh"), store.read(url))
+            assertEquals(Credentials(newToken, "new-refresh", origin = "$url:443"), store.read(url))
         } finally {
             release.countDown()
             secondThread.interrupt()

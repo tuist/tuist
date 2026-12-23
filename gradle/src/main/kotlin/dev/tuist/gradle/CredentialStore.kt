@@ -18,7 +18,7 @@ data class Credentials(
     @SerializedName(value = "refreshToken", alternate = ["refresh_token"])
     val refreshToken: String? = null,
     val rejected: Boolean? = null,
-    // The origin the CLI stored the session for; kept on refresh so other origins of the host stay refused.
+    // The origin the session was stored for; other origins of the host are refused it.
     val origin: String? = null
 )
 
@@ -37,6 +37,7 @@ class CredentialStore(
         if (!exists(credFile)) return null
         return try {
             val credentials = Gson().fromJson(Files.readString(credFile.toPath()), Credentials::class.java)
+            if (credentials != null && !belongs(credentials, serverURL)) return null
             if (rejectInvalid && (credentials?.accessToken.isNullOrBlank() || credentials?.rejected == true)) {
                 throw IllegalArgumentException("Missing access token")
             }
@@ -116,7 +117,23 @@ class CredentialStore(
         return File(XdgPaths.stateHome(), "tuist/cached_value_store/credential-refresh-${hash.toString(16)}.lock")
     }
 
+    /**
+     * Files are named by host, so a build's `http://` URL or another port of the host finds the same
+     * file and must not receive its tokens. Files without an origin are still served: Tuist CLI 4.220
+     * and earlier record none, so signing in again with them would not help.
+     */
+    private fun belongs(credentials: Credentials, serverURL: URI): Boolean =
+        credentials.origin == null || credentials.origin == origin(serverURL)
+
     companion object {
+        /** Scheme, host and port, in the form the CLI records in the file. */
+        internal fun origin(serverURL: URI): String {
+            val scheme = serverURL.scheme?.lowercase(Locale.ROOT)
+            val port = serverURL.port.takeIf { it != -1 } ?: mapOf("http" to 80, "https" to 443)[scheme]
+            val host = serverURL.host?.lowercase(Locale.ROOT)?.trimEnd('.')
+            return "$scheme://$host" + (port?.let { ":$it" } ?: "")
+        }
+
         fun defaultCredentialsDir(): File {
             val baseConfigDir = XdgPaths.configHome()
             return File(File(baseConfigDir, "tuist"), "credentials")

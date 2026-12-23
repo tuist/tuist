@@ -132,7 +132,13 @@ open class TokenProvider(
             }
             credentialStore.write(
                 serverURL,
-                credentials.copy(accessToken = newTokens.accessToken, refreshToken = newTokens.refreshToken)
+                credentials.copy(
+                    accessToken = newTokens.accessToken,
+                    refreshToken = newTokens.refreshToken,
+                    // Recording a cleartext origin would make the CLI, which refuses it to these files, accept it.
+                    origin = credentials.origin
+                        ?: CredentialStore.origin(serverURL).takeIf { it.startsWith("https://") }
+                )
             )
             return Pair(newTokens.accessToken, JwtParser.getExpirationMs(newTokens.accessToken))
         } catch (e: IOException) {
