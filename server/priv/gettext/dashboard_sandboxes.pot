@@ -166,7 +166,7 @@ msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:236
 #: lib/tuist_web/live/sandbox_live.ex:331
-#: lib/tuist_web/live/simulator_live.ex:1129
+#: lib/tuist_web/live/simulator_live.ex:1142
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
 msgstr ""
@@ -791,7 +791,7 @@ msgid "Home"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:275
-#: lib/tuist_web/live/simulator_live.ex:1151
+#: lib/tuist_web/live/simulator_live.ex:1164
 #, elixir-autogen, elixir-format
 msgid "Live view is not available on this server."
 msgstr ""
@@ -826,12 +826,12 @@ msgstr ""
 msgid "Starting the stream…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1154
+#: lib/tuist_web/live/simulator_live.ex:1167
 #, elixir-autogen, elixir-format
 msgid "The live view could not start. Reload the page to retry."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1142
+#: lib/tuist_web/live/simulator_live.ex:1155
 #, elixir-autogen, elixir-format
 msgid "The simulator is still booting. Reload the page in a moment."
 msgstr ""
@@ -842,7 +842,7 @@ msgstr ""
 msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1145
+#: lib/tuist_web/live/simulator_live.ex:1158
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this simulator's Mac."
 msgstr ""
@@ -1034,7 +1034,7 @@ msgstr ""
 msgid "Package name"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1148
+#: lib/tuist_web/live/simulator_live.ex:1161
 #, elixir-autogen, elixir-format
 msgid "This simulator's host predates live view. Create a new simulator to watch it."
 msgstr ""
@@ -1082,17 +1082,17 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1107
+#: lib/tuist_web/live/simulator_live.ex:1120
 #, elixir-autogen, elixir-format
 msgid "Other bundle ID…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1105
+#: lib/tuist_web/live/simulator_live.ex:1118
 #, elixir-autogen, elixir-format
 msgid "Other package name…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1127
+#: lib/tuist_web/live/simulator_live.ex:1140
 #, elixir-autogen, elixir-format
 msgid "Pick an app to follow its log live."
 msgstr ""
@@ -1248,7 +1248,7 @@ msgstr ""
 msgid "Created the simulator"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1089
+#: lib/tuist_web/live/simulator_live.ex:1102
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr ""
@@ -1444,7 +1444,7 @@ msgstr ""
 msgid "No previews to launch yet. Share one with tuist share, then launch it here."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live.ex:1134
+#: lib/tuist_web/live/simulator_live.ex:1147
 #, elixir-autogen, elixir-format
 msgid "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
 msgstr ""
@@ -2430,4 +2430,34 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live/network.ex:752
 #, elixir-autogen, elixir-format
 msgid "Waiting"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:1056
+#, elixir-autogen, elixir-format
+msgid "Changed network capture"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:1057
+#, elixir-autogen, elixir-format
+msgid "Cleared the network requests"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:1047
+#, elixir-autogen, elixir-format
+msgid "Paused network capture"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:1048
+#, elixir-autogen, elixir-format
+msgid "Resumed network capture"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:1054
+#, elixir-autogen, elixir-format
+msgid "Turned off headers and bodies"
+msgstr ""
+
+#: lib/tuist_web/live/simulator_live.ex:1051
+#, elixir-autogen, elixir-format
+msgid "Turned on headers and bodies"
 msgstr ""

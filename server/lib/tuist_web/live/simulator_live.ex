@@ -1044,6 +1044,17 @@ defmodule TuistWeb.SimulatorLive do
     do: dgettext("dashboard_sandboxes", "Privacy: %{action} %{service}", action: action, service: service)
 
   defp activity_title("privacy", _details), do: dgettext("dashboard_sandboxes", "Changed a privacy permission")
+  defp activity_title("network", %{"paused" => true}), do: dgettext("dashboard_sandboxes", "Paused network capture")
+  defp activity_title("network", %{"paused" => false}), do: dgettext("dashboard_sandboxes", "Resumed network capture")
+
+  defp activity_title("network", %{"headers_and_bodies" => true}),
+    do: dgettext("dashboard_sandboxes", "Turned on headers and bodies")
+
+  defp activity_title("network", %{"headers_and_bodies" => false}),
+    do: dgettext("dashboard_sandboxes", "Turned off headers and bodies")
+
+  defp activity_title("network", _details), do: dgettext("dashboard_sandboxes", "Changed network capture")
+  defp activity_title("network_cleared", _details), do: dgettext("dashboard_sandboxes", "Cleared the network requests")
   defp activity_title(action, _details), do: action
 
   defp element(details), do: details["label"] || details["id"]
@@ -1054,6 +1065,8 @@ defmodule TuistWeb.SimulatorLive do
   @activity_icons %{
     "created" => "plus",
     "paused" => "player_pause",
+    "network" => "world",
+    "network_cleared" => "trash",
     "viewed" => "eye",
     "installed" => "download",
     "launched" => "player_play",

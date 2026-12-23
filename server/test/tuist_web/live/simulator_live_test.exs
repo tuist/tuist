@@ -816,6 +816,14 @@ defmodule TuistWeb.SimulatorLiveTest do
              {"viewed", :dashboard, %{}},
              {"installed", :cli, %{"app_id" => "dev.tuist.App"}}
            ] == simulator |> Simulators.activity() |> Enum.map(&{&1.action, &1.source, &1.details})
+
+    # Network capture's switches read as what they changed.
+    Simulators.record_activity(simulator, "network", source: :api, details: %{headers_and_bodies: false})
+    Simulators.record_activity(simulator, "network", source: :api, details: %{paused: true})
+    Simulators.record_activity(simulator, "network_cleared", source: :api)
+    assert has_element?(view, "#simulator-activity li", "Turned off headers and bodies")
+    assert has_element?(view, "#simulator-activity li", "Paused network capture")
+    assert has_element?(view, "#simulator-activity li", "Cleared the network requests")
   end
 
   test "the activity timeline loads older entries past its first page", %{
