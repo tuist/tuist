@@ -201,9 +201,9 @@ defmodule Tuist.Sandboxes.Ports do
   def viewer(subject, _bearer), do: subject
 
   # Who the token was issued to, and how to recheck them: `u` a user, `m` a
-  # user through MCP's device tools (`CommandCredentials.guest_access?/2`),
-  # `t` an account token, `x` a credential with no record to reload, such as
-  # an Amp orb's or Claude Code's exchanged token.
+  # user through MCP, judged as `u` is (`authorize/2`), `t` an account token,
+  # `x` a credential with no record to reload, such as an Amp orb's or Claude
+  # Code's exchanged token.
   defp holder({:mcp_user, %User{id: id}}), do: "m#{id}"
   defp holder({:mcp_user, %AuthenticatedAccount{issued_by: %User{id: id}}}), do: "m#{id}"
   # A claimed `auth.md` registration's token names no user of its own.
@@ -433,9 +433,10 @@ defmodule Tuist.Sandboxes.Ports do
   defp enabled?(%Sandbox{account: account}), do: FeatureFlags.sandboxes_enabled?(account)
 
   @doc """
-  Whether `subject` may reach the sandbox's ports. `{:mcp_user, user}` is a
-  user through MCP, judged as `SandboxTools` judges the call that gave them
-  a token.
+  Whether `subject` may reach the sandbox's ports. `{:mcp_user, user}`, a
+  user through MCP, is judged by the user's own access: a port reaches
+  whatever the guest serves, not the fixed scripts that let MCP's device
+  tools past the sandbox's `guest_grant`.
   """
   def authorize(subject, sandbox) do
     account = Repo.preload(sandbox, :account).account
@@ -454,7 +455,7 @@ defmodule Tuist.Sandboxes.Ports do
           Authorization.authorize(:account_sandbox_settings_update, plain(subject), account) != :ok ->
         {:error, :integration_sandbox}
 
-      Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
+      Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(plain(subject), sandbox) ->
         {:error, :guest_grant_exceeded}
 
       true ->

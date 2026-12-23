@@ -1738,8 +1738,10 @@ socket, the poller and the caller share a replica:
   as their Macs boot with it. The MCP command tools run the caller's own
   commands, which can read the CI session a repository Mac's boot stored, so
   they judge the caller as the API does (the user, or the account token),
-  never as `{:mcp_user, subject}`. A sandbox created before the column takes its first caller's
-  grant. Every guest action (exec, command starts, reads, logs, stdin,
+  never as `{:mcp_user, subject}`. So do the MCP port tools and
+  `open_sandbox_view`, whose keyboard and mouse open a terminal, and the
+  gateway on every use of a token they issued (`Ports.authorize/2`). A
+  sandbox created before the column takes its first caller's grant. Every guest action (exec, command starts, reads, logs, stdin,
   cancels, uploads, files, ports) logs its caller (never the command or its
   input), which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),

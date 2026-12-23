@@ -1282,7 +1282,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:guest_grant_exceeded),
     do:
       {:forbidden, "forbidden",
-       "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it, reach its files, or change or read what it reaches on the network."}
+       "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it, open its screen or ports, reach its files, or change or read what it reaches on the network."}
 
   # `forbidden`, as the other access refusals, so released clients that
   # decode the code as an enum read it.

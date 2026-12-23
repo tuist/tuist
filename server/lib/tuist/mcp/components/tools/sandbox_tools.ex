@@ -11,6 +11,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The command actions run the caller's own commands and read what they printed.
   @command_actions [:start_command, :run_command, :list_commands, :read_command, :cancel_command]
 
+  # The actions that hand the caller, or whoever holds the URL, a connection
+  # into the guest.
+  @port_actions [:open_sandbox_view, :expose_port, :list_ports, :unexpose_port]
+
   # A cloud simulator's tools that read what its app did; each runs a fixed
   # script on the simulator's Mac (`Query.run({:simulator, action}, ...)`).
   @simulator_tools %{
@@ -189,10 +193,16 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run(:delete_snapshot, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
-  # The tokens are judged on every use as `guest_access/4` judged this call,
-  # and end with the OAuth grant this call came through.
-  defp run(action, account, args, conn) when action in [:expose_port, :list_ports] do
-    Query.run(action, account, args, Sandboxes.Ports.viewer(guest_subject(action, conn), bearer(conn)))
+  # The tokens are judged again on every use (`Ports.authorize/2`), and end
+  # with the OAuth grant this call came through, which only the request's own
+  # subject leads to: `command_subject/1`'s user would lose it.
+  defp run(action, account, args, conn) when action in [:open_sandbox_view, :expose_port, :list_ports] do
+    Query.run(
+      action,
+      account,
+      args,
+      Sandboxes.Ports.viewer(MCPTool.authenticated_subject(conn.assigns), bearer(conn))
+    )
   end
 
   defp run(:open_simulator_view, account, args, conn) do
@@ -201,15 +211,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       account,
       args,
       Sandboxes.Ports.viewer(guest_subject(:open_simulator_view, conn), bearer(conn))
-    )
-  end
-
-  defp run(:open_sandbox_view, account, args, conn) do
-    Query.run(
-      :open_sandbox_view,
-      account,
-      args,
-      Sandboxes.Ports.viewer(guest_subject(:open_sandbox_view, conn), bearer(conn))
     )
   end
 
@@ -257,6 +258,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   defp guest_subject(action, conn) when action in @command_actions, do: command_subject(conn)
   # A snapshot holds whatever the guest stores, as a command could read it.
   defp guest_subject(:create_snapshot, conn), do: command_subject(conn)
+  # The live view's keyboard and mouse open a terminal as well as a command
+  # does, and a port reaches whatever the guest serves on it.
+  defp guest_subject(action, conn) when action in @port_actions, do: command_subject(conn)
   # Opening the network lets out whatever the guest holds.
   defp guest_subject(action, conn) when action in [:update_egress, :egress_log], do: command_subject(conn)
 
@@ -1249,7 +1253,7 @@ defmodule Tuist.MCP.Components.Tools.OpenSandboxView do
   @impl EMCP.Tool
   def description,
     do:
-      "Open a live view of a macOS sandbox's whole screen, by its `sandbox_id`: a WebSocket that streams the screen as H.264 and takes mouse, scroll, keys, text and paste, for a program that shows it to a person. To let a person watch or use the sandbox, give them `dashboard_url`, the sandbox page's Screen tab, which shows it in their browser once they sign in to Tuist; a person with the Tuist CLI can also run `tuist sandbox screen <sandbox_id>`. Agents check the screen with `get_sandbox_screenshot` and `target: screen` instead. Opening it resumes a paused sandbox; the view stops 5 minutes after its last viewer leaves and opening it again restarts it. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+      "Open a live view of a macOS sandbox's whole screen, by its `sandbox_id`: a WebSocket that streams the screen as H.264 and takes mouse, scroll, keys, text and paste, for a program that shows it to a person. To let a person watch or use the sandbox, give them `dashboard_url`, the sandbox page's Screen tab, which shows it in their browser once they sign in to Tuist; a person with the Tuist CLI can also run `tuist sandbox screen <sandbox_id>`. Agents check the screen with `get_sandbox_screenshot` and `target: screen` instead. Opening it resumes a paused sandbox; the view stops 5 minutes after its last viewer leaves and opening it again restarts it. Requires guest access, as running a command does: an account administrator, or a member whose own cache access covers what the sandbox's commands may hold; only administrators for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_sandbox_view, conn, args)
 end
