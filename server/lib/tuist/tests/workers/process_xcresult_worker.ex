@@ -51,7 +51,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
   # broken (a CLI-side mistake — xcodebuild never populated the bundle, or
   # the upload was a bare `quarantined_tests.json` skeleton) or extracts past
   # the processor's size limits, or the run's
-  # project has been deleted between enqueue and pickup so there is no
+  # project has been deleted after enqueue (before pickup or mid-parse) so there is no
   # account to serve the bundle from. Surfacing these as Oban errors lights
   # up Sentry every five attempts for a state a replay cannot fix, so mark
   # the run `failed_processing` once and cancel the job.
@@ -165,6 +165,8 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
       :ok -> complete_processing(args)
       # `IngestTestReportWorker` broadcasts and comments once it writes the run.
       :handed_off -> :ok
+      # The project can be deleted while the bundle parses, so the hand-off finds it gone.
+      {:error, :project_not_found = reason} -> cancel_as_failed(args, reason)
       {:error, reason} -> handle_processing_error(args, attempt, reason)
     end
   end

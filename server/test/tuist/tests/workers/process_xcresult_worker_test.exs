@@ -1021,6 +1021,29 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       assert {:cancel, :project_not_found} =
                process(oban_job(job_args(test_run_id, account.id, deleted_project_id), 1, 20))
     end
+
+    test "discards the job and marks failed_processing when the project is deleted while the bundle is parsed",
+         %{account: account, project: project} do
+      test_run_id = Ecto.UUID.generate()
+
+      expect(Tuist.Storage, :download_to_file, fn _key, _path, _account -> {:ok, :done} end)
+
+      expect(XCResultProcessor, :process_local, fn _path, _opts ->
+        Tuist.Projects.delete_project(project)
+        {:ok, parsed_data()}
+      end)
+
+      expect(Tuist.Tests, :create_test, fn attrs ->
+        assert attrs.id == test_run_id
+        assert attrs.status == "failed_processing"
+        {:ok, %{id: test_run_id}}
+      end)
+
+      assert {:cancel, :project_not_found} =
+               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 20))
+
+      assert [] == all_enqueued(worker: IngestTestReportWorker)
+    end
   end
 
   describe "perform/1 parse timeouts" do
