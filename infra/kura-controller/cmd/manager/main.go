@@ -53,6 +53,7 @@ func main() {
 	var connectivityDiagnosticsPrepare bool
 	var peerDialPolicy string
 	var serverCAConfigMap string
+	var secretRestartBudget int
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -74,6 +75,7 @@ func main() {
 
 	flag.StringVar(&peerDialPolicy, "peer-dial-policy", "", "KURA_PEER_DIAL_POLICY (audit or enforce) managed pods adopt on new StatefulSets and normal runtime image changes; empty leaves it off")
 
+	flag.IntVar(&secretRestartBudget, "secret-restart-budget", 8, "Most instances a kura-shared-secrets change restarts at once; 0 restarts them all in one pass")
 	flag.StringVar(&serverCAConfigMap, "server-ca-configmap", "", "ConfigMap in watch-namespace with the server's internal CA (ca.crt), mounted by instances whose control-plane URL is https in the cluster")
 
 	flag.StringVar(&stableZone, "stable-dns-zone-id", "", "Delegated cache.tuist.dev Route53 hosted zone; empty disables stable DNS")
@@ -159,6 +161,7 @@ func main() {
 		ConnectivityDiagnosticsPrepare:   connectivityDiagnosticsPrepare,
 		PeerDialPolicy:                   peerDialPolicy,
 		ServerCAConfigMap:                serverCAConfigMap,
+		SecretRestartBudget:              secretRestartBudget,
 	}
 	if stableZone != "" {
 		if watchNamespace == "" {

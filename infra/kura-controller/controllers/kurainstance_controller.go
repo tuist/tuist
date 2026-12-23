@@ -156,6 +156,12 @@ type KuraInstanceReconciler struct {
 	// reconciles; see reconcileEgressClassID.
 	egressClassMu sync.Mutex
 
+	// SecretRestartBudget caps how many instances a kura-shared-secrets change
+	// may restart at once; see paceSecretRestart. Zero paces nothing.
+	SecretRestartBudget int
+	restartBudgetMu     sync.Mutex
+	restartAdmitted     map[string]restartAdmission
+
 	// GRPCClusterIssuer, when non-empty, is the ClusterIssuer backing the
 	// per-instance public-host Certificate. It only applies to instances the
 	// shared wildcard in PublicTLSSecretName does not cover. The name is
@@ -3682,6 +3688,9 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		applyOverrides(&sts.Spec.Template, overrides)
 		applyManagedCredentials(&sts.Spec.Template, instance, credentialsDigest)
 		adoptCredentialsDigest(sts, previousTemplate)
+		if err := r.paceSecretRestart(ctx, instance, sts, previousTemplate); err != nil {
+			return err
+		}
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
 		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations
@@ -3708,6 +3717,9 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		holdTemplateChangeForPrimaryHandoff(instance, sts)
 		return nil
 	})
+	if err != nil {
+		r.forgetSecretRestart(instance)
+	}
 	return err
 }
 
