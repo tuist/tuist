@@ -321,6 +321,8 @@ config :logger, :console,
     # Attack-tool fingerprint kind and the account/project it was seen on.
     :threat_indicator,
     :threat_subject,
+    # Why Stripe refused to score a sign-up (EvaluateSignupWorker).
+    :error_code,
     :selected_account_id,
     :selected_account_handle,
     :selected_project_id,

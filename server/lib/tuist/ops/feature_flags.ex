@@ -66,6 +66,8 @@ defmodule Tuist.Ops.FeatureFlags do
     {:build_entities, "project", "Opt-in build inventories; build_entities_kill_switch overrides enrollment."},
     {:build_entities_kill_switch, "global", "Enabling stops build inventories for every project."},
     {:kura_rollout_orchestration_kill_switch, "global", "Enabling stops Kura rollout orchestration."},
+    {:signup_evaluations, "global",
+     "Opt-in Stripe Radar scoring of browser sign-ups; needs Radar Pro. Scores are recorded, never acted on."},
     {:turnstile_kill_switch, "global", "Enabling disables Turnstile; environment configuration still applies."},
     {:macos_relay_derived_address_kill_switch, "global",
      "Enabling makes the server dial the VNC and sandbox port relay address a Mac reports instead of its egress Service; reopens the relay pivot."},
@@ -108,6 +110,7 @@ defmodule Tuist.Ops.FeatureFlags do
     kura_account_rename: {Identity, :rename_allowed?},
     build_entities: {FeatureFlags, :build_entities_enabled?},
     kura_rollout_orchestration_kill_switch: {FeatureFlags, :kura_rollout_orchestration_enabled?},
+    signup_evaluations: {FeatureFlags, :signup_evaluations_enabled?},
     turnstile_kill_switch: {FeatureFlags, :turnstile_enabled?},
     macos_relay_derived_address_kill_switch: {FeatureFlags, :macos_relay_derived_address_enabled?},
     public_page_challenge_kill_switch: {FeatureFlags, :public_page_challenge_enabled?}

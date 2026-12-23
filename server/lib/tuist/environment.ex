@@ -1501,6 +1501,13 @@ defmodule Tuist.Environment do
       stripe_endpoint_secret(secrets) != nil
   end
 
+  @doc """
+  Whether this deployment can score sign-ups with Stripe Radar. The
+  `:signup_evaluations` flag decides whether it does
+  (`Tuist.FeatureFlags.signup_evaluations_enabled?/1`).
+  """
+  def signup_evaluations_available?, do: tuist_hosted?() and stripe_configured?()
+
   def stripe_prices(secrets \\ secrets()) do
     case get([:stripe, :prices], secrets) do
       # TUIST_STRIPE_PRICES carries the plan -> category -> [price ids] map and

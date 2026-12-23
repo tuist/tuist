@@ -1,0 +1,99 @@
+defmodule Tuist.Accounts.Workers.EvaluateSignupWorker do
+  @moduledoc """
+  Asks Stripe Radar how likely a sign-up is one person opening another account,
+  and records the answer (`Tuist.Accounts.SignupEvaluation`). It runs outside
+  the sign-up, which therefore never waits for Stripe or fails with it.
+
+  The evaluation names the user by email instead of a Stripe customer, so that
+  a sign-up does not create one: accounts get theirs when they first need billing.
+  """
+  # A Radar session expires shortly after the browser creates it, so a late
+  # retry has nothing left to evaluate.
+  use Oban.Worker, queue: :default, max_attempts: 3
+
+  alias Tuist.Accounts.SignupEvaluation
+  alias Tuist.Accounts.User
+  alias Tuist.Environment
+  alias Tuist.Repo
+
+  require Logger
+
+  @url "https://api.stripe.com/v2/signals/account_evaluations"
+  # The API is in preview, and preview versions are pinned by date.
+  @stripe_version "2026-12-16.preview"
+  @signal "user_multi_accounting"
+
+  @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"user_id" => user_id, "radar_session" => radar_session}}) do
+    case Repo.get(User, user_id) do
+      nil -> :ok
+      %User{} when is_nil(radar_session) -> record(%SignupEvaluation{user_id: user_id})
+      %User{email: email} -> evaluate(user_id, email, radar_session)
+    end
+  end
+
+  @impl Oban.Worker
+  def backoff(_job), do: 5
+
+  defp evaluate(user_id, email, radar_session) do
+    response =
+      Req.post(@url,
+        auth: {:bearer, Environment.stripe_api_key()},
+        headers: [{"stripe-version", @stripe_version}],
+        json: %{
+          account_details: %{data: %{contact_email: email}},
+          requested_signals: [@signal],
+          account_activity_details: %{
+            data: %{
+              type: "registration_attempt",
+              registration_attempt: %{client_details: %{radar_session: radar_session}}
+            }
+          }
+        },
+        retry: false,
+        receive_timeout: 10_000
+      )
+
+    case response do
+      {:ok, %Req.Response{status: 200, body: %{"evaluated_signals" => %{@signal => signal}} = body}} ->
+        record(%SignupEvaluation{
+          user_id: user_id,
+          stripe_evaluation_id: body["id"],
+          risk_level: signal["risk_level"],
+          score: score(signal["score"])
+        })
+
+      # Such as an account without Radar Pro or an expired session: a retry
+      # gets the same answer.
+      {:ok, %Req.Response{status: status, body: body}} when status in 400..499 and status != 429 ->
+        code = error_code(body)
+        Logger.warning("sign-up evaluation refused by Stripe", status: status, error_code: code)
+        {:cancel, "Stripe answered #{status} #{code}"}
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, "Stripe answered #{status} without a score"}
+
+      {:error, exception} ->
+        {:error, exception}
+    end
+  end
+
+  defp record(evaluation) do
+    Repo.insert!(evaluation, on_conflict: :nothing, conflict_target: :user_id)
+    :ok
+  end
+
+  # Stripe sends decimals as strings.
+  defp score(score) when is_binary(score) do
+    case Float.parse(score) do
+      {score, _rest} -> score
+      :error -> nil
+    end
+  end
+
+  defp score(score) when is_number(score), do: score / 1
+  defp score(_score), do: nil
+
+  defp error_code(%{"error" => %{"code" => code}}), do: code
+  defp error_code(_body), do: nil
+end

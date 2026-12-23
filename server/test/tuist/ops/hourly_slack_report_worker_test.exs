@@ -5,8 +5,10 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.SignupEvaluation
   alias Tuist.Accounts.User
   alias Tuist.Ops.HourlySlackReportWorker
+  alias Tuist.Repo
   alias Tuist.Slack
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -35,6 +37,26 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
 
       assert :ok =
                perform_job(HourlySlackReportWorker, %{}, inserted_at: ~U[2026-09-10 20:00:00.652089Z])
+    end
+
+    test "shows the multi-account risk of evaluated sign-ups, also after a long email" do
+      created_at = ~U[2026-09-10 19:15:00Z]
+      long_email = String.duplicate("a", 130) <> "@example.com"
+      scored = AccountsFixtures.user_fixture(email: long_email, handle: "long-email", created_at: created_at)
+      unscored = AccountsFixtures.user_fixture(created_at: created_at)
+      not_evaluated = AccountsFixtures.user_fixture(created_at: created_at)
+      Repo.insert!(%SignupEvaluation{user_id: scored.id, risk_level: "highest", score: 87.6})
+      Repo.insert!(%SignupEvaluation{user_id: unscored.id})
+
+      expect(Slack, :send_message, fn [%{text: %{text: text}}], [channel: "#gtm"] ->
+        lines = String.split(text, "\n")
+        assert Enum.any?(lines, &(&1 =~ scored.account.name and &1 =~ "… - Multi-account risk: 88/100 (highest)"))
+        assert "• User: #{unscored.account.name} - #{unscored.email} - Multi-account risk: no score" in lines
+        assert "• User: #{not_evaluated.account.name} - #{not_evaluated.email}" in lines
+        :ok
+      end)
+
+      assert :ok = perform_job(HourlySlackReportWorker, %{}, inserted_at: ~U[2026-09-10 20:00:00Z])
     end
 
     test "returns ok without sending when the original reporting hour is empty" do

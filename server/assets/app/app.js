@@ -55,6 +55,7 @@ import SimulatorActivity from "./js/SimulatorActivity.js";
 import SimulatorScreen from "./js/SimulatorScreen.js";
 import DesktopScreen from "./js/DesktopScreen.js";
 import Turnstile from "./js/Turnstile.js";
+import RadarSession from "./js/RadarSession.mjs";
 import { setupQueryMemory } from "./js/QueryMemory.js";
 import { trackBrowserSessionPath } from "./js/BrowserSessionPath.mjs";
 import { getUserLocale } from "./js/UserLocale.js";
@@ -101,6 +102,7 @@ Hooks.SimulatorScreen = SimulatorScreen;
 Hooks.DesktopScreen = DesktopScreen;
 Hooks.RunnerVNCFullscreen = RunnerVNCFullscreen;
 Hooks.Turnstile = Turnstile;
+Hooks.RadarSession = RadarSession;
 Hooks.PasskeyLogin = PasskeyLogin;
 
 observeThemeChanges();

@@ -2,11 +2,14 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
   @moduledoc """
   Reports new organizations and users to #gtm for the UTC hour preceding job insertion.
   Retries retain the original window, and large reports include a bounded preview.
+  A user whose sign-up Stripe Radar evaluated (`Tuist.Accounts.SignupEvaluation`)
+  carries the score, from 0 to 100, that they already have other accounts.
   """
   use Oban.Worker
 
   alias Tuist.Accounts
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.SignupEvaluation
   alias Tuist.Accounts.User
   alias Tuist.Slack
 
@@ -59,10 +62,22 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
         %User{account: account} = user -> "• User: #{account.name} - #{user.email}"
       end
 
+    # The score goes after the cut, so that a long handle or email cannot hide it.
+    truncate(line) <> multi_account_risk(account)
+  end
+
+  defp truncate(line) do
     if String.length(line) > @max_line_length do
       String.slice(line, 0, @max_line_length - 1) <> "…"
     else
       line
     end
   end
+
+  defp multi_account_risk(%User{signup_evaluation: %SignupEvaluation{score: nil}}), do: " - Multi-account risk: no score"
+
+  defp multi_account_risk(%User{signup_evaluation: %SignupEvaluation{score: score, risk_level: risk_level}}),
+    do: " - Multi-account risk: #{round(score)}/100 (#{risk_level})"
+
+  defp multi_account_risk(_account), do: ""
 end

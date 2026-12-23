@@ -79,6 +79,12 @@ defmodule TuistWeb.Router do
          do: " https://challenges.cloudflare.com",
          else: ""
 
+    # Same reasoning for Stripe's Radar.js, which only the sign-up forms load
+    # (`TuistWeb.SignupRadar`) and only while the flag is on.
+    radar? = Tuist.Environment.signup_evaluations_available?()
+    radar_script_source = if radar?, do: " https://js.stripe.com https://*.js.stripe.com", else: ""
+    radar_connect_source = if radar?, do: " https://api.stripe.com", else: ""
+
     # The simulator page streams from the sandbox-ports gateway directly.
     ports_source =
       case Tuist.Environment.sandbox_ports_domain() do
@@ -97,11 +103,12 @@ defmodule TuistWeb.Router do
         "'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://rsms.me https://marketing.tuist.dev",
       script_src: "'self' 'nonce' 'wasm-unsafe-eval'",
       script_src_elem:
-        "'self' 'nonce' https://d3js.org https://cdn.jsdelivr.net https://esm.sh https://glossia.ai https://atlas.tuist.dev https://marketing.tuist.dev#{turnstile_source}",
+        "'self' 'nonce' https://d3js.org https://cdn.jsdelivr.net https://esm.sh https://glossia.ai https://atlas.tuist.dev https://marketing.tuist.dev#{turnstile_source}#{radar_script_source}",
       font_src: "'self' https://fonts.gstatic.com data: https://fonts.scalar.com https://rsms.me",
       frame_src:
-        "'self' https://atlas.tuist.dev https://*.tuist.dev https://www.youtube-nocookie.com https://newassets.hcaptcha.com#{turnstile_source}",
-      connect_src: "'self' https://glossia.ai https://search.tuist.dev #{s3_endpoint}#{turnstile_source}#{ports_source}"
+        "'self' https://atlas.tuist.dev https://*.tuist.dev https://www.youtube-nocookie.com https://newassets.hcaptcha.com#{turnstile_source}#{radar_script_source}",
+      connect_src:
+        "'self' https://glossia.ai https://search.tuist.dev #{s3_endpoint}#{turnstile_source}#{radar_connect_source}#{ports_source}"
     ]
   end
 

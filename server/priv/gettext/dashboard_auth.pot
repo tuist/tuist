@@ -16,17 +16,17 @@ msgstr ""
 msgid "Account confirmed!"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:465
+#: lib/tuist_web/live/user_registration_live.ex:470
 #, elixir-autogen, elixir-format
 msgid "Account created successfully! Please log in."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:479
+#: lib/tuist_web/live/user_registration_live.ex:484
 #, elixir-autogen, elixir-format
 msgid "Account name is already taken"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:240
+#: lib/tuist_web/live/user_registration_live.ex:242
 #, elixir-autogen, elixir-format
 msgid "Already have an account?"
 msgstr ""
@@ -53,12 +53,12 @@ msgstr ""
 msgid "Check your email"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:269
+#: lib/tuist_web/live/user_registration_live.ex:271
 #, elixir-autogen, elixir-format
 msgid "Check your inbox for a confirmation email and click the link to continue."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:62
+#: lib/tuist_web/live/choose_username_live.ex:64
 #, elixir-autogen, elixir-format
 msgid "Choose a username"
 msgstr ""
@@ -68,7 +68,7 @@ msgstr ""
 msgid "Confirm password"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:267
+#: lib/tuist_web/live/user_registration_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "Confirm your account"
 msgstr ""
@@ -108,7 +108,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:48
 #: lib/tuist_web/controllers/public_page_challenge_html.ex:119
-#: lib/tuist_web/live/choose_username_live.ex:105
+#: lib/tuist_web/live/choose_username_live.ex:108
 #, elixir-autogen, elixir-format
 msgid "Continue"
 msgstr ""
@@ -129,12 +129,12 @@ msgstr ""
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:72
 #: lib/tuist_web/live/user_forgot_password_live.ex:53
 #: lib/tuist_web/live/user_login_live.ex:195
-#: lib/tuist_web/live/user_registration_live.ex:182
+#: lib/tuist_web/live/user_registration_live.ex:183
 #, elixir-autogen, elixir-format
 msgid "Email address"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:485
+#: lib/tuist_web/live/user_registration_live.ex:490
 #, elixir-autogen, elixir-format
 msgid "Email is already taken"
 msgstr ""
@@ -165,7 +165,7 @@ msgstr ""
 msgid "Install Tuist CLI"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:80
+#: lib/tuist_web/live/user_registration_live.ex:81
 #, elixir-autogen, elixir-format
 msgid "Instantly share your app using a URL."
 msgstr ""
@@ -183,7 +183,7 @@ msgstr ""
 #: lib/tuist_web/live/sso_login_live.ex:115
 #: lib/tuist_web/live/user_login_live.ex:22
 #: lib/tuist_web/live/user_login_live.ex:245
-#: lib/tuist_web/live/user_registration_live.ex:245
+#: lib/tuist_web/live/user_registration_live.ex:247
 #, elixir-autogen, elixir-format
 msgid "Log in"
 msgstr ""
@@ -217,7 +217,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:62
 #: lib/tuist_web/live/user_login_live.ex:207
-#: lib/tuist_web/live/user_registration_live.ex:192
+#: lib/tuist_web/live/user_registration_live.ex:193
 #, elixir-autogen, elixir-format
 msgid "Password"
 msgstr ""
@@ -228,7 +228,7 @@ msgstr ""
 msgid "Password reset successfully."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:77
+#: lib/tuist_web/live/user_registration_live.ex:78
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr ""
@@ -254,24 +254,24 @@ msgstr ""
 msgid "Run this command to link your project to the dashboard."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:44
+#: lib/tuist_web/live/user_registration_live.ex:45
 #, elixir-autogen, elixir-format
 msgid "Selective testing"
 msgstr ""
 
 #: lib/tuist_web/live/user_login_live.ex:283
-#: lib/tuist_web/live/user_registration_live.ex:234
-#: lib/tuist_web/live/user_registration_live.ex:316
+#: lib/tuist_web/live/user_registration_live.ex:236
+#: lib/tuist_web/live/user_registration_live.ex:318
 #, elixir-autogen, elixir-format
 msgid "Sign up"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:109
+#: lib/tuist_web/live/user_registration_live.ex:110
 #, elixir-autogen, elixir-format
 msgid "Sign up for Tuist"
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:241
+#: lib/tuist_web/live/choose_username_live.ex:250
 #, elixir-autogen, elixir-format
 msgid "This username has already been taken"
 msgstr ""
@@ -282,15 +282,15 @@ msgid "Tuist CLI is connected!"
 msgstr ""
 
 #: lib/tuist_web/controllers/integration_installation_html/show.html.heex:4
-#: lib/tuist_web/live/choose_username_live.ex:56
+#: lib/tuist_web/live/choose_username_live.ex:58
 #: lib/tuist_web/live/device_codes_success_live.ex:20
 #: lib/tuist_web/live/sso_login_live.ex:84
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:16
 #: lib/tuist_web/live/user_confirmation_live.ex:16
 #: lib/tuist_web/live/user_forgot_password_live.ex:24
 #: lib/tuist_web/live/user_login_live.ex:50
-#: lib/tuist_web/live/user_registration_live.ex:103
-#: lib/tuist_web/live/user_registration_live.ex:261
+#: lib/tuist_web/live/user_registration_live.ex:104
+#: lib/tuist_web/live/user_registration_live.ex:263
 #: lib/tuist_web/live/user_reset_password_live.ex:24
 #, elixir-autogen, elixir-format
 msgid "Tuist Logo"
@@ -323,14 +323,14 @@ msgstr ""
 msgid "User confirmation link is invalid or it has expired."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:77
-#: lib/tuist_web/live/user_registration_live.ex:204
+#: lib/tuist_web/live/choose_username_live.ex:79
+#: lib/tuist_web/live/user_registration_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:78
-#: lib/tuist_web/live/user_registration_live.ex:207
+#: lib/tuist_web/live/choose_username_live.ex:80
+#: lib/tuist_web/live/user_registration_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "Username may only contain alphanumeric characters"
 msgstr ""
@@ -350,7 +350,7 @@ msgstr ""
 msgid "Welcome back! Please log in to continue"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:111
+#: lib/tuist_web/live/user_registration_live.ex:112
 #, elixir-autogen, elixir-format
 msgid "Welcome! Create an account to continue"
 msgstr ""
@@ -432,7 +432,7 @@ msgstr ""
 msgid "Log in as test user"
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:64
+#: lib/tuist_web/live/choose_username_live.ex:66
 #, elixir-autogen, elixir-format
 msgid "Choose a username for your account"
 msgstr ""
@@ -484,32 +484,32 @@ msgid "Your email isn't confirmed yet"
 msgstr ""
 
 #: lib/tuist_web/controllers/user_session_controller.ex:67
-#: lib/tuist_web/live/choose_username_live.ex:167
-#: lib/tuist_web/live/user_registration_live.ex:395
+#: lib/tuist_web/live/choose_username_live.ex:170
+#: lib/tuist_web/live/user_registration_live.ex:398
 #, elixir-autogen, elixir-format
 msgid "Please complete the security check and try again."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:182
-#: lib/tuist_web/live/user_registration_live.ex:410
+#: lib/tuist_web/live/choose_username_live.ex:185
+#: lib/tuist_web/live/user_registration_live.ex:413
 #, elixir-autogen, elixir-format
 msgid "The security check could not load. Check for a blocker on challenges.cloudflare.com and reload the page."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:196
-#: lib/tuist_web/live/user_registration_live.ex:424
+#: lib/tuist_web/live/choose_username_live.ex:199
+#: lib/tuist_web/live/user_registration_live.ex:427
 #, elixir-autogen, elixir-format
 msgid "The security check failed. Please reload the page and try again."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:152
-#: lib/tuist_web/live/user_registration_live.ex:380
+#: lib/tuist_web/live/choose_username_live.ex:155
+#: lib/tuist_web/live/user_registration_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "Too many sign-up attempts. Please try again later."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:160
-#: lib/tuist_web/live/user_registration_live.ex:388
+#: lib/tuist_web/live/choose_username_live.ex:163
+#: lib/tuist_web/live/user_registration_live.ex:391
 #, elixir-autogen, elixir-format
 msgid "Your session has expired. Please reload the page and try again."
 msgstr ""
@@ -517,15 +517,15 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:274
 #: lib/tuist_web/components/user_security.ex:321
 #: lib/tuist_web/live/authentication_settings_live.html.heex:181
-#: lib/tuist_web/live/choose_username_live.ex:267
-#: lib/tuist_web/live/choose_username_live.ex:295
-#: lib/tuist_web/live/choose_username_live.ex:306
+#: lib/tuist_web/live/choose_username_live.ex:276
+#: lib/tuist_web/live/choose_username_live.ex:304
+#: lib/tuist_web/live/choose_username_live.ex:315
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please try again."
 msgstr ""
 
-#: lib/tuist_web/live/choose_username_live.ex:99
-#: lib/tuist_web/live/user_registration_live.ex:229
+#: lib/tuist_web/live/choose_username_live.ex:102
+#: lib/tuist_web/live/user_registration_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Verifying, one moment..."
 msgstr ""
@@ -729,37 +729,37 @@ msgstr ""
 msgid "Multiple organizations use this login domain. Use your organization's SSO sign-in link or ask an administrator to verify the domain with DNS."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:56
+#: lib/tuist_web/live/user_registration_live.ex:57
 #, elixir-autogen, elixir-format
 msgid "Analyze builds and test runs to keep CI fast and reliable."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:53
+#: lib/tuist_web/live/user_registration_live.ex:54
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:35
+#: lib/tuist_web/live/user_registration_live.ex:36
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:38
+#: lib/tuist_web/live/user_registration_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Cut build times by caching and reusing binaries."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:68
+#: lib/tuist_web/live/user_registration_live.ex:69
 #, elixir-autogen, elixir-format
 msgid "Detect, track, and quarantine flaky tests automatically."
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:65
+#: lib/tuist_web/live/user_registration_live.ex:66
 #, elixir-autogen, elixir-format
 msgid "Flaky tests"
 msgstr ""
 
-#: lib/tuist_web/live/user_registration_live.ex:47
+#: lib/tuist_web/live/user_registration_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Speed up CI by testing only what changed."
 msgstr ""

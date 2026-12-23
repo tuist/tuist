@@ -11,6 +11,7 @@ defmodule Tuist.Accounts.User do
   alias Tuist.Accounts.DeviceCode
   alias Tuist.Accounts.Oauth2Identity
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.SignupEvaluation
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserRole
   alias Tuist.Projects.Project
@@ -47,6 +48,7 @@ defmodule Tuist.Accounts.User do
     belongs_to :provisioned_by_organization, Organization, foreign_key: :provisioned_by_organization_id
 
     has_one(:account, Account, foreign_key: :user_id, on_delete: :delete_all)
+    has_one(:signup_evaluation, SignupEvaluation)
     has_many(:oauth2_identities, Oauth2Identity, foreign_key: :user_id, on_delete: :delete_all)
     has_many(:user_roles, UserRole, foreign_key: :user_id, on_delete: :delete_all)
     has_many(:device_codes, DeviceCode, on_delete: :delete_all)

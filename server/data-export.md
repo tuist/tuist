@@ -1178,6 +1178,21 @@ page's campaign parameters along links within the site.
   provider identity, and then expire. The row lives as long as the user and
   cascades on user deletion. Export with `SELECT source, medium, campaign,
   content, term, inserted_at FROM signup_attributions WHERE user_id = $1`.
+- Sign-up evaluations (`signup_evaluations`, PostgreSQL): on tuist.dev, while
+  the `signup_evaluations` flag is on, one row per browser sign-up by email or
+  through GitHub, Google or Apple, with `user_id`, Stripe's evaluation ID
+  (`stripe_evaluation_id`), `risk_level`, `score` (0 to 100, how likely the
+  person already has other accounts) and `inserted_at`. The level and score are
+  null when the browser gave no Radar session. Organization single sign-on and
+  SCIM users are not evaluated. The sign-up page loads Stripe's Radar.js, which
+  sends the browser's IP address and device details straight to Stripe; Tuist
+  sends Stripe the email and the Radar session ID and stores neither the IP
+  address nor the device details. The session ID stays in the job's arguments
+  (`oban_jobs`, worker `Tuist.Accounts.Workers.EvaluateSignupWorker`) until
+  Oban prunes it. Stripe keeps evaluations for 180 days. The row lives as long
+  as the user and cascades on user deletion. Export with `SELECT
+  stripe_evaluation_id, risk_level, score, inserted_at FROM signup_evaluations
+  WHERE user_id = $1`.
 - Atlas payment evidence: Atlas joins attributed account owners to the exact
   `accounts.customer_id` and keeps a minimal read-only Stripe invoice-history
   snapshot in `acquisition_paid_histories`. Include this account-linked copy

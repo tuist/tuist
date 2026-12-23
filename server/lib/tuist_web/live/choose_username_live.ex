@@ -9,6 +9,7 @@ defmodule TuistWeb.ChooseUsernameLive do
   alias Tuist.Ecto.Utils
   alias Tuist.Marketing.Attribution
   alias TuistWeb.SignupProtection
+  alias TuistWeb.SignupRadar
   alias TuistWeb.Turnstile
 
   require Logger
@@ -36,6 +37,7 @@ defmodule TuistWeb.ChooseUsernameLive do
             :signup_attribution,
             Attribution.held(["oauth_signup", oauth_data["provider"], oauth_data["uid"]])
           )
+          |> assign(:radar_publishable_key, radar_publishable_key(oauth_data))
           |> assign(:turnstile_required?, Turnstile.required?())
           |> assign(:turnstile_site_key, Turnstile.site_key())
           |> assign(:turnstile_error, nil)
@@ -90,6 +92,7 @@ defmodule TuistWeb.ChooseUsernameLive do
               >
                 <input data-turnstile-response name="cf-turnstile-response" type="hidden" />
               </div>
+              <SignupRadar.field id="oauth-signup-radar" publishable_key={@radar_publishable_key} />
               <span :if={@turnstile_error} data-part="turnstile-error">{@turnstile_error}</span>
               <span
                 :if={@submit_pending?}
@@ -144,7 +147,7 @@ defmodule TuistWeb.ChooseUsernameLive do
 
     case SignupProtection.verify(socket.assigns.registration_session_token, params, "oauth_signup") do
       :ok ->
-        choose_username(username, assign(socket, :turnstile_error, nil))
+        choose_username(username, params, assign(socket, :turnstile_error, nil))
 
       {:error, :rate_limited} ->
         {:noreply,
@@ -215,12 +218,18 @@ defmodule TuistWeb.ChooseUsernameLive do
     )
   end
 
-  defp choose_username(username, socket) do
+  # A company's own single sign-on vouches for its people, so they are not
+  # evaluated and Stripe never hears of them.
+  defp radar_publishable_key(%{"provider" => provider}) when provider in ["okta", "oauth2"], do: nil
+  defp radar_publishable_key(_oauth_data), do: SignupRadar.publishable_key()
+
+  defp choose_username(username, params, socket) do
     username = String.trim(username)
     oauth_data = socket.assigns.oauth_data
 
     case Accounts.create_user_from_pending_oauth(oauth_data, username, attribution: socket.assigns.signup_attribution) do
       {:ok, user} ->
+        if socket.assigns.radar_publishable_key, do: SignupRadar.evaluate(user, params)
         token = generate_signup_completion_token(user.id, oauth_data["oauth_return_url"])
         {:noreply, redirect(socket, to: ~p"/auth/complete-signup?token=#{token}")}
 

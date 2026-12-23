@@ -584,6 +584,20 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether browser sign-ups are scored by Stripe Radar for one person opening
+  many accounts (`TuistWeb.SignupRadar`). Off until the global
+  `:signup_evaluations` flag is on, since it sends each sign-up's email and
+  device details to Stripe and needs Radar Pro.
+  """
+  def signup_evaluations_enabled?(flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :signup_evaluations,
+      nil,
+      Environment.signup_evaluations_available?() and flag_enabled?(:signup_evaluations, nil, flags)
+    )
+  end
+
+  @doc """
   Whether anonymous entry to a public-project or public-account
   dashboard has to solve a Cloudflare Turnstile challenge before the
   LiveView mounts. Shape mirrors `turnstile_enabled?`: the env-var

@@ -30,6 +30,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
+  alias Tuist.Accounts.Workers.EvaluateSignupWorker
   alias Tuist.Accounts.WorkloadAuthorizationGrants
   alias Tuist.Authentication.TokenVerificationCache
   alias Tuist.Authorization.Permissions
@@ -166,7 +167,7 @@ defmodule Tuist.Accounts do
       from(u in User,
         where: u.created_at >= ^start_at and u.created_at < ^end_at,
         order_by: [asc: u.created_at, asc: u.id],
-        preload: [:account]
+        preload: [:account, :signup_evaluation]
       )
     )
   end
@@ -1350,6 +1351,17 @@ defmodule Tuist.Accounts do
       error ->
         error
     end
+  end
+
+  @doc """
+  Has Stripe Radar score the sign-up of `user` in the background
+  (`Tuist.Accounts.Workers.EvaluateSignupWorker`). `radar_session` is nil when
+  the browser gave none.
+  """
+  def evaluate_signup(%User{id: user_id}, radar_session) do
+    %{user_id: user_id, radar_session: radar_session}
+    |> EvaluateSignupWorker.new()
+    |> Oban.insert()
   end
 
   def find_oauth2_identity(%{user: %{id: user_id}, provider: provider}, opts \\ []) do

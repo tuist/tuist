@@ -12,6 +12,7 @@ defmodule TuistWeb.UserRegistrationLive do
   alias Tuist.Marketing.Attribution
   alias TuistWeb.GoogleOneTap
   alias TuistWeb.SignupProtection
+  alias TuistWeb.SignupRadar
   alias TuistWeb.Turnstile
 
   require Logger
@@ -220,6 +221,7 @@ defmodule TuistWeb.UserRegistrationLive do
               >
                 <input data-turnstile-response name="cf-turnstile-response" type="hidden" />
               </div>
+              <SignupRadar.field id="email-signup-radar" publishable_key={@radar_publishable_key} />
               <span :if={@turnstile_error} data-part="turnstile-error">{@turnstile_error}</span>
               <span
                 :if={@submit_pending?}
@@ -321,6 +323,7 @@ defmodule TuistWeb.UserRegistrationLive do
         # The campaign rides in the page's URL, so it needs no cookie or session.
         |> assign(:signup_attribution, Attribution.signup_from_params(params))
         |> assign(:campaign_params, Attribution.campaign_query(params))
+        |> assign(:radar_publishable_key, SignupRadar.publishable_key())
         |> assign(:turnstile_required?, Turnstile.required?())
         |> assign(:turnstile_site_key, Turnstile.site_key())
         |> assign(:turnstile_error, nil)
@@ -372,7 +375,7 @@ defmodule TuistWeb.UserRegistrationLive do
 
     case SignupProtection.verify(socket.assigns.registration_session_token, params, "email_signup") do
       :ok ->
-        save_user(Map.get(params, "user", %{}), assign(socket, :turnstile_error, nil))
+        save_user(Map.get(params, "user", %{}), params, assign(socket, :turnstile_error, nil))
 
       {:error, :rate_limited} ->
         {:noreply,
@@ -447,7 +450,7 @@ defmodule TuistWeb.UserRegistrationLive do
     )
   end
 
-  defp save_user(user_params, socket) do
+  defp save_user(user_params, params, socket) do
     case user_params
          |> Map.get("email", "")
          |> String.trim()
@@ -457,6 +460,8 @@ defmodule TuistWeb.UserRegistrationLive do
            attribution: socket.assigns.signup_attribution
          ) do
       {:ok, user} ->
+        SignupRadar.evaluate(user, params)
+
         if Environment.skip_email_confirmation?() do
           # When email confirmation is skipped, redirect to login page with success message
           # User is already confirmed and can log in immediately
