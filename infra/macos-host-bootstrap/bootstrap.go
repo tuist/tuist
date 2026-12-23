@@ -480,6 +480,10 @@ type Config struct {
 	// Actions cache to the host's guests and the VM guard lets them reach it.
 	ActionsCacheStoreURL string
 
+	// VMNetworkGuard is tart-kubelet's --vm-network-guard: observe or enforce.
+	// Empty leaves it off.
+	VMNetworkGuard string
+
 	// HostSSHCAPublicKey is the public half of Tuist's host SSH CA
 	// (`ssh-ed25519 …`), whose private half only tuist-ops holds. Set, it
 	// lets the hidden tuist-diag user accept certificates for this host's
@@ -1250,6 +1254,11 @@ func renderLaunchdPlist(cfg Config) string {
 			}
 		}
 	}
+	// The guard protects every guest, with or without the caches.
+	vmNetworkGuardArg := ""
+	if cfg.VMNetworkGuard != "" {
+		vmNetworkGuardArg = fmt.Sprintf("\n    <string>--vm-network-guard=%s</string>", xmlEscape(cfg.VMNetworkGuard))
+	}
 	imageMirrorArgs := ""
 	for _, mirror := range cfg.ImageMirrors {
 		imageMirrorArgs += fmt.Sprintf("\n    <string>--image-mirror=%s</string>", xmlEscape(mirror))
@@ -1293,7 +1302,7 @@ func renderLaunchdPlist(cfg Config) string {
   </dict>
 </dict>
 </plist>
-`, cfg.NodeName, cpu, mem, maxPods, user, nodeLabelsArg, nodeIPSourceArg, providerIDArg, disableVMGCArg, vncRelayHostArg, vncRelayPortArg, runnerCacheArg, minGoldensKeptArg, imageMirrorArgs)
+`, cfg.NodeName, cpu, mem, maxPods, user, nodeLabelsArg, nodeIPSourceArg, providerIDArg, disableVMGCArg, vncRelayHostArg, vncRelayPortArg, runnerCacheArg+vmNetworkGuardArg, minGoldensKeptArg, imageMirrorArgs)
 }
 
 func shellQuote(s string) string {

@@ -18,6 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/guestnet"
 )
 
 // ActionsCacheGuestURL is where a guest reaches this host's GitHub Actions
@@ -55,6 +57,9 @@ type ActionsCache struct {
 	StoreURL string
 	Custom   *CustomVolumes
 	Pods     client.Reader
+	// Network, when it enforces, is what makes a source address prove a VM:
+	// the cache then answers only a VM pinned to its address.
+	Network *guestnet.Guard
 }
 
 // NeedLeaderElection is false: every host serves its own guests.
@@ -65,7 +70,7 @@ func (a *ActionsCache) Start(ctx context.Context) error {
 	store := &cachevolumes.ActionsStore{Root: filepath.Join(a.Custom.Space.Root, "actions-cache"), Reserve: actionsCacheReserve, Log: logger,
 		FreeBytes: func(string) (uint64, error) { return a.Custom.Space.availableBytes() }}
 	index := &cachevolumes.ActionsServer{URL: a.Custom.URL + "/actions-cache", Node: a.Custom.Node, Token: a.Custom.token, Client: cachevolumes.NewServerClient(time.Minute), Log: logger}
-	pods := &vmPods{reader: a.Pods, node: a.Custom.Node}
+	pods := a.callers()
 	cache := &cachevolumes.ActionsCache{Index: index, Store: store, StoreURL: a.StoreURL, Caller: pods.caller, Client: &http.Client{}, Record: recordActionsCache, Log: logger}
 	go cache.Run(ctx)
 	go func() {
@@ -94,6 +99,14 @@ func (a *ActionsCache) Start(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+func (a *ActionsCache) callers() *vmPods {
+	pods := &vmPods{reader: a.Pods, node: a.Custom.Node}
+	if a.Network != nil && a.Network.Mode == guestnet.Enforce {
+		pods.pinned, pods.macs = a.Network.Pinned, a.Custom.Tart.MACs
+	}
+	return pods
 }
 
 // guestsOnly answers only this host's guests. The listener binds every
@@ -126,39 +139,69 @@ var errUnknownGuest = errors.New("not a runner VM on this host")
 type vmPods struct {
 	reader client.Reader
 	node   string
+	// pinned returns the MAC of the VM the bridge pins an address to, and macs
+	// every VM's own. A VM not pinned is unknown, which leaves its job on
+	// GitHub's cache. Nil trusts the address alone.
+	pinned func(ip string) (string, error)
+	macs   func() (map[string]string, error)
 	mu     sync.Mutex
-	byIP   map[string]cachevolumes.ActionsCaller
+	byIP   map[string]vmCaller
 	listed time.Time
 }
 
+type vmCaller struct {
+	cachevolumes.ActionsCaller
+	vm string
+}
+
 func (p *vmPods) caller(ctx context.Context, ip string) (cachevolumes.ActionsCaller, error) {
+	caller, vm, err := p.lookup(ctx, ip)
+	if err != nil || p.pinned == nil {
+		return caller, err
+	}
+	mac, err := p.pinned(ip)
+	if err != nil {
+		return cachevolumes.ActionsCaller{}, err
+	}
+	macs, err := p.macs()
+	if err != nil {
+		return cachevolumes.ActionsCaller{}, err
+	}
+	if own := macs[vm]; own == "" || guestnet.NormalizeMAC(own) != mac {
+		return cachevolumes.ActionsCaller{}, errUnknownGuest
+	}
+	return caller, nil
+}
+
+// lookup returns the Pod whose VM reports ip, and that VM's name.
+func (p *vmPods) lookup(ctx context.Context, ip string) (cachevolumes.ActionsCaller, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	caller, ok := p.byIP[ip]
 	// vmnet hands a released address out again only after its lease, far
 	// longer than a listing lives.
 	if ok && time.Since(p.listed) < 5*time.Second {
-		return caller, nil
+		return caller.ActionsCaller, caller.vm, nil
 	}
 	if time.Since(p.listed) < time.Second {
 		if ok {
-			return caller, nil
+			return caller.ActionsCaller, caller.vm, nil
 		}
-		return cachevolumes.ActionsCaller{}, errUnknownGuest
+		return cachevolumes.ActionsCaller{}, "", errUnknownGuest
 	}
 	pods := &corev1.PodList{}
 	if err := p.reader.List(ctx, pods, client.MatchingLabels{runnerPodLabel: "true"}); err != nil {
-		return cachevolumes.ActionsCaller{}, err
+		return cachevolumes.ActionsCaller{}, "", err
 	}
-	p.byIP = map[string]cachevolumes.ActionsCaller{}
+	p.byIP = map[string]vmCaller{}
 	for _, pod := range pods.Items {
 		if pod.Status.PodIP != "" && pod.Status.Phase == corev1.PodRunning && pod.DeletionTimestamp == nil && pod.Spec.NodeName == p.node {
-			p.byIP[pod.Status.PodIP] = cachevolumes.ActionsCaller{PodName: pod.Name, PodUID: string(pod.UID)}
+			p.byIP[pod.Status.PodIP] = vmCaller{cachevolumes.ActionsCaller{PodName: pod.Name, PodUID: string(pod.UID)}, VMNameForPod(&pod)}
 		}
 	}
 	p.listed = time.Now()
 	if caller, ok = p.byIP[ip]; ok {
-		return caller, nil
+		return caller.ActionsCaller, caller.vm, nil
 	}
-	return cachevolumes.ActionsCaller{}, errUnknownGuest
+	return cachevolumes.ActionsCaller{}, "", errUnknownGuest
 }

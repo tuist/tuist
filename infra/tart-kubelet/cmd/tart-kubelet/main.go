@@ -14,6 +14,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -42,6 +44,7 @@ import (
 
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/envresolver"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/guestnet"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/macosandbox"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodeagent"
@@ -84,6 +87,7 @@ func main() {
 		runnerCacheRoot      string
 		customCacheURL       string
 		actionsCacheStore    string
+		vmNetworkGuard       string
 		customCacheNamespace string
 		customCacheSA        string
 		customCacheMaxGB     int
@@ -160,6 +164,8 @@ func main() {
 	flag.StringVar(&customCacheURL, "custom-cache-url", envOr("TART_KUBELET_CUSTOM_CACHE_URL", ""), "Opt-in server /api/internal/runners/cache-volumes URL")
 	flag.StringVar(&actionsCacheStore, "actions-cache-store", envOr("TART_KUBELET_ACTIONS_CACHE_STORE", ""),
 		"Endpoint of the store holding this site's GitHub Actions cache entries. Set, with --custom-cache-url, it serves the Actions cache to this host's runner VMs on "+podagent.ActionsCacheGuestURL)
+	flag.StringVar(&vmNetworkGuard, "vm-network-guard", "off",
+		"Pin each VM to its own MAC and address on the vmnet bridge: off, observe (report only) or enforce. Enforcing, the Actions cache answers only a pinned VM; any other job uses GitHub's cache.")
 	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve the custom cache volumes guests ask for as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Runner namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Trusted cache agent service account")
@@ -449,6 +455,18 @@ func main() {
 		setupLog.Error(err, "add macOS sandbox service")
 		os.Exit(1)
 	}
+	networkGuard := &guestnet.Guard{Mode: guestnet.Mode(vmNetworkGuard), Log: slog.New(logr.ToSlogHandler(ctrl.Log.WithName("vm-network-guard"))),
+		Guests: podagent.NetworkGuests(store, tartClient, &tart.Client{HomeDir: filepath.Join(sandboxRoot, "tart")})}
+	switch networkGuard.Mode {
+	case guestnet.Off, guestnet.Observe, guestnet.Enforce:
+	default:
+		setupLog.Error(fmt.Errorf("--vm-network-guard=%q", vmNetworkGuard), "want off, observe or enforce")
+		os.Exit(1)
+	}
+	if err := mgr.Add(networkGuard); err != nil {
+		setupLog.Error(err, "add VM network guard")
+		os.Exit(1)
+	}
 	var customVolumes *podagent.CustomVolumes
 	var prefetch *podagent.PrefetchPoller
 	if customCacheURL != "" && space.Enabled() {
@@ -497,7 +515,7 @@ func main() {
 			os.Exit(1)
 		}
 		if actionsCacheStore != "" {
-			if err := mgr.Add(&podagent.ActionsCache{Addr: ":8090", StoreURL: actionsCacheStore, Custom: customVolumes, Pods: mgr.GetClient()}); err != nil {
+			if err := mgr.Add(&podagent.ActionsCache{Addr: ":8090", StoreURL: actionsCacheStore, Custom: customVolumes, Pods: mgr.GetClient(), Network: networkGuard}); err != nil {
 				setupLog.Error(err, "add actions cache")
 				os.Exit(1)
 			}

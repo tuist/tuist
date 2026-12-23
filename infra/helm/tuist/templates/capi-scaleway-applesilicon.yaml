@@ -778,6 +778,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- range $host, $mode := .Values.rackFleet.vmNetworkGuard }}
+            {{- /* YAML reads an unquoted off as false. */}}
+            - {{ printf "--rackhost-vm-network-guard=%s=%s" $host (ternary "off" (toString $mode) (eq (toString $mode) "false")) | quote }}
+            {{- end }}
             {{- with .Values.macosFleet.imageMirrors }}
             - --scaleway-image-mirrors={{ join "," . }}
             {{- end }}

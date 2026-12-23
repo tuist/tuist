@@ -64,11 +64,14 @@ type RackHostLeaseReconciler struct {
 
 	// The same fleet config, Tart and Tailscale releases and rack overlay this
 	// operator pushes to every macOS host it runs.
-	FleetConfig          bootstrap.Config
-	TartReleases         map[string][]byte
-	TailscaleReleases    map[string][]byte
-	VMCacheGatewayCIDRs  []string
-	ImageMirrors         []string
+	FleetConfig         bootstrap.Config
+	TartReleases        map[string][]byte
+	TailscaleReleases   map[string][]byte
+	VMCacheGatewayCIDRs []string
+	ImageMirrors        []string
+
+	// VMNetworkGuards is RackAppleSiliconMachineReconciler.VMNetworkGuards.
+	VMNetworkGuards      map[string]string
 	DefaultGuestCapacity int
 
 	TartKubeletBinarySHA          string
@@ -364,6 +367,7 @@ func (r *RackHostLeaseReconciler) leaseFleetConfig(lease *infrav1.RackHostLease)
 	cfg.SSHIngressAllowCIDRs = append(slices.Clone(r.FleetConfig.SSHIngressAllowCIDRs), lease.Spec.Host.SSHIngressAllowCIDRs...)
 	cfg.VMCacheGatewayCIDRs = slices.Clone(r.VMCacheGatewayCIDRs)
 	cfg.ImageMirrors = slices.Clone(r.ImageMirrors)
+	cfg.VMNetworkGuard = vmNetworkGuard(r.VMNetworkGuards, lease.Name)
 	return cfg
 }
 

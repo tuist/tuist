@@ -2491,6 +2491,14 @@ rackFleet:
   # leaves the site's jobs on GitHub's cache.
   actionsCacheStore: ""
 
+  # How each rack Mac pins its VMs to their own MAC and address on the bridge
+  # they share, by host name, or "*" for every host not named: off, observe
+  # (report only) or enforce (infra/tart-kubelet, "VM network guard"). A host
+  # with neither is off. Add one host at a time; "off" or removal is the
+  # rollback. It covers this env's hosts and the ones it borrows.
+  vmNetworkGuard: {}
+  #   ber1-runner-b01: observe
+
   sites: {}
   #   larch:
   #     nodeFleet: ""                  # default: <fleet name>-larch

@@ -117,6 +117,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// the Actions cache to its VMs, unless it is lent to another env.
 	ActionsCacheStores map[string]string
 
+	// VMNetworkGuards is, by RackHost name or `*` for the rest, how each
+	// host's tart-kubelet guards its VMs' addresses (observe or enforce), so
+	// one host can enforce before the others. A host it does not name is off.
+	VMNetworkGuards map[string]string
+
 	// DefaultGuestCapacity is the fleet-wide fallback for a Machine that does
 	// not set spec.guestCapacity.
 	DefaultGuestCapacity int
@@ -1201,7 +1206,15 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	} else {
 		cfg.ActionsCacheStoreURL = r.ActionsCacheStores[host.Spec.Location.Site]
 	}
+	cfg.VMNetworkGuard = vmNetworkGuard(r.VMNetworkGuards, host.Name)
 	return cfg
+}
+
+func vmNetworkGuard(guards map[string]string, host string) string {
+	if mode, named := guards[host]; named {
+		return mode
+	}
+	return guards["*"]
 }
 
 func (r *RackAppleSiliconMachineReconciler) hostConfig(

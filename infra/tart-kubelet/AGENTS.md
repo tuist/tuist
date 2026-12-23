@@ -515,9 +515,41 @@ workflow code runs in the guest. Never expose host credentials or masters.
   VM's address) is the source. Uploads stage under `actions-cache/` on the
   runner cache volume, above a 20 GiB reserve; the server signs the store's
   URLs for the host's site entrance.
+- With `--vm-network-guard=enforce`, that VM must also be pinned to the address
+  (below). Any other caller is unknown, and its job uses GitHub's cache.
 - The operator sets the flag per site from `rackFleet.actionsCacheStore` and
   `rackFleet.sites.<site>.actionsCacheStore`, only on hosts the env owns: a
   lent host's jobs belong to another env's server.
+
+## VM network guard
+
+vmnet puts every VM of a host on one bridge and filters no source address, so a
+VM can take a sibling's. `internal/guestnet` pins each port with
+`--vm-network-guard` (`off`, `observe`, `enforce`; the chart's
+`rackFleet.vmNetworkGuard`, by host).
+
+- Four bridge settings and a permanent ARP entry work together, because macOS's
+  `hostfilter` never checks the IPv4 source. The package comment says what each
+  one closes. Do not drop one without rerunning the takeover tests on a Mac.
+- Whether an address is pinned is read from `ifconfig` and `arp` every time, so
+  a reused port name or a restart cannot leave a stale answer. Which port a VM
+  booted on is kept in memory, and only decides who gets a new address.
+- An address is pinned once and never moved: the lease file it comes from can
+  be influenced by a guest. A VM whose address changes loses its IPv4 network
+  (`address_changed`), so alert on it.
+- Sandbox VMs share the bridge, so their MACs are pinned too, without an
+  address. A runner VM adopted before its port was pinned gets none either.
+- The ARP entry must be scoped to the bridge: the host prefers the scoped ones it
+  learns, which any guest can change, over an unscoped permanent one.
+- `off` and `observe` first delete the ARP entries an enforcing run left, which
+  would otherwise cut off a later VM. That is their only change to the host.
+- Before moving a host from `observe` to `enforce`, check that
+  `tuist_vm_network_guard_ports` counts every VM as `ready`. Enforcing, a booted
+  runner VM reads `pinned` and a sandbox `mac_only`. An `unattributed` port
+  keeps VMs started before it appeared from getting an address, and their jobs
+  on GitHub's cache. Alert when one lasts over two minutes.
+- Roll back by setting `off`, not by deploying an older binary, which leaves the
+  ARP entries behind.
 
 ## Node access
 

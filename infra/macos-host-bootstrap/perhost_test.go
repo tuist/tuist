@@ -37,6 +37,7 @@ var fleetWideConfigFields = map[string]bool{
 	"RunnerCacheVolumeGiB":      true,
 	"CustomCacheURL":            true,
 	"ActionsCacheStoreURL":      true,
+	"VMNetworkGuard":            true,
 	"CustomCacheNamespace":      true,
 	"CustomCacheServiceAccount": true,
 	"BlockCacheVolumes":         true,

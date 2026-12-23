@@ -934,6 +934,38 @@ func (c *Client) IsRunning(ctx context.Context, name string) (bool, error) {
 	return true, nil
 }
 
+// MACs returns the MAC address of every VM in this client's store, by name,
+// from the VMs' own configuration, which no guest can write.
+func (c *Client) MACs() (map[string]string, error) {
+	home := c.HomeDir
+	if home == "" {
+		home = os.Getenv("TART_HOME")
+	}
+	if home == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		home = filepath.Join(user, ".tart")
+	}
+	paths, err := filepath.Glob(filepath.Join(home, "vms", "*", "config.json"))
+	if err != nil {
+		return nil, err
+	}
+	macs := map[string]string{}
+	for _, path := range paths {
+		var config struct {
+			MACAddress string `json:"macAddress"`
+		}
+		// A VM being cloned or deleted has no readable config yet, or no longer.
+		if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &config) != nil || config.MACAddress == "" {
+			continue
+		}
+		macs[filepath.Base(filepath.Dir(path))] = config.MACAddress
+	}
+	return macs, nil
+}
+
 // StageEnvFile writes a Pod's resolved env into
 // <UserDataDir>/<vm>/tuist.env, ready to be shared into the guest as
 // the `env` directory. The directory is created with 0o700; the file

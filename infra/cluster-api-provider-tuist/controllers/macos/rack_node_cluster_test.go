@@ -161,6 +161,31 @@ func TestRackHostTakesItsSitesActionsCacheStore(t *testing.T) {
 	}
 }
 
+// The guard reaches one host before the rest, and naming it drifts no other.
+func TestVMNetworkGuardReachesOnlyTheHostsItNames(t *testing.T) {
+	before := &RackAppleSiliconMachineReconciler{DefaultGuestCapacity: 1}
+	r := &RackAppleSiliconMachineReconciler{VMNetworkGuards: map[string]string{"mini-01": "enforce"}, DefaultGuestCapacity: 1}
+	named, other := rackHost("mini-01", func(*infrav1.RackHost) {}), rackHost("mini-02", func(*infrav1.RackHost) {})
+	if got := r.rackFleetConfig(named).VMNetworkGuard; got != "enforce" {
+		t.Fatalf("named host guard = %q", got)
+	}
+	sizing := hostSizing{}
+	if hostConfigHashFor(r.rackFleetConfig(other), sizing) != hostConfigHashFor(before.rackFleetConfig(other), sizing) {
+		t.Fatal("naming one host drifts another")
+	}
+	if hostConfigHashFor(r.rackFleetConfig(named), sizing) == hostConfigHashFor(before.rackFleetConfig(named), sizing) {
+		t.Fatal("the named host does not drift, so it would never get the guard")
+	}
+	r.VMNetworkGuards = map[string]string{"*": "enforce", "mini-01": ""}
+	if one, rest := r.rackFleetConfig(named).VMNetworkGuard, r.rackFleetConfig(other).VMNetworkGuard; one != "" || rest != "enforce" {
+		t.Fatalf("a host turned off = %q, the rest = %q", one, rest)
+	}
+	lease := &RackHostLeaseReconciler{VMNetworkGuards: map[string]string{"mini-03": "observe"}}
+	if got := lease.leaseFleetConfig(&infrav1.RackHostLease{ObjectMeta: metav1.ObjectMeta{Name: "mini-03"}}).VMNetworkGuard; got != "observe" {
+		t.Fatalf("borrowed host guard = %q", got)
+	}
+}
+
 func TestLendingDriftsTheHostOntoTheOtherCluster(t *testing.T) {
 	r := &RackAppleSiliconMachineReconciler{DefaultGuestCapacity: 1}
 	host := rackHost("mini-01")
