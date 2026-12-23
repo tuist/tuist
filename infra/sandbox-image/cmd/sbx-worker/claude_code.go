@@ -179,6 +179,7 @@ func runClaudeCode(ctx context.Context, logger *slog.Logger, workdir, workOrder 
 		env = append(env, "HOME="+home, "USER="+claudeCodeLinuxUser, "LOGNAME="+claudeCodeLinuxUser)
 	}
 
+	indexes := keepIndexes(ctx, logger, baseDir, credential)
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = baseDir
 	cmd.Env = env
@@ -188,6 +189,11 @@ func runClaudeCode(ctx context.Context, logger *slog.Logger, workdir, workOrder 
 	if err := cmd.Start(); err != nil {
 		logger.Error("claude code runner failed to start", slog.Any("error", err))
 		return 1
+	}
+	restoring, stopRestoring := context.WithCancel(ctx)
+	defer stopRestoring()
+	for _, index := range indexes {
+		go index.restore(restoring, logger)
 	}
 	logger.Info("claude code runner started", slog.String("base_dir", baseDir), slog.String("version", claudeCodeVersion))
 
