@@ -56,6 +56,11 @@ type result struct {
 	// Drain asks the control plane to retire a VM that runs many actions,
 	// because this action's cleanup could not be verified (darwin.go).
 	Drain bool `json:"drain,omitempty"`
+	// UID is the unprivileged user the action ran as. A shared macOS VM
+	// hands each action its own UID (darwin.go), so the control plane logs
+	// it per action to attribute anything a later action finds left behind
+	// in the VM. Zero when confinement set no credential.
+	UID int `json:"uid,omitempty"`
 }
 
 // Run executes one action. Only its command runs under no_new_privs; see
@@ -84,6 +89,10 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	finish, err := confine(&w, r)
 	if err != nil {
 		return "", err
+	}
+	uid := 0
+	if w.Credential != nil {
+		uid = int(w.Credential.Uid)
 	}
 	drain := false
 	defer func() {
@@ -131,7 +140,7 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	if err != nil {
 		return "", err
 	}
-	out, err := json.Marshal(result{Response: base64.StdEncoding.EncodeToString(b), Cacheable: cacheable, Drain: drain})
+	out, err := json.Marshal(result{Response: base64.StdEncoding.EncodeToString(b), Cacheable: cacheable, Drain: drain, UID: uid})
 	if err != nil {
 		return "", err
 	}
