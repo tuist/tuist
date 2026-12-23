@@ -101,6 +101,11 @@
   `manifest.json` that already exists, and the server uploads the files the
   manifest names. Only regular files directly inside that directory count as
   attachments.
+- Give the parser the job's own directory for its output, never the bundle's
+  parent. An archive without its base directory has `Info.plist` at its root,
+  so the bundle is the extraction directory itself. `XCResultProcessor`
+  extracts into a subdirectory of the job's directory, so uploaded files never
+  sit where the parser writes.
 - The processor must always be able to delete an extraction. The NIF drops the
   archive's flags, modes, ACLs and extended attributes (an immutable entry or a
   mode-000 directory would otherwise survive `File.rm_rf`). It refuses a path

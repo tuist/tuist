@@ -212,14 +212,13 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert parse.("invalid.zip", "{") == nil
     end
 
-    test "moves the coverage the parser streamed out of the bundle's directory" do
+    test "moves the coverage the parser streamed out of the job's directory" do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, root_dir ->
+      expect(XCResultNIF, :parse, fn _xcresult_path, root_dir ->
         path = Path.join(root_dir, "tuist_coverage.ndjson")
         File.write!(path, ~s({"path":"Sources/A.swift"}\n))
-        assert String.starts_with?(path, Path.dirname(xcresult_path))
         {:ok, %{"test_modules" => [], "coverage_path" => path, "coverage_partial" => true, "coverage_file_count" => 1}}
       end)
 
@@ -974,6 +973,37 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       end)
 
       assert {:ok, ^parsed_data} = XCResultProcessor.process_local(fixture_path)
+    end
+
+    @tag :tmp_dir
+    test "removes what the parser exports for every archive shape, and keeps it apart from the upload", %{
+      tmp_dir: tmp_dir
+    } do
+      for {shape, prefix} <- [root: "", wrapped: "Test.xcresult/", nested: "result-bundle-App/"] do
+        {:ok, fixture_zip} =
+          :zip.create(~c"#{Path.join(tmp_dir, "#{shape}.zip")}", [
+            {~c"#{prefix}Info.plist", "fake-plist"},
+            {~c"tuist_coverage.ndjson", "uploaded"}
+          ])
+
+        export_name = "xcresult-attachments-#{shape}-#{System.unique_integer([:positive])}"
+        on_exit(fn -> File.rm_rf(Path.join(System.tmp_dir!(), export_name)) end)
+
+        expect(XCResultNIF, :parse, fn xcresult_path, output_dir ->
+          assert File.exists?(Path.join(xcresult_path, "Info.plist"))
+          refute File.exists?(Path.join(output_dir, "tuist_coverage.ndjson")), "#{shape} shares the upload's directory"
+
+          export_dir = Path.join(output_dir, export_name)
+          File.mkdir_p!(export_dir)
+          File.write!(Path.join(export_dir, "screenshot.png"), "attachment")
+          send(self(), {:export_dir, export_dir})
+          {:ok, %{"test_modules" => []}}
+        end)
+
+        assert {:ok, _} = XCResultProcessor.process_local(to_string(fixture_zip))
+        assert_received {:export_dir, export_dir}
+        refute File.exists?(export_dir), "#{shape} left its attachments at #{export_dir}"
+      end
     end
 
     @tag :tmp_dir
