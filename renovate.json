@@ -27,6 +27,13 @@
       "transformTemplates": [
         "{\"sourceUrl\": \"https://github.com/actions/runner\", \"releases\": [$[draft = false and prerelease = false].($version := $substringAfter(tag_name, \"v\"); $digest := assets[name = \"actions-runner-osx-arm64-\" & $version & \".tar.gz\"].digest; {\"version\": $version, \"releaseTimestamp\": published_at, \"digest\": $digest ? $substringAfter($digest, \"sha256:\")})]}"
       ]
+    },
+    "actions-runner-linux-x64": {
+      "description": "The same releases with the SHA-256 of the linux-x64 archive, for the Linux runner image. A release whose archive has no digest yet gets no update.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/actions/runner/releases?per_page=30",
+      "transformTemplates": [
+        "{\"sourceUrl\": \"https://github.com/actions/runner\", \"releases\": [$[draft = false and prerelease = false].($version := $substringAfter(tag_name, \"v\"); $digest := assets[name = \"actions-runner-linux-x64-\" & $version & \".tar.gz\"].digest; {\"version\": $version, \"releaseTimestamp\": published_at, \"digest\": $digest ? $substringAfter($digest, \"sha256:\")})]}"
+      ]
     }
   },
   "customManagers": [
@@ -41,10 +48,10 @@
     },
     {
       "customType": "regex",
-      "description": "ARG-based version pins in the Linux runner image (actions/runner, kubectl, helm, gh). Bumps land as `fix(linux-runner-image): …` commits which linux-runner-image-release.yml picks up to rebuild the image and push a new `linux-runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
+      "description": "ARG-based version pins in the Linux runner image (actions/runner, kubectl, helm, gh). RUNNER_SHA256 moves with RUNNER_VERSION, as in the macOS runner image. Bumps land as `fix(linux-runner-image): …` commits which linux-runner-image-release.yml picks up to rebuild the image and push a new `linux-runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
       "fileMatch": ["^infra/linux-runner-image/Dockerfile$"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+ARG\\s+[A-Z_]+=(?<currentValue>[^\\s]+)"
+        "# renovate: datasource=(?<datasource>[a-z0-9.-]+) depName=(?<depName>[^\\s]+)\\s+ARG\\s+[A-Z_]+=(?<currentValue>[^\\s]+)(?:\\s+ARG RUNNER_ARCH=x64\\n(?:#[^\\n]*\\n)+ARG RUNNER_SHA256=(?<currentDigest>[a-f0-9]{64}))?"
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
     },
@@ -230,7 +237,7 @@
       "commitMessagePrefix": "chore(linux-runner-image):"
     },
     {
-      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow. Not automerged: each bump also needs the SHA-256 ARGs next to the version updated from the release's published checksums, or the image build fails the checksum before anything is installed.",
+      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow. Not automerged: the actions/runner bump carries its new SHA-256 for a person to check against the release notes; each other bump needs the SHA-256 ARGs next to the version updated from the release's published checksums, or the image build fails the checksum before anything is installed.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
       "matchPackageNames": ["actions/runner", "kubernetes/kubernetes", "helm/helm", "cli/cli"],

@@ -306,11 +306,13 @@ SHA-256 pinned in the Dockerfile before it is unpacked or run
 (actions/runner, kubectl, helm, gh, the Android command-line tools, the
 Docker apt key, and the Buildkite and Bitrise agents); apt packages and
 the SDK packages sdkmanager installs are checked by apt's signatures and
-sdkmanager's repository manifest. Renovate does not update those pins, so
-its version bumps are not automerged: update each `*_SHA256*` ARG next
-to the bumped version from the release's published checksums before
-merging. A missing update fails the build at `sha256sum -c`. Base and
-builder images and the `# syntax=` frontend are pinned by digest.
+sdkmanager's repository manifest. Renovate updates `RUNNER_SHA256` with
+`RUNNER_VERSION`, in the same pull request as the macOS pins; compare it with
+the release notes before merging. It does not update the other pins, so for
+those update each `*_SHA256*` ARG next to the bumped version from the
+release's published checksums. No bump is automerged. A missing update fails
+the build at `sha256sum -c`. Base and builder images and the `# syntax=`
+frontend are pinned by digest.
 Land a change to these checks as `fix(linux-runner-image)`: a `chore`
 commit cuts no release, so the fleet keeps running the previous image.
 

@@ -15,19 +15,20 @@
 # launchd or tart-kubelet env-share dance.
 #
 # Renovate opens RUNNER_VERSION bumps via `renovate.json` config
-# matching the same pattern as the macOS image; each one needs
-# RUNNER_SHA256 updated with it.
+# matching the same pattern as the macOS image; each one carries the
+# new RUNNER_SHA256.
 
 # Global scope: `FROM base-${OS_VERSION}` below only sees ARGs declared
 # before the first FROM.
 ARG OS_VERSION=ubuntu-24.04
 # The actions/runner release the `agent` and `runner` stages install.
-# renovate: datasource=github-releases depName=actions/runner
+# renovate: datasource=custom.actions-runner-linux-x64 depName=actions/runner
 ARG RUNNER_VERSION=2.337.0
 ARG RUNNER_ARCH=x64
 # SHA-256 of actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz, from the
-# release notes (GitHub also records it as the asset's digest). A version
-# bump has to carry it: the archive is checked before it is unpacked.
+# release notes (GitHub also records it as the asset's digest). The archive
+# is checked against it before it is unpacked. Renovate updates it with the
+# version: its regex reads from RUNNER_VERSION to here, so keep them together.
 ARG RUNNER_SHA256=70920811a4f8ad4328818682bca5c6469c1c942fab52448868071d0063816613
 
 FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS runner-shell-agent-builder
