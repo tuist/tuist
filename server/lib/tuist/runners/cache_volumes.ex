@@ -626,10 +626,11 @@ defmodule Tuist.Runners.CacheVolumes do
     end
   end
 
-  # The GitHub job a live runner Pod on node executes, for its Actions cache.
+  # The GitHub job a live runner Pod on node executes, and the Pod's platform,
+  # for its Actions cache.
   def running_github_job(pod, node) when is_binary(pod) and is_binary(node) do
     case executing_job(pod, node) do
-      {:ok, %WorkflowJob{provider: "github"} = job, _platform} -> {:ok, job}
+      {:ok, %WorkflowJob{provider: "github"} = job, platform} -> {:ok, job, platform}
       {:error, :pending} -> {:error, :pending}
       _ -> {:error, :unavailable}
     end

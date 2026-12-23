@@ -412,8 +412,9 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account's GitHub Actions jobs on Linux runners use the cache the
-  runner hosts serve (`Tuist.Runners.ActionsCache`) instead of GitHub's.
+  Whether the account's GitHub Actions jobs use the cache the runner hosts serve
+  (`Tuist.Runners.ActionsCache`) instead of GitHub's. macOS jobs also need
+  `runner_macos_actions_cache_enabled?/2`.
   Production requires the `:runner_actions_cache` flag for the account during
   the rollout; other environments default to enabled.
   """
@@ -422,6 +423,22 @@ defmodule Tuist.FeatureFlags do
       :runner_actions_cache,
       account,
       Environment.env() != :prod or flag_enabled?(:runner_actions_cache, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's jobs on macOS runners may use the runner hosts' GitHub
+  Actions cache, on top of `runner_actions_cache_enabled?/2`. A Mac tells its VMs
+  apart by an address a sibling VM can take, so production requires the
+  `:runner_macos_actions_cache` flag until every Mac pins those addresses
+  (tart-kubelet's `--vm-network-guard=enforce`). Other environments default to
+  enabled.
+  """
+  def runner_macos_actions_cache_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_macos_actions_cache,
+      account,
+      Environment.env() != :prod or flag_enabled?(:runner_macos_actions_cache, account, flags)
     )
   end
 

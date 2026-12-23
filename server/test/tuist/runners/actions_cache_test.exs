@@ -57,7 +57,7 @@ defmodule Tuist.Runners.ActionsCacheTest do
   end
 
   # A running job on `pod` whose workflow run GitHub reports as `run`.
-  defp running(%{account: account, runs: runs}, pod, run) do
+  defp running(%{account: account, runs: runs}, pod, run, platform \\ :linux) do
     run_id = System.unique_integer([:positive])
     job_id = System.unique_integer([:positive])
 
@@ -80,7 +80,7 @@ defmodule Tuist.Runners.ActionsCacheTest do
       fleet_name: "linux",
       pod_name: pod,
       node_name: "node",
-      platform: :linux,
+      platform: platform,
       vcpus: 2,
       memory_gb: 8,
       billing_multiplier: 10_000,
@@ -312,6 +312,38 @@ defmodule Tuist.Runners.ActionsCacheTest do
                )
 
       assert {:error, :unavailable} = ActionsCache.enabled(%{"pod_name" => "nobody", "node_name" => "node"})
+    end
+
+    test "in production a Mac serves only accounts with the macOS flag, and Linux hosts serve the rest as before", ctx do
+      other = Map.put(ctx, :account, AccountsFixtures.account_fixture())
+      linux = running(other, "pod-linux", push("main"))
+      mac = running(other, "pod-mac", push("main"), :macos)
+      allowed = running(ctx, "pod-allowed-mac", push("main"), :macos)
+      save(linux, "deps")
+
+      stub(Environment, :env, fn -> :prod end)
+
+      stub(FunWithFlags, :enabled?, fn
+        :runner_actions_cache, _ -> true
+        :runner_macos_actions_cache, [for: %Account{id: id}] -> id == ctx.account.id
+      end)
+
+      params = fn pod -> %{"pod_name" => pod, "node_name" => "node"} end
+      entry = fn pod, key -> Map.merge(params.(pod), %{"key" => key, "version" => @version}) end
+
+      assert {:ok, true} = ActionsCache.enabled(params.(linux))
+      assert {:ok, %{key: "deps"}} = ActionsCache.lookup(entry.(linux, "deps"))
+      save(linux, "saved-in-production")
+
+      assert {:ok, false} = ActionsCache.enabled(params.(mac))
+      assert {:error, :unavailable} = ActionsCache.lookup(entry.(mac, "deps"))
+
+      assert {:error, :unavailable} =
+               ActionsCache.reserve(Map.put(entry.(mac, "other"), "id", Ecto.UUID.generate()))
+
+      assert {:ok, true} = ActionsCache.enabled(params.(allowed))
+      save(allowed, "deps")
+      assert restore(allowed, "deps") == "deps"
     end
   end
 

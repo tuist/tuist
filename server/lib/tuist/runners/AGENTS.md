@@ -218,7 +218,9 @@ and tart-kubelet call it.
   cache. Lookups only match entries the node's site can read. An entry commits
   only once its store holds the object.
 - Production serves an account only with `:runner_actions_cache`
-  (`FeatureFlags.runner_actions_cache_enabled?/1`). `enabled/1` answers the
+  (`FeatureFlags.runner_actions_cache_enabled?/1`), and its macOS jobs only with
+  `:runner_macos_actions_cache` too, until the Macs' VM network guard enforces
+  (`infra/tart-kubelet/AGENTS.md`). `enabled/1` answers the
   host's health check per job, so a job without it keeps GitHub's cache; lookup
   and reserve refuse it too. Gate there, never in lookup alone: a job sent to
   the mirror and refused would miss instead of restoring from GitHub.
