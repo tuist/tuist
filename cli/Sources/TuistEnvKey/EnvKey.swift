@@ -469,6 +469,10 @@ public enum EnvKey: String, CaseIterable {
 
     case registrySetUpPath = "TUIST_REGISTRY_SETUP_PATH"
 
+    // SETUP CACHE
+
+    case setupCacheKeepRunning = "TUIST_SETUP_CACHE_KEEP_RUNNING"
+
     // AUTH
 
     case authPath = "TUIST_AUTH_PATH"

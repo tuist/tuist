@@ -303,9 +303,16 @@ See the <.localized_link href="/guides/integrations/continuous-integration">Cont
 
 #### Runners that keep their state between jobs {#persistent-runners}
 
-The cache service that `tuist setup cache` starts keeps running after the job ends. When the job authenticates with `TUIST_TOKEN` (or the deprecated `TUIST_CONFIG_TOKEN`), the service keeps that token in its LaunchAgent configuration and its environment, so any later job that runs as the same macOS user can read it. Runners that are discarded after each job, such as Tuist and GitHub-hosted runners, aren't affected.
+When a job authenticates with `TUIST_TOKEN` (or the deprecated `TUIST_CONFIG_TOKEN`), the cache service that `tuist setup cache` starts keeps that token in its LaunchAgent configuration and its environment. While the service runs, any job that runs as the same macOS user can read it. Runners that are discarded after each job, such as Tuist and GitHub-hosted runners, aren't affected.
 
-On a self-hosted Mac that runs more than one job, stop the service at the end of every job that sets the token, even when the job fails. For example, in GitHub Actions:
+**On self-hosted GitHub Actions runners**, from Tuist 4.222.0, the service stops by itself when the job ends, even when the job fails or is cancelled. It removes its LaunchAgent within seconds, spends up to two minutes finishing pending uploads, and then exits. Until it exits, the token is still in its environment. When several jobs share the service, it stops after the last one that ran `tuist setup cache`. A macOS user has one cache service, so a job that sets up the cache with a token also replaces, and then stops, a service that you or another job set up earlier for the same user.
+
+> [!WARNING]
+> **Run `tuist setup cache` in every job**
+>
+> If you ran `tuist setup cache` once with a token, in one job, and relied on the service in later jobs, those jobs now build with only their local cache. Add `tuist setup cache` to each job that uses the cache. To keep the service running after the job instead, pass `--keep-running` or set `TUIST_SETUP_CACHE_KEEP_RUNNING=1` in every job that runs `tuist setup cache` with a token. The token then stays readable by later jobs until you run `tuist teardown cache`.
+
+**On other CI providers, and with earlier versions of Tuist**, the service keeps running after the job. On a self-hosted Mac that runs more than one job, stop it at the end of every job that sets the token, with a step that also runs after a failure. For example, in GitHub Actions:
 
 ```yaml
       - run: tuist setup cache
@@ -314,13 +321,11 @@ On a self-hosted Mac that runs more than one job, stop the service at the end of
         run: tuist teardown cache
 ```
 
-On other providers, use the equivalent step that also runs after a failure. `tuist teardown cache` stops the service and removes its LaunchAgent, and doesn't need the token. Keep the following in mind:
+`tuist teardown cache` stops the service and removes its LaunchAgent, and doesn't need the token. It doesn't wait for uploads that are still in progress, and it leaves other running builds of the same macOS user with only their local cache. If the machine stops before the step runs, the token stays on it until you run `tuist teardown cache` there. The same applies to machines that already ran such jobs without this step.
 
-- Uploads continue in the background after a build, and teardown doesn't wait for them. Unfinished uploads stay on disk and are sent after the next `tuist setup cache` on that machine, unless the compilation cache store is deleted or more than an hour has passed.
-- All jobs that run as the same macOS user share one service, so stopping it leaves other running builds with only their local cache. If a Mac runs several jobs at the same time, give each runner its own macOS user.
-- If the runner stops or loses power before the step runs, the token stays on the machine until you run `tuist teardown cache` there. The same applies to machines that already ran such jobs without this step.
+In both cases, uploads that don't finish stay on disk and are sent after the next `tuist setup cache` on that machine, unless the compilation cache store is deleted or more than an hour has passed.
 
-Don't run jobs you don't trust, such as pull requests from forks, as the same macOS user as jobs that have secrets. Use a runner that is discarded after each job for them. If untrusted jobs already ran on such a machine, revoke the token and create a new one.
+If a Mac runs several jobs at the same time, give each runner its own macOS user. Don't run jobs you don't trust, such as pull requests from forks, as the same macOS user as jobs that have secrets. Use a runner that is discarded after each job for them. If untrusted jobs already ran on such a machine, revoke the token and create a new one.
 
 Where your CI provider supports it, prefer <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link>. Its sessions are also stored on the machine, but expire within an hour. Give account tokens only the scopes and projects the job needs, and an expiration date.
 

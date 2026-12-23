@@ -5243,6 +5243,48 @@ impl Proxy {
         }
     }
 
+    /// Finishes every upload this machine still owes, then waits for requests
+    /// being handled, both within `budget`. Returns how many uploads are left, or
+    /// `None` when the work did not return in time.
+    pub fn finish_uploads(&'static self, budget: Duration) -> Option<usize> {
+        let deadline = Instant::now() + budget;
+        finish_within("cas-finish-uploads", budget + DRAIN_ANSWER_GRACE, move || {
+            let paths: Vec<(String, String)> = self
+                .path_instance
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(cas_path, instance)| (cas_path.clone(), instance.clone()))
+                .collect();
+            // Queued together before waiting on any, so a path that cannot
+            // publish does not use up the budget before the others are tried.
+            let mut owed = 0;
+            let mut publishable = Vec::new();
+            for (cas_path, instance) in paths {
+                let refused = self.current_remote(&instance).is_some_and(|remote| {
+                    remote.publication_gate() != reapi::PublicationGate::Open
+                });
+                if refused {
+                    owed += spool_records(&cas_path);
+                } else {
+                    self.sweep_path(&cas_path, &instance, Sweep::Everything);
+                    publishable.push((cas_path, instance));
+                }
+            }
+            for (cas_path, instance) in publishable {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                owed += self.drain_publications(&cas_path, Some(&instance), remaining);
+            }
+            while Instant::now() < deadline
+                && (self.requests.in_flight.load(Ordering::Acquire) != 0
+                    || self.requests.control_in_flight.load(Ordering::Acquire) != 0)
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            owed
+        })
+    }
+
     /// The instance a drain routes to, WITHOUT going through `resolve_instance`.
     /// That one is the seam where "a project is being built on this machine" is
     /// known, and it acts on the transition (trunk ingestion, registry persist).
@@ -7872,6 +7914,34 @@ mod tests {
         );
 
         assert_eq!(remaining, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A path that cannot publish must not use up the budget of the others, and
+    /// what it leaves behind has to be reported.
+    #[test]
+    fn finishing_uploads_covers_every_path_when_one_cannot_publish() {
+        let (dir, registry) = drain_fixture("finish");
+        let proxy = proxy_with_publisher(registry, |record_path| {
+            if !record_path.contains("/stuck/") {
+                remove_record(record_path);
+            }
+        });
+        for name in ["a", "stuck", "z"] {
+            let spool = dir.join(name).join("tuist-spool");
+            std::fs::create_dir_all(&spool).expect("spool");
+            std::fs::write(spool.join("1234-0"), b"record").expect("record");
+            proxy
+                .path_instance
+                .lock()
+                .unwrap()
+                .insert(dir.join(name).to_string_lossy().into_owned(), "tuist/mastodon".into());
+        }
+
+        assert_eq!(proxy.finish_uploads(Duration::from_secs(1)), Some(1));
+        for (name, owed) in [("a", 0), ("stuck", 1), ("z", 0)] {
+            assert_eq!(spool_records(&dir.join(name).to_string_lossy()), owed, "{name}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

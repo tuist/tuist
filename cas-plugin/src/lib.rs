@@ -24,6 +24,7 @@ pub mod certificate_trust;
 #[cfg(test)]
 mod certificate_trust_tests;
 pub mod endpoint;
+pub mod job_end;
 pub mod proxy;
 pub mod proxy_failure;
 pub mod proxy_proto;

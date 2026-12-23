@@ -17,6 +17,7 @@
 //!   by shelling out to the CLI; the CLI owns keychain + refresh.
 //! - TUIST_CAS_PROXY_REGISTRY: path to persist the cas_path->instance map
 //!   (default: alongside the socket)
+//! - TUIST_CAS_JOBS_FILE: the CI jobs to stop after (see job_end.rs)
 //! - TUIST_CAS_UPSTREAM_PLUGIN: path to libToolchainCASPlugin.dylib
 //! - TUIST_CAS_LOG: append stats/diagnostics
 //! - TUIST_CAS_CLASSICAL_KEY_EXCHANGE: `1` offers Kura only classical TLS
@@ -352,6 +353,15 @@ fn main() {
         std::thread::sleep(tuist_cas_plugin::proxy::ENDPOINT_RESOLUTION_TICK);
         proxy.refresh_endpoint();
     });
+
+    // Not before the socket is bound: a proxy that lost it to another one must
+    // not remove that one's agent.
+    if let Some(jobs_file) = std::env::var_os(tuist_cas_plugin::job_end::JOBS_FILE_ENV) {
+        std::thread::spawn(move || {
+            tuist_cas_plugin::job_end::stop_when_jobs_end(proxy, std::path::Path::new(&jobs_file));
+            std::process::exit(0);
+        });
+    }
 
     let policy = format!(
         "proxy certificate_policy={} key_exchange={} pid={}",

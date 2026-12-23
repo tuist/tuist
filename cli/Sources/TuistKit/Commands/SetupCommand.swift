@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import TuistEnvKey
 
 public struct SetupCommand: AsyncParsableCommand {
     public init() {}
@@ -17,7 +18,10 @@ public struct SetupCommand: AsyncParsableCommand {
     }
 
     public func run() async throws {
-        try await SetupCacheCommandService().run(path: nil)
+        try await SetupCacheCommandService().run(
+            path: nil,
+            keepRunning: EnvKey.setupCacheKeepRunning.envValue() ?? false
+        )
         try await SetupInsightsCommandService().run()
     }
 }

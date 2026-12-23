@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import TuistEnvKey
 
 struct SetupCacheCommand: AsyncParsableCommand {
     static var configuration: CommandConfiguration {
@@ -17,9 +18,16 @@ struct SetupCacheCommand: AsyncParsableCommand {
     )
     var path: String?
 
+    @Flag(
+        help: "Keep the cache service running, with the TUIST_TOKEN it was given, after a self-hosted GitHub Actions job ends. By default it stops with the job. Use it when later jobs rely on this setup without running it themselves.",
+        envKey: .setupCacheKeepRunning
+    )
+    var keepRunning: Bool = false
+
     func run() async throws {
         try await SetupCacheCommandService().run(
-            path: path
+            path: path,
+            keepRunning: keepRunning
         )
     }
 }

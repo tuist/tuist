@@ -105,6 +105,7 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
     private let xcodeController: XcodeControlling
     private let cacheDaemonStartupTimeout: Duration
     private let installationStore: XcodeCacheInstallationStoring
+    private let jobStore: CacheProxyJobStoring
     private let tuistVersion: String
 
     private var usesManagedLauncher: Bool {
@@ -128,6 +129,7 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
         xcodeController: XcodeControlling = XcodeController.current,
         cacheDaemonStartupTimeout: Duration = .seconds(10),
         installationStore: XcodeCacheInstallationStoring? = nil,
+        jobStore: CacheProxyJobStoring = CacheProxyJobStore(),
         tuistVersion: String = Constants.version
     ) {
         self.launchAgentService = launchAgentService
@@ -143,6 +145,7 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
         self.xcodeController = xcodeController
         self.cacheDaemonStartupTimeout = cacheDaemonStartupTimeout
         self.installationStore = installationStore ?? XcodeCacheInstallationStore(fileSystem: fileSystem)
+        self.jobStore = jobStore
         self.tuistVersion = tuistVersion
     }
 
@@ -343,7 +346,8 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
     }
 
     func run(
-        path: String?
+        path: String?,
+        keepRunning: Bool = false
     ) async throws {
         let path = try await Environment.current.pathRelativeToWorkingDirectory(path)
         let config = try await configLoader.loadConfig(path: path)
@@ -364,7 +368,8 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
         }
 
         let casPlugin = try await installCache(
-            config: config, fullHandle: fullHandle, path: path, serverURL: serverURL, networkTrusted: networkTrusted
+            config: config, fullHandle: fullHandle, path: path, serverURL: serverURL, networkTrusted: networkTrusted,
+            keepRunning: keepRunning
         )
 
         if try await manifestLoader.hasRootManifest(at: path) {
@@ -435,7 +440,8 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
         fullHandle: String,
         path: AbsolutePath,
         serverURL: URL,
-        networkTrusted: Bool
+        networkTrusted: Bool,
+        keepRunning: Bool
     ) async throws -> AbsolutePath? {
         let trunk = networkTrusted ? nil : await trunkBranch(fullHandle: fullHandle, serverURL: serverURL)
         let branch = await ciBranch(sourceRoot: path)
@@ -464,7 +470,9 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
                     onlyIfInstalled: false
                 )
             }
-            let started = try await installProxy(fullHandle: fullHandle, serverURL: serverURL, executable: executable)
+            let started = try await installProxy(
+                fullHandle: fullHandle, serverURL: serverURL, executable: executable, keepRunning: keepRunning
+            )
             // Managed plugins belong to the proxy that actually adopted the target,
             // not to setup's selected version. A current older proxy may still be draining.
             if !usesManagedLauncher {
@@ -552,9 +560,53 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
         """
     }
 
+    /// Records the self-hosted GitHub Actions job this runs in and returns the file
+    /// the proxy watches to stop once every recorded job has ended, or `nil` when it
+    /// should keep running.
+    ///
+    /// The agent holds the job's token, which any later job of the same user could
+    /// read from it. Without a token it holds nothing worth stopping for. The job is
+    /// recorded either way, because a job with a token may share this proxy and must
+    /// not stop it under this one.
+    ///
+    /// GitHub calls Tuist's own runners self-hosted too. Their machine is discarded
+    /// after the job, and its teardown (`dispatch-poll.sh`) still needs the proxy to
+    /// drain and prune the store, so the proxy must not stop by itself there.
+    private func recordJob(holdsToken: Bool, keepRunning: Bool) async throws -> AbsolutePath? {
+        let variables = Environment.current.variables
+        guard variables["GITHUB_ACTIONS"] == "true",
+              variables["RUNNER_ENVIRONMENT"] != "github-hosted",
+              variables["TUIST_RUNNER_DISPATCH_URL"] == nil
+        else { return nil }
+        guard let job = jobStore.currentJob() else {
+            if holdsToken, !keepRunning {
+                AlertController.current.warning(.alert(
+                    "The Xcode cache service keeps `TUIST_TOKEN` after this job ends, because the runner process of the job was not found. Run `tuist teardown cache` at the end of the job."
+                ))
+            }
+            return nil
+        }
+        let jobsFile = try await jobStore.record(
+            job,
+            launchAgent: Environment.current.homeDirectory.appending(
+                components: "Library", "LaunchAgents", "\(Environment.current.casProxyLaunchAgentLabel()).plist"
+            )
+        )
+        guard holdsToken, !keepRunning else { return nil }
+        Logger.current.info(
+            "The Xcode cache service stops when this job ends, so that later jobs can't read its `TUIST_TOKEN`. Jobs that use the cache have to run `tuist setup cache` themselves. To keep the service running instead, pass `--keep-running` or set `TUIST_SETUP_CACHE_KEEP_RUNNING=1`."
+        )
+        return jobsFile
+    }
+
     /// Installs the machine-wide CAS proxy: one launchd agent that
     /// multiplexes every project on the machine by instance.
-    private func installProxy(fullHandle: String, serverURL: URL, executable: AbsolutePath) async throws -> Bool {
+    private func installProxy(
+        fullHandle: String,
+        serverURL: URL,
+        executable: AbsolutePath,
+        keepRunning: Bool
+    ) async throws -> Bool {
         let accountHandle = fullHandle.split(separator: "/").first.map(String.init)
 
         let directory = Environment.current.casPluginInstallPath().parentDirectory
@@ -584,6 +636,13 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
                 .warning("Use `TUIST_TOKEN` environment variable instead of `TUIST_CONFIG_TOKEN` to authenticate on the CI")
             environmentVariables["TUIST_CAS_TOKEN"] = token
             environmentVariables[Constants.EnvironmentVariables.token] = token
+        }
+
+        if let jobsFile = try await recordJob(
+            holdsToken: environmentVariables["TUIST_CAS_TOKEN"] != nil,
+            keepRunning: keepRunning
+        ) {
+            environmentVariables["TUIST_CAS_JOBS_FILE"] = jobsFile.pathString
         }
 
         // The proxy runs as a launchd agent that does not inherit the caller's

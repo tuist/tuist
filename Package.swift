@@ -1201,6 +1201,7 @@ var targets: [Target] = [
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             "TuistCAS",
             "TuistEnvironment",
+            "TuistEnvironmentTesting",
             "TuistProcess",
             "TuistServer",
             "TuistTesting",

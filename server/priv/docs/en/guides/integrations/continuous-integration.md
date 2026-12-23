@@ -49,7 +49,7 @@ For multi-worker suites, follow <.localized_link href="/guides/features/test-sha
 > [!WARNING]
 > **Self-hosted Macs that run more than one job**
 >
-> When a job sets `TUIST_TOKEN`, the service that `tuist setup cache` starts keeps the token after the job ends, where later jobs of the same macOS user can read it. Run `tuist teardown cache` at the end of each of those jobs, even when they fail, as described in <.localized_link href="/guides/features/cache/xcode-cache#persistent-runners">Runners that keep their state between jobs</.localized_link>.
+> When a job sets `TUIST_TOKEN`, the service that `tuist setup cache` starts holds the token, where other jobs of the same macOS user can read it. On self-hosted GitHub Actions runners, from Tuist 4.222.0, the service stops when the job ends, so run `tuist setup cache` in every job. On other providers, and with earlier versions of Tuist, run `tuist teardown cache` at the end of each of those jobs, even when they fail. See <.localized_link href="/guides/features/cache/xcode-cache#persistent-runners">Runners that keep their state between jobs</.localized_link>.
 
 ### GitHub Actions {#github-actions}
 
