@@ -310,8 +310,25 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       conn: conn,
       organization: org
     } do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+
+      org =
+        org
+        |> Ecto.Changeset.change(sso_provider: :google, sso_organization_id: "scimusers-example.com")
+        |> Tuist.Repo.update!()
+
       {:ok, user} = SCIM.provision_user(org, %{user_name: "before-rename@scimusers-example.com"})
-      {:ok, _} = Accounts.record_mailbox_proof(user)
+
+      # Signing in through the organization's own Google provider proves the address.
+      {:ok, _} =
+        Accounts.link_oauth_identity_by_email(user, %{
+          provider: :google,
+          id_in_provider: "before-rename-google-id",
+          provider_organization_id: "scimusers-example.com"
+        })
+
+      assert Accounts.get_user_by_id(user.id).email_verified_at
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("after-rename@scimusers-example.com"))
 

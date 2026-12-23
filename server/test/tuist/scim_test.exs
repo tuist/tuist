@@ -6,7 +6,9 @@ defmodule Tuist.SCIMTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.UserToken
   alias Tuist.Authorization
+  alias Tuist.Environment
   alias Tuist.SCIM
   alias Tuist.SCIM.Workers.AttachmentNotifierWorker
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -695,6 +697,154 @@ defmodule Tuist.SCIMTest do
 
     test "get_user/2 returns not_found for a non-integer id", %{organization: org} do
       assert {:error, :not_found} = SCIM.get_user(org, "not-an-id")
+    end
+  end
+
+  describe "accounts claimed by their owner" do
+    setup do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      stub(Environment, :skip_email_confirmation?, fn -> false end)
+
+      organization =
+        organization_fixture(
+          sso_provider: :okta,
+          sso_organization_id: "https://idp.scim-claims.example",
+          oauth2_client_id: "client",
+          oauth2_client_secret: "secret",
+          oauth2_authorize_url: "https://idp.scim-claims.example/authorize",
+          oauth2_token_url: "https://idp.scim-claims.example/token",
+          oauth2_user_info_url: "https://idp.scim-claims.example/userinfo"
+        )
+
+      {:ok, user} = SCIM.provision_user(organization, %{user_name: "owner@scim-elsewhere.example"})
+
+      identity = %{
+        provider: :okta,
+        id_in_provider: "early-subject",
+        provider_organization_id: organization.sso_organization_id,
+        organization_id: organization.id
+      }
+
+      %{organization: organization, user: Repo.reload!(user), identity: identity}
+    end
+
+    test "aren't attached again by an identity the organization linked before the claim", %{
+      organization: organization,
+      user: user,
+      identity: identity
+    } do
+      {:ok, _} = Accounts.link_oauth_identity_by_email(user, identity)
+      {:ok, _} = SCIM.deactivate_user(organization, user.id)
+      {:ok, _} = Accounts.link_oauth_identity_by_email(user, %{provider: :github, id_in_provider: "owner"})
+
+      assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: user.email})
+      refute Accounts.belongs_to_organization?(user, organization)
+    end
+
+    test "stay claimed after the identity that proved the address is unlinked", %{
+      organization: organization,
+      user: user
+    } do
+      {:ok, _} = SCIM.deactivate_user(organization, user.id)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_by_email(user, %{
+          provider: :google,
+          id_in_provider: "owner",
+          provider_organization_id: "scim-elsewhere.example"
+        })
+
+      # Leaving a Google organization unlinks the member's Google identity.
+      employer = organization_fixture(sso_provider: :google, sso_organization_id: "scim-elsewhere.example")
+      :ok = Accounts.add_user_to_organization(user, employer)
+      :ok = Accounts.remove_user_from_organization(user, employer)
+
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:google, "owner")
+      refute SCIM.managed_only_by?(Repo.reload!(user), organization)
+      assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: user.email})
+
+      # Switching to a Google domain of its own doesn't make the proof its own.
+      organization =
+        organization
+        |> Ecto.Changeset.change(sso_provider: :google, sso_organization_id: "scim-attacker.example")
+        |> Repo.update!()
+
+      assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: user.email})
+    end
+
+    test "stay managed by a Google organization whose own provider proved the address" do
+      organization =
+        organization_fixture(
+          sso_provider: :google,
+          sso_organization_id: "scim-google.example",
+          sso_automatic_enrollment: true
+        )
+
+      {:ok, user} = SCIM.provision_user(organization, %{user_name: "employee@scim-google.example"})
+
+      sign_in = fn ->
+        {:ok, _} =
+          Accounts.link_oauth_identity_by_email(Repo.reload!(user), %{
+            provider: :google,
+            id_in_provider: "employee",
+            provider_organization_id: "scim-google.example"
+          })
+      end
+
+      sign_in.()
+      assert Repo.reload!(user).email_verified_at
+      # Deprovisioning unlinks the identity; the organization can still add them back.
+      {:ok, _} = SCIM.deactivate_user(organization, user.id)
+      assert {:ok, _} = SCIM.provision_user(organization, %{user_name: user.email})
+      sign_in.()
+
+      assert {:ok, %{email: "renamed@scim-google.example"}} =
+               SCIM.replace_user(organization, user.id, %{user_name: "renamed@scim-google.example"})
+    end
+
+    test "with a personal Google account aren't managed by a Google organization without a domain", %{
+      organization: organization,
+      user: user
+    } do
+      {:ok, _} =
+        Accounts.link_oauth_identity_by_email(user, %{
+          provider: :google,
+          id_in_provider: "personal",
+          provider_organization_id: nil
+        })
+
+      # As for someone who claimed the account before proofs were recorded.
+      user |> Repo.reload!() |> Ecto.Changeset.change(email_verified_at: nil) |> Repo.update!()
+
+      organization =
+        organization |> Ecto.Changeset.change(sso_provider: :google, sso_organization_id: nil) |> Repo.update!()
+
+      assert {:error, :email_not_managed} =
+               SCIM.replace_user(organization, user.id, %{user_name: "mailbox@scim-attacker.example"})
+    end
+
+    test "refuse a link the organization's provider started before the claim", %{user: user, identity: identity} do
+      {token, user_token} = UserToken.build_email_token(user, "reset_password")
+      Repo.insert!(user_token)
+      {:ok, _} = Accounts.reset_user_password(token, %{"password" => "owner StrongP@ss 2038"})
+
+      assert {:error, :email_changed} = Accounts.link_oauth_identity_by_email(user, identity)
+
+      assert {:error, :not_found} =
+               Accounts.get_oauth2_identity(:okta, "early-subject", identity.provider_organization_id)
+    end
+
+    test "can be attached and linked again while nobody claimed them", %{
+      organization: organization,
+      user: user,
+      identity: identity
+    } do
+      {:ok, _} = SCIM.deactivate_user(organization, user.id)
+
+      assert {:ok, %{id: id}} = SCIM.provision_user(organization, %{user_name: user.email})
+      assert id == user.id
+      assert Accounts.belongs_to_organization?(user, organization)
+      assert {:ok, _} = Accounts.link_oauth_identity_by_email(user, identity)
     end
   end
 

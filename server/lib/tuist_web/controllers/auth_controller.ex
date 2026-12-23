@@ -498,19 +498,18 @@ defmodule TuistWeb.AuthController do
          }) do
       {:ok, _oauth_identity} ->
         # The link may have proven the address and ended the account's
-        # earlier credentials, so sign in with the account as it is now.
-        log_in_linked_sso_user(
-          conn,
-          Accounts.get_user_by_id(existing_user.id),
-          invitation,
-          auth_params,
-          sso_organization,
-          return_to
-        )
+        # earlier credentials, so sign in with the account as it is now, unless
+        # its owner claimed it since and that ended the identity.
+        case Accounts.get_oauth2_identity(auth.provider, auth.uid, provider_organization_id) do
+          {:ok, %{user: user}} ->
+            log_in_linked_sso_user(conn, user, invitation, auth_params, sso_organization, return_to)
+
+          {:error, :not_found} ->
+            raise_account_changed()
+        end
 
       {:error, :email_changed} ->
-        raise UnauthorizedError,
-              dgettext("dashboard", "Your account changed while you were signing in. Please try again.")
+        raise_account_changed()
 
       {:error, :email_not_proven} ->
         refuse_unproven_link(conn, existing_user, auth)
@@ -519,6 +518,11 @@ defmodule TuistWeb.AuthController do
       {:error, :sso_issuer_released} ->
         raise_sso_unauthorized(:expired_session)
     end
+  end
+
+  defp raise_account_changed do
+    raise UnauthorizedError,
+          dgettext("dashboard", "Your account changed while you were signing in. Please try again.")
   end
 
   defp refuse_unproven_link(conn, existing_user, auth) do

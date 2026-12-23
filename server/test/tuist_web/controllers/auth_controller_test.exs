@@ -2017,6 +2017,67 @@ defmodule TuistWeb.AuthControllerTest do
       assert_raise UnauthorizedError, fn -> sso_callback(conn, organization) end
     end
 
+    for claim <- [:github_sign_in, :password_reset] do
+      test "ends an identity linked before the address's owner claimed the account by #{claim}" do
+        stub(Environment, :tuist_hosted?, fn -> true end)
+        stub(Environment, :skip_email_confirmation?, fn -> false end)
+        it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+        organization = custom_provider_organization(creator: it_lead)
+        email = "early-link@authctl-elsewhere.example"
+        {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: email})
+        stub_sso_userinfo("early-link", email)
+        linked = sso_callback(build_conn(), organization)
+        assert Accounts.get_user_by_session_token(get_session(linked, :user_token)).id == provisioned.id
+
+        claim_account(unquote(claim), provisioned)
+
+        # Still a member, the account can't be entered through the organization's provider.
+        stub_sso_userinfo("early-link", email)
+        refused = sso_callback(build_conn(), organization)
+        assert redirected_to(refused) == "/users/log_in"
+        refute get_session(refused, :user_token)
+      end
+    end
+
+    test "doesn't sign in when the owner claims the account right after the provider linked it" do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: it_lead)
+      email = "raced@authctl-elsewhere.example"
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: email})
+
+      expect(Accounts, :link_oauth_identity_by_email, fn user, attrs ->
+        linked = call_original(Accounts, :link_oauth_identity_by_email, [user, attrs])
+        claim_account(:password_reset, provisioned)
+        linked
+      end)
+
+      stub_sso_userinfo("raced", email)
+      assert_raise UnauthorizedError, fn -> sso_callback(build_conn(), organization) end
+    end
+
+    test "links the organization's provider again once the owner who claimed the account confirms it" do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      stub(Environment, :skip_email_confirmation?, fn -> false end)
+      it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: it_lead)
+      email = "employee@authctl-elsewhere.example"
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: email})
+      stub_sso_userinfo("employee", email)
+      assert build_conn() |> sso_callback(organization) |> get_session(:user_token)
+
+      # The employee also signs in with GitHub, then returns to the organization's provider.
+      session_token = claim_account(:github_sign_in, provisioned)
+      stub_sso_userinfo("employee", email)
+      confirm = sso_callback(build_conn(), organization, %{user_token: session_token})
+      assert redirected_to(confirm) == "/auth/sso/link"
+      confirm |> recycle() |> post("/auth/sso/link") |> redirected_to()
+
+      stub_sso_userinfo("employee", email)
+      signed_in = sso_callback(build_conn(), organization)
+      assert Accounts.get_user_by_session_token(get_session(signed_in, :user_token)).id == provisioned.id
+    end
+
     test "keeps signing in a deprovisioned account its SCIM created and nobody claimed", %{conn: conn} do
       it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
       organization = custom_provider_organization(creator: it_lead)
@@ -2293,6 +2354,25 @@ defmodule TuistWeb.AuthControllerTest do
     conn.resp_cookies
     |> Enum.filter(fn {_name, cookie} -> is_integer(cookie[:max_age]) and cookie.max_age > 0 end)
     |> Enum.reduce(build_conn(), fn {name, cookie}, conn -> put_req_cookie(conn, name, cookie.value) end)
+  end
+
+  defp claim_account(:github_sign_in, user) do
+    conn =
+      build_conn()
+      |> Map.put(:secret_key_base, TuistWeb.Endpoint.config(:secret_key_base))
+      |> init_test_session(%{})
+      |> assign(:ueberauth_auth, github_auth("owner-#{user.id}", user.email))
+      |> TuistWeb.AuthController.callback(%{})
+
+    session_token = get_session(conn, :user_token)
+    assert Accounts.get_user_by_session_token(session_token).id == user.id
+    session_token
+  end
+
+  defp claim_account(:password_reset, user) do
+    {token, user_token} = Accounts.UserToken.build_email_token(user, "reset_password")
+    Repo.insert!(user_token)
+    {:ok, _} = Accounts.reset_user_password(token, %{"password" => "owner StrongP@ss 2038"})
   end
 
   defp github_auth(uid, email) do

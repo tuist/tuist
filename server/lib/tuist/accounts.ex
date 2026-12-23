@@ -1235,7 +1235,9 @@ defmodule Tuist.Accounts do
   (`record_mailbox_proof/1`), which on an account that could become an
   operator ends the credentials set up before it. Returns
   `{:error, :email_changed}` when the account's address changed since `user`
-  was read.
+  was read, or, for a custom provider and an account SCIM created, when its
+  password did: the caller trusted the provider for the account as it read it,
+  and an owner who claimed the account meanwhile changed or cleared the password.
   """
   def link_oauth_identity_by_email(%User{} = user, attrs) do
     result =
@@ -1250,7 +1252,7 @@ defmodule Tuist.Accounts do
         locked = Repo.one!(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE"))
 
         cond do
-          locked.email != user.email ->
+          locked.email != user.email or claimed_since_read?(locked, user, attrs.provider) ->
             Repo.rollback(:email_changed)
 
           not is_nil(locked.confirmed_at) and not email_proven_for_provider_link?(locked, attrs.provider) ->
@@ -1268,6 +1270,11 @@ defmodule Tuist.Accounts do
 
     disconnect_revoked_sessions()
     result
+  end
+
+  defp claimed_since_read?(locked, user, provider) do
+    provider in [:okta, :oauth2] and not is_nil(locked.provisioned_by_organization_id) and
+      locked.encrypted_password != user.encrypted_password
   end
 
   # A global provider's sign-in proves the address. Any provider's sign-in
@@ -1323,10 +1330,14 @@ defmodule Tuist.Accounts do
   end
 
   def get_oauth2_identity(provider, id_in_provider, provider_organization_id) do
+    # One query, so the user is as it was while the identity was linked: a
+    # sign-in with it is refused once a mailbox proof revoked the identity.
     query =
       from(o in Oauth2Identity,
+        join: u in assoc(o, :user),
+        left_join: a in assoc(u, :account),
         where: o.provider == ^provider and o.id_in_provider == ^to_string(id_in_provider),
-        preload: [user: [:account]]
+        preload: [user: {u, account: a}]
       )
 
     query =

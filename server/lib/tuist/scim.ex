@@ -351,13 +351,22 @@ defmodule Tuist.SCIM do
   # the address is in its trusted login domain, or the user signed in through
   # its single sign-on provider. An account another organization's SCIM
   # created stays that organization's: attaching it would let this
-  # organization's provider sign in to it.
+  # organization's provider sign in to it. Deprovisioning can unlink a Google
+  # organization's identity and leave the proof its sign-in recorded, which
+  # must not keep the organization from adding the person back. That proof looks
+  # like any other, so it only counts at the organization's own Google domain.
   defp vouched_for?(%User{} = user, %Organization{} = organization) do
     managed_only_by?(user, organization) or
+      (own_google_domain?(organization, user.email) and unclaimed_outside?(user, organization)) or
       (user.provisioned_by_organization_id in [nil, organization.id] and
          (SSOLoginDomainTrust.trusted_for_email?(organization, user.email) or
             Accounts.belongs_to_sso_organization?(user, organization)))
   end
+
+  defp own_google_domain?(%Organization{sso_provider: :google, sso_organization_id: domain}, email)
+       when is_binary(domain), do: SSOLoginDomainTrust.email_domain(email) == String.downcase(domain)
+
+  defp own_google_domain?(_organization, _email), do: false
 
   defp create_provisioned_user(email, organization) do
     # Recorded so the organization's identity provider can link the
@@ -526,19 +535,28 @@ defmodule Tuist.SCIM do
 
   @doc """
   Whether `organization` created `user` and nobody has claimed it outside the
-  organization since: no password, no sign-in identity other than the
-  organization's own provider, no agent registration, and no other
-  organization. Someone who proved the address some other way owns the
-  account even if the organization created it first, so the organization may
-  then neither rename it nor link its provider to it.
+  organization since: no recorded proof of the address, no password, no
+  sign-in identity other than the organization's own provider, no agent
+  registration, and no other organization. Someone who proved the address some
+  other way owns the account even if the organization created it first, so the
+  organization may then neither rename it nor link its provider to it. The
+  recorded proof keeps it theirs after the identity that proved it is unlinked,
+  as leaving a Google organization does. Signing in through the organization's
+  own Google provider records a proof too, which claims nothing.
   """
-  def managed_only_by?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
+  def managed_only_by?(%User{} = user, %Organization{} = organization) do
+    unclaimed_outside?(user, organization) and
+      (is_nil(user.email_verified_at) or
+         (organization.sso_provider == :google and Accounts.belongs_to_sso_organization?(user, organization)))
+  end
+
+  defp unclaimed_outside?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
     organization_identity = {organization.sso_provider, organization.sso_organization_id}
 
     user.provisioned_by_organization_id == organization_id and not User.password_set?(user) and
       from(i in Oauth2Identity, where: i.user_id == ^user_id, select: {i.provider, i.provider_organization_id})
       |> Repo.all()
-      |> Enum.all?(&(&1 == organization_identity)) and
+      |> Enum.all?(&(&1 == organization_identity and is_binary(organization.sso_organization_id))) and
       not Repo.exists?(from(r in AgentRegistration, where: r.claimed_by_user_id == ^user_id)) and
       Enum.all?(Accounts.get_user_organization_accounts(user), &(&1.organization.id == organization_id))
   end
