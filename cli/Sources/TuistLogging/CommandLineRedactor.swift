@@ -215,10 +215,10 @@ public struct CommandLineRedactor: Sendable {
         let withoutValues = Set(values).subtracting(Self.harmlessValues).filter { $0.utf8.count >= 4 }
             .sorted { $0.count > $1.count }
             .reduce(message) { $0.replacingOccurrences(of: $1, with: placeholder) }
-        let withoutSecrets = Self.secretsInOutput.reduce(withoutValues) {
+        // Before the expressions, which can hide the text it looks for, but not the secret after it.
+        return Self.secretsInOutput.reduce(CredentialRedactor.redact(message: withoutValues)) {
             $0.replacingOccurrences(of: $1, with: "$1" + placeholder, options: .regularExpression)
         }
-        return CredentialRedactor.redact(message: withoutSecrets)
     }
 
     private func hideChildCommands(_ message: String) -> String {
