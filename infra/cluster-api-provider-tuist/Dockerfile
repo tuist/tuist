@@ -21,8 +21,6 @@
 #     tuist.dev/openssh=backport (controllers/linux/host_openssh.go).
 # One image, one URL pin in the chart, no separate release artifact.
 
-ARG ALPINE_VERSION=3.22
-
 # Tart releases the image carries, as <version>:<sha256 of tart.tar.gz>.
 # Every one of them can be installed in place on an existing Mac mini
 # (beside the version its running VMs use) by the host-config drift loop.
@@ -87,7 +85,7 @@ ARG OPENSSH_NOBLE_SOURCE=1:10.2p1-2ubuntu3.8
 ARG OPENSSH_NOBLE_REBUILD=~24.04.1tuist1
 ARG OPENSSH_NOBLE_SOURCE_SHA256S="5f83862e65677da1dcb509642feb14a55da88544283949a70d46eb1e2aef2d3d:openssh_10.2p1-2ubuntu3.8.dsc ccc42c0419937959263fa1dbd16dafc18c56b984c03562d2937ce56a60f798b2:openssh_10.2p1.orig.tar.gz 1ba81d3dc8061d6b128847030be6ce420230f81e74a9d7ababf7516a97073f51:openssh_10.2p1-2ubuntu3.8.debian.tar.xz"
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS manager-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS manager-builder
 
 # The operator's go.mod has `replace ../macos-host-bootstrap`, so both
 # modules land under /src for the build to resolve. We do not COPY
@@ -115,7 +113,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/rack-node-linux-amd64 ./cmd/rack-node
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS sandbox-tools-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS sandbox-tools-builder
 WORKDIR /src/sandbox-image
 COPY infra/sandbox-image ./
 RUN --mount=type=cache,target=/root/.cache/go-build \
@@ -126,7 +124,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/linux/sbx-macos ./cmd/sbx-macos && \
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/linux/sbx-worker ./cmd/sbx-worker
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS kubelet-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS kubelet-builder
 
 WORKDIR /src/tart-kubelet
 COPY infra/runner-cache /src/runner-cache
@@ -147,7 +145,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /out/tart-kubelet-darwin-arm64 ./cmd/tart-kubelet
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS log-shipper-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS log-shipper-builder
 
 WORKDIR /src
 COPY infra/macos-log-shipper ./
@@ -169,7 +167,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /out/tuist-log-shipper-darwin-arm64 ./cmd/tuist-log-shipper
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS host-sensors-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS host-sensors-builder
 
 WORKDIR /src
 COPY infra/macos-host-sensors ./
@@ -185,7 +183,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /out/tuist-host-sensors-darwin-arm64 ./cmd/tuist-host-sensors
 
 
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS tart-fetcher
+FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS tart-fetcher
 
 # Pin Tart at image build time. The asset URL pattern is stable:
 # https://github.com/openai/tart/releases/download/<version>/tart.tar.gz
@@ -213,7 +211,7 @@ RUN set -eu; \
     test -s "${TART_DEFAULT_VERSION}/tart.tar.gz"
 
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24 AS tailscale-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS tailscale-builder
 
 # Tailscale's open-source `tailscaled` variant — what Tailscale's own
 # docs designate as the headless-server path on macOS (see
@@ -261,7 +259,7 @@ RUN set -eu; \
 # The same build at TAILSCALE_NEXT_VERSION, on the Go its go.mod
 # requires (1.106 needs at least Go 1.27.4; the golang images refuse to fetch
 # another toolchain).
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS tailscale-next-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS tailscale-next-builder
 ARG TAILSCALE_NEXT_VERSION
 ARG TAILSCALE_NEXT_COMMIT
 RUN apk add --no-cache git
@@ -282,7 +280,7 @@ RUN set -eu; \
     gzip -n tailscale-darwin-arm64.tar
 
 
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
+FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS node-exporter-fetcher
 
 # Upstream's pre-built darwin/arm64 binary. Prometheus publishes
 # per-OS/arch tarballs (`node_exporter-<v>.darwin-arm64.tar.gz`)
@@ -359,7 +357,7 @@ RUN set -eu; \
     test "$(dpkg-deb -f /out/openssh-server_*.deb Version)" = "${version}"
 
 
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS netboot-fetcher
+FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS netboot-fetcher
 
 # iPXE on the firmware's network driver (snponly), which then fetches
 # everything else over HTTP, in the iPXE project's Secure Boot build: the

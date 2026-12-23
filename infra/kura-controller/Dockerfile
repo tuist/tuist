@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS builder
 WORKDIR /src
 COPY infra/kura-controller/go.mod infra/kura-controller/go.sum* ./
 RUN go mod download

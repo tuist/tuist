@@ -1,6 +1,6 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-FROM rust:1.94.1-bookworm AS builder
+FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS builder
 
 WORKDIR /app
 ENV CARGO_INCREMENTAL=0
@@ -19,7 +19,7 @@ RUN --mount=type=cache,id=codebase-search-target,target=/app/target,sharing=lock
     cargo build --release --locked && \
     cp target/release/tuist-codebase-search /usr/local/bin/tuist-codebase-search
 
-FROM debian:bookworm-slim AS source
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS source
 
 ARG TUIST_REVISION
 
@@ -37,7 +37,7 @@ RUN --mount=type=bind,from=certificate-trust,target=/certificate-trust apt-get u
     test "$(git -C /workspace rev-parse HEAD)" = "${TUIST_REVISION}" && \
     rm -rf /workspace/.git
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 ARG TUIST_REVISION
 
