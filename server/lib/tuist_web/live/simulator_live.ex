@@ -30,7 +30,9 @@ defmodule TuistWeb.SimulatorLive do
 
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
+  alias Tuist.Runners.Allowance
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.Sandboxes.Simulators
@@ -66,6 +68,10 @@ defmodule TuistWeb.SimulatorLive do
   @network_page 100
   # How often the Network tab asks the Mac for new requests while it shows.
   @network_poll_ms 2_000
+  # The share of a free account's minutes from which the page warns that its
+  # simulators will be paused, and how often it checks while open.
+  @minutes_warning_percent 80
+  @minutes_check_ms 60_000
 
   @impl true
   def mount(
@@ -100,7 +106,8 @@ defmodule TuistWeb.SimulatorLive do
           can_manage: false,
           can_capture: false,
           confirm_preview: nil,
-          capturing: false
+          capturing: false,
+          minutes_used: nil
         )
         |> load_artifacts()
     end
@@ -166,6 +173,7 @@ defmodule TuistWeb.SimulatorLive do
         network_exporting: false
       )
       |> load_activity(@activity_page)
+      |> check_minutes()
 
     if connected?(socket), do: Simulators.subscribe_activity(simulator)
 
@@ -448,6 +456,7 @@ defmodule TuistWeb.SimulatorLive do
   def handle_info(:poll_network, socket), do: {:noreply, socket |> assign(network_polling?: false) |> poll_network()}
 
   def handle_info(:poll_boot, socket), do: {:noreply, open_when_ready(socket)}
+  def handle_info(:check_minutes, socket), do: {:noreply, check_minutes(socket)}
   def handle_info(:poll_pause, %{assigns: %{state: :pausing}} = socket), do: {:noreply, stay_paused(socket)}
   def handle_info(:poll_pause, socket), do: {:noreply, socket}
 
@@ -766,10 +775,7 @@ defmodule TuistWeb.SimulatorLive do
       {:ok, %{state: :paused} = current} ->
         socket
         |> assign(state: :paused, simulator: current)
-        |> push_event("simulator-paused", %{
-          state: "paused",
-          message: dgettext("dashboard_sandboxes", "Paused. Its apps and data are saved.")
-        })
+        |> push_event("simulator-paused", %{state: "paused", message: paused_message(current)})
 
       # The save failed, which left it running on its Mac.
       {:ok, %{state: :ready} = current} ->
@@ -797,6 +803,32 @@ defmodule TuistWeb.SimulatorLive do
     |> assign(state: :booting, simulator: %{simulator | state: if(state == :paused, do: :resuming, else: state)})
     |> push_event("simulator-status", %{message: restore_message(state, seconds, socket.assigns.moving?)})
   end
+
+  # A free account's running iOS simulators are paused once it spends this
+  # month's free minutes (`Simulators.reap/0`), where pausing is on, so the
+  # page warns from @minutes_warning_percent of them used, checking again each
+  # minute while it is open. `minutes_used` is the share used, nil without a
+  # warning.
+  defp check_minutes(%{assigns: %{selected_account: account, simulator: simulator}} = socket) do
+    if connected?(socket), do: Process.send_after(self(), :check_minutes, @minutes_check_ms)
+    free = Allowance.free_monthly_minutes(:macos)
+
+    used =
+      with true <- simulator.platform == :ios and FeatureFlags.simulator_pausing_enabled?(account),
+           true <- Pricing.simulators_billing_started?() and free > 0,
+           left when is_integer(left) <- Allowance.minutes_left(account),
+           percent when percent >= @minutes_warning_percent <- div((free - left) * 100, free) do
+        percent
+      else
+        _ -> nil
+      end
+
+    assign(socket, minutes_used: used)
+  end
+
+  # Paused because the account's free minutes ran out, the row says so.
+  defp paused_message(%{error_code: "allowance_exhausted", error_message: message}) when is_binary(message), do: message
+  defp paused_message(_simulator), do: dgettext("dashboard_sandboxes", "Paused. Its apps and data are saved.")
 
   # The row says why only when trying again cannot help.
   defp restore_failure(%{error_message: message}) when is_binary(message), do: message

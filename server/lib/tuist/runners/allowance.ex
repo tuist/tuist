@@ -109,7 +109,14 @@ defmodule Tuist.Runners.Allowance do
   never blocked: going past the allowance is exactly what it is billed
   for.
   """
-  def exhausted?(%Account{} = account) do
+  def exhausted?(%Account{} = account), do: minutes_left(account) == 0
+
+  @doc """
+  The free minutes `account` has left this calendar month before
+  `exhausted?/1` holds, or nil when it is never cut off. See
+  `minutes_used/1`.
+  """
+  def minutes_left(%Account{} = account) do
     cond do
       # A runner trial is precisely "uses runners without being billed for
       # them", so the free-tier cut-off cannot apply to it. A trial account has
@@ -117,9 +124,9 @@ defmodule Tuist.Runners.Allowance do
       # otherwise be cut off at the baseline — leaving the account on a trial
       # that does not let it run runners. The trial is what makes the usage
       # unbillable; nothing else has to hold it back.
-      Trials.on_trial?(account) -> false
-      Billing.effective_plan(account) == :air -> minutes_used(account) >= free_monthly_minutes(:macos)
-      true -> false
+      Trials.on_trial?(account) -> nil
+      Billing.effective_plan(account) == :air -> max(free_monthly_minutes(:macos) - minutes_used(account), 0)
+      true -> nil
     end
   end
 

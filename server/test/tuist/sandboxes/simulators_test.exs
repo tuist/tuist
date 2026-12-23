@@ -2168,6 +2168,50 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       refute_received {:upload_url, _key, _account_id}
     end
 
+    test "a free account that spent its minutes has its simulators paused in use, saying why, and they stay paused until it has minutes",
+         %{account: account, simulator: simulator} do
+      Simulators.touch(Repo.get!(Sandbox, simulator.sandbox_id), simulator.id)
+      other = AccountsFixtures.account_fixture()
+      {:ok, other_simulator} = Simulators.create(other, "iPhone 18 Pro")
+      Simulators.subscribe_activity(simulator)
+      stub(Pricing, :simulators_billing_started?, fn -> true end)
+      stub(Allowance, :exhausted?, fn %{id: id} -> id == account.id end)
+
+      Simulators.reap()
+
+      # An open page is told before its stream goes.
+      assert_received :simulator_pausing
+
+      assert %{state: :paused, sandbox_id: nil, error_code: "allowance_exhausted", error_message: message} =
+               Repo.get!(Simulator, simulator.id)
+
+      assert message =~ "used this month's free minutes"
+      # Another account's simulator, and whatever runs on its Mac, is not.
+      assert %{state: :ready, error_code: nil} = Repo.get!(Simulator, other_simulator.id)
+
+      # An action is refused while the minutes are spent, and it stays paused saying why.
+      assert {:error, :allowance_exhausted} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+
+      assert %{state: :paused, error_code: "allowance_exhausted"} = Repo.get!(Simulator, simulator.id)
+
+      # With minutes again (a new month or a paid plan), the next action restores it.
+      stub(Allowance, :exhausted?, fn _account -> false end)
+      assert {:ok, _apps} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
+      assert %{state: :ready, error_code: nil, error_message: nil} = Repo.get!(Simulator, simulator.id)
+    end
+
+    test "a spent account's simulators that can't be paused keep running", %{simulator: simulator} do
+      Simulators.touch(Repo.get!(Sandbox, simulator.sandbox_id), simulator.id)
+      stub(Pricing, :simulators_billing_started?, fn -> true end)
+      stub(Allowance, :exhausted?, fn _account -> true end)
+      stub(Tuist.FeatureFlags, :simulator_pausing_enabled?, fn _account -> false end)
+
+      Simulators.reap()
+
+      assert %{state: :ready} = Repo.get!(Simulator, simulator.id)
+      refute_received {:upload_url, _key, _account_id}
+    end
+
     test "a Mac's unclaimed spare neither keeps the Mac once its simulators pause or it expires, nor is saved or billed",
          %{account: account, simulator: simulator} do
       spare = fn host_id ->

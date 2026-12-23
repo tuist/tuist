@@ -10,6 +10,7 @@ defmodule TuistWeb.SimulatorLiveTest do
   alias Tuist.Accounts
   alias Tuist.Environment
   alias Tuist.Repo
+  alias Tuist.Runners.Allowance
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
@@ -293,6 +294,46 @@ defmodule TuistWeb.SimulatorLiveTest do
     send(view.pid, :poll_boot)
 
     assert_push_event(view, "simulator-failed", %{message: ^message})
+  end
+
+  describe "a free account's minutes" do
+    setup do
+      stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+      stub(Tuist.Sandboxes.Pricing, :simulators_billing_started?, fn -> true end)
+      stub(Tuist.FeatureFlags, :simulator_pausing_enabled?, fn _account -> true end)
+      :ok
+    end
+
+    test "warn from 80% used that its simulators will be paused", %{conn: conn, account: account, simulator: simulator} do
+      stub(Allowance, :minutes_left, fn _account -> 21 end)
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      refute has_element?(view, "#simulator-minutes-warning")
+
+      stub(Allowance, :minutes_left, fn _account -> 13 end)
+      send(view.pid, :check_minutes)
+      assert has_element?(view, "#simulator-minutes-warning", "used 87% of this month's free minutes")
+
+      stub(Allowance, :minutes_left, fn _account -> nil end)
+      send(view.pid, :check_minutes)
+      refute has_element?(view, "#simulator-minutes-warning")
+    end
+
+    test "running out pauses a watched simulator, which says why", %{conn: conn, account: account, simulator: simulator} do
+      stub(Allowance, :minutes_left, fn _account -> 0 end)
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      render_async(view, 1_000)
+      assert has_element?(view, "#simulator-minutes-warning", "its running iOS simulators are paused")
+
+      message = "This account has used this month's free minutes, so this simulator is paused."
+      set_simulator(simulator.id, state: :pausing, error_code: "allowance_exhausted", error_message: message)
+      Phoenix.PubSub.broadcast(Tuist.PubSub, "simulator_activity:#{simulator.id}", :simulator_pausing)
+      assert_push_event(view, "simulator-paused", %{state: "pausing"})
+
+      set_simulator(simulator.id, state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+      send(view.pid, :poll_pause)
+      assert_push_event(view, "simulator-paused", %{state: "paused", message: ^message})
+    end
   end
 
   test "says when the account's simulator limit keeps a paused simulator paused", %{
