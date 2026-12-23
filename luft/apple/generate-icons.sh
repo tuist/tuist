@@ -53,7 +53,6 @@ rounded = icon_source.convert("RGBA")
 rounded.putalpha(mask)
 for path in ["android/res/drawable-nodpi/app_icon.png", "gpui/resources/rounded-icon.png"]:
     rounded.resize((192, 192), Image.Resampling.LANCZOS).save(path, optimize=True)
-rounded.resize((192, 192), Image.Resampling.LANCZOS).save(web / "icon.png", optimize=True)
 rounded.resize((64, 64), Image.Resampling.LANCZOS).save(web / "favicon.png", optimize=True)
 # The Apple apps show the icon in their sign-in and empty states at 64pt.
 for suffix, size in [("", 64), ("@2x", 128), ("@3x", 192)]:

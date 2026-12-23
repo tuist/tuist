@@ -54,8 +54,7 @@ defmodule LuftServerWeb.WebControllerTest do
   end
 
   test "brand images are served without exposing other static files", %{conn: conn} do
-    for name <-
-          ~w(icon.png favicon.png apple-touch-icon.png share.png birth-of-venus.webp venus-landscape.webp venus-wind.webp venus-figure.webp venus-shore.webp) do
+    for name <- ~w(favicon.png apple-touch-icon.png share.png) do
       conn = get(conn, "/brand/#{name}")
       assert response(conn, 200) != ""
       assert ["image/" <> _] = get_resp_header(conn, "content-type")
@@ -65,7 +64,7 @@ defmodule LuftServerWeb.WebControllerTest do
       assert json_response(get(conn, path), 404) == %{"error" => "not_found"}
     end
 
-    assert response(get(conn, "/brand/Caveat.ttf"), 200) != ""
+    assert response(get(conn, "/brand/ArchivoBlack.woff2"), 200) != ""
   end
 
   test "client-side routes are JSON 404s even with a built HTML shell", %{conn: conn} do

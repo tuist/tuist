@@ -8,120 +8,125 @@
     <meta property="og:title" content="Luft · A new way to work is in the air" />
     <meta property="og:description" content="A shared workspace for people and AI. An exploration by Tuist." />
     <meta property="og:image" content="https://luft.work/brand/share.png" />
-    <meta name="theme-color" content="#303b32" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#7cc8ff" />
     <link rel="icon" type="image/png" href="/brand/favicon.png" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
-    <link rel="preload" href="/brand/birth-of-venus.webp" as="image" />
+    <link rel="preload" href="/brand/ArchivoBlack.woff2" as="font" type="font/woff2" crossorigin />
     <style>
-      :root { color-scheme: dark; --cream: #f5edda; --sans: Arial, "Helvetica Neue", Helvetica, sans-serif; }
+      @font-face { font-family: "Archivo Black"; src: url("/brand/ArchivoBlack.woff2") format("woff2"); font-display: swap; }
+      :root { color-scheme: only light; --deep: #1b52cf; --heavy: "Archivo Black", "Arial Black", Arial, Helvetica, sans-serif; }
       * { box-sizing: border-box; }
-      body { margin: 0; background: #303b32; color: var(--cream); -webkit-font-smoothing: antialiased; }
+      html, body { height: 100%; }
+      body { margin: 0; background: var(--deep); color: #fff; font: 500 17px/1.45 Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased; }
       a { color: inherit; text-underline-offset: 4px; }
-      a:focus-visible, summary:focus-visible, label:has(:focus-visible) { outline: 1px solid currentColor; outline-offset: 6px; }
-      .painting { position: relative; isolation: isolate; width: 100%; height: 100svh; min-height: 480px; overflow: hidden; }
-      .canvas { position: absolute; inset: 0; z-index: -2; overflow: hidden; }
-      .canvas img { width: 100%; height: 100%; object-fit: cover; object-position: center; }
-      .depth-field { position: absolute; inset: 0; z-index: -1; display: none; }
-      .depth-scene { display: none; position: absolute; inset: 0; transform: scale(1.04); pointer-events: none; }
-      .depth-scene img { position: absolute; inset: 0; }
-      .canvas::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, #132b253d, transparent 23%, transparent 65%, #132b25bd), linear-gradient(90deg, #172c2520, transparent 25%, transparent 80%, #172c2520); pointer-events: none; }
-      header { position: absolute; inset: 30px 38px auto; display: flex; align-items: center; justify-content: space-between; }
-      .wordmark { display: flex; align-items: center; gap: 16px; font: 900 72px/.9 var(--sans); text-decoration: none; letter-spacing: -5px; text-shadow: 0 1px 20px #142b2580; }
-      .wordmark img { width: 64px; height: 64px; }
-      .definition { font: 700 12px var(--sans); text-shadow: 0 1px 12px #142b25; }
-      h1 { position: absolute; left: 38px; bottom: 70px; margin: 0; font: 900 clamp(28px, 3.2vw, 46px)/1.02 var(--sans); letter-spacing: -1.7px; text-shadow: 0 2px 25px #132b25; }
-      .colophon { position: absolute; left: 38px; bottom: 29px; margin: 0; font: 10px/1.5 var(--sans); color: #eee6d3c9; }
-      .controls { position: absolute; right: 38px; bottom: 29px; display: flex; align-items: end; gap: 28px; font: 11px/1.5 var(--sans); }
-      .stillness { position: relative; display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 32px; }
-      .stillness input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-      .stillness::before { content: "Ⅱ"; width: 12px; font-size: 10px; }
-      .stillness:has(:checked)::before { content: "▷"; }
-      .painting:has(#still:checked) .depth-scene { display: none; }
-      summary { list-style: none; cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 18px; }
-      summary::-webkit-details-marker { display: none; }
-      summary::after { content: "+"; font: 700 18px var(--sans); }
-      details[open] summary::after { content: "−"; }
-      .note { position: absolute; right: 0; bottom: 55px; width: 340px; max-height: calc(100svh - 155px); overflow-y: auto; padding: 30px; background: #efe8d9; color: #313d33; box-shadow: 0 12px 70px #142b2530; }
-      .note h2 { margin: 0 0 20px; font: 900 28px/1.02 var(--sans); letter-spacing: -1px; }
-      .note p { margin: 0 0 17px; font: 14px/1.5 var(--sans); }
-      .note .small { font: 10px/1.7 var(--sans); margin-bottom: 0; }
-      .note hr { border: 0; border-top: 1px solid #313d332b; margin: 23px 0; }
-      @media (max-width: 600px) {
-        header { inset: 24px 24px auto; }
-        .wordmark { gap: 12px; font-size: 60px; letter-spacing: -4px; }
-        .wordmark img { width: 52px; height: 52px; }
-        .definition { font-size: 11px; }
-        h1 { left: 24px; bottom: 112px; font-size: clamp(27px, 7.5vw, 34px); letter-spacing: -1px; }
-        .colophon { left: 24px; bottom: 77px; font-size: 9px; }
-        .controls { left: 24px; right: 24px; bottom: 22px; justify-content: space-between; }
-        .note { width: min(340px, calc(100vw - 48px)); padding: 25px; }
+      :focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
+      h1, h2, p, ul { margin: 0; padding: 0; }
+      h1, h2 { font: 400 1em/1.02 var(--heavy); letter-spacing: -.035em; }
+      main { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 24px; min-height: max(100svh, 600px); height: 100svh; padding: 28px 44px 36px; overflow: hidden; background: linear-gradient(#7cc8ff, #5caef9 20%, #3f8df1 40%, #2a6ae0 60%, var(--deep) 88%); }
+
+      /* The name. On phones only the letter with the breath stays. */
+      .name { min-height: 0; }
+      .name svg { display: block; width: 100%; height: 100%; overflow: visible; fill: url(#light); filter: drop-shadow(0 10px 14px #0a2f8638); }
+      .name .only { display: none; fill: url(#light-u); }
+      .u, .breath { transform-box: fill-box; }
+      .u { transform-origin: 50% 100%; animation: breathe 9s ease-in-out infinite; }
+      .breath { fill: #fff; transform-origin: 50% 50%; animation: leave 9s ease-in-out infinite; }
+      @keyframes breathe { 0%, 100% { transform: none; } 14% { transform: scale(1.03, .955); } 30% { transform: scale(.99, 1.015); } 45%, 85% { transform: none; } }
+      @keyframes leave {
+        0%, 12% { transform: translateY(330%) scale(.2); opacity: 0; }
+        16% { opacity: 1; }
+        34% { transform: none; opacity: 1; }
+        52% { transform: translateY(-9%) scale(1.03); opacity: 1; }
+        74%, 100% { transform: translateY(-75%) scale(1.25); opacity: 0; }
       }
-      @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-        .painting { --depth-x: 0; --depth-y: 0; }
-        .depth-field { display: grid; grid-template: repeat(7, 1fr) / repeat(7, 1fr); }
-        .depth-scene { display: block; background: #303b32; }
-        .depth-scene img { transform: translate3d(calc(var(--depth-x) * var(--travel-x)), calc(var(--depth-y) * var(--travel-y)), 0); transition: transform 850ms cubic-bezier(.2, .75, .25, 1); will-change: transform; }
-        .landscape { --travel-x: -4px; --travel-y: -3px; }
-        .wind { --travel-x: 12px; --travel-y: 7px; }
-        .venus { --travel-x: 26px; --travel-y: 13px; }
-        .shore { --travel-x: 42px; --travel-y: 18px; }
-        .painting:has(.depth-field > :nth-child(7n + 1):hover) { --depth-x: -1; }
-        .painting:has(.depth-field > :nth-child(7n + 2):hover) { --depth-x: -.67; }
-        .painting:has(.depth-field > :nth-child(7n + 3):hover) { --depth-x: -.33; }
-        .painting:has(.depth-field > :nth-child(7n + 4):hover) { --depth-x: 0; }
-        .painting:has(.depth-field > :nth-child(7n + 5):hover) { --depth-x: .33; }
-        .painting:has(.depth-field > :nth-child(7n + 6):hover) { --depth-x: .67; }
-        .painting:has(.depth-field > :nth-child(7n + 7):hover) { --depth-x: 1; }
-        .painting:has(.depth-field > :nth-child(-n + 7):hover) { --depth-y: -1; }
-        .painting:has(.depth-field > :nth-child(n + 8):nth-child(-n + 14):hover) { --depth-y: -.67; }
-        .painting:has(.depth-field > :nth-child(n + 15):nth-child(-n + 21):hover) { --depth-y: -.33; }
-        .painting:has(.depth-field > :nth-child(n + 22):nth-child(-n + 28):hover) { --depth-y: 0; }
-        .painting:has(.depth-field > :nth-child(n + 29):nth-child(-n + 35):hover) { --depth-y: .33; }
-        .painting:has(.depth-field > :nth-child(n + 36):nth-child(-n + 42):hover) { --depth-y: .67; }
-        .painting:has(.depth-field > :nth-child(n + 43):hover) { --depth-y: 1; }
+
+      .words { display: grid; grid-template-columns: 1fr minmax(0, 36.5rem); gap: 24px 40px; align-items: end; }
+      h1 { font-size: clamp(34px, 4.1vw, 76px); }
+      .say { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; list-style: none; }
+      .say a, .back { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; border-radius: 14px; background: #fff; color: var(--deep); font-weight: 700; font-size: 15px; line-height: 1.2; text-decoration: none; }
+      .say a:hover { background: #dcecff; }
+
+      /* Choosing one lets the breath out until it fills the screen. The links are
+         fragments, so Back, sharing and the keyboard work without scripts. */
+      .said { position: fixed; inset: 0; z-index: 2; display: grid; grid-template-rows: 1fr auto; padding: 36px 44px 40px; overflow-y: auto; background: #fff; color: var(--deep); visibility: hidden; opacity: 0; transition: opacity .3s, visibility 0s .3s; }
+      .said:target { visibility: visible; opacity: 1; transition: opacity .25s .6s, visibility 0s .6s; }
+      .said h2 { align-self: center; font-size: clamp(52px, 12.5vw, 176px); line-height: .98; overflow-wrap: break-word; }
+      .said div { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
+      .said p { max-width: 31rem; }
+      .said .back { flex: none; background: var(--deep); color: #fff; }
+      main:has(~ .said:target) { visibility: hidden; transition: visibility 0s .9s; }
+      main:has(~ .said:target) .breath { animation: fill .85s cubic-bezier(.5, 0, .4, 1) forwards; }
+      main:has(~ .said:target) .name { position: relative; z-index: 1; }
+      @keyframes fill { 0% { transform: none; opacity: 1; } 25% { transform: translateY(-12%) scale(1.4); } 100% { transform: translateY(-12%) scale(26); opacity: 1; } }
+
+      @media (max-width: 1100px) { .words { grid-template-columns: 1fr; gap: 14px; } }
+      @media (max-width: 700px) {
+        main { padding: 24px 22px 28px; gap: 24px; }
+        .name .whole { display: none; }
+        .name .only { display: block; }
+        body { font-size: 16px; }
+        .said { padding: 24px 22px 28px; }
+        .said div { flex-direction: column; align-items: start; }
       }
-      @media (prefers-reduced-motion: reduce), (hover: none) { .stillness { display: none; } }
+      @media (prefers-reduced-motion: reduce) {
+        .u, .breath, main:has(~ .said:target) .breath { animation: none; }
+        .said, .said:target, main:has(~ .said:target) { transition: none; }
+      }
     </style>
   </head>
   <body>
-    <main class="painting" aria-labelledby="title">
-      <div class="canvas">
-        <img src="/brand/birth-of-venus.webp" alt="Botticelli’s The Birth of Venus: Zephyr, the west wind, blows Venus toward the shore, with roses carried through the air." width="2600" height="1633" fetchpriority="high" />
-        <div class="depth-scene" aria-hidden="true">
-          <img class="landscape" src="/brand/venus-landscape.webp" alt="" width="1583" height="993" />
-          <img class="wind" src="/brand/venus-wind.webp" alt="" width="1583" height="993" />
-          <img class="venus" src="/brand/venus-figure.webp" alt="" width="1583" height="993" />
-          <img class="shore" src="/brand/venus-shore.webp" alt="" width="1583" height="993" />
+    <main>
+      <div class="name" role="img" aria-label="luft">
+        <svg class="whole" viewBox="0 -883 3628 1671" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <defs>
+            <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="-883" x2="0" y2="788"><stop offset=".3" stop-color="#fff" /><stop offset="1" stop-color="#dcecff" /></linearGradient>
+          </defs>
+          <path transform="translate(155)" d="M-82 702C-94 702 -105 703 -114 699C-122 696 -128 689 -132 682C-136 672 -137 661 -138 649C-140 616 -143 582 -145 549C-150 483 -154 416 -155 349C-157 280 -156 211 -152 142C-148 62 -140 -18 -134 -98C-128 -176 -125 -254 -125 -332C-125 -407 -130 -482 -137 -556C-140 -587 -144 -619 -146 -652C-147 -663 -148 -675 -144 -685C-141 -692 -134 -698 -127 -702C-118 -707 -107 -708 -95 -710C-59 -714 -24 -717 11 -721C32 -724 53 -727 74 -728C85 -728 95 -727 103 -723C110 -719 116 -711 119 -702C124 -691 125 -678 126 -665C131 -609 139 -555 145 -500C152 -432 156 -364 157 -295C158 -230 156 -166 153 -101C150 -31 146 39 144 109C142 173 141 238 142 303C143 378 148 452 154 526C157 560 160 593 162 628C163 639 163 651 160 661C157 669 151 676 143 681C135 686 124 687 113 688C81 690 49 692 18 695C-15 697 -48 700 -82 702Z" />
+          <g transform="translate(1152)"><path class="u" d="M21 782C-52 785 -127 775 -197 752C-268 730 -335 694 -393 648C-448 604 -496 551 -532 491C-566 433 -589 368 -599 300C-609 229 -605 156 -587 88C-569 18 -537 -48 -517 -121C-507 -158 -500 -197 -513 -228C-523 -253 -546 -273 -572 -285C-600 -297 -630 -300 -661 -297C-686 -295 -710 -290 -734 -293C-752 -296 -770 -304 -774 -316C-779 -330 -769 -348 -755 -363C-739 -381 -717 -393 -694 -404C-656 -422 -615 -435 -574 -438C-526 -442 -478 -434 -434 -413C-392 -394 -355 -363 -328 -325C-300 -284 -285 -234 -280 -185C-273 -116 -287 -48 -304 20C-320 82 -339 143 -333 203C-328 250 -309 296 -280 334C-249 373 -209 403 -164 423C-114 445 -57 455 -2 454C54 452 109 439 159 413C204 391 244 359 272 318C299 279 314 233 316 188C319 122 294 57 280 -9C264 -78 259 -149 272 -218C283 -277 307 -334 343 -382C378 -430 423 -469 474 -498C523 -526 577 -545 632 -548C672 -550 712 -544 749 -530C773 -521 796 -508 813 -489C826 -475 837 -458 834 -444C832 -429 817 -418 800 -413C778 -407 752 -411 728 -410C692 -408 658 -395 628 -376C590 -353 558 -322 537 -285C517 -247 509 -202 512 -160C518 -95 550 -35 572 28C597 98 608 172 603 245C598 311 580 377 551 437C519 502 474 560 420 609C365 661 301 704 232 733C165 762 93 778 21 782Z" /></g>
+          <path transform="translate(2419)" d="M27 698C10 706 -13 702 -35 699C-77 694 -112 691 -154 691C-177 691 -201 692 -218 682C-231 675 -240 661 -243 646C-248 624 -243 600 -240 576C-230 514 -229 456 -227 396C-225 330 -221 262 -221 195C-221 133 -225 71 -224 8C-223 -19 -222 -46 -226 -74C-228 -88 -232 -102 -242 -110C-252 -117 -265 -118 -279 -117C-292 -116 -306 -114 -318 -116C-332 -118 -345 -124 -352 -136C-361 -149 -363 -168 -366 -187C-369 -208 -374 -228 -376 -249C-378 -266 -377 -284 -368 -296C-359 -308 -340 -314 -322 -318C-302 -322 -283 -325 -265 -332C-247 -338 -231 -348 -222 -363C-210 -382 -210 -408 -209 -434C-206 -480 -196 -522 -181 -564C-168 -602 -151 -641 -128 -675C-106 -707 -78 -736 -48 -760C-18 -782 16 -801 52 -814C87 -828 124 -836 162 -837C197 -838 232 -834 265 -824C298 -814 328 -798 357 -779C378 -766 398 -752 411 -734C422 -721 428 -704 426 -688C424 -672 412 -655 403 -638C392 -620 385 -600 372 -586C360 -575 346 -567 329 -566C311 -566 291 -574 271 -580C248 -586 226 -589 204 -586C183 -582 162 -574 145 -561C127 -547 112 -529 102 -510C92 -488 88 -465 83 -440C79 -422 74 -403 78 -387C81 -373 91 -360 104 -354C122 -346 145 -346 166 -345C206 -342 240 -334 280 -329C302 -327 325 -325 340 -314C352 -305 359 -289 360 -273C362 -254 358 -235 357 -215C356 -196 356 -177 349 -162C342 -148 329 -138 313 -134C290 -127 264 -130 239 -132C204 -135 172 -134 136 -135C117 -135 97 -136 85 -127C74 -119 70 -102 68 -84C66 -56 69 -27 71 2C76 66 76 129 76 193C76 260 76 326 72 392C68 456 61 519 61 586C61 613 62 641 54 664C49 679 40 692 27 698Z" />
+          <path transform="translate(3234)" d="M176 756C138 758 100 753 64 740C28 728 -5 708 -34 683C-67 654 -95 620 -118 583C-144 539 -165 492 -180 444C-196 393 -205 340 -210 286C-215 224 -213 160 -208 98C-204 48 -198 -0 -196 -53C-196 -74 -195 -95 -206 -108C-217 -119 -237 -123 -256 -126C-277 -129 -296 -131 -314 -138C-330 -145 -344 -157 -349 -172C-355 -189 -348 -211 -346 -233C-344 -256 -345 -280 -337 -297C-330 -312 -316 -322 -300 -327C-284 -332 -265 -330 -246 -328C-227 -327 -207 -326 -195 -334C-182 -342 -177 -361 -173 -379C-165 -417 -164 -454 -164 -493C-164 -522 -166 -554 -155 -577C-147 -592 -134 -604 -118 -608C-95 -616 -67 -608 -38 -607C-8 -606 22 -611 48 -603C64 -598 79 -588 86 -573C95 -554 92 -527 90 -502C88 -465 89 -432 91 -394C92 -376 93 -356 103 -346C113 -336 134 -337 153 -338C192 -340 225 -343 262 -350C288 -355 317 -362 338 -354C352 -348 364 -335 370 -320C379 -300 378 -275 382 -250C386 -228 393 -206 387 -190C381 -174 364 -165 346 -158C313 -144 279 -138 243 -135C205 -131 166 -129 133 -116C115 -108 99 -98 92 -82C80 -60 84 -29 86 1C89 69 82 129 82 192C82 243 89 295 101 346C109 383 120 418 142 448C157 469 177 486 200 497C228 510 261 512 296 514C320 516 346 518 362 531C375 543 380 563 386 584C391 606 396 627 394 647C392 666 383 683 370 695C351 713 323 722 296 730C255 743 216 754 176 756Z" />
+          <g transform="translate(1152)"><path class="breath" d="M22 -329C-6 -328 -34 -336 -60 -349C-89 -363 -115 -384 -134 -409C-154 -436 -166 -467 -172 -499C-179 -531 -181 -565 -176 -597C-171 -626 -161 -654 -144 -677C-126 -703 -100 -723 -71 -738C-43 -753 -12 -763 18 -764C48 -765 79 -757 107 -744C136 -730 162 -711 182 -686C200 -662 212 -634 218 -604C224 -573 225 -540 219 -509C213 -478 200 -449 182 -423C161 -394 134 -370 103 -353C78 -339 50 -330 22 -329Z" /></g>
+        </svg>
+        <svg class="only" viewBox="-782 -883 1623 1671" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <defs>
+            <linearGradient id="light-u" gradientUnits="userSpaceOnUse" x1="0" y1="-883" x2="0" y2="788"><stop offset=".3" stop-color="#fff" /><stop offset="1" stop-color="#dcecff" /></linearGradient>
+          </defs>
+          <path class="u" d="M21 782C-52 785 -127 775 -197 752C-268 730 -335 694 -393 648C-448 604 -496 551 -532 491C-566 433 -589 368 -599 300C-609 229 -605 156 -587 88C-569 18 -537 -48 -517 -121C-507 -158 -500 -197 -513 -228C-523 -253 -546 -273 -572 -285C-600 -297 -630 -300 -661 -297C-686 -295 -710 -290 -734 -293C-752 -296 -770 -304 -774 -316C-779 -330 -769 -348 -755 -363C-739 -381 -717 -393 -694 -404C-656 -422 -615 -435 -574 -438C-526 -442 -478 -434 -434 -413C-392 -394 -355 -363 -328 -325C-300 -284 -285 -234 -280 -185C-273 -116 -287 -48 -304 20C-320 82 -339 143 -333 203C-328 250 -309 296 -280 334C-249 373 -209 403 -164 423C-114 445 -57 455 -2 454C54 452 109 439 159 413C204 391 244 359 272 318C299 279 314 233 316 188C319 122 294 57 280 -9C264 -78 259 -149 272 -218C283 -277 307 -334 343 -382C378 -430 423 -469 474 -498C523 -526 577 -545 632 -548C672 -550 712 -544 749 -530C773 -521 796 -508 813 -489C826 -475 837 -458 834 -444C832 -429 817 -418 800 -413C778 -407 752 -411 728 -410C692 -408 658 -395 628 -376C590 -353 558 -322 537 -285C517 -247 509 -202 512 -160C518 -95 550 -35 572 28C597 98 608 172 603 245C598 311 580 377 551 437C519 502 474 560 420 609C365 661 301 704 232 733C165 762 93 778 21 782Z" />
+          <path class="breath" d="M22 -329C-6 -328 -34 -336 -60 -349C-89 -363 -115 -384 -134 -409C-154 -436 -166 -467 -172 -499C-179 -531 -181 -565 -176 -597C-171 -626 -161 -654 -144 -677C-126 -703 -100 -723 -71 -738C-43 -753 -12 -763 18 -764C48 -765 79 -757 107 -744C136 -730 162 -711 182 -686C200 -662 212 -634 218 -604C224 -573 225 -540 219 -509C213 -478 200 -449 182 -423C161 -394 134 -370 103 -353C78 -339 50 -330 22 -329Z" />
+        </svg>
+      </div>
+      <div class="words">
+        <h1>A new way to work<br />is in the air.</h1>
+        <div>
+          <p>Luft means air. We’re building a shared workspace for people and AI agents: conversations, connected tools, and decisions made together. In private preview.</p>
+          <ul class="say">
+            <li><a href="#returns">One place for returns</a></li>
+            <li><a href="#numbers">Friday’s numbers, on Thursday</a></li>
+            <li><a href="#on-call">Who’s on call tonight?</a></li>
+          </ul>
         </div>
       </div>
-      <div class="depth-field" aria-hidden="true">
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
-      </div>
-      <header><a class="wordmark" href="/" aria-label="Luft home"><img src="/brand/icon.png" alt="" width="64" height="64" />luft</a><span class="definition">/lʊft/ &nbsp; air.</span></header>
-      <h1 id="title">A new way to work<br />is in the air.</h1>
-      <p class="colophon">An exploration by Tuist. &nbsp; In private preview.</p>
-      <div class="controls">
-        <label class="stillness"><input id="still" type="checkbox" aria-label="Show the still painting" /><span>Stillness</span></label>
-        <details>
-          <summary>A thought on Luft</summary>
-          <div class="note">
-            <h2>A little room<br />to begin again.</h2>
-            <p>In this painting, the west wind carries a new beginning to shore.</p>
-            <p>Luft means air. We’re exploring what work could feel like with more room to think, make, and build together.</p>
-            <p>We’re building a shared workspace for people and AI agents: conversations, connected tools, and decisions made together.</p>
-            <p>Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future. Still taking shape.</p>
-            <hr />
-            <p class="small">A layered adaptation of <cite>The Birth of Venus</cite> · Sandro Botticelli, c. 1484–1486.<br />Public-domain original; digitally separated figures and reconstructed landscape. Stillness shows the original. <a href="https://commons.wikimedia.org/wiki/File:Sandro_Botticelli_-_La_nascita_di_Venere_-_Google_Art_Project_-_edited.jpg">View the original painting</a>.</p>
-          </div>
-        </details>
-      </div>
     </main>
+    <section class="said" id="returns" aria-label="One place for returns">
+      <h2>One place for returns</h2>
+      <div>
+        <p>That’s how it starts. In Luft, your team and AI talk it through and make it together. Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future.</p>
+        <a class="back" href="#">Breathe in</a>
+      </div>
+    </section>
+    <section class="said" id="numbers" aria-label="Friday’s numbers, on Thursday">
+      <h2>Friday’s numbers, on Thursday</h2>
+      <div>
+        <p>That’s how it starts. In Luft, your team and AI talk it through and make it together. Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future.</p>
+        <a class="back" href="#">Breathe in</a>
+      </div>
+    </section>
+    <section class="said" id="on-call" aria-label="Who’s on call tonight?">
+      <h2>Who’s on call tonight?</h2>
+      <div>
+        <p>That’s how it starts. In Luft, your team and AI talk it through and make it together. Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future.</p>
+        <a class="back" href="#">Breathe in</a>
+      </div>
+    </section>
   </body>
 </html>

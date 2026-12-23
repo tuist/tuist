@@ -208,7 +208,7 @@ Linux executables built through Struo can be published with the Tuist CLI's `sha
 
 ## Icons and names
 
-Native Apple/Android bundles declare **Luft** as their display name and use isolated identities: `dev.tuist.code` on Apple platforms, `dev.tuist.guild` on Android. Luft's app icon is the breath mark, a white ʊ with a breath leaving it on sky blue, in `brand/icon.svg`; the apps show it on their sign-in screens too. The marketing page connects Luft to the west wind in Botticelli's *The Birth of Venus* with the line **A new way to work is in the air**. See `brand/README.md` for the social assets and font license.
+Native Apple/Android bundles declare **Luft** as their display name and use isolated identities: `dev.tuist.code` on Apple platforms, `dev.tuist.guild` on Android. Luft's app icon is the breath mark, a white ʊ with a breath leaving it on sky blue, in `brand/icon.svg`; the apps show it on their sign-in screens too. The marketing page is the name itself, with the breath leaving its u, and the line **A new way to work is in the air**. See `brand/README.md` for the social assets and font license.
 
 Regenerate the checked-in native raster/ICNS resources and `../luft-server/priv/static/brand/` images with `bash apple/generate-icons.sh` on Linux or macOS using Python 3 and Pillow 12 (`python3 -m pip install Pillow==12.0.0`). iOS resources remain opaque and unmasked for the system; desktop exports include a rounded body with Apple's 824/1024 safe-area padding. These are flat raster icons, not layered Icon Composer assets. Explicit PNG/ICNS resources keep icons in Struo's cached outputs, including the iOS fallback icons. Shipping app resources are untouched.
 
