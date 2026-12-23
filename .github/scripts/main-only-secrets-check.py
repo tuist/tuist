@@ -68,16 +68,16 @@ TOOL_DIRS = re.compile(
 )
 MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
 OP_TOKEN = "secrets.OP_SERVICE_ACCOUNT_TOKEN"
-# Build-output caches whose contents are copied into a published image. Any
-# same-repo branch can save them, and `mix compile` reuses a restored BEAM
+# Build-output caches whose contents are copied into a published image or the
+# xcresult processor release. Any same-repo branch can save them, and `mix compile` reuses a restored BEAM
 # whose Mix manifest still matches the checked-out source without recompiling
 # it, so a branch could plant BEAMs a later main build ships unreviewed. A
 # job may attach them (which also lets it save them) only when it builds main's
 # own head. Any step that restores the deployment key, or anything into the
 # directory the image build reads, is checked; only the benchmark's isolated
 # key, which never feeds a deployment image, is exempt.
-BUILD_OUTPUT_CACHE_KEY = re.compile(r"server-image-prod-hosted-", re.IGNORECASE)
-BUILD_OUTPUT_CACHE_PATH = re.compile(r"tuist-server-docker-mix", re.IGNORECASE)
+BUILD_OUTPUT_CACHE_KEY = re.compile(r"server-image-prod-hosted-|xcresult-processor-release-(?:mix|nif)", re.IGNORECASE)
+BUILD_OUTPUT_CACHE_PATH = re.compile(r"tuist-server-docker-mix|tuist-ci/xcresult-processor-release", re.IGNORECASE)
 BUILD_OUTPUT_BENCHMARK_KEY = "server-image-prod-amd64-mix-benchmark-v1"
 MAIN_REF = "github.ref == 'refs/heads/main'"
 HASH_FILES_TERM = re.compile(r"hashFiles\('[^'()]*'\) != ''")
@@ -92,6 +92,8 @@ NOT_PULL_REQUEST = {
 # Layer caches that never leave the job, or that no publishing job may read.
 UNSHARED_CACHE_EXPORT = re.compile(r"type=(?:gha|local|inline)\b.*")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+INPUT_IS_HEAD = re.compile(r"\binputs\.([A-Za-z_][\w-]*) == github\.sha\b")
+PLAIN_REFERENCE = re.compile(r"\$\{\{\s*([A-Za-z_][\w-]*(?:\.[\w-]+)+)\s*\}\}")
 ENV_REFERENCE = re.compile(r"\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 
@@ -279,7 +281,15 @@ def job_steps(steps, github, seen=()):
                 for inner, inner_step, inner_source in job_steps(
                     (yaml.safe_load(source) or {}).get("runs", {}).get("steps"), github, seen + (uses,)
                 ):
-                    yield inner, inner_step, inner_source or source
+                    # Reads `inputs.revision == github.sha` with the reference the caller
+                    # passes. Any other use of an input stays as it is and fails: inputs
+                    # are strings, so a caller's false condition arrives as a truthy 'false'.
+                    def passed(match):
+                        value = PLAIN_REFERENCE.fullmatch(str((step.get("with") or {}).get(match.group(1)) or "").strip())
+                        return f"{value.group(1)} == github.sha" if value else match.group(0)
+
+                    condition = INPUT_IS_HEAD.sub(passed, str(inner_step.get("if") or ""))
+                    yield inner, {**inner_step, "if": condition}, inner_source or source
 
 
 def checkout_refs(steps):
@@ -310,6 +320,8 @@ def main_head_only(condition, refs):
     if "${{" in condition or "||" in condition:
         return False
     terms = {term.strip() for term in condition.split("&&")}
+    # A composite's `inputs.x == github.sha` whose caller passes github.sha.
+    terms.discard("github.sha == github.sha")
     required = {MAIN_REF} | {f"{ref} == github.sha" for ref in refs}
     allowed = all(term in required or HASH_FILES_TERM.fullmatch(term) for term in terms)
     return allowed and required <= terms

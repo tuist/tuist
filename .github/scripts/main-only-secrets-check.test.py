@@ -94,6 +94,40 @@ class LayerCaches(unittest.TestCase):
         for condition in ("always()", "success() || github.actor == 'x'"):
             self.rejects("job build can write packages", plan + f"build:\n  needs: plan\n  if: {condition}\n  steps: []\n", on=on)
 
+    def test_a_composite_attaches_a_build_output_volume_only_on_mains_own_commit(self):
+        def release(condition, ref, revision):
+            with tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                action = root / ".github/actions/release/action.yml"
+                action.parent.mkdir(parents=True)
+                action.write_text(
+                    "runs:\n  using: composite\n  steps:\n    - uses: tuist/cache-volume@v1\n"
+                    + (f"      if: {condition}\n" if condition else "")
+                    + "      with: {key: xcresult-processor-release-mix-v2, path: ~/x}\n"
+                )
+                workflow = root / ".github/workflows/deploy.yml"
+                workflow.parent.mkdir(parents=True)
+                workflow.write_text(
+                    "on: push\npermissions: {contents: read}\njobs:\n  build:\n    steps:\n"
+                    f"      - uses: actions/checkout@v4\n        with: {{ref: \"{ref}\"}}\n"
+                    f"      - uses: ./.github/actions/release\n        with: {{revision: \"{revision}\"}}\n"
+                )
+                return any("attaches the deployment build-output cache" in error for error in module.check(root))
+
+        gate = f"{MAIN} && inputs.revision == github.sha"
+        sha, other = "${{ github.sha }}", "${{ env.DEPLOY_SHA }}"
+        self.assertFalse(release(gate, sha, sha))
+        self.assertFalse(release(gate, other, other))
+        self.assertTrue(release("", sha, sha))
+        self.assertTrue(release(MAIN, other, other))
+        self.assertTrue(release("inputs.revision == github.sha", sha, sha))
+        # Builds another commit than the one it compares.
+        self.assertTrue(release(gate, other, sha))
+        # A false condition passed through an input is the truthy string 'false'.
+        self.assertTrue(release(f"{MAIN} && inputs.revision", other, "${{ env.DEPLOY_SHA == github.sha }}"))
+        self.assertTrue(release("inputs.revision", sha, f"${{{{ {MAIN} }}}}"))
+        self.assertTrue(release(gate, other, "env.DEPLOY_SHA"))
+
 
 if __name__ == "__main__":
     unittest.main()

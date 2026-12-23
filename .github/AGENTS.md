@@ -654,8 +654,12 @@ with this gate, because branches could save `-v1` before it. A rerun of an
 older main run still saves that older main commit's snapshot; Mix recompiles
 what changed since, and the next main build replaces it.
 
+The xcresult processor release's two volumes (`xcresult-processor-release-mix-v2`
+and `-nif-macos-<major>-v2`) follow the same rule, in its composite.
+
 `scripts/main-only-secrets-check.py` fails when any job, privileged or not,
-attaches a `server-image-prod-hosted-` key or the `tuist-server-docker-mix`
+attaches a `server-image-prod-hosted-` or `xcresult-processor-release-` key or
+the `tuist-server-docker-mix` or `tuist-ci/xcresult-processor-release`
 directory, through local composites too, with any `if:` other than an `&&`
 conjunction of exactly these terms: the main-ref test, one
 `<ref> == github.sha` for every other ref an `actions/checkout` in the job or
