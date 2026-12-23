@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bazel_remote_apis::build::bazel::remote::asset::v1::FetchBlobRequest;
@@ -113,7 +116,15 @@ impl FetchSpec {
             Some(t) if !(0..1_000_000_000).contains(&t.nanos) => {
                 return Err(Status::invalid_argument("invalid oldest_content_accepted"));
             }
-            Some(t) if t.seconds >= 0 => t.seconds as u128 * 1_000_000_000 + t.nanos as u128,
+            // Bazel sends now + 1 hour for downloads without a checksum, so it
+            // never reuses cached content even across clock skew. A future
+            // cutoff therefore means "fetch from origin", not an error.
+            Some(t) if t.seconds >= 0 => (t.seconds as u128 * 1_000_000_000 + t.nanos as u128).min(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos(),
+            ),
             _ => 0,
         };
         let uris = request

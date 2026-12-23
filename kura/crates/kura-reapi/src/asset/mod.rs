@@ -168,16 +168,6 @@ impl AssetService {
                 },
             )
             .await?;
-        if spec.oldest
-            > SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        {
-            return Err(Status::invalid_argument(
-                "oldest_content_accepted is in the future",
-            ));
-        }
         if let Some((index, digest)) = self.cached(namespace, spec).await? {
             return Ok(success(request, index, digest));
         }

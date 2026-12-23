@@ -426,17 +426,28 @@ async fn timeout_and_admission_are_bounded() {
 }
 
 #[tokio::test]
-async fn future_freshness_is_rejected_without_returning_older_content() {
+async fn future_freshness_refetches_without_returning_older_content() {
     let context = test_context(|_| {}).await;
     let origin = origin().await;
+    let service = service(&context);
     let mut message = message(format!("{}/file", origin.url));
-    message.oldest_content_accepted = Some(bazel_remote_apis::google::protobuf::Timestamp {
-        seconds: 253_402_300_799,
-        nanos: 0,
-    });
-    let response = service(&context).fetch_blob(Request::new(message)).await;
-    assert_eq!(response.unwrap_err().code(), tonic::Code::InvalidArgument);
-    assert_eq!(origin.hits.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        fetch(&service, message.clone()).await.status.unwrap().code,
+        0
+    );
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 1);
+    // Bazel's GrpcRemoteDownloader sends now + 1 hour when it has no checksum.
+    let bazel_cutoff =
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + Duration::from_secs(3600);
+    for seconds in [bazel_cutoff.as_secs() as i64, 253_402_300_799] {
+        message.oldest_content_accepted =
+            Some(bazel_remote_apis::google::protobuf::Timestamp { seconds, nanos: 0 });
+        assert_eq!(
+            fetch(&service, message.clone()).await.status.unwrap().code,
+            0
+        );
+    }
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 3);
 }
 
 #[test]
