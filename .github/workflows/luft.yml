@@ -102,7 +102,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake clang pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libvulkan-dev libssl-dev libglib2.0-dev libgtk-3-dev libfuse2
+          sudo apt-get install -y strace build-essential cmake clang pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libvulkan-dev libssl-dev libglib2.0-dev libgtk-3-dev libfuse2
       - name: Linux signature verification tool
         if: runner.os == 'Linux'
         run: |
@@ -128,24 +128,23 @@ jobs:
       - name: Install pinned packager (tool only, never builds the app)
         run: cargo install --locked cargo-packager --version '=0.11.7'
       - name: Hosted Struo build and tests
+        env:
+          # Linux reports each test's coverage to Tuist (struo.toml's
+          # coverage_per_test; strace sees the test's processes). Pull requests
+          # run only the tests their changes reach; pushes and manual runs run
+          # every test and record the commit's coverage for later selections.
+          # macOS measures coverage too but reports none, Windows measures
+          # none, and forks have no Tuist credentials.
+          COVERAGE_FLAG: ${{ runner.os == 'Linux' && github.event.pull_request.head.repo.fork != true && (github.event_name == 'pull_request' && '--coverage-selection' || '--coverage-report') || '' }}
         run: |
           python3 prepare-native.py
           struo build LuftDesktop
           status=0
-          if test "$RUNNER_OS" = Windows; then
-            # The Android client's Kotlin tests need a Kotlin toolchain and cover
-            # nothing Windows ships, so Windows runs every other test target. Its
-            # batches race on shared per-package outputs, so run them one at a time,
-            # as distribution/release.sh does.
-            targets=$(struo --format json query 'MATCH (t:Target)-[:EXPOSES]->(c:Capability {name: "test"}) RETURN t.id, t.kind' |
-              jq -r '.rows[] | select(.[1] != "kotlin_jvm_test") | .[0]' | tr -d '\r')
-            test -n "$targets"
-            for target in $targets; do
-              struo test "$target" --jobs 1 || status=1
-            done
-          else
-            struo test --all || status=1
-          fi
+          # Test batches race on shared per-package outputs on Windows, so run
+          # them one at a time, as distribution/release.sh does.
+          jobs=
+          test "$RUNNER_OS" != Windows || jobs='--jobs 1'
+          struo test --all $jobs $COVERAGE_FLAG || status=1
           if test "$status" != 0; then
             for log in .struo/out/*/test/rust-libtest.log; do
               test -f "$log" || continue

@@ -6,7 +6,6 @@ kind = "cargo_dependencies"
 [target.attrs]
 manifest = "Cargo.toml"
 lockfile = "Cargo.lock"
-vendor_dir = "vendor"
 resolver_inputs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml"]
 
 [[target]]
@@ -15,7 +14,6 @@ kind = "cargo_dependencies"
 [target.attrs]
 manifest = "Cargo.toml"
 lockfile = "Cargo.lock"
-vendor_dir = "vendor"
 target = "aarch64-apple-ios-sim"
 resolver_inputs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml"]
 
@@ -25,7 +23,6 @@ kind = "cargo_dependencies"
 [target.attrs]
 manifest = "Cargo.toml"
 lockfile = "Cargo.lock"
-vendor_dir = "vendor"
 target = "aarch64-apple-ios"
 resolver_inputs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml"]
 
@@ -35,7 +32,6 @@ kind = "cargo_dependencies"
 [target.attrs]
 manifest = "Cargo.toml"
 lockfile = "Cargo.lock"
-vendor_dir = "vendor"
 target = "aarch64-linux-android"
 # Build scripts get a fresh PATH: name the NDK clang so cc-rs finds it (and llvm-ar beside it)
 # for C dependencies such as bundled SQLite. The NDK's toolchain bin must be on PATH.
@@ -48,6 +44,5 @@ kind = "cargo_dependencies"
 [target.attrs]
 manifest = "Cargo.toml"
 lockfile = "Cargo.lock"
-vendor_dir = "vendor"
 target = "wasm32-unknown-unknown"
 resolver_inputs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml"]

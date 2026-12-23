@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 BINARY=cargo_tuist_desktop_bin_Luft
-FLAGS='["-C","opt-level=3","-C","debuginfo=0"]'
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 required() { test -n "${!1:-}" || fail "Provision $1 before releasing"; }
@@ -98,40 +97,20 @@ stamp() (
     printf '%s\n' "$value"
 )
 
-optimize_graph() (
-    local root=$1 temp id source destination
-    temp=$(mktemp -d)
-    trap 'rm -rf "$temp"' EXIT
-    query "$root" schema cargo_dependencies | jq -e '.attrs | any(.name == "dep_rustc_flags")' >/dev/null || fail 'Struo optimization schema changed'
-    # Native Windows jq otherwise writes CRLF, making Bash read CR as part of each ID.
-    query "$root" 'MATCH (t:Target) WHERE t.id STARTS WITH "cargo_" RETURN t.id, t.kind' | jq -br '.rows[][0]' > "$temp/ids"
-    while IFS= read -r id; do query "$root" target "$id"; done < "$temp/ids" | jq -s '.' > "$temp/targets"
-    jq -e --arg binary "$BINARY" 'any(.[]; .label.id == $binary)' "$temp/targets" >/dev/null || fail 'Struo did not declare the desktop binary'
-    yq -p toml -o json '.' "$root/struo.toml" > "$temp/seed"
-    (cd "$root"; cargo vendor --locked --versioned-dirs third_party/rust/vendor > /dev/null)
-    # Cargo vendor omits local path patches. cargo_dependencies expects every
-    # non-workspace crate in vendor_dir, including Luft's patched GPUI crates.
-    (cd "$root"; cargo metadata --locked --format-version 1) |
-        jq -br '. as $metadata | .packages[] |
-          select(.source == null and (.id as $id | $metadata.workspace_members | index($id) | not)) |
-          [(.manifest_path | gsub("\\\\"; "/") | rtrimstr("/Cargo.toml")), (.name + "-" + .version)] | @tsv' > "$temp/paths"
-    while IFS=$'\t' read -r source destination; do
-        mkdir -p "$root/third_party/rust/vendor/$destination"
-        cp -R "$source/." "$root/third_party/rust/vendor/$destination/"
-    done < "$temp/paths"
-    jq -n --slurpfile seed "$temp/seed" --slurpfile targets "$temp/targets" --argjson flags "$FLAGS" '
-      {workspace:{include:["struo.toml"],exclude:["**/Cargo.toml"]}, infrastructure:{cache:{provider:"local"}},
-       target: ([{name:"DesktopDependencies",kind:"cargo_dependencies",srcs:$seed[0].target[0].srcs,
-         attrs:($seed[0].target[0].attrs + {dep_rustc_flags:$flags,vendor_dir:"third_party/rust/vendor"})}] +
-         [$targets[0][] | {name:.label.name,kind,srcs,deps:(.deps // []),attrs:(.attrs + {rustc_flags:$flags})}])}' |
-      toml > "$root/struo.toml"
-    query "$root" validate-workspace | jq -e '.valid' >/dev/null || fail 'Invalid optimized Struo graph'
-    while IFS= read -r id; do
-        query "$root" target "$id" | jq -e --argjson flags "$FLAGS" '.attrs.rustc_flags == $flags' >/dev/null || fail 'Struo dropped first-party optimization flags'
-    done < "$temp/ids"
-    query "$root" 'MATCH (t:Target) WHERE t.kind IN ["rust_crate", "rust_proc_macro"] RETURN t.id, t.attrs.rustc_flags' |
-      jq -e --argjson flags "$FLAGS" '.rows | length > 0 and all(.[]; .[1] == $flags)' >/dev/null || fail 'Struo dropped dependency optimization flags'
-)
+# Struo has no release build. It compiles with the manifest's dev profile, so
+# give the staged workspace Cargo's release settings there.
+optimize() {
+    ! grep -q '^\[profile\.dev\]' "$1/Cargo.toml" || fail 'Merge the dev profile with the shipping settings'
+    cat >> "$1/Cargo.toml" <<'TOML'
+
+[profile.dev]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
+codegen-units = 16
+TOML
+}
 
 icon() {
     local png=$1 destination=$2 size shift
@@ -288,7 +267,7 @@ compile() (
     jobs=
     test "$fmt" != nsis || jobs=1
     # GPUI keyboard/layout tests require debug-only bounds instrumentation.
-    # Test the staged sources before switching the graph to shipping flags.
+    # Test the staged sources before switching to the shipping profile.
     (
         cd "$root"
         if struo test --all ${jobs:+--jobs "$jobs"}; then :; else
@@ -301,8 +280,9 @@ compile() (
             exit "$status"
         fi
     )
-    optimize_graph "$root"
+    optimize "$root"
     (cd "$root"; struo build "$BINARY")
+    query "$root" target "$BINARY" | jq -e '.attrs._cargo_profile_flags | any(contains("opt-level=3"))' >/dev/null || fail 'Struo built the desktop binary without optimization'
     name=Luft
     test "$fmt" != nsis || name=Luft.exe
     binary=$root/.struo/out/$BINARY/$name

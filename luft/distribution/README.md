@@ -44,8 +44,8 @@ is proof of GPU rendering or a complete N → N+1 update/restart.
 
 The staging directory must not exist. It contains:
 
-- `source/`: private source-only copy, locked vendor sources and its own local
-  `.struo/` cache. Never upload this directory or reuse another run's cache.
+- `source/`: private source-only copy and its own local `.struo/` cache. Never
+  upload this directory or reuse another run's cache.
 - `bin/Luft[.exe]`: copied from the actual Struo-declared
   `.struo/out/cargo_tuist_desktop_bin_Luft/Luft[.exe]` output after build/tests.
 - `packager.json`: explicit pinned-schema config, without build hooks; `icon.png`
@@ -58,25 +58,21 @@ The staging directory must not exist. It contains:
 
 ### Struo optimization qualification
 
-The pinned Struo has **no `build --release`**. `query schema cargo_workspace` only offers
-`dep_rustc_flags` for external dependencies. The pinned `rust.star` implements
-`_rust_user_flags` from each Rust target's `rustc_flags`; it does not turn a
-Cargo release profile or ambient `RUSTFLAGS` into first-party compiler flags.
+The pinned Struo has **no `build --release`**: it compiles Cargo workspaces with
+the root manifest's `dev` profile. After the tests pass, `release.sh` appends
+Cargo's release settings (`opt-level = 3`, no debug info, debug assertions or
+overflow checks, 16 codegen units) to the staged `Cargo.toml` as
+`[profile.dev]`, so they reach first-party and external crates alike. Build
+scripts and procedural macros keep Cargo's unoptimized build profile. The
+checked-in manifest is never changed.
 
-`release.sh` queries Struo's generated first-party targets, preserves their
-attributes/dependency aliases/test roots, and writes explicit private target
-declarations with `-C opt-level=3 -C debuginfo=0` on **every first-party target**.
-The private graph uses `cargo_dependencies` with the same flags for external
-crates. That schema requires vendored source trees, so `cargo vendor --locked
---versioned-dirs` only fetches/copies locked source; it never compiles the app.
-Staged sources run `struo test --all` before this graph rewrite, with debug
-assertions enabled: GPUI's keyboard/layout tests need its debug-only bounds
+Staged sources run `struo test --all` before that change, with debug assertions
+enabled: GPUI's keyboard/layout tests need its debug-only bounds
 instrumentation. A test failure stops packaging and prints the libtest logs.
-The graph is validated and each first-party flag set is read back before
-`struo build cargo_tuist_desktop_bin_Luft`. Build scripts
-receive `OPT_LEVEL=3`, `DEBUG=false`; Struo's `PROFILE` remains `debug`, not Cargo's
-release profile. This is an optimized Struo build, not a claim of Cargo Release
-profile parity, LTO, stripping, or deterministic/reproducible output.
+After `struo build cargo_tuist_desktop_bin_Luft`, the script reads the binary
+target's flags back and fails if it was not optimized. This is an optimized
+Struo build, not a claim of LTO, stripping, or deterministic/reproducible
+output.
 
 ## Installation identity and protocol
 

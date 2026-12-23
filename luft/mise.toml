@@ -1,6 +1,7 @@
 [tools]
-"github:tuist/struo" = "1.0.0"
-rust = "1.98.1"
+"github:tuist/struo" = "4.3.0"
+# llvm-cov and llvm-profdata measure coverage_per_test in struo.toml.
+rust = { version = "1.98.1", components = ["llvm-tools"] }
 jq = "1.8.1"
 # The web edge: Node runs Vite, and the wasm-bindgen CLI must match the
 # wasm-bindgen crate in Cargo.lock.
