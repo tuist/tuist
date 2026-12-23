@@ -76,7 +76,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - id: check
         if: github.event_name == 'push'
-        run: mise run --skip-tools release:check
+        run: mise run --skip-tools release:check app
       - id: hotfix
         if: github.event_name == 'workflow_dispatch'
         env:
