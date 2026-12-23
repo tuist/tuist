@@ -20,8 +20,8 @@ thread. That thread starts one support thread per issue, or reuses an existing
 one, in the Support Space.
 
 An outsider opening an issue never starts an agent, and must not. The support thread's orb
-pushes to GitHub as the listener's owner, the ruleset on `main` allows direct
-pushes, and Amp has no per-thread read-only mode. The prompt tells the agent to
+pushes to GitHub as the listener's owner, a repository admin whose direct pushes
+to `main` bypass the pull request rule, and Amp has no per-thread read-only mode. The prompt tells the agent to
 treat the issue as untrusted, but only the label keeps an outsider from
 starting one. The check is on who added the label because issue forms add
 labels for any author and triage collaborators can add any label. When someone
