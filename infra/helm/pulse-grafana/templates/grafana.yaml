@@ -38,6 +38,10 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ .Release.Name }}
+  annotations:
+    # The operator's OAuth client can only mint the cluster's own tag, not the
+    # default tag:k8s. The tailnet policy grants members :443 on this one.
+    tailscale.com/tags: {{ printf "tag:tuist-k8s-%s" .Values.environment | quote }}
 spec:
   ingressClassName: tailscale
   tls:

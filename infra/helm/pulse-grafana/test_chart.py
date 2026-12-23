@@ -36,7 +36,8 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(objects["Service"]["spec"]["type"], "ClusterIP")
         ingress = objects["Ingress"]
         self.assertEqual(ingress["spec"]["ingressClassName"], "tailscale")
-        self.assertNotIn("annotations", ingress["metadata"])
+        # Exactly the tag the operator may mint, and no Funnel.
+        self.assertEqual(ingress["metadata"]["annotations"], {"tailscale.com/tags": "tag:tuist-k8s-staging"})
         peers = objects["NetworkPolicy"]["spec"]["ingress"][0]["from"]
         self.assertEqual(len(peers), 1)
         self.assertEqual(peers[0]["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "tailscale-operator"})
