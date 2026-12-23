@@ -1,6 +1,6 @@
 # Staging only. Does not modify Grafana Cloud, existing sources or alerts.
 environment: staging
-image: grafana/grafana:13.3.0
+image: grafana/grafana:13.3.4
 # Upstream's SQL data source plugin for logs and trace waterfalls. Its ID and
 # release URL are the dependency's own names.
 plugin:

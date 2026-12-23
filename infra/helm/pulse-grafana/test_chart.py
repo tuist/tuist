@@ -48,6 +48,7 @@ class ChartTest(unittest.TestCase):
         })
         pod = objects["Deployment"]["spec"]["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual(pod["containers"][0]["image"], "grafana/grafana:13.3.4")
         env = {entry["name"]: entry for entry in pod["containers"][0]["env"]}
         for key, value in {
             "GF_AUTH_PROXY_ENABLED": "true",
@@ -56,6 +57,9 @@ class ChartTest(unittest.TestCase):
             "GF_AUTH_ANONYMOUS_ENABLED": "false",
             "GF_AUTH_BASIC_ENABLED": "false",
             "GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION": "true",
+            # CVE-2026-142621: a Viewer reaches RCE through server-side (SQL)
+            # expressions. This Grafana uses none, so the subsystem stays off.
+            "GF_EXPRESSIONS_ENABLED": "false",
         }.items():
             self.assertEqual(env[key]["value"], value)
         self.assertIn("valueFrom", env["PULSE_DASHBOARD_PASSWORD"])

@@ -189,6 +189,15 @@ spec:
             - {name: GF_AUTH_BASIC_ENABLED, value: "false"}
             - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
             - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"}
+            # Server-side expressions, including SQL expressions (on by default
+            # since 13.1), are the attack surface of CVE-2026-142621: a Viewer
+            # can crash or run code in the Grafana process with a crafted SQL
+            # expression. This Grafana serves only the four-panel home dashboard,
+            # which queries the Pulse sources directly and uses no expressions,
+            # so disabling the subsystem closes that class independently of the
+            # image version. The 13.3.4 bump fixes the specific race; this keeps
+            # the whole path unreachable for an auto-provisioned Viewer.
+            - {name: GF_EXPRESSIONS_ENABLED, value: "false"}
             - {name: GF_USERS_AUTO_ASSIGN_ORG_ROLE, value: Viewer}
             - {name: GF_USERS_VIEWERS_CAN_EDIT, value: "true"}
             - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
