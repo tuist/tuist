@@ -90,6 +90,9 @@ class ProcessorSecretsTests(unittest.TestCase):
                 if "secretKeyRef" in entry.get("valueFrom", {})}
         self.assertEqual({name: f"{ref['name'].removeprefix(PREFIX)}/{ref['key']}" for name, ref in refs.items()},
                          SHARED_KEY_REFS | KEY_REFS[component] | key_refs)
+        [web] = release["Deployment", PREFIX + "server"]["spec"]["template"]["spec"]["containers"]
+        # Without it, links in the webhooks the processors send point to localhost.
+        self.assertIn(env.get("TUIST_APP_URL"), web["env"])
         server = set(release["ExternalSecret", SERVER_SECRET]["spec"]["target"]["template"]["data"])
         self.assertEqual(server & set(env), set(), "a server secret is set as a plain value")
         # Settings whose credentials are only in the server config Secret, so

@@ -161,6 +161,9 @@ spec:
               value: {{ .Values.xcresultProcessor.release.repository | quote }}
             - name: TUIST_XCRESULT_PROCESSOR_RELEASE_DIGEST
               value: {{ required "xcresultProcessor.release.digest is required: the processor image carries no server release" .Values.xcresultProcessor.release.digest | quote }}
+            # The test runs written here send webhooks that link to the dashboard.
+            - name: TUIST_APP_URL
+              value: {{ .Values.server.appUrl | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
