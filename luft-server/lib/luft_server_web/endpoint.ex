@@ -30,7 +30,8 @@ defmodule LuftServerWeb.Endpoint do
   plug Plug.Static,
     at: "/brand",
     from: {:luft_server, "priv/static/brand"},
-    only: ~w(favicon.png apple-touch-icon.png share.png ArchivoBlack.woff2),
+    only:
+      ~w(favicon.png apple-touch-icon.png share.png LibreFranklin-Regular.woff2 LibreFranklin-Bold.woff2),
     cache_control_for_etags: "public, max-age=300"
 
   # The GPUI web edge (`../luft/gpui-web`), which the Dockerfile builds into

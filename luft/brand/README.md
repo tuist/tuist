@@ -6,8 +6,10 @@ link previews, X avatar and X header all use it. `icon.svg` is the
 source, `icon.png` its 1024 × 1024 render, and `mark.png` the same render without
 the gradient, for placing on a larger sky. Do not redraw or recolor it.
 
-The marketing page is the name itself: a giant "luft" on the icon's sky, whose u
-is the mark's ʊ. The breath comes and goes, so the name does not read as "lüft".
+The marketing page is a poster: the mark at full size on flat `#7cc8ff`, with the
+icon's edges and shadow. Its breath is a balloon that people keep in the air.
+When it lands, the headline says the new way to work is on the floor, and the
+letter blows it back up.
 The line is **A new way to work is in the air**.
 
 ## X profile
@@ -23,20 +25,20 @@ The line is **A new way to work is in the air**.
 
 ## Type and color
 
-The sky runs from `#7cc8ff` at the top through `#3f8ff2` to `#1b52cf`. Set white
-text only on its deep lower part, and use `#1b52cf` for text on white. Headings
-and spoken words use Archivo Black; body copy uses plain Arial/Helvetica. Native
-apps keep their platform controls and text styles.
+The icon's sky runs from `#7cc8ff` through `#3f8ff2` to `#1b52cf`. Keep that
+gradient for the icon and banners; pages use flat `#7cc8ff` with `#060d1f` text.
+White text disappears when the breath passes behind it. Type is Libre Franklin,
+bold for headings and regular for body copy. Native apps keep their platform
+controls and text styles.
 
-On the marketing page, choosing an example lets the breath out until it fills the
-screen with those words. Each example is a fragment link shown with `:target`, so
-the page needs no JavaScript or third-party requests, and Back, sharing and the
-keyboard work. On narrow screens the ʊ stands alone. Reduced-motion preferences
-keep the breath still.
+The marketing page has one inline script, for the balloon, and no third-party
+requests. The logo is complete without it, and stays still for people who prefer
+reduced motion. `icon.svg`'s filter gives the page's mark its light, so change
+both together.
 
-Archivo Black is a Latin subset under the SIL Open Font License, in
+Libre Franklin is a Latin subset under the SIL Open Font License, in
 `../../luft-server/priv/static/brand/`. Source:
-<https://github.com/google/fonts/tree/main/ofl/archivoblack>.
+<https://github.com/google/fonts/tree/main/ofl/librefranklin>.
 
 ## Exports
 

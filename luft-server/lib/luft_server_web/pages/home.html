@@ -4,129 +4,283 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Luft · A new way to work is in the air</title>
-    <meta name="description" content="Luft means air. A shared workspace for people and AI, imagined from the ground up. An exploration by Tuist, in private preview." />
+    <meta name="description" content="Luft is German for air. It’s also a workspace where a company’s people and AI agents talk, decide, and make the tools they need. In private preview." />
     <meta property="og:title" content="Luft · A new way to work is in the air" />
-    <meta property="og:description" content="A shared workspace for people and AI. An exploration by Tuist." />
+    <meta property="og:description" content="A workspace for a company’s people and AI agents, by Tuist." />
     <meta property="og:image" content="https://luft.work/brand/share.png" />
     <meta name="theme-color" content="#7cc8ff" />
     <link rel="icon" type="image/png" href="/brand/favicon.png" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
-    <link rel="preload" href="/brand/ArchivoBlack.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/brand/LibreFranklin-Bold.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/brand/LibreFranklin-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <style>
-      @font-face { font-family: "Archivo Black"; src: url("/brand/ArchivoBlack.woff2") format("woff2"); font-display: swap; }
-      :root { color-scheme: only light; --deep: #1b52cf; --heavy: "Archivo Black", "Arial Black", Arial, Helvetica, sans-serif; }
-      * { box-sizing: border-box; }
-      html, body { height: 100%; }
-      body { margin: 0; background: var(--deep); color: #fff; font: 500 17px/1.45 Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased; }
-      a { color: inherit; text-underline-offset: 4px; }
-      :focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
-      h1, h2, p, ul { margin: 0; padding: 0; }
-      h1, h2 { font: 400 1em/1.02 var(--heavy); letter-spacing: -.035em; }
-      main { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 24px; min-height: max(100svh, 600px); height: 100svh; padding: 28px 44px 36px; overflow: hidden; background: linear-gradient(#7cc8ff, #5caef9 20%, #3f8df1 40%, #2a6ae0 60%, var(--deep) 88%); }
+      @font-face { font-family: "Libre Franklin"; font-weight: 400; src: url("/brand/LibreFranklin-Regular.woff2") format("woff2"); font-display: swap; }
+      @font-face { font-family: "Libre Franklin"; font-weight: 700; src: url("/brand/LibreFranklin-Bold.woff2") format("woff2"); font-display: swap; }
+      * { box-sizing: border-box; margin: 0; }
+      :root { color-scheme: only light; }
+      body { overflow: hidden; background: #7cc8ff; color: #060d1f; font: 400 18px/1.45 "Libre Franklin", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+      a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+      a:focus-visible, button:focus-visible { outline: 4px solid; outline-offset: 2px; }
 
-      /* The name. On phones only the letter with the breath stays. */
-      .name { min-height: 0; }
-      .name svg { display: block; width: 100%; height: 100%; overflow: visible; fill: url(#light); filter: drop-shadow(0 10px 14px #0a2f8638); }
-      .name .only { display: none; fill: url(#light-u); }
-      .u, .breath { transform-box: fill-box; }
-      .u { transform-origin: 50% 100%; animation: breathe 9s ease-in-out infinite; }
-      .breath { fill: #fff; transform-origin: 50% 50%; animation: leave 9s ease-in-out infinite; }
-      @keyframes breathe { 0%, 100% { transform: none; } 14% { transform: scale(1.03, .955); } 30% { transform: scale(.99, 1.015); } 45%, 85% { transform: none; } }
-      @keyframes leave {
-        0%, 12% { transform: translateY(330%) scale(.2); opacity: 0; }
-        16% { opacity: 1; }
-        34% { transform: none; opacity: 1; }
-        52% { transform: translateY(-9%) scale(1.03); opacity: 1; }
-        74%, 100% { transform: translateY(-75%) scale(1.25); opacity: 0; }
-      }
+      /* --size is the letter's width; the breath's size and place follow from it,
+         so the logo is whole before the script runs, or without it. */
+      main { position: fixed; inset: 0; overflow: hidden; touch-action: pinch-zoom; --size: min(50vw, 84vh); --left: calc(95vw - var(--size)); --top: calc(105vh - var(--size) * .8226); }
+      svg { position: absolute; display: block; overflow: visible; }
+      #letter { left: var(--left); top: var(--top); width: var(--size); transform-origin: 50% 100%; }
+      #breath { z-index: 1; left: calc(var(--left) + var(--size) * .3695); top: calc(var(--top) - var(--size) * .1409); width: calc(var(--size) * .2491); fill: #fff; pointer-events: none; will-change: transform; }
+      #blow { position: absolute; z-index: 3; padding: 0; border: 0; border-radius: 40px; background: none; color: inherit; cursor: pointer; }
 
-      .words { display: grid; grid-template-columns: 1fr minmax(0, 36.5rem); gap: 24px 40px; align-items: end; }
-      h1 { font-size: clamp(34px, 4.1vw, 76px); }
-      .say { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; list-style: none; }
-      .say a, .back { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; border-radius: 14px; background: #fff; color: var(--deep); font-weight: 700; font-size: 15px; line-height: 1.2; text-decoration: none; }
-      .say a:hover { background: #dcecff; }
+      .name, .words { position: absolute; z-index: 2; left: 40px; }
+      .name { top: 32px; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+      .words { bottom: 34px; width: min(31rem, 38vw); }
+      h1 { font-size: clamp(40px, 5.4vw, 92px); font-weight: 700; line-height: 1; letter-spacing: -.03em; white-space: nowrap; }
+      p { max-width: 27.5rem; margin-top: 1.1em; text-wrap: pretty; }
+      #where { display: inline-block; transform-origin: 0 100%; }
+      .fell #where { animation: drop .45s cubic-bezier(.3, 1.7, .5, 1); }
+      @keyframes drop { 0% { transform: translateY(-.7em) rotate(-7deg); } }
 
-      /* Choosing one lets the breath out until it fills the screen. The links are
-         fragments, so Back, sharing and the keyboard work without scripts. */
-      .said { position: fixed; inset: 0; z-index: 2; display: grid; grid-template-rows: 1fr auto; padding: 36px 44px 40px; overflow-y: auto; background: #fff; color: var(--deep); visibility: hidden; opacity: 0; transition: opacity .3s, visibility 0s .3s; }
-      .said:target { visibility: visible; opacity: 1; transition: opacity .25s .6s, visibility 0s .6s; }
-      .said h2 { align-self: center; font-size: clamp(52px, 12.5vw, 176px); line-height: .98; overflow-wrap: break-word; }
-      .said div { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
-      .said p { max-width: 31rem; }
-      .said .back { flex: none; background: var(--deep); color: #fff; }
-      main:has(~ .said:target) { visibility: hidden; transition: visibility 0s .9s; }
-      main:has(~ .said:target) .breath { animation: fill .85s cubic-bezier(.5, 0, .4, 1) forwards; }
-      main:has(~ .said:target) .name { position: relative; z-index: 1; }
-      @keyframes fill { 0% { transform: none; opacity: 1; } 25% { transform: translateY(-12%) scale(1.4); } 100% { transform: translateY(-12%) scale(26); opacity: 1; } }
-
-      @media (max-width: 1100px) { .words { grid-template-columns: 1fr; gap: 14px; } }
-      @media (max-width: 700px) {
-        main { padding: 24px 22px 28px; gap: 24px; }
-        .name .whole { display: none; }
-        .name .only { display: block; }
+      @media (max-width: 860px) {
+        main { --size: min(82vw, 40vh); --size: min(82vw, 40svh); --left: calc(50% - var(--size) / 2); --top: 18vh; --top: 18svh; }
         body { font-size: 16px; }
-        .said { padding: 24px 22px 28px; }
-        .said div { flex-direction: column; align-items: start; }
+        .name, .words { left: 20px; }
+        .name { top: 22px; }
+        .words { bottom: 22px; width: calc(100% - 40px); }
+        h1 { font-size: clamp(38px, 11.4vw, 80px); }
+        p { margin-top: .7em; }
       }
-      @media (prefers-reduced-motion: reduce) {
-        .u, .breath, main:has(~ .said:target) .breath { animation: none; }
-        .said, .said:target, main:has(~ .said:target) { transition: none; }
+      @media (max-height: 560px) {
+        h1 { font-size: 34px; }
+        p { margin-top: .6em; font-size: 14px; }
       }
     </style>
   </head>
   <body>
     <main>
-      <div class="name" role="img" aria-label="luft">
-        <svg class="whole" viewBox="0 -883 3628 1671" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-          <defs>
-            <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="-883" x2="0" y2="788"><stop offset=".3" stop-color="#fff" /><stop offset="1" stop-color="#dcecff" /></linearGradient>
-          </defs>
-          <path transform="translate(155)" d="M-82 702C-94 702 -105 703 -114 699C-122 696 -128 689 -132 682C-136 672 -137 661 -138 649C-140 616 -143 582 -145 549C-150 483 -154 416 -155 349C-157 280 -156 211 -152 142C-148 62 -140 -18 -134 -98C-128 -176 -125 -254 -125 -332C-125 -407 -130 -482 -137 -556C-140 -587 -144 -619 -146 -652C-147 -663 -148 -675 -144 -685C-141 -692 -134 -698 -127 -702C-118 -707 -107 -708 -95 -710C-59 -714 -24 -717 11 -721C32 -724 53 -727 74 -728C85 -728 95 -727 103 -723C110 -719 116 -711 119 -702C124 -691 125 -678 126 -665C131 -609 139 -555 145 -500C152 -432 156 -364 157 -295C158 -230 156 -166 153 -101C150 -31 146 39 144 109C142 173 141 238 142 303C143 378 148 452 154 526C157 560 160 593 162 628C163 639 163 651 160 661C157 669 151 676 143 681C135 686 124 687 113 688C81 690 49 692 18 695C-15 697 -48 700 -82 702Z" />
-          <g transform="translate(1152)"><path class="u" d="M21 782C-52 785 -127 775 -197 752C-268 730 -335 694 -393 648C-448 604 -496 551 -532 491C-566 433 -589 368 -599 300C-609 229 -605 156 -587 88C-569 18 -537 -48 -517 -121C-507 -158 -500 -197 -513 -228C-523 -253 -546 -273 -572 -285C-600 -297 -630 -300 -661 -297C-686 -295 -710 -290 -734 -293C-752 -296 -770 -304 -774 -316C-779 -330 -769 -348 -755 -363C-739 -381 -717 -393 -694 -404C-656 -422 -615 -435 -574 -438C-526 -442 -478 -434 -434 -413C-392 -394 -355 -363 -328 -325C-300 -284 -285 -234 -280 -185C-273 -116 -287 -48 -304 20C-320 82 -339 143 -333 203C-328 250 -309 296 -280 334C-249 373 -209 403 -164 423C-114 445 -57 455 -2 454C54 452 109 439 159 413C204 391 244 359 272 318C299 279 314 233 316 188C319 122 294 57 280 -9C264 -78 259 -149 272 -218C283 -277 307 -334 343 -382C378 -430 423 -469 474 -498C523 -526 577 -545 632 -548C672 -550 712 -544 749 -530C773 -521 796 -508 813 -489C826 -475 837 -458 834 -444C832 -429 817 -418 800 -413C778 -407 752 -411 728 -410C692 -408 658 -395 628 -376C590 -353 558 -322 537 -285C517 -247 509 -202 512 -160C518 -95 550 -35 572 28C597 98 608 172 603 245C598 311 580 377 551 437C519 502 474 560 420 609C365 661 301 704 232 733C165 762 93 778 21 782Z" /></g>
-          <path transform="translate(2419)" d="M27 698C10 706 -13 702 -35 699C-77 694 -112 691 -154 691C-177 691 -201 692 -218 682C-231 675 -240 661 -243 646C-248 624 -243 600 -240 576C-230 514 -229 456 -227 396C-225 330 -221 262 -221 195C-221 133 -225 71 -224 8C-223 -19 -222 -46 -226 -74C-228 -88 -232 -102 -242 -110C-252 -117 -265 -118 -279 -117C-292 -116 -306 -114 -318 -116C-332 -118 -345 -124 -352 -136C-361 -149 -363 -168 -366 -187C-369 -208 -374 -228 -376 -249C-378 -266 -377 -284 -368 -296C-359 -308 -340 -314 -322 -318C-302 -322 -283 -325 -265 -332C-247 -338 -231 -348 -222 -363C-210 -382 -210 -408 -209 -434C-206 -480 -196 -522 -181 -564C-168 -602 -151 -641 -128 -675C-106 -707 -78 -736 -48 -760C-18 -782 16 -801 52 -814C87 -828 124 -836 162 -837C197 -838 232 -834 265 -824C298 -814 328 -798 357 -779C378 -766 398 -752 411 -734C422 -721 428 -704 426 -688C424 -672 412 -655 403 -638C392 -620 385 -600 372 -586C360 -575 346 -567 329 -566C311 -566 291 -574 271 -580C248 -586 226 -589 204 -586C183 -582 162 -574 145 -561C127 -547 112 -529 102 -510C92 -488 88 -465 83 -440C79 -422 74 -403 78 -387C81 -373 91 -360 104 -354C122 -346 145 -346 166 -345C206 -342 240 -334 280 -329C302 -327 325 -325 340 -314C352 -305 359 -289 360 -273C362 -254 358 -235 357 -215C356 -196 356 -177 349 -162C342 -148 329 -138 313 -134C290 -127 264 -130 239 -132C204 -135 172 -134 136 -135C117 -135 97 -136 85 -127C74 -119 70 -102 68 -84C66 -56 69 -27 71 2C76 66 76 129 76 193C76 260 76 326 72 392C68 456 61 519 61 586C61 613 62 641 54 664C49 679 40 692 27 698Z" />
-          <path transform="translate(3234)" d="M176 756C138 758 100 753 64 740C28 728 -5 708 -34 683C-67 654 -95 620 -118 583C-144 539 -165 492 -180 444C-196 393 -205 340 -210 286C-215 224 -213 160 -208 98C-204 48 -198 -0 -196 -53C-196 -74 -195 -95 -206 -108C-217 -119 -237 -123 -256 -126C-277 -129 -296 -131 -314 -138C-330 -145 -344 -157 -349 -172C-355 -189 -348 -211 -346 -233C-344 -256 -345 -280 -337 -297C-330 -312 -316 -322 -300 -327C-284 -332 -265 -330 -246 -328C-227 -327 -207 -326 -195 -334C-182 -342 -177 -361 -173 -379C-165 -417 -164 -454 -164 -493C-164 -522 -166 -554 -155 -577C-147 -592 -134 -604 -118 -608C-95 -616 -67 -608 -38 -607C-8 -606 22 -611 48 -603C64 -598 79 -588 86 -573C95 -554 92 -527 90 -502C88 -465 89 -432 91 -394C92 -376 93 -356 103 -346C113 -336 134 -337 153 -338C192 -340 225 -343 262 -350C288 -355 317 -362 338 -354C352 -348 364 -335 370 -320C379 -300 378 -275 382 -250C386 -228 393 -206 387 -190C381 -174 364 -165 346 -158C313 -144 279 -138 243 -135C205 -131 166 -129 133 -116C115 -108 99 -98 92 -82C80 -60 84 -29 86 1C89 69 82 129 82 192C82 243 89 295 101 346C109 383 120 418 142 448C157 469 177 486 200 497C228 510 261 512 296 514C320 516 346 518 362 531C375 543 380 563 386 584C391 606 396 627 394 647C392 666 383 683 370 695C351 713 323 722 296 730C255 743 216 754 176 756Z" />
-          <g transform="translate(1152)"><path class="breath" d="M22 -329C-6 -328 -34 -336 -60 -349C-89 -363 -115 -384 -134 -409C-154 -436 -166 -467 -172 -499C-179 -531 -181 -565 -176 -597C-171 -626 -161 -654 -144 -677C-126 -703 -100 -723 -71 -738C-43 -753 -12 -763 18 -764C48 -765 79 -757 107 -744C136 -730 162 -711 182 -686C200 -662 212 -634 218 -604C224 -573 225 -540 219 -509C213 -478 200 -449 182 -423C161 -394 134 -370 103 -353C78 -339 50 -330 22 -329Z" /></g>
-        </svg>
-        <svg class="only" viewBox="-782 -883 1623 1671" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-          <defs>
-            <linearGradient id="light-u" gradientUnits="userSpaceOnUse" x1="0" y1="-883" x2="0" y2="788"><stop offset=".3" stop-color="#fff" /><stop offset="1" stop-color="#dcecff" /></linearGradient>
-          </defs>
-          <path class="u" d="M21 782C-52 785 -127 775 -197 752C-268 730 -335 694 -393 648C-448 604 -496 551 -532 491C-566 433 -589 368 -599 300C-609 229 -605 156 -587 88C-569 18 -537 -48 -517 -121C-507 -158 -500 -197 -513 -228C-523 -253 -546 -273 -572 -285C-600 -297 -630 -300 -661 -297C-686 -295 -710 -290 -734 -293C-752 -296 -770 -304 -774 -316C-779 -330 -769 -348 -755 -363C-739 -381 -717 -393 -694 -404C-656 -422 -615 -435 -574 -438C-526 -442 -478 -434 -434 -413C-392 -394 -355 -363 -328 -325C-300 -284 -285 -234 -280 -185C-273 -116 -287 -48 -304 20C-320 82 -339 143 -333 203C-328 250 -309 296 -280 334C-249 373 -209 403 -164 423C-114 445 -57 455 -2 454C54 452 109 439 159 413C204 391 244 359 272 318C299 279 314 233 316 188C319 122 294 57 280 -9C264 -78 259 -149 272 -218C283 -277 307 -334 343 -382C378 -430 423 -469 474 -498C523 -526 577 -545 632 -548C672 -550 712 -544 749 -530C773 -521 796 -508 813 -489C826 -475 837 -458 834 -444C832 -429 817 -418 800 -413C778 -407 752 -411 728 -410C692 -408 658 -395 628 -376C590 -353 558 -322 537 -285C517 -247 509 -202 512 -160C518 -95 550 -35 572 28C597 98 608 172 603 245C598 311 580 377 551 437C519 502 474 560 420 609C365 661 301 704 232 733C165 762 93 778 21 782Z" />
-          <path class="breath" d="M22 -329C-6 -328 -34 -336 -60 -349C-89 -363 -115 -384 -134 -409C-154 -436 -166 -467 -172 -499C-179 -531 -181 -565 -176 -597C-171 -626 -161 -654 -144 -677C-126 -703 -100 -723 -71 -738C-43 -753 -12 -763 18 -764C48 -765 79 -757 107 -744C136 -730 162 -711 182 -686C200 -662 212 -634 218 -604C224 -573 225 -540 219 -509C213 -478 200 -449 182 -423C161 -394 134 -370 103 -353C78 -339 50 -330 22 -329Z" />
-        </svg>
-      </div>
+      <div class="name">Luft</div>
+      <svg id="letter" viewBox="133.4 234.6 761.7 626.6" aria-hidden="true">
+        <defs>
+          <filter id="light" x="-20%" y="-20%" width="140%" height="160%" color-interpolation-filters="sRGB">
+            <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
+            <feOffset dy="18" result="s"/>
+            <feFlood flood-color="#0a2f86" flood-opacity="0.34"/>
+            <feComposite in2="s" operator="in" result="S"/>
+            <feOffset in="SourceAlpha" dy="9" result="ho"/>
+            <feGaussianBlur in="ho" stdDeviation="4.95" result="hb"/>
+            <feComposite in="SourceAlpha" in2="hb" operator="out" result="hc"/>
+            <feFlood flood-color="#ffffff" flood-opacity="0.9"/>
+            <feComposite in2="hc" operator="in" result="h"/>
+            <feOffset in="SourceAlpha" dy="-9" result="lo"/>
+            <feGaussianBlur in="lo" stdDeviation="4.95" result="lb"/>
+            <feComposite in="SourceAlpha" in2="lb" operator="out" result="lc"/>
+            <feFlood flood-color="#5d9be8" flood-opacity="0.45"/>
+            <feComposite in2="lc" operator="in" result="l"/>
+            <feMerge>
+            <feMergeNode in="S"/>
+            <feMergeNode in="SourceGraphic"/>
+            <feMergeNode in="l"/>
+            <feMergeNode in="h"/></feMerge>
+          </filter>
+          <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" /><stop offset="1" stop-color="#dcecff" /></linearGradient>
+        </defs>
+        <g filter="url(#light)"><path fill="url(#shade)" d="M500.9 861.2C465.9 861.6 430.5 855.6 397.3 843.5C364.5 831.7 333.8 813.9 307.1 791.2C281.6 769.5 259.9 743.3 244.3 714.0C229.3 685.5 220.2 654.2 217.2 622.3C214.0 587.9 217.9 552.9 228.1 520.0C237.5 489.6 252.2 461.0 259.6 428.8C263.4 412.4 265.2 395.0 258.4 381.6C252.3 370.0 239.7 361.4 226.2 356.8C212.8 352.2 198.5 351.5 184.3 353.4C172.8 354.9 161.4 358.0 150.7 356.1C142.5 354.6 134.8 350.1 133.4 343.8C132.0 337.5 137.1 329.4 143.4 322.9C152.2 313.6 163.5 307.4 175.1 302.2C194.5 293.4 214.9 287.2 235.7 286.2C258.0 285.1 280.8 290.0 301.0 300.5C320.2 310.4 336.9 325.5 348.6 343.6C361.9 364.4 368.6 389.3 369.8 413.8C371.4 446.5 363.3 478.4 354.9 510.9C347.7 538.7 340.2 567.0 344.2 594.6C347.2 616.0 357.2 637.0 371.5 654.1C386.9 672.4 407.3 686.1 429.3 694.8C454.3 704.6 481.4 708.0 508.0 705.9C534.1 703.9 559.7 696.8 582.8 683.7C603.2 672.3 621.5 656.3 633.2 636.5C644.6 617.2 649.6 594.4 649.0 572.0C648.2 539.4 635.4 507.8 629.1 475.4C622.9 444.0 622.7 411.8 630.3 380.8C637.0 353.4 649.8 326.9 667.8 304.7C685.5 283.0 708.2 265.4 733.4 252.9C756.3 241.6 781.2 234.4 806.0 234.6C824.2 234.7 842.3 238.7 859.3 246.3C869.9 251.1 880.2 257.3 887.4 266.4C892.9 273.3 896.7 282.0 894.5 288.3C892.3 294.6 884.2 298.7 875.7 300.1C864.7 301.9 852.9 299.5 841.5 299.9C823.8 300.5 806.8 308.1 791.7 318.3C774.7 329.6 760.0 344.3 751.2 361.8C742.2 379.9 739.3 400.9 741.7 421.1C745.3 452.6 761.5 482.0 771.8 512.7C782.7 545.3 786.9 579.5 783.7 613.4C780.7 645.2 771.3 676.8 756.3 705.3C740.3 735.7 718.1 762.8 692.1 785.6C665.4 809.2 634.7 828.3 602.0 841.3C569.7 854.0 535.5 860.7 500.9 861.2Z" /></g>
+      </svg>
+      <!-- The breath turns inside the filter, so its light always comes from above. -->
+      <svg id="breath" viewBox="415.9 133.2 189.7 205.5" aria-hidden="true"><g filter="url(#light)"><path d="M513.0 338.7C499.3 339.5 485.4 335.7 472.6 329.5C458.0 322.3 444.9 311.9 435.7 299.0C426.8 286.6 421.5 271.7 418.5 256.6C415.6 242.0 414.8 227.0 417.2 212.4C419.1 200.4 423.0 188.6 429.5 178.3C437.6 165.4 449.8 155.1 463.4 147.2C476.7 139.4 491.4 134.0 506.3 133.2C520.1 132.6 534.1 135.9 547.1 141.4C561.3 147.5 574.5 156.3 584.3 168.0C592.4 177.8 598.3 189.7 601.7 202.0C605.9 216.8 606.7 232.4 604.5 247.5C602.5 261.8 597.8 275.8 590.3 288.1C581.3 303.0 568.1 315.4 553.0 324.7C540.6 332.3 527.0 337.9 513.0 338.7Z" /></g></svg>
+      <button id="blow" type="button" aria-label="Blow the balloon into the air" hidden></button>
       <div class="words">
-        <h1>A new way to work<br />is in the air.</h1>
-        <div>
-          <p>Luft means air. We’re building a shared workspace for people and AI agents: conversations, connected tools, and decisions made together. In private preview.</p>
-          <ul class="say">
-            <li><a href="#returns">One place for returns</a></li>
-            <li><a href="#numbers">Friday’s numbers, on Thursday</a></li>
-            <li><a href="#on-call">Who’s on call tonight?</a></li>
-          </ul>
-        </div>
+        <h1 aria-label="A new way to work is in the air."><span aria-hidden="true">A new way<br />to work is<br /><span id="where">in the air.</span></span></h1>
+        <p>Luft is German for air. It’s also a workspace we’re building at <a href="https://tuist.dev">Tuist</a>, where a company’s people and AI agents talk, decide, and make the tools they need.</p>
+        <p>It’s in private preview.</p>
       </div>
     </main>
-    <section class="said" id="returns" aria-label="One place for returns">
-      <h2>One place for returns</h2>
-      <div>
-        <p>That’s how it starts. In Luft, your team and AI talk it through and make it together. Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future.</p>
-        <a class="back" href="#">Breathe in</a>
-      </div>
-    </section>
-    <section class="said" id="numbers" aria-label="Friday’s numbers, on Thursday">
-      <h2>Friday’s numbers, on Thursday</h2>
-      <div>
-        <p>That’s how it starts. In Luft, your team and AI talk it through and make it together. Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future.</p>
-        <a class="back" href="#">Breathe in</a>
-      </div>
-    </section>
-    <section class="said" id="on-call" aria-label="Who’s on call tonight?">
-      <h2>Who’s on call tonight?</h2>
-      <div>
-        <p>That’s how it starts. In Luft, your team and AI talk it through and make it together. Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future.</p>
-        <a class="back" href="#">Breathe in</a>
-      </div>
-    </section>
+    <script>
+      // The logo's breath is a balloon. The letter keeps it in the air; people can hit it.
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const $ = (id) => document.getElementById(id);
+        const letter = $("letter"), breath = $("breath"), button = $("blow"), where = $("where");
+        const outline = letter.querySelector("path"), ball = breath.querySelector("path"), box = letter.viewBox.baseVal;
+        const RATIO = breath.viewBox.baseVal.height / breath.viewBox.baseVal.width;
+        const SHAPE = Array.from({ length: 160 }, (_, i) => {
+          const p = outline.getPointAtLength((outline.getTotalLength() * i) / 160);
+          return [(p.x - box.x) / box.width, (p.y - box.y) / box.width];
+        });
+
+        let cup, radius, edge; // the letter's box, the balloon's radius, the letter's outline on screen
+        let x, y, vx = 0, vy = 0, turn = 0, spin = 0;
+        let squash = 0, squashSpeed = 0, puff = 0, puffSpeed = 0; // springs: the balloon's and the letter's give
+        let waiting = true, fallen = false, resting = 0, grounded = 0;
+        let pointer = null, previous = null, last = 0;
+
+        function layout() {
+          const before = cup;
+          letter.style.transform = "none";
+          cup = letter.getBoundingClientRect();
+          radius = breath.clientWidth / 2;
+          edge = SHAPE.map(([px, py]) => [cup.x + px * cup.width, cup.y + py * cup.width]);
+          const top = cup.y + cup.height * 0.45;
+          Object.assign(button.style, { left: `${cup.x + cup.width * 0.1}px`, top: `${top}px`, width: `${cup.width * 0.8}px`, height: `${Math.min(innerHeight, cup.bottom) - top}px` });
+          if (waiting) {
+            x = cup.x + cup.width * 0.494;
+            y = cup.y - cup.width * 0.006;
+          } else {
+            x = cup.x + ((x - before.x) * cup.width) / before.width;
+            y = Math.min(y, innerHeight - radius);
+          }
+        }
+
+        function say(onFloor) {
+          if (onFloor === fallen) return;
+          fallen = onFloor;
+          where.textContent = onFloor ? "on the floor." : "in the air.";
+          document.body.classList.toggle("fell", onFloor);
+        }
+
+        function blow() {
+          const center = cup.x + cup.width * 0.48, inside = Math.abs(x - center) < cup.width * 0.34;
+          waiting = false;
+          resting = grounded = 0;
+          puffSpeed = 3.2;
+          vy = -(inside ? 1.376 : 1.613) * innerHeight;
+          vx = inside ? (Math.random() - 0.5) * cup.width * 0.7 : (center - x) * 1.15;
+          spin = (Math.random() - 0.5) * 5;
+        }
+
+        function hit(from, to, h) {
+          const mx = (to.x - from.x) / h, my = (to.y - from.y) / h;
+          const dx = x - to.x, dy = y - to.y, distance = Math.hypot(dx, dy) || 1, reach = radius + (to.touch ? 26 : 14);
+          if (distance >= reach) return;
+          waiting = false;
+          resting = 0;
+          const nx = dx / distance, ny = dy / distance;
+          x = to.x + nx * reach;
+          y = to.y + ny * reach;
+          const closing = (vx - mx * 0.55) * nx + (vy - my * 0.55) * ny;
+          if (closing < 0) {
+            vx -= 1.7 * closing * nx;
+            vy -= 1.7 * closing * ny;
+            squashSpeed += 2;
+            spin += ((nx * my - ny * mx) / radius) * 0.3;
+          }
+          const speed = Math.hypot(vx, vy), limit = innerHeight * 1.9;
+          if (speed > limit) {
+            vx *= limit / speed;
+            vy *= limit / speed;
+          }
+        }
+
+        function bounceOffLetter() {
+          let nearest = Infinity, point, inside = false;
+          for (let i = 0, j = edge.length - 1; i < edge.length; j = i++) {
+            const [ax, ay] = edge[j], [bx, by] = edge[i], ex = bx - ax, ey = by - ay;
+            const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+            const distance = Math.hypot(x - ax - ex * t, y - ay - ey * t);
+            if (distance < nearest) {
+              nearest = distance;
+              point = [ax + ex * t, ay + ey * t];
+            }
+            if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+          }
+          if (nearest >= radius && !inside) return false;
+          const side = inside ? -1 : 1, nx = (side * (x - point[0])) / (nearest || 1), ny = (side * (y - point[1])) / (nearest || 1);
+          const depth = inside ? nearest + radius : radius - nearest;
+          x += nx * depth;
+          y += ny * depth;
+          const speed = vx * nx + vy * ny;
+          if (speed < 0) {
+            const bounce = speed < -60 ? 1.55 : 1;
+            vx -= bounce * speed * nx;
+            vy -= bounce * speed * ny;
+            squashSpeed += Math.min(4, -speed / 160);
+            if (speed < -90) puffSpeed += Math.min(1.6, -speed / 420);
+            spin = ((ny * vx - nx * vy) / radius) * 0.6;
+          }
+          return true;
+        }
+
+        function step(h) {
+          if (waiting) return;
+          const drag = Math.exp(-1.15 * h), floor = innerHeight - radius * RATIO, ceiling = radius * RATIO;
+          vy = (vy + innerHeight * 0.62 * h) * drag;
+          vx *= drag;
+          spin *= Math.exp(-0.6 * h);
+          x += vx * h;
+          y += vy * h;
+          turn += spin * h;
+          if (x < radius) { x = radius; vx = Math.abs(vx) * 0.7; }
+          if (x > innerWidth - radius) { x = innerWidth - radius; vx = -Math.abs(vx) * 0.7; }
+          if (y < ceiling) { y = ceiling; vy = Math.abs(vy) * 0.5; squashSpeed += 1; }
+
+          // Settled in the letter: blow it out. Balanced on a tip: tip it off.
+          const touching = bounceOffLetter();
+          resting = touching && Math.hypot(vx, vy) < innerHeight * 0.07 ? resting + h : Math.max(0, resting - h * 0.5);
+          if (resting > 0.45) {
+            if (y > cup.y - radius * 0.2) blow();
+            else { vx += (x < cup.x + cup.width * 0.48 ? 1 : -1) * cup.width * 0.35; vy -= 80; resting = 0; }
+          }
+
+          if (y >= floor) {
+            y = floor;
+            if (vy > 50) { squashSpeed += Math.min(4, vy / 160); vy *= -0.38; } else vy = 0;
+            vx *= Math.exp(-2 * h);
+            spin = vx / radius;
+            grounded += h;
+            if (grounded > 0.12) say(true);
+            if (grounded > 3.2) blow();
+          } else if (y < floor - radius * 1.3) {
+            grounded = 0;
+            say(false);
+          }
+        }
+
+        function draw(now) {
+          const bob = waiting ? Math.sin(now / 620) * cup.width * 0.012 : 0;
+          letter.style.transform = `scale(${1 + puff * 0.35}, ${1 - puff})`;
+          breath.style.transform = `translate(${x - radius}px, ${y - radius * RATIO + bob}px) scale(${1 + squash * 0.5}, ${1 - squash})`;
+          ball.setAttribute("transform", `rotate(${(turn * 180) / Math.PI} 510.7 235.9)`);
+        }
+
+        function frame(now) {
+          const dt = Math.min(0.033, (now - last) / 1000 || 0.016), steps = 4;
+          last = now;
+          const along = (t) => ({ x: previous.x + (pointer.x - previous.x) * t, y: previous.y + (pointer.y - previous.y) * t, touch: pointer.touch });
+          for (let i = 0; i < steps; i++) {
+            if (pointer && previous) hit(along(i / steps), along((i + 1) / steps), dt / steps);
+            step(dt / steps);
+          }
+          previous = pointer;
+          squashSpeed += (-squash * 420 - squashSpeed * 13) * dt;
+          squash = Math.max(-0.25, Math.min(0.25, squash + squashSpeed * dt));
+          puffSpeed += (-puff * 330 - puffSpeed * 11) * dt;
+          puff = Math.max(-0.12, Math.min(0.16, puff + puffSpeed * dt));
+          draw(now);
+          requestAnimationFrame(frame);
+        }
+
+        const track = (event) => { pointer = { x: event.clientX, y: event.clientY, touch: event.pointerType !== "mouse" }; };
+        const release = () => { pointer = previous = null; };
+        addEventListener("pointermove", track);
+        addEventListener("pointerdown", (event) => {
+          if (event.pointerType !== "mouse") { previous = null; track(event); }
+          if (Math.hypot(x - event.clientX, y - event.clientY) > radius * 1.5) return;
+          waiting = false;
+          resting = grounded = 0;
+          vy = -innerHeight * 1.15;
+          vx = ((x - event.clientX) / radius) * cup.width * 0.7;
+          squashSpeed += 3;
+        });
+        addEventListener("pointerup", (event) => { if (event.pointerType !== "mouse") release(); });
+        addEventListener("pointercancel", release);
+        document.documentElement.addEventListener("pointerleave", release);
+        button.addEventListener("click", blow);
+        addEventListener("resize", layout);
+
+        button.hidden = false;
+        layout();
+        // From here the script places the breath from the corner of the page.
+        breath.style.left = breath.style.top = "0";
+        requestAnimationFrame(frame);
+        setTimeout(() => { if (waiting) blow(); }, 1600);
+      }
+    </script>
   </body>
 </html>
