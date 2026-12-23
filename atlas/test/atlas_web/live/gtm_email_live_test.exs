@@ -302,7 +302,7 @@ defmodule AtlasWeb.GTMEmailLiveTest do
     refute GTM.get_email_audience(audience.id)
   end
 
-  test "adds a member and queues a broadcast from the audience page", %{conn: conn} do
+  test "adds a member and submits a broadcast that a second person sends", %{conn: conn} do
     {conn, _user} = log_in_user(conn, %{role: :member, email: "email-sender@tuist.dev"})
     {:ok, audience} = GTM.create_email_audience(%{name: "Digest"})
     {:ok, subscriber} = GTM.create_email_subscriber(%{email: "recipient@example.com", source: "dashboard"})
@@ -325,7 +325,37 @@ defmodule AtlasWeb.GTMEmailLiveTest do
     render_submit(view, "queue_broadcast", %{"broadcast" => broadcast})
 
     assert has_element?(view, "#email-broadcasts-table", "Product update")
-    assert has_element?(view, "#email-broadcasts-table", "Pending")
+    assert has_element?(view, "#email-broadcasts-table", "Waiting for approval")
+
+    # The sender sees it waiting and cannot send it, even by pushing the event.
+    [%{id: id}] = GTM.list_waiting_email_broadcasts(audience_id: audience.id)
+    assert has_element?(view, "#waiting-broadcast-#{id}", "Hello from Atlas.")
+    refute has_element?(view, "#approve-broadcast-#{id}")
+    render_click(view, "approve_broadcast", %{"id" => id})
+    assert has_element?(view, "#flash-error", "You cannot decide on this broadcast.")
+    assert GTM.get_email_broadcast(id).status == "awaiting_approval"
+
+    {reader_conn, _user} = log_in_user(build_conn(), %{scopes: ["gtm:read"], email: "email-reader@tuist.dev"})
+    {:ok, reader_view, _html} = live(reader_conn, ~p"/outbound/email/audiences/#{audience.id}")
+    refute has_element?(reader_view, "#approve-broadcast-#{id}")
+    refute has_element?(reader_view, "#reject-broadcast-#{id}")
+
+    {approver_conn, _user} = log_in_user(build_conn(), %{role: :member, email: "email-approver@tuist.dev"})
+    {:ok, index_view, _html} = live(approver_conn, ~p"/outbound/email")
+    assert has_element?(index_view, "#email-waiting-broadcasts-table", "Product update")
+
+    render_submit(view, "queue_broadcast", %{"broadcast" => %{broadcast | "subject" => "A mistake"}})
+    [mistake] = Enum.reject(GTM.list_waiting_email_broadcasts(audience_id: audience.id), &(&1.id == id))
+    view |> element("#reject-broadcast-#{mistake.id}") |> render_click()
+    assert has_element?(view, "#flash-info", "Nothing was sent")
+    assert GTM.get_email_broadcast(mistake.id).status == "rejected"
+
+    {:ok, approver_view, _html} = live(approver_conn, ~p"/outbound/email/audiences/#{audience.id}")
+    assert has_element?(approver_view, "#waiting-broadcast-#{id}", "recipient@example.com")
+    approver_view |> element("#approve-broadcast-#{id}") |> render_click()
+
+    refute has_element?(approver_view, "#waiting-broadcast-#{id}")
+    assert has_element?(approver_view, "#email-broadcasts-table", "Pending")
   end
 
   describe "audience page" do

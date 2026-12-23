@@ -196,6 +196,21 @@ defmodule Atlas.MailboxTest do
       assert %{cc_emails: ["cto@acme.example"]} = Mailbox.get_sent_email(delivery.id)
     end
 
+    test "leaves out deliveries of a broadcast nobody approved" do
+      for status <- ~w(awaiting_approval rejected) do
+        broadcast = insert_broadcast!(%{status: status})
+        delivery = insert_delivery!(%{kind: "broadcast", broadcast_id: broadcast.id, status: "pending"})
+        assert Mailbox.get_sent_email(delivery.id) == nil
+      end
+    end
+
+    test "dates a broadcast delivery by its approval" do
+      approved_at = ~U[2026-06-04 10:00:00Z]
+      broadcast = insert_broadcast!(%{decided_at: approved_at})
+      delivery = insert_delivery!(%{kind: "broadcast", broadcast_id: broadcast.id})
+      assert Mailbox.get_sent_email(delivery.id).queued_at == approved_at
+    end
+
     test "loads a broadcast delivery with the broadcast body and audience" do
       broadcast = insert_broadcast!()
 

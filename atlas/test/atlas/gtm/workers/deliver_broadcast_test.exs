@@ -9,6 +9,7 @@ defmodule Atlas.GTM.Workers.DeliverBroadcastTest do
   alias Atlas.GTM.Delivery
   alias Atlas.GTM.Subscriber
   alias Atlas.GTM.Workers.DeliverBroadcast
+  alias Atlas.Users.User
 
   test "delivers the current subscribed recipients and finalizes the broadcast" do
     audience =
@@ -23,8 +24,8 @@ defmodule Atlas.GTM.Workers.DeliverBroadcastTest do
 
     {:ok, _membership} = Audiences.add_subscriber(audience, subscriber)
 
-    {:ok, broadcast} =
-      Broadcasts.queue_broadcast(audience, %{
+    broadcast =
+      approved_broadcast!(audience, %{
         subject: "A useful update",
         body_markdown: "The release is ready."
       })
@@ -56,8 +57,8 @@ defmodule Atlas.GTM.Workers.DeliverBroadcastTest do
       {:ok, _membership} = Audiences.add_subscriber(audience, subscriber)
     end
 
-    {:ok, broadcast} =
-      Broadcasts.queue_broadcast(audience, %{subject: "Issue 1", body_markdown: "Hello."})
+    broadcast =
+      approved_broadcast!(audience, %{subject: "Issue 1", body_markdown: "Hello."})
 
     # The provider drops the second recipient, which is the "delivery to an
     # audience dropped part way through" case.
@@ -111,8 +112,8 @@ defmodule Atlas.GTM.Workers.DeliverBroadcastTest do
 
     {:ok, _membership} = Audiences.add_subscriber(audience, subscriber)
 
-    {:ok, broadcast} =
-      Broadcasts.queue_broadcast(audience, %{subject: "Issue 1", body_markdown: "Hello."})
+    broadcast =
+      approved_broadcast!(audience, %{subject: "Issue 1", body_markdown: "Hello."})
 
     Repo.update_all(from(d in Delivery, where: d.broadcast_id == ^broadcast.id),
       set: [status: "failed", attempts: Broadcasts.max_delivery_attempts()]
@@ -136,11 +137,24 @@ defmodule Atlas.GTM.Workers.DeliverBroadcastTest do
       |> Repo.insert!()
 
     {:ok, _membership} = Audiences.add_subscriber(audience, subscriber)
-    {:ok, broadcast} = Broadcasts.queue_broadcast(audience, %{subject: "Release", body_markdown: "Ready."})
+    broadcast = approved_broadcast!(audience, %{subject: "Release", body_markdown: "Ready."})
     {:ok, _membership} = Audiences.unsubscribe(audience, subscriber)
 
     assert :ok = perform_job(DeliverBroadcast, %{"broadcast_id" => broadcast.id})
     assert Repo.get_by!(Delivery, broadcast_id: broadcast.id).status == "skipped"
     assert Broadcasts.get_broadcast(broadcast.id).status == "sent"
+  end
+
+  defp approved_broadcast!(audience, attrs) do
+    {:ok, broadcast} = Broadcasts.queue_broadcast(audience, attrs, insert_user!())
+    {:ok, broadcast} = Broadcasts.approve_broadcast(broadcast, insert_user!())
+    broadcast
+  end
+
+  defp insert_user! do
+    unique = System.unique_integer([:positive])
+    user = Repo.insert!(User.changeset(%User{}, %{email: "broadcast-#{unique}@tuist.dev", name: "User #{unique}"}))
+    AtlasWeb.ConnCase.assign_role_or_scopes(user, nil, ["gtm:write"])
+    user
   end
 end

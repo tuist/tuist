@@ -10,8 +10,9 @@ defmodule Atlas.GTM.BroadcastsTest do
   alias Atlas.GTM.Delivery
   alias Atlas.GTM.Subscriber
   alias Atlas.GTM.Workers.DeliverBroadcast
+  alias Atlas.Users.User
 
-  test "queues an immutable delivery snapshot and background job" do
+  test "stores an immutable delivery snapshot without sending it" do
     {audience, subscriber} = audience_with_subscriber!()
 
     assert {:ok, broadcast} =
@@ -20,9 +21,11 @@ defmodule Atlas.GTM.BroadcastsTest do
                body_markdown: "Hello from **Atlas**."
              })
 
-    assert broadcast.status == "pending"
+    assert broadcast.status == "awaiting_approval"
     assert broadcast.recipients_count == 1
-    assert_enqueued(worker: DeliverBroadcast, args: %{"broadcast_id" => broadcast.id})
+    refute_enqueued(worker: DeliverBroadcast)
+    assert Broadcasts.list_resumable_broadcasts(DateTime.add(DateTime.utc_now(), 1, :hour)) == []
+    assert {:cancel, _reason} = perform_job(DeliverBroadcast, %{"broadcast_id" => broadcast.id})
 
     delivery = Repo.get_by!(Delivery, broadcast_id: broadcast.id)
     assert delivery.recipient_email == subscriber.email
@@ -49,6 +52,61 @@ defmodule Atlas.GTM.BroadcastsTest do
                audience,
                Map.merge(attrs, %{"from_email" => " contact@tuist.dev ", "reply_to_email" => ""})
              )
+  end
+
+  test "sends only once a second person with gtm:write approves" do
+    {audience, _subscriber} = audience_with_subscriber!()
+    sender = insert_user!(["gtm:write"])
+    reader = insert_user!(["gtm:read"])
+    approver = insert_user!(["gtm:write"])
+    {:ok, broadcast} = Broadcasts.queue_broadcast(audience, %{subject: "Update", body_markdown: "Hello."}, sender)
+
+    for user <- [sender, reader] do
+      refute Broadcasts.can_approve?(broadcast, user)
+      assert {:error, :not_allowed} = Broadcasts.approve_broadcast(broadcast, user)
+    end
+
+    # The caller's copy of the broadcast must not decide who sent it.
+    assert {:error, :not_allowed} = Broadcasts.approve_broadcast(%{broadcast | sender_id: approver.id}, sender)
+    refute_enqueued(worker: DeliverBroadcast)
+
+    assert {:ok, %{status: "pending"} = approved} = Broadcasts.approve_broadcast(broadcast, approver)
+    assert approved.decided_by_id == approver.id
+    assert approved.decided_at
+    assert [_job] = all_enqueued(worker: DeliverBroadcast)
+    assert Repo.get_by!(Activity, action: "gtm_broadcast.approved", target_id: broadcast.id).actor_id == approver.id
+
+    # Decided once: a copy that still looks undecided changes nothing.
+    assert {:error, :not_allowed} = Broadcasts.approve_broadcast(broadcast, approver)
+    assert {:error, :not_allowed} = Broadcasts.reject_broadcast(broadcast, approver)
+    assert [_job] = all_enqueued(worker: DeliverBroadcast)
+  end
+
+  test "a rejected broadcast is never sent, and its sender may reject it" do
+    {audience, _subscriber} = audience_with_subscriber!()
+    sender = insert_user!(["gtm:write"])
+    approver = insert_user!(["gtm:write"])
+    attrs = %{subject: "Update", body_markdown: "Hello."}
+
+    for user <- [sender, approver] do
+      {:ok, broadcast} = Broadcasts.queue_broadcast(audience, attrs, sender)
+      assert {:error, :not_allowed} = Broadcasts.reject_broadcast(broadcast, insert_user!(["gtm:read"]))
+      assert {:ok, %{status: "rejected"}} = Broadcasts.reject_broadcast(broadcast, user)
+      assert {:error, :not_allowed} = Broadcasts.approve_broadcast(broadcast, approver)
+      assert {:cancel, _reason} = perform_job(DeliverBroadcast, %{"broadcast_id" => broadcast.id})
+    end
+
+    refute_enqueued(worker: DeliverBroadcast)
+    assert Broadcasts.list_resumable_broadcasts(DateTime.add(DateTime.utc_now(), 1, :hour)) == []
+  end
+
+  test "nobody can approve a broadcast whose sender is unknown" do
+    {audience, _subscriber} = audience_with_subscriber!()
+    {:ok, broadcast} = Broadcasts.queue_broadcast(audience, %{subject: "Update", body_markdown: "Hello."})
+    approver = insert_user!(["gtm:write"])
+
+    assert {:error, :not_allowed} = Broadcasts.approve_broadcast(broadcast, approver)
+    assert {:ok, %{status: "rejected"}} = Broadcasts.reject_broadcast(broadcast, approver)
   end
 
   test "rejects a broadcast when the audience has no active recipients" do
@@ -98,6 +156,13 @@ defmodule Atlas.GTM.BroadcastsTest do
 
     {:ok, _membership} = Audiences.add_subscriber(audience, subscriber)
     {audience, subscriber}
+  end
+
+  defp insert_user!(scopes) do
+    unique = System.unique_integer([:positive])
+    user = Repo.insert!(User.changeset(%User{}, %{email: "broadcast-#{unique}@tuist.dev", name: "User #{unique}"}))
+    AtlasWeb.ConnCase.assign_role_or_scopes(user, nil, scopes)
+    user
   end
 
   defp insert_audience! do

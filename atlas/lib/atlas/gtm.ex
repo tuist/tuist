@@ -79,6 +79,13 @@ defmodule Atlas.GTM do
     to: Broadcasts,
     as: :queue_broadcast
 
+  defdelegate list_waiting_email_broadcasts(opts \\ []), to: Broadcasts, as: :list_waiting_broadcasts
+  defdelegate can_approve_email_broadcast?(broadcast, user), to: Broadcasts, as: :can_approve?
+  defdelegate can_reject_email_broadcast?(broadcast, user), to: Broadcasts, as: :can_reject?
+  defdelegate get_email_broadcast(id), to: Broadcasts, as: :get_broadcast
+  defdelegate approve_email_broadcast(broadcast, user), to: Broadcasts, as: :approve_broadcast
+  defdelegate reject_email_broadcast(broadcast, user), to: Broadcasts, as: :reject_broadcast
+
   @doc """
   Bearer token the Loops-compatible email endpoints expect. Nil until
   `ATLAS_GTM_INGEST_TOKEN` is configured, which keeps them closed by default.

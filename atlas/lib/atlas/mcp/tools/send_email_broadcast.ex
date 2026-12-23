@@ -29,7 +29,7 @@ defmodule Atlas.MCP.Tools.SendEmailBroadcast do
 
   @impl EMCP.Tool
   def description do
-    "Immediately queue an email broadcast to a subscribed Atlas audience. This creates a fixed delivery record for every current recipient. Every broadcast needs the person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues it once. Never approve it yourself. Broadcasts leave from, and take replies at, the company address Atlas is configured with, so omit from_email and reply_to_email."
+    "Prepare an email broadcast to a subscribed Atlas audience. This creates a fixed delivery record for every current recipient. Every broadcast needs the person's approval of the exact message: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then stores it once with status `awaiting_approval`. Nothing is sent until a second person, not the one who called, approves it under Outbound > Email in Atlas, so say that it is waiting, not sent. Never approve it yourself. Broadcasts leave from, and take replies at, the company address Atlas is configured with, so omit from_email and reply_to_email."
   end
 
   def execute(conn, args) do

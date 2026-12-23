@@ -6,7 +6,7 @@ defmodule Atlas.MCP.Tools.SendEmailBroadcastTest do
   alias Atlas.MCP.ToolApproval
   alias Atlas.MCP.Tools.SendEmailBroadcast
 
-  test "queues a broadcast for an audience" do
+  test "leaves an approved broadcast waiting for a second person" do
     user = insert_user!()
     {:ok, audience} = GTM.create_email_audience(%{name: "MCP Digest"})
     {:ok, subscriber} = GTM.create_email_subscriber(%{email: "agent-reader@example.com", source: "test"})
@@ -24,7 +24,7 @@ defmodule Atlas.MCP.Tools.SendEmailBroadcastTest do
     assert approval.arguments["recipient_emails"] == ["agent-reader@example.com"]
     assert {:ok, _} = MCP.decide_tool_approval(user, approval.id, "approved")
 
-    assert {:ok, %{broadcast: %{subject: "Agent update", recipients_count: 1, status: "pending"}}} =
+    assert {:ok, %{broadcast: %{subject: "Agent update", recipients_count: 1, status: "awaiting_approval"}}} =
              execute_tool(SendEmailBroadcast, conn, args)
   end
 

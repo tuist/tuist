@@ -171,6 +171,7 @@ defmodule AtlasWeb.EventScopes do
     AtlasWeb.GTMEmailLive => %{
       "gtm:write" => ~w(
         create_subscriber create_audience delete_audience add_subscriber unsubscribe_subscriber queue_broadcast
+        approve_broadcast reject_broadcast
       ),
       :view => ~w(
         search_audiences search_subscribers search_members add-audience-member-modal-open-changed add_filter

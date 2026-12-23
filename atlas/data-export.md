@@ -80,6 +80,10 @@ Retrieve relevant provider records by the verified subject's email addresses
 and SES message IDs, redacting other recipients and authentication material.
 See [the shared provider inventory and retrieval procedure](../server/data-export.md#managed-outbound-email-delivery).
 
+## Broadcast approvals
+
+`gtm_broadcasts` keeps who submitted a broadcast (`sender_id`), who approved or rejected it (`decided_by_id`) and when (`decided_at`). Both references are set to null when that user is deleted. The recipients in `gtm_deliveries` are stored when the broadcast is submitted, so a rejected or undecided broadcast keeps its recipient list although nothing was sent. The `gtm_broadcast.approval_requested`, `.approved` and `.rejected` audit events keep the actor, the subject, the audience and the recipient count under existing audit retention.
+
 ## Native device-only read projections
 
 The native clients have been removed from this repository. Previously distributed

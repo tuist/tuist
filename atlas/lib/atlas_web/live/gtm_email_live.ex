@@ -264,15 +264,25 @@ defmodule AtlasWeb.GTMEmailLive do
          |> push_event("close-modal", %{id: "new-email-broadcast-modal"})
          |> put_flash(
            :info,
-           gettext("Broadcast queued for %{count} recipients.", count: broadcast.recipients_count)
+           gettext("Broadcast to %{count} recipients is waiting for someone else to approve it.",
+             count: broadcast.recipients_count
+           )
          )}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, :broadcast_form, to_form(changeset, as: "broadcast"))}
 
       {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, gettext("Could not queue the broadcast."))}
+        {:noreply, put_flash(socket, :error, gettext("Could not submit the broadcast."))}
     end
+  end
+
+  def handle_event("approve_broadcast", %{"id" => id}, %{assigns: %{live_action: :audience}} = socket) do
+    decide_broadcast(socket, id, &GTM.approve_email_broadcast/2, gettext("Broadcast approved. It is being sent."))
+  end
+
+  def handle_event("reject_broadcast", %{"id" => id}, %{assigns: %{live_action: :audience}} = socket) do
+    decide_broadcast(socket, id, &GTM.reject_email_broadcast/2, gettext("Broadcast rejected. Nothing was sent."))
   end
 
   def handle_event("close-modal", %{"id" => id}, socket) do
@@ -298,6 +308,23 @@ defmodule AtlasWeb.GTMEmailLive do
   def render(assigns) do
     ~H"""
     <div id="email" data-part="email-page">
+      <%!-- The dashboard layout has no flash area, so results report here. --%>
+      <.alert
+        :if={Phoenix.Flash.get(@flash, :info)}
+        id="flash-info"
+        type="secondary"
+        status="success"
+        size="small"
+        title={Phoenix.Flash.get(@flash, :info)}
+      />
+      <.alert
+        :if={Phoenix.Flash.get(@flash, :error)}
+        id="flash-error"
+        type="secondary"
+        status="error"
+        size="small"
+        title={Phoenix.Flash.get(@flash, :error)}
+      />
       <%= case @live_action do %>
         <% :index -> %>
           <.index_view
@@ -318,6 +345,7 @@ defmodule AtlasWeb.GTMEmailLive do
             uri={@uri}
             audience_form={@audience_form}
             subscriber_form={@subscriber_form}
+            waiting_broadcasts={@waiting_broadcasts}
           />
         <% :audience -> %>
           <.audience_view
@@ -330,6 +358,8 @@ defmodule AtlasWeb.GTMEmailLive do
             memberships_search_form={@memberships_search_form}
             broadcasts={@broadcasts}
             broadcasts_meta={@broadcasts_meta}
+            waiting_broadcasts={@waiting_broadcasts}
+            current_user={@current_user}
             subscriber_options={@subscriber_options}
             membership_form={@membership_form}
             broadcast_form={@broadcast_form}
@@ -357,10 +387,43 @@ defmodule AtlasWeb.GTMEmailLive do
   attr :uri, URI, required: true
   attr :audience_form, Form, required: true
   attr :subscriber_form, Form, required: true
+  attr :waiting_broadcasts, :list, required: true
 
   defp index_view(assigns) do
     ~H"""
     <.email_header selected={:audiences} />
+
+    <.card
+      :if={@waiting_broadcasts != []}
+      title={gettext("Broadcasts waiting for approval")}
+      icon="mail"
+      data-part="email-waiting-broadcasts-card"
+    >
+      <.card_section>
+        <.table
+          id="email-waiting-broadcasts-table"
+          rows={@waiting_broadcasts}
+          row_key={& &1.id}
+          row_navigate={fn broadcast -> ~p"/outbound/email/audiences/#{broadcast.audience_id}" end}
+        >
+          <:col :let={broadcast} label={gettext("Broadcast")}>
+            <.text_and_description_cell
+              label={broadcast.subject}
+              description={format_datetime(broadcast.inserted_at)}
+            />
+          </:col>
+          <:col :let={broadcast} label={gettext("Audience")}>
+            <.text_cell label={broadcast.audience.name} />
+          </:col>
+          <:col :let={broadcast} label={gettext("Recipients")}>
+            <.text_cell label={broadcast.recipients_count} />
+          </:col>
+          <:col :let={broadcast} label={gettext("Submitted by")}>
+            <.text_cell label={sender_label(broadcast)} />
+          </:col>
+        </.table>
+      </.card_section>
+    </.card>
 
     <.card title={gettext("Audiences")} icon="users" data-part="email-audiences-card">
       <:actions>
@@ -530,6 +593,8 @@ defmodule AtlasWeb.GTMEmailLive do
   attr :memberships_search_form, Form, required: true
   attr :broadcasts, :list, required: true
   attr :broadcasts_meta, :map, required: true
+  attr :waiting_broadcasts, :list, required: true
+  attr :current_user, :map, required: true
   attr :subscriber_options, :list, required: true
   attr :membership_form, Form, required: true
   attr :broadcast_form, Form, required: true
@@ -557,6 +622,12 @@ defmodule AtlasWeb.GTMEmailLive do
         </.button>
       </div>
     </div>
+
+    <.waiting_broadcast
+      :for={broadcast <- @waiting_broadcasts}
+      broadcast={broadcast}
+      current_user={@current_user}
+    />
 
     <div data-part="widgets">
       <.widget
@@ -599,7 +670,7 @@ defmodule AtlasWeb.GTMEmailLive do
         id="email-audience-widget-broadcasts"
         title={gettext("Broadcasts")}
         value={to_string(@audience.broadcasts_count)}
-        description={gettext("Group emails queued to this audience.")}
+        description={gettext("Group emails submitted for this audience.")}
         legend_color="neutral"
       />
     </div>
@@ -738,6 +809,9 @@ defmodule AtlasWeb.GTMEmailLive do
           <:col :let={broadcast} label={gettext("Recipients")}>
             <.text_cell label={broadcast.recipients_count} />
           </:col>
+          <:col :let={broadcast} label={gettext("Decided by")}>
+            <.text_cell label={(broadcast.decided_by && person_label(broadcast.decided_by)) || "—"} />
+          </:col>
           <:col :let={broadcast} label={gettext("Delivered")}>
             <.text_cell label={broadcast.delivered_count} />
           </:col>
@@ -752,7 +826,7 @@ defmodule AtlasWeb.GTMEmailLive do
             <.table_empty_state
               icon="mail"
               title={gettext("No broadcasts yet")}
-              subtitle={gettext("Every queued group email will appear here with delivery counts.")}
+              subtitle={gettext("Every submitted group email will appear here with delivery counts.")}
             />
           </:empty_state>
         </.table>
@@ -792,6 +866,80 @@ defmodule AtlasWeb.GTMEmailLive do
             data-confirm={gettext("Delete %{audience}?", audience: @audience.name)}
           />
         </div>
+      </.card_section>
+    </.card>
+    """
+  end
+
+  attr :broadcast, :map, required: true
+  attr :current_user, :map, required: true
+
+  defp waiting_broadcast(assigns) do
+    ~H"""
+    <.card
+      id={"waiting-broadcast-#{@broadcast.id}"}
+      title={gettext("Broadcast waiting for approval")}
+      icon="mail"
+      data-part="email-details-card"
+    >
+      <:actions>
+        <.button
+          :if={GTM.can_reject_email_broadcast?(@broadcast, @current_user)}
+          id={"reject-broadcast-#{@broadcast.id}"}
+          label={gettext("Reject")}
+          variant="secondary"
+          size="medium"
+          phx-click="reject_broadcast"
+          phx-value-id={@broadcast.id}
+          data-confirm={gettext("Reject this broadcast? It cannot be sent afterwards.")}
+        />
+        <.button
+          :if={GTM.can_approve_email_broadcast?(@broadcast, @current_user)}
+          id={"approve-broadcast-#{@broadcast.id}"}
+          label={gettext("Approve and send")}
+          size="medium"
+          phx-click="approve_broadcast"
+          phx-value-id={@broadcast.id}
+          data-confirm={
+            gettext("Send this email to %{count} recipients now?", count: @broadcast.recipients_count)
+          }
+        />
+      </:actions>
+      <.card_section>
+        <dl data-part="details">
+          <div data-part="detail">
+            <dt>{gettext("Subject")}</dt>
+            <dd>{@broadcast.subject}</dd>
+          </div>
+          <div data-part="detail">
+            <dt>{gettext("Submitted by")}</dt>
+            <dd>{sender_label(@broadcast)}</dd>
+          </div>
+          <div data-part="detail">
+            <dt>{gettext("From")}</dt>
+            <dd>{@broadcast.from_name} &lt;{@broadcast.from_email}&gt;</dd>
+          </div>
+          <div data-part="detail">
+            <dt>{gettext("Reply-to")}</dt>
+            <dd>{@broadcast.reply_to_email || "—"}</dd>
+          </div>
+          <div data-part="broadcast-recipients">
+            <dt>{gettext("Recipients (%{count})", count: @broadcast.recipients_count)}</dt>
+            <dd>{Enum.map_join(@broadcast.deliveries, ", ", & &1.recipient_email)}</dd>
+          </div>
+          <div data-part="broadcast-body">
+            <dt>{gettext("Body in Markdown")}</dt>
+            <dd phx-no-format>{@broadcast.body_markdown}</dd>
+          </div>
+        </dl>
+        <p
+          :if={@broadcast.sender_id == @current_user.id}
+          data-part="description"
+        >
+          {gettext(
+            "You submitted this broadcast, so someone else has to approve it before it is sent."
+          )}
+        </p>
       </.card_section>
     </.card>
     """
@@ -1114,7 +1262,7 @@ defmodule AtlasWeb.GTMEmailLive do
       title={gettext("Send to %{audience}", audience: @audience.name)}
       description={
         gettext(
-          "This queues an immediate email to every currently subscribed member. It cannot be scheduled."
+          "This prepares an email to every currently subscribed member. It is sent as soon as someone else approves it."
         )
       }
       header_type="icon"
@@ -1197,7 +1345,7 @@ defmodule AtlasWeb.GTMEmailLive do
           <:action>
             <.button
               id="queue-email-broadcast"
-              label={gettext("Queue broadcast now")}
+              label={gettext("Submit for approval")}
               form="new-email-broadcast-form"
               type="submit"
             />
@@ -1246,6 +1394,7 @@ defmodule AtlasWeb.GTMEmailLive do
     |> assign(:page_title, gettext("Email"))
     |> assign(:uri, normalized_uri(uri))
     |> assign(:available_filters, audiences_available_filters ++ subscribers_available_filters)
+    |> assign(:waiting_broadcasts, GTM.list_waiting_email_broadcasts())
     |> assign(:audiences, audiences)
     |> assign(:audiences_meta, audiences_meta)
     |> assign(:audiences_empty?, audiences == [])
@@ -1313,6 +1462,26 @@ defmodule AtlasWeb.GTMEmailLive do
     |> assign(:memberships_search_form, to_form(%{"query" => memberships_query || ""}, as: :search))
     |> assign(:broadcasts, broadcasts)
     |> assign(:broadcasts_meta, broadcasts_meta)
+    |> assign(:waiting_broadcasts, GTM.list_waiting_email_broadcasts(audience_id: audience.id))
+  end
+
+  defp decide_broadcast(socket, id, decide, success_message) do
+    # Only a broadcast shown on this page, so nobody decides on one they were not shown.
+    result =
+      case Enum.find(socket.assigns.waiting_broadcasts, &(&1.id == id)) do
+        nil -> {:error, :not_found}
+        broadcast -> decide.(broadcast, socket.assigns.current_user)
+      end
+
+    socket = clear_flash(socket)
+
+    socket =
+      case result do
+        {:ok, _broadcast} -> put_flash(socket, :info, success_message)
+        {:error, _reason} -> put_flash(socket, :error, gettext("You cannot decide on this broadcast."))
+      end
+
+    {:noreply, refresh_audience(socket)}
   end
 
   # Membership changes do not alter the filters or the page, so the current
@@ -1555,6 +1724,13 @@ defmodule AtlasWeb.GTMEmailLive do
   defp subscriber_status_color("pending"), do: "warning"
   defp subscriber_status_color(_status), do: "neutral"
 
+  defp sender_label(%{sender: nil}), do: gettext("Unknown")
+  defp sender_label(%{sender: sender}), do: person_label(sender)
+
+  defp person_label(user), do: user.name || user.email
+
+  defp broadcast_status_label("awaiting_approval"), do: gettext("Waiting for approval")
+  defp broadcast_status_label("rejected"), do: gettext("Rejected")
   defp broadcast_status_label("pending"), do: gettext("Pending")
   defp broadcast_status_label("sending"), do: gettext("Sending")
   defp broadcast_status_label("sent"), do: gettext("Sent")
@@ -1563,6 +1739,7 @@ defmodule AtlasWeb.GTMEmailLive do
 
   defp broadcast_status_color("sent"), do: "success"
   defp broadcast_status_color("failed"), do: "destructive"
+  defp broadcast_status_color("rejected"), do: "neutral"
   defp broadcast_status_color(_status), do: "warning"
 
   defp format_datetime(%DateTime{} = datetime), do: Calendar.strftime(datetime, "%b %d, %Y %H:%M")

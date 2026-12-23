@@ -153,7 +153,9 @@
     }
   }
 
-  & [data-part="email-details-card"] [data-part="detail"] {
+  & [data-part="email-details-card"] [data-part="detail"],
+  & [data-part="email-details-card"] [data-part="broadcast-recipients"],
+  & [data-part="email-details-card"] [data-part="broadcast-body"] {
     display: flex;
     flex-direction: column;
     gap: var(--noora-spacing-2);
@@ -170,6 +172,20 @@
       font: var(--noora-font-body-medium);
       overflow-wrap: anywhere;
     }
+  }
+
+  & [data-part="email-details-card"] [data-part="broadcast-recipients"],
+  & [data-part="email-details-card"] [data-part="broadcast-body"] {
+    grid-column: 1 / -1;
+
+    & dd {
+      max-height: 320px;
+      overflow-y: auto;
+    }
+  }
+
+  & [data-part="email-details-card"] [data-part="broadcast-body"] dd {
+    white-space: pre-wrap;
   }
 
   & [data-part="email-details-card"] [data-part="account-link"] {
