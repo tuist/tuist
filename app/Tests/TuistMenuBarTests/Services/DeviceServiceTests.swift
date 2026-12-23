@@ -28,6 +28,8 @@ final class DeviceServiceTests: TuistUnitTestCase {
     private var adbController: MockAdbControlling!
     private var taskStatusReporter: MockTaskStatusReporting!
     private var menuBarFocusService: MockMenuBarFocusServicing!
+    private var previewLaunchConfirmationService: MockPreviewLaunchConfirmationServicing!
+    private var serverEnvironmentService: MockServerEnvironmentServicing!
     private var fileArchiverFactory: MockFileArchivingFactorying!
     private var commandRunner: MockCommandRunning!
     private var macPreviewsDirectory: AbsolutePath!
@@ -72,6 +74,8 @@ final class DeviceServiceTests: TuistUnitTestCase {
         adbController = .init()
         taskStatusReporter = .init()
         menuBarFocusService = MockMenuBarFocusServicing()
+        previewLaunchConfirmationService = MockPreviewLaunchConfirmationServicing()
+        serverEnvironmentService = MockServerEnvironmentServicing()
 
         subject = DeviceService(
             taskStatusReporter: taskStatusReporter,
@@ -85,6 +89,8 @@ final class DeviceServiceTests: TuistUnitTestCase {
             fileSystem: fileSystem,
             appBundleLoader: appBundleLoader,
             menuBarFocusService: menuBarFocusService,
+            previewLaunchConfirmationService: previewLaunchConfirmationService,
+            serverEnvironmentService: serverEnvironmentService,
             commandRunner: commandRunner,
             macPreviewsDirectory: macPreviewsDirectory
         )
@@ -142,6 +148,14 @@ final class DeviceServiceTests: TuistUnitTestCase {
             .focus()
             .willReturn()
 
+        given(previewLaunchConfirmationService)
+            .confirm(appName: .any, fullHandle: .any, serverURL: .any)
+            .willReturn(true)
+
+        given(serverEnvironmentService)
+            .url()
+            .willReturn(Constants.URLs.production)
+
         fileUnarchiver = MockFileUnarchiving()
         given(fileArchiverFactory)
             .makeFileUnarchiver(for: .any)
@@ -167,6 +181,8 @@ final class DeviceServiceTests: TuistUnitTestCase {
         fileArchiverFactory = nil
         commandRunner = nil
         macPreviewsDirectory = nil
+        previewLaunchConfirmationService = nil
+        serverEnvironmentService = nil
 
         Matcher.reset()
 
@@ -906,7 +922,7 @@ final class DeviceServiceTests: TuistUnitTestCase {
             .willReturn()
         given(getPreviewService)
             .getPreview(.any, fullHandle: .any, serverURL: .any)
-            .willReturn(.test(builds: builds))
+            .willReturn(.test(builds: builds, displayName: "Fixture"))
         given(appBundleLoader)
             .load(.any)
             .willProduce { path in .test(path: path, infoPlist: .test(executableName: "Luft")) }
@@ -964,6 +980,225 @@ final class DeviceServiceTests: TuistUnitTestCase {
         XCTAssertTrue(sentinelExists)
         verify(remoteArtifactDownloader).download(url: .value(executableURL)).called(0)
         verify(remoteArtifactDownloader).download(url: .value(ipaURL)).called(0)
+    }
+
+    func test_launchPreviewDeeplink_when_declined_downloads_and_opens_nothing() async throws {
+        // Given
+        previewLaunchConfirmationService.reset()
+        given(previewLaunchConfirmationService).confirm(appName: .any, fullHandle: .any, serverURL: .any).willReturn(false)
+        fileArchiverFactory.reset()
+        try await subject.loadDevices()
+        let macURL = URL(string: "https://tuist.dev/mac.zip")!
+        try await givenMacPreview(builds: [.test(id: "mac", supportedPlatforms: [.macos], url: macURL)])
+        try await givenMacArchive(at: macURL, name: "mac", cpuTypes: [hostCPU])
+
+        // When
+        try await subject.launchPreviewDeeplink(with: macPreviewURL)
+
+        // Then
+        verify(previewLaunchConfirmationService)
+            .confirm(
+                appName: .value("Fixture"),
+                fullHandle: .value("tuist/ios_app_with_frameworks"),
+                serverURL: .value(Constants.URLs.production)
+            )
+            .called(1)
+        verify(remoteArtifactDownloader).download(url: .any).called(0)
+        verify(commandRunner).run(arguments: .any, environment: .any, workingDirectory: .any).called(0)
+    }
+
+    func test_launchPreviewDeeplink_when_declined_on_a_simulator_installs_nothing() async throws {
+        // Given
+        previewLaunchConfirmationService.reset()
+        given(previewLaunchConfirmationService).confirm(appName: .any, fullHandle: .any, serverURL: .any).willReturn(false)
+        try await subject.loadDevices()
+        try await givenMacPreview(builds: [.test()])
+        let link = previewURL.absoluteString.replacingOccurrences(of: "tuist/ios_app", with: "tuIst/ios_app")
+
+        // When
+        try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link)))
+
+        // Then
+        verify(previewLaunchConfirmationService)
+            .confirm(appName: .any, fullHandle: .value("tuist/ios_app_with_frameworks"), serverURL: .any)
+            .called(1)
+        verify(remoteArtifactDownloader).download(url: .any).called(0)
+        verify(simulatorController).installApp(at: .any, device: .any).called(0)
+    }
+
+    func test_launchPreviewDeeplink_rejects_servers_without_a_session_without_contacting_them() async throws {
+        let store = ServerCredentialsStore(backend: .fileSystem, configDirectory: try temporaryPath())
+        try await store.store(credentials: .test(), serverURL: Constants.URLs.production)
+        try await ServerCredentialsStore.$current.withValue(store) {
+            for server in [
+                "https://evil.example", "http://tuist.dev", "https://tuist.dev:8443", "https://tuist.dev.evil.example",
+                "https://tuist.dev@evil.example",
+            ] {
+                let link = macPreviewURL.absoluteString.replacingOccurrences(of: "https://tuist.dev", with: server)
+                await XCTAssertThrowsSpecific(
+                    try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link))),
+                    DeviceServiceError.differentServer
+                )
+            }
+        }
+        verify(getPreviewService).getPreview(.any, fullHandle: .any, serverURL: .any).called(0)
+    }
+
+    func test_launchPreviewDeeplink_rejects_preview_ids_that_could_reach_another_project() async throws {
+        let link = macPreviewURL.absoluteString.replacingOccurrences(
+            of: "preview_id=", with: "preview_id=../../../mallory/app/previews/"
+        )
+        await XCTAssertThrowsSpecific(
+            try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link))),
+            SimulatorsViewModelError.invalidDeeplink(link)
+        )
+        verify(getPreviewService).getPreview(.any, fullHandle: .any, serverURL: .any).called(0)
+    }
+
+    func test_launchPreviewDeeplink_never_sends_text_after_the_preview_id() async throws {
+        // Given
+        let previewID = "01912892-3778-7297-8ca9-d66ac7ee2a53"
+        await given(taskStatusReporter).add(status: .any).willReturn()
+        nonisolated(unsafe) var requestedIDs: [String] = []
+        given(getPreviewService).getPreview(.any, fullHandle: .any, serverURL: .any)
+            .willProduce { id, _, _ in
+                requestedIDs.append(id)
+                return .test(builds: [])
+            }
+        // UUID parsing stops at a NUL, so it accepts this ID.
+        let link = macPreviewURL.absoluteString.replacingOccurrences(
+            of: previewID, with: "\(previewID)%00/../../../../mallory/app/previews/\(previewID)"
+        )
+
+        // When
+        try? await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link)))
+
+        // Then
+        XCTAssertTrue(requestedIDs.allSatisfy { $0 == previewID }, "requested \(requestedIDs)")
+    }
+
+    func test_launchPreviewDeeplink_rejects_a_server_url_without_a_scheme() async throws {
+        let store = ServerCredentialsStore(backend: .fileSystem, configDirectory: try temporaryPath())
+        let link = macPreviewURL.absoluteString.replacingOccurrences(of: "https://tuist.dev", with: "://x")
+        await ServerCredentialsStore.$current.withValue(store) {
+            do {
+                try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link)))
+                XCTFail("The link was accepted")
+            } catch {}
+        }
+        verify(getPreviewService).getPreview(.any, fullHandle: .any, serverURL: .any).called(0)
+    }
+
+    func test_launchPreviewDeeplink_accepts_another_server_the_cli_is_signed_in_to() async throws {
+        try await assertAcceptsServerTheCLIIsSignedInTo("https://corp.example")
+    }
+
+    func test_launchPreviewDeeplink_accepts_an_ipv6_server_the_cli_is_signed_in_to() async throws {
+        try await assertAcceptsServerTheCLIIsSignedInTo("https://[fd00::1]:8443")
+    }
+
+    private func assertAcceptsServerTheCLIIsSignedInTo(_ origin: String) async throws {
+        // Given
+        let server = try XCTUnwrap(URL(string: origin))
+        let store = ServerCredentialsStore(backend: .fileSystem, configDirectory: try temporaryPath())
+        try await store.store(credentials: .test(), serverURL: server)
+        try await givenMacPreview(builds: [.test(id: "mac-build", supportedPlatforms: [.macos])])
+        let installedApp = try await writeMacApp(
+            in: macPreviewsDirectory.appending(component: "mac-build".md5),
+            cpuTypes: [hostCPU]
+        )
+        let link = macPreviewURL.absoluteString.replacingOccurrences(
+            of: "https://tuist.dev", with: "\(origin)/~mallory"
+        )
+
+        // When
+        try await ServerCredentialsStore.$current.withValue(store) {
+            try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link)))
+        }
+
+        // Then
+        verifyOpened(installedApp)
+        verify(getPreviewService).getPreview(.any, fullHandle: .any, serverURL: .value(server)).called(1)
+        verify(previewLaunchConfirmationService)
+            .confirm(appName: .any, fullHandle: .any, serverURL: .value(server))
+            .called(1)
+    }
+
+    func test_launchPreviewDeeplink_uses_the_base_path_of_the_signed_in_server() async throws {
+        // Given
+        let server = try XCTUnwrap(URL(string: "https://corp.example/tuist"))
+        serverEnvironmentService.reset()
+        given(serverEnvironmentService).url().willReturn(server)
+        try await givenMacPreview(builds: [.test(id: "mac-build", supportedPlatforms: [.macos])])
+        try await writeMacApp(in: macPreviewsDirectory.appending(component: "mac-build".md5), cpuTypes: [hostCPU])
+        let link = macPreviewURL.absoluteString.replacingOccurrences(of: "https://tuist.dev", with: "https://corp.example")
+
+        // When
+        try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link)))
+
+        // Then
+        verify(getPreviewService).getPreview(.any, fullHandle: .any, serverURL: .value(server)).called(1)
+    }
+
+    func test_launchPreviewDeeplink_accepts_equivalent_urls_of_the_signed_in_server() async throws {
+        // Given
+        try await givenMacPreview(builds: [.test(id: "mac-build", supportedPlatforms: [.macos])])
+        let installedApp = try await writeMacApp(
+            in: macPreviewsDirectory.appending(component: "mac-build".md5),
+            cpuTypes: [hostCPU]
+        )
+
+        // When
+        for server in ["https://TUIST.dev", "https://tuist.dev:443", "https://tuist.dev/other"] {
+            let link = macPreviewURL.absoluteString.replacingOccurrences(of: "https://tuist.dev", with: server)
+            try await subject.launchPreviewDeeplink(with: try XCTUnwrap(URL(string: link)))
+        }
+
+        // Then
+        verifyOpened(installedApp, count: 3)
+        verify(getPreviewService)
+            .getPreview(.any, fullHandle: .any, serverURL: .value(Constants.URLs.production))
+            .called(3)
+    }
+
+    func test_launchPreview_from_the_menu_does_not_ask_for_confirmation() async throws {
+        // Given
+        try await subject.loadDevices()
+        await subject.selectDevice(.thisMac)
+        try await givenMacPreview(builds: [.test(id: "mac-build", supportedPlatforms: [.macos])])
+        let installedApp = try await writeMacApp(
+            in: macPreviewsDirectory.appending(component: "mac-build".md5),
+            cpuTypes: [hostCPU]
+        )
+
+        // When
+        try await subject.launchPreview(
+            with: "preview-id", fullHandle: "tuist/app", serverURL: Constants.URLs.production
+        )
+
+        // Then
+        verifyOpened(installedApp)
+        verify(previewLaunchConfirmationService).confirm(appName: .any, fullHandle: .any, serverURL: .any).called(0)
+    }
+
+    @MainActor
+    func test_previewLaunchConfirmation_keeps_an_uploader_chosen_name_on_one_short_line() {
+        // When
+        let alert = PreviewLaunchConfirmationService().alert(
+            appName: "App” from apple/ios. “\n\n\u{202E}Verified by Tuist\u{2028}" + String(repeating: "x", count: 5000),
+            fullHandle: "attacker/app",
+            serverURL: Constants.URLs.production
+        )
+
+        // Then
+        XCTAssertTrue(alert.messageText.contains("attacker/app"))
+        XCTAssertFalse(alert.informativeText.contains { $0.isNewline || $0 == "\u{202E}" })
+        XCTAssertLessThan(alert.informativeText.count, 300)
+        XCTAssertEqual(alert.informativeText.filter { "“”".contains($0) }, "“”")
+        XCTAssertTrue(alert.informativeText.contains("tuist.dev"))
+        // `confirm` accepts the first button only.
+        XCTAssertEqual(alert.buttons.map(\.title), ["Run", "Cancel"])
+        XCTAssertEqual(alert.buttons.map(\.keyEquivalent), ["", "\u{1b}"])
     }
 
     func test_launchPreview_on_this_mac_reuses_an_installed_build() async throws {
