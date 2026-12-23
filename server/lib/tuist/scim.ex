@@ -331,13 +331,15 @@ defmodule Tuist.SCIM do
 
   defp provisionable_user(email, %Organization{} = organization) do
     case Accounts.get_user_by_email(email) do
-      {:ok, %User{} = user} ->
-        # Knowing someone's email doesn't make them part of an organization:
-        # membership subjects them to its single sign-on and two-factor
-        # policies. Only attach a user the organization has proof of.
-        if Accounts.belongs_to_organization?(user, organization) or vouched_for?(user, organization),
-          do: {:ok, user, :existing},
-          else: {:error, :email_taken}
+      {:ok, %User{id: user_id}} ->
+        # The owner may be claiming the account, which ends the membership
+        # (`Accounts.record_mailbox_proof/1`). The lock makes this wait for the
+        # claim and decide on its result, or commit first so the claim sees the
+        # membership. A renamed user is looked up again.
+        case Repo.one(from(u in User, where: u.id == ^user_id and u.email == ^email, lock: "FOR SHARE")) do
+          %User{} = user -> attachable_user(user, organization)
+          nil -> {:error, :email_created_concurrently}
+        end
 
       {:error, :not_found} ->
         cond do
@@ -346,6 +348,15 @@ defmodule Tuist.SCIM do
           true -> create_provisioned_user(email, organization)
         end
     end
+  end
+
+  # Knowing someone's email doesn't make them part of an organization:
+  # membership subjects them to its single sign-on and two-factor policies.
+  # Only attach a user the organization has proof of.
+  defp attachable_user(user, organization) do
+    if Accounts.belongs_to_organization?(user, organization) or vouched_for?(user, organization),
+      do: {:ok, user, :existing},
+      else: {:error, :email_taken}
   end
 
   # The organization's SCIM created the account and nobody claimed it since,
@@ -549,13 +560,32 @@ defmodule Tuist.SCIM do
   other way owns the account even if the organization created it first, so the
   organization may then neither rename it nor link its provider to it. The
   recorded proof keeps it theirs after the identity that proved it is unlinked,
-  as leaving a Google organization does. Signing in through the organization's
-  own Google provider records a proof too, which claims nothing.
+  as leaving a Google organization does.
+
+  Signing in through the organization's own Google provider records a proof
+  too. Any colleague in a Workspace can point an organization at its domain, so
+  someone who signed in that way stays managed only by an organization that
+  verified their login domain through DNS.
+
+  Sign-ins didn't always record a proof, and removing a member unlinks the
+  organization's identity. So someone who signed in without an identity the
+  organization still has stays managed only by one trusted for their address,
+  whichever provider it has switched to since.
   """
   def managed_only_by?(%User{} = user, %Organization{} = organization) do
+    linked? = Accounts.belongs_to_sso_organization?(user, organization)
+
     unclaimed_outside?(user, organization) and
-      (is_nil(user.email_verified_at) or
-         (organization.sso_provider == :google and Accounts.belongs_to_sso_organization?(user, organization)))
+      cond do
+        linked? and organization.sso_provider == :google ->
+          SSOLoginDomainTrust.trusted_for_email?(organization, user.email)
+
+        not is_nil(user.email_verified_at) ->
+          false
+
+        true ->
+          linked? or is_nil(user.last_sign_in_at) or SSOLoginDomainTrust.trusted_for_email?(organization, user.email)
+      end
   end
 
   defp unclaimed_outside?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
@@ -570,9 +600,9 @@ defmodule Tuist.SCIM do
   end
 
   defp maybe_update_role(multi, user, organization, %{role: role}) when role in [:admin, :user, :viewer] do
+    # The user is a member (`get_user/2`), unless their claim of the account
+    # ended that meanwhile, so this never adds them.
     Multi.run(multi, :role, fn _repo, _ ->
-      :ok = Accounts.add_user_to_organization(user, organization, role: role, source: :scim)
-
       case Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change) do
         {:ok, _} -> {:ok, :ok}
         {:error, :not_found} -> {:ok, :ok}
@@ -852,8 +882,6 @@ defmodule Tuist.SCIM do
   end
 
   defp add_member_user(organization, user, role) do
-    :ok = Accounts.add_user_to_organization(user, organization, role: role, source: :scim)
-
     case Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change) do
       {:ok, _} -> :ok
       {:error, :not_found} -> :ok

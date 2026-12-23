@@ -3560,8 +3560,15 @@ defmodule Tuist.AccountsTest do
         stub(Environment, :tuist_hosted?, fn -> true end)
         stub(Environment, :skip_email_confirmation?, fn -> false end)
 
+        domain = "evil-#{unique_integer()}.example"
+
         organization =
-          organization_fixture(sso_provider: :google, sso_organization_id: "evil-#{unique_integer()}.example")
+          organization_fixture(
+            sso_provider: :google,
+            sso_organization_id: domain,
+            sso_login_domain: domain,
+            sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+          )
 
         {:ok, user} = Tuist.SCIM.provision_user(organization, %{user_name: "x@#{organization.sso_organization_id}"})
 
@@ -3596,7 +3603,16 @@ defmodule Tuist.AccountsTest do
     test "keeps the access of a member SCIM renamed whose own provider reports the new address" do
       stub(Environment, :tuist_hosted?, fn -> true end)
       stub(Environment, :skip_email_confirmation?, fn -> false end)
-      organization = organization_fixture(sso_provider: :google, sso_organization_id: "corp-#{unique_integer()}.example")
+      domain = "corp-#{unique_integer()}.example"
+
+      organization =
+        organization_fixture(
+          sso_provider: :google,
+          sso_organization_id: domain,
+          sso_login_domain: domain,
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+        )
+
       {:ok, user} = Tuist.SCIM.provision_user(organization, %{user_name: "jane@#{organization.sso_organization_id}"})
 
       identity = %{

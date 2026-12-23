@@ -42,7 +42,7 @@ A verified login email domain can belong to only one Tuist organization. Changin
 
 Tuist re-checks the text record daily. A record that stops resolving does not clear the verification straight away: the domain keeps it for 14 days, and the Authentication settings show **Verification expiring** along with the record to publish again. Publishing the record and verifying clears the warning. A domain whose record is still missing after 14 days returns to unverified, and provider discovery, identity linking, and automatic enrollment stop until it is verified again. A lookup that fails for any other reason does not refresh the timer and does not clear the verification on its own. Domains verified before daily re-checks were introduced are not re-checked.
 
-Google Workspace does not require this separate Tuist verification step because Google supplies the verified Workspace domain as part of the authenticated identity.
+Google Workspace sign-in and enrollment do not require this separate Tuist verification step because Google supplies the verified Workspace domain as part of the authenticated identity. Verify the domain if you also use <.localized_link href="/guides/integrations/authentication/scim">SCIM provisioning</.localized_link>: your identity provider can change the email of a member who has signed in with Google only once their domain is verified.
 
 ### Choose an enrollment policy {#choose-an-enrollment-policy}
 
@@ -113,9 +113,10 @@ Google Workspace single sign-on authenticates users against a Workspace domain. 
 2. Enable single sign-on.
 3. Select **Google** as the provider.
 4. Enter your Google Workspace domain, such as `example.com`.
-5. Choose **Automatic enrollment** or invitation-only enrollment. Automatic enrollment is enabled by default for Google.
-6. Optionally enable **Enforce single sign-on** after testing the login flow.
-7. Click **Save changes**.
+5. Optionally enter your **Login email domain** and <.localized_link href="/guides/integrations/authentication/sso#verify-a-login-email-domain">verify it</.localized_link>, which SCIM provisioning needs to change members' emails.
+6. Choose **Automatic enrollment** or invitation-only enrollment. Automatic enrollment is enabled by default for Google.
+7. Optionally enable **Enforce single sign-on** after testing the login flow.
+8. Click **Save changes**.
 
 ## Okta {#okta}
 
@@ -245,3 +246,5 @@ Confirm that the text record name and value exactly match the values shown in Tu
 ### Sign-in stopped after changing the provider {#sign-in-stopped-after-changing-the-provider}
 
 Confirm the new provider configuration, verify the login email domain, and test the login flow before enabling enforcement.
+
+Saving an Okta or custom provider that wasn't active, including one you turned off earlier, unlinks it from members whose email isn't in your verified login email domain. Verify the domain before they sign in again, so that Tuist links them automatically.

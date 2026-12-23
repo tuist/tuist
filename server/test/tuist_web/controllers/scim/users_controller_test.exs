@@ -361,6 +361,62 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert json_response(conn, 200)["userName"] == "sso-member-renamed@scimusers-example.com"
     end
 
+    test "refuses to rename someone who signed in to a Google organization that hasn't verified the domain", %{
+      conn: conn,
+      organization: org
+    } do
+      org
+      |> Ecto.Changeset.change(
+        sso_provider: :google,
+        sso_organization_id: "scimusers-example.com",
+        sso_login_domain_verified_at: nil
+      )
+      |> Tuist.Repo.update!()
+
+      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "unverified@scimusers-example.com"})
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_by_email(user, %{
+          provider: :google,
+          id_in_provider: "unverified-google-id",
+          provider_organization_id: "scimusers-example.com"
+        })
+
+      body = rename_body("loot@scimusers-example.com")
+      replacement = JSON.encode!(%{userName: "loot@scimusers-example.com"})
+
+      for refused <- [
+            patch(conn, "/scim/v2/Users/#{user.id}", body),
+            put(conn, "/scim/v2/Users/#{user.id}", replacement)
+          ] do
+        assert json_response(refused, 400)["scimType"] == "mutability"
+      end
+
+      assert Accounts.get_user_by_id(user.id).email == user.email
+      # Everything but the rename still works.
+      assert conn |> get("/scim/v2/Users/#{user.id}") |> json_response(200)
+    end
+
+    test "answers as for a stranger once the owner of an address outside the verified domain claimed it", %{
+      conn: conn,
+      organization: org
+    } do
+      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "owner@scimusers-elsewhere.com"})
+      path = "/scim/v2/Users/#{user.id}"
+      assert conn |> get(path) |> json_response(200)
+
+      {:ok, _} = Accounts.link_oauth_identity_by_email(user, %{provider: :github, id_in_provider: "claiming-owner"})
+
+      replacement = JSON.encode!(%{userName: user.email, active: true})
+      assert conn |> get(path) |> json_response(404)
+      assert conn |> put(path, replacement) |> json_response(404)
+      assert conn |> patch(path, rename_body("loot@scimusers-elsewhere.com")) |> json_response(404)
+      assert conn |> delete(path) |> json_response(404)
+      assert %{"scimType" => "uniqueness"} = conn |> post("/scim/v2/Users", replacement) |> json_response(409)
+    end
+
     test "refuses to rename a provisioned account that claimed an agent registration", %{
       conn: conn,
       organization: org

@@ -506,6 +506,54 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       end
     end
 
+    test "saves and verifies a login domain, and keeps it when the form is saved again", %{
+      conn: conn,
+      account: account,
+      user: user,
+      organization: organization
+    } do
+      Accounts.link_oauth_identity_to_user(user, %{
+        provider: :google,
+        id_in_provider: "google-uid-#{System.unique_integer([:positive])}",
+        provider_organization_id: "authsettings-example.com"
+      })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+      render_hook(lv, "toggle_sso")
+      refute has_element?(lv, "#verify-sso-login-domain-button")
+
+      form = %{
+        "sso" => %{"google_domain" => "authsettings-example.com", "sso_login_domain" => "AuthSettings-Example.com"}
+      }
+
+      invalid = put_in(form, ["sso", "sso_login_domain"], "not a domain")
+      lv |> form("#sso-form", invalid) |> render_change()
+      assert lv |> form("#sso-form", invalid) |> render_submit() =~ "must be a valid domain"
+
+      lv |> form("#sso-form", form) |> render_change()
+      lv |> form("#sso-form", form) |> render_submit()
+
+      {:ok, saved} = Accounts.get_organization_by_id(organization.id)
+      assert saved.sso_login_domain == "authsettings-example.com"
+      token = saved.sso_login_domain_verification_token
+      expect(SSOLoginDomainVerification, :verified?, fn "authsettings-example.com", ^token -> true end)
+
+      lv |> element("#verify-sso-login-domain-button") |> render_click()
+
+      assert has_element?(
+               lv,
+               ~s([data-section="login-domain"] [data-part="domain-verification-status"][data-status="verified"])
+             )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+      render_hook(lv, "toggle_sso_automatic_enrollment")
+      lv |> form("#sso-form") |> render_submit()
+
+      {:ok, saved} = Accounts.get_organization_by_id(organization.id)
+      refute saved.sso_automatic_enrollment
+      assert saved.sso_login_domain_verified_at
+    end
+
     test "renders changeset errors instead of crashing on a rejected save", %{
       conn: conn,
       account: account,

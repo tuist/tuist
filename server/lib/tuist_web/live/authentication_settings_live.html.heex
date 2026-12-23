@@ -586,7 +586,7 @@
       </div>
 
       <div
-        :if={@sso_enabled and oauth2_form_provider?(@selected_provider)}
+        :if={@sso_enabled}
         data-part="section"
         data-section="login-domain"
       >
@@ -622,16 +622,22 @@
             <% end %>
           </div>
           <span data-part="description">
-            <%= if @login_domain_trust in [:instance, :dns_verified] do %>
-              {dgettext(
-                "dashboard_account",
-                "Used to find your provider and to decide which email addresses to trust."
-              )}
-            <% else %>
-              {dgettext(
-                "dashboard_account",
-                "Once verified, used to find your provider and to decide which email addresses to trust."
-              )}
+            <%= cond do %>
+              <% @selected_provider == "google" -> %>
+                {dgettext(
+                  "dashboard_account",
+                  "Optional. Once verified, SCIM can change the email address of members who already signed in with Google, and add existing users from this domain."
+                )}
+              <% @login_domain_trust in [:instance, :dns_verified] -> %>
+                {dgettext(
+                  "dashboard_account",
+                  "Used to find your provider and to decide which email addresses to trust."
+                )}
+              <% true -> %>
+                {dgettext(
+                  "dashboard_account",
+                  "Once verified, used to find your provider and to decide which email addresses to trust."
+                )}
             <% end %>
             <%= if @login_domain_trust != :instance or @login_domain_shared do %>
               {domain_record_instruction(@organization, @form)}

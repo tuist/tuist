@@ -692,7 +692,8 @@ defmodule Tuist.Accounts do
   # its trusted domain, which it could link by email anyway: that is what
   # enrolls users who signed in through the issuer before it was configured.
   # Members whose identity is removed link again through the confirmation a
-  # signed-in member gives, and accounts its SCIM manages relink on sign-in.
+  # signed-in member gives, and accounts its SCIM created that never signed in
+  # link on sign-in.
   defp unlink_identities_of_claimed_issuer(%Organization{} = before, %Organization{} = organization) do
     provider = organization.sso_provider
     issuer = organization.sso_organization_id
@@ -1260,7 +1261,7 @@ defmodule Tuist.Accounts do
             Repo.rollback(:email_not_proven)
 
           true ->
-            {:ok, locked} = prove_mailbox_by_link(locked, attrs.provider)
+            {:ok, locked} = prove_mailbox_by_link(locked, attrs)
 
             case link_oauth_identity_to_user(locked, attrs) do
               {:ok, oauth_identity} -> oauth_identity
@@ -1281,10 +1282,10 @@ defmodule Tuist.Accounts do
   # A global provider's sign-in proves the address. Any provider's sign-in
   # claims an unconfirmed account, whose email nobody proved, without
   # recording a proof.
-  defp prove_mailbox_by_link(user, provider) do
+  defp prove_mailbox_by_link(user, %{provider: provider} = attrs) do
     cond do
-      instance_email_provider?(provider) -> record_mailbox_proof(user)
-      is_nil(user.confirmed_at) -> prove_mailbox(user, false)
+      instance_email_provider?(provider) -> prove_mailbox(user, records_mailbox_proof?(user), attrs)
+      is_nil(user.confirmed_at) -> prove_mailbox(user, false, attrs)
       true -> {:ok, user}
     end
   end
@@ -1985,13 +1986,16 @@ defmodule Tuist.Accounts do
       ) do
     result =
       Repo.transaction(fn ->
+        enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
+        if enforce_last_admin?, do: hold_organization(organization_id)
+        hold_member(user_id)
+
         case Repo.one(from([u, r] in membership_query(user_id, organization_id), select: %{user_role: u, role: r})) do
           nil ->
             :ok
 
           %{user_role: user_role, role: role} ->
-            if Keyword.get(opts, :enforce_last_admin, true) and role.name == "admin" and
-                 last_admin?(organization_id) do
+            if enforce_last_admin? and role.name == "admin" and last_admin?(organization_id) do
               Repo.rollback(:last_admin)
             end
 
@@ -2031,6 +2035,11 @@ defmodule Tuist.Accounts do
     end
   end
 
+  # Taken before the role row, in the order an owner's claim of the account
+  # takes them (`end_provisioned_membership/2`), so the two can't deadlock and
+  # the role is read as the claim left it.
+  defp hold_member(user_id), do: Repo.one(from(u in User, where: u.id == ^user_id, select: u.id, lock: "FOR SHARE"))
+
   defp membership_query(user_id, organization_id) do
     from(u in UserRole,
       join: r in Role,
@@ -2039,12 +2048,17 @@ defmodule Tuist.Accounts do
     )
   end
 
-  # Whether the organization has at most one admin. Locks the organization row
-  # first, so of two admins demoting or removing each other at once the second
-  # waits, then counts what the first committed.
-  defp last_admin?(organization_id) do
-    Repo.one!(from(o in Organization, where: o.id == ^organization_id, select: o.id, lock: "FOR NO KEY UPDATE"))
+  # Of two admins demoting or removing each other at once, the second waits
+  # here, then `last_admin?/1` counts what the first committed. Taken before
+  # the member's row, in the order a sign-in that links an identity takes them
+  # (`link_oauth_identity_by_email/2`), so the two can't deadlock.
+  defp hold_organization(organization_id) do
+    Repo.one(from(o in Organization, where: o.id == ^organization_id, select: o.id, lock: "FOR NO KEY UPDATE"))
+  end
 
+  # Whether the organization has at most one admin. Callers hold its row
+  # (`hold_organization/1`).
+  defp last_admin?(organization_id) do
     Repo.aggregate(
       from(r in Role,
         join: u in UserRole,
@@ -2105,6 +2119,10 @@ defmodule Tuist.Accounts do
 
     result =
       Repo.transaction(fn ->
+        enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
+        if enforce_last_admin?, do: hold_organization(organization_id)
+        hold_member(user_id)
+
         case Repo.one(from([_u, r] in membership_query(user_id, organization_id), select: r)) do
           nil ->
             Repo.rollback(:not_found)
@@ -2113,8 +2131,7 @@ defmodule Tuist.Accounts do
             current
 
           %Role{name: previous_name} = current ->
-            if Keyword.get(opts, :enforce_last_admin, true) and previous_name == "admin" and
-                 last_admin?(organization_id) do
+            if enforce_last_admin? and previous_name == "admin" and last_admin?(organization_id) do
               Repo.rollback(:last_admin)
             end
 
@@ -2330,11 +2347,26 @@ defmodule Tuist.Accounts do
     end
   end
 
-  def accept_invitation(%{
-        invitation: %Invitation{} = invitation,
-        invitee: %User{} = invitee,
-        organization: %Organization{} = organization
-      }) do
+  @doc """
+  Adds `invitee` to the organization and deletes the invitation.
+
+  Returns `{:error, :credentials_revoked}` when the owner of the invitee's
+  address claimed the account since `invitee` was read, so that whoever held
+  the account before can't accept for them.
+  """
+  def accept_invitation(%{invitee: %User{} = invitee} = attrs) do
+    with {:ok, _} = accepted <- issue_account_access(invitee, fn -> accept_held_invitation(attrs) end) do
+      # The grant's own broadcast went out before this committed.
+      broadcast_organization_memberships_changed(invitee.id)
+      accepted
+    end
+  end
+
+  defp accept_held_invitation(%{
+         invitation: %Invitation{} = invitation,
+         invitee: %User{} = invitee,
+         organization: %Organization{} = organization
+       }) do
     case Repo.get(Invitation, invitation.id) do
       nil ->
         {:error, :not_found}
@@ -3291,6 +3323,11 @@ defmodule Tuist.Accounts do
   have confirmed sign-ups automatically. Those came from whoever registered
   the address, who may not own it.
 
+  On the account SCIM created, that proof also ends the membership in the
+  organization that created it, which the owner never agreed to. It stays when
+  the proof is a sign-in through the organization's own Google Workspace, and
+  while the user is its only member.
+
   The proof applies only while the account still has the address it proved;
   if the address changed meanwhile, nothing is recorded.
   """
@@ -3305,8 +3342,11 @@ defmodule Tuist.Accounts do
   def record_returning_mailbox_proof(%User{} = user), do: record_mailbox_proof(%{user | scim_address_unproven: false})
 
   # Confirms `user` on a proof of its address, ending the credentials nobody
-  # proved it for, and records the proof when `record?`.
-  defp prove_mailbox(%User{confirmed_at: confirmed_at, email_verified_at: verified_at} = user, record?)
+  # proved it for, and records the proof when `record?`. `identity` is the one
+  # whose sign-in proved it, if any.
+  defp prove_mailbox(user, record?, identity \\ %{})
+
+  defp prove_mailbox(%User{confirmed_at: confirmed_at, email_verified_at: verified_at} = user, record?, identity)
        when is_nil(confirmed_at) or is_nil(verified_at) do
     unclaimed? = unclaimed_scim_account?(user)
 
@@ -3329,7 +3369,7 @@ defmodule Tuist.Accounts do
         from(u in query, where: is_nil(u.email_verified_at)),
         proof ++ [encrypted_password: User.unset_password_hash()],
         fn ->
-          live_socket_ids = revoke_unproven_credentials(user, unclaimed?)
+          live_socket_ids = revoke_unproven_credentials(user, unclaimed?, identity)
           # Revocation covers whole seconds, and the owner's credentials are
           # issued right after this proof, often in the same second. Issuance
           # against the unproven account is already refused under the lock, so
@@ -3347,7 +3387,45 @@ defmodule Tuist.Accounts do
     end
   end
 
-  defp prove_mailbox(%User{} = user, _record?), do: {:ok, user}
+  defp prove_mailbox(%User{} = user, _record?, _identity), do: {:ok, user}
+
+  # Ends the membership in the organization whose SCIM created `user`, whose
+  # owner just claimed the account. Whoever could sign in to it before could
+  # also accept an invitation, so how the membership was granted doesn't
+  # matter. Callers checked `unclaimed_scim_account?/1`, which leaves out an
+  # organization trusted for the address, and hold the user row, which SCIM
+  # locks before it adds a member.
+  #
+  # An organization keeps its only member, or nobody could reach it. Being its
+  # only admin isn't enough: SCIM can demote the others to hold on to a user,
+  # and can name another admin. Automatic
+  # enrollment may add the user back when they sign in through the
+  # organization's provider themselves, so this leaves no deprovisioning marker.
+  defp end_provisioned_membership(%User{provisioned_by_organization_id: nil}, _identity), do: :ok
+
+  defp end_provisioned_membership(%User{provisioned_by_organization_id: organization_id} = user, identity) do
+    with %Organization{} = organization <- Repo.get(Organization, organization_id),
+         false <- issued_by_organization?(identity, organization),
+         true <- other_members?(user, organization) do
+      remove_user_from_organization(user, organization, enforce_last_admin: false, actor: user)
+    end
+
+    :ok
+  end
+
+  defp other_members?(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.exists?(
+      from(u in UserRole,
+        join: r in Role,
+        on: u.role_id == r.id,
+        where: u.user_id != ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id
+      )
+    )
+  end
+
+  defp issued_by_organization?(identity, %Organization{sso_provider: provider, sso_organization_id: issuer}) do
+    is_binary(issuer) and {identity[:provider], identity[:provider_organization_id]} == {provider, issuer}
+  end
 
   defp unproven_password?(%User{email_verified_at: nil, confirmed_at: nil}), do: true
 
@@ -3412,8 +3490,11 @@ defmodule Tuist.Accounts do
   # signed-in user does it under the user row lock, checking the sign-in again
   # (`issue_user_credential/2`, `issue_account_access/2`,
   # `Tuist.Accounts.UserMFA.lock_user/1`), so a request already under way can't add one afterwards.
+  # On an unclaimed SCIM account, the membership in the organization that
+  # created it ends too, unless `identity` is that organization's own.
   # Returns the live socket ids of the ended browser sessions to disconnect.
-  defp revoke_unproven_credentials(%User{id: user_id} = user, unclaimed_scim_account?) do
+  defp revoke_unproven_credentials(%User{id: user_id} = user, unclaimed_scim_account?, identity \\ %{}) do
+    if unclaimed_scim_account?, do: end_provisioned_membership(user, identity)
     session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
     Repo.delete_all(UserToken.by_user_and_contexts_query(user, :all))
     revoke_user_api_credentials(user)

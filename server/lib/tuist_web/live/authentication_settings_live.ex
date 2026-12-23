@@ -598,6 +598,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
              %{
                sso_provider: :google,
                sso_organization_id: domain,
+               sso_login_domain: normalize_domain(params["sso"]["sso_login_domain"]),
                sso_enforced: socket.assigns.sso_enforced,
                sso_automatic_enrollment: socket.assigns.sso_automatic_enrollment,
                sso_default_role: socket.assigns.sso_default_role
@@ -611,7 +612,11 @@ defmodule TuistWeb.AuthenticationSettingsLive do
        |> assign(flash_message: nil, field_errors: %{})}
     else
       {:error, %Changeset{} = changeset} ->
-        {:noreply, assign(socket, flash_message: {"error", changeset_error_message(changeset)})}
+        {:noreply,
+         assign(socket,
+           flash_message: {"error", changeset_error_message(changeset)},
+           field_errors: changeset_to_field_errors(changeset, "google")
+         )}
 
       {:error, message} ->
         {:noreply, assign(socket, flash_message: {"error", message})}
@@ -920,7 +925,11 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   end
 
   defp build_form_data("google", organization) do
-    Map.merge(default_form_data(), %{"provider" => "google", "google_domain" => organization.sso_organization_id || ""})
+    Map.merge(default_form_data(), %{
+      "provider" => "google",
+      "google_domain" => organization.sso_organization_id || "",
+      "sso_login_domain" => organization.sso_login_domain || ""
+    })
   end
 
   defp build_form_data("okta", organization) do
@@ -1012,14 +1021,12 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       not enforced
   end
 
-  defp form_domain_trust(provider, organization, form_params) when provider in @oauth2_form_providers do
-    {issuer, _, _, _} = extract_oauth2_urls(provider, form_params)
+  defp form_domain_trust(provider, organization, form_params) do
     domain = normalize_domain(form_params["sso_login_domain"])
 
     candidate = %{
       organization
       | sso_provider: provider_atom(provider),
-        sso_organization_id: issuer,
         sso_login_domain: domain,
         sso_login_domain_verified_at:
           if(domain == organization.sso_login_domain, do: organization.sso_login_domain_verified_at)
@@ -1027,8 +1034,6 @@ defmodule TuistWeb.AuthenticationSettingsLive do
 
     Accounts.sso_login_domain_trust(candidate)
   end
-
-  defp form_domain_trust(_provider, _organization, _form_params), do: :untrusted
 
   defp existing_sso_enforcement?(selected_provider, organization) do
     organization.sso_enforced and selected_provider == form_provider(organization)

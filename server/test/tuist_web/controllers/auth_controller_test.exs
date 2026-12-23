@@ -2031,7 +2031,12 @@ defmodule TuistWeb.AuthControllerTest do
 
         claim_account(unquote(claim), provisioned)
 
-        # Still a member, the account can't be entered through the organization's provider.
+        # No longer a member, the account can't be entered through the organization's provider.
+        stub_sso_userinfo("early-link", email)
+        assert_raise UnauthorizedError, fn -> sso_callback(build_conn(), organization) end
+
+        # Nor once the owner accepts an invitation, until they link the provider themselves.
+        :ok = Accounts.add_user_to_organization(provisioned, organization, source: :invitation)
         stub_sso_userinfo("early-link", email)
         refused = sso_callback(build_conn(), organization)
         assert redirected_to(refused) == "/users/log_in"
@@ -2066,8 +2071,10 @@ defmodule TuistWeb.AuthControllerTest do
       stub_sso_userinfo("employee", email)
       assert build_conn() |> sso_callback(organization) |> get_session(:user_token)
 
-      # The employee also signs in with GitHub, then returns to the organization's provider.
+      # The employee also signs in with GitHub, accepts an invitation back, then
+      # returns to the organization's provider.
       session_token = claim_account(:github_sign_in, provisioned)
+      :ok = Accounts.add_user_to_organization(provisioned, organization, source: :invitation)
       stub_sso_userinfo("employee", email)
       confirm = sso_callback(build_conn(), organization, %{user_token: session_token})
       assert redirected_to(confirm) == "/auth/sso/link"
@@ -2774,7 +2781,15 @@ defmodule TuistWeb.AuthControllerTest do
     test "a member SCIM renamed keeps their passkey when their own Google account reports the new address", %{conn: conn} do
       stub(Environment, :tuist_hosted?, fn -> true end)
       domain = "renames-#{System.unique_integer([:positive])}.example"
-      organization = AccountsFixtures.organization_fixture(sso_provider: :google, sso_organization_id: domain)
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          sso_provider: :google,
+          sso_organization_id: domain,
+          sso_login_domain: domain,
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+        )
+
       {:ok, user} = Tuist.SCIM.provision_user(organization, %{user_name: "jane@#{domain}"})
       identity = %{provider: :google, id_in_provider: "jane-#{user.id}", provider_organization_id: domain}
       {:ok, _} = Accounts.link_oauth_identity_to_user(user, identity)

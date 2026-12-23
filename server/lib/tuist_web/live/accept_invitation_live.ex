@@ -305,6 +305,10 @@ defmodule TuistWeb.AcceptInvitationLive do
 
       {{:error, :not_found}, _path} ->
         resume_or_assign_invitation_state(socket, :not_found)
+
+      # The owner of the address claimed the account, which ended this session.
+      {{:error, :credentials_revoked}, _path} ->
+        {:noreply, redirect(socket, to: ~p"/users/log_in")}
     end
   end
 
