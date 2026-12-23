@@ -13,7 +13,7 @@ export interface TuistCredentials {
   refreshToken?: string;
   oauthClientID?: string;
   rejected?: boolean;
-  /** The origin the CLI stored the session for, which it refuses to other origins of the host. */
+  /** The origin the session was stored for; other origins of the host are refused it. */
   origin?: string;
 }
 
@@ -39,13 +39,13 @@ export async function tuistToken(serverURL = tuistServerURL()): Promise<string> 
 /** Whether a token is available without signing in, read without the network. */
 export async function hasTuistCredentials(serverURL = tuistServerURL()) {
   if (process.env.TUIST_TOKEN?.trim()) return true;
-  const credentials = await readCredentials(await credentialsPath(serverURL));
+  const credentials = await readCredentials(await credentialsPath(serverURL), serverURL);
   return !!credentials?.accessToken && !credentials.rejected;
 }
 
 async function storedToken(serverURL: string) {
   const path = await credentialsPath(serverURL);
-  const credentials = await readCredentials(path);
+  const credentials = await readCredentials(path, serverURL);
   if (!credentials?.accessToken) return undefined;
   if (credentials.rejected) {
     throw new TuistAuthenticationError('Your Tuist session expired. Run /tuist-login or `tuist auth login` to sign in again.');
@@ -53,7 +53,7 @@ async function storedToken(serverURL: string) {
   if (!expiring(credentials.accessToken)) return credentials.accessToken;
   return withLock(lockPath(serverURL), async () => {
     // Another Tuist process may have refreshed while this one waited for the lock.
-    const current = await readCredentials(path);
+    const current = await readCredentials(path, serverURL);
     if (!current?.accessToken || current.rejected) {
       throw new TuistAuthenticationError('Your Tuist session expired. Run /tuist-login or `tuist auth login` to sign in again.');
     }
@@ -87,7 +87,7 @@ async function refresh(serverURL: string, path: string, credentials: TuistCreden
     || (response.ok && (typeof body.access_token !== 'string' || typeof body.refresh_token !== 'string'));
   if (rejected) {
     // Keep the tokens and mark them, as the CLI does, unless a peer rotated them meanwhile.
-    const stored = await readCredentials(path);
+    const stored = await readCredentials(path, serverURL);
     if (stored?.refreshToken === spent) await saveCredentials(path, { ...stored, rejected: true });
     throw new TuistAuthenticationError('Your Tuist session expired. Run /tuist-login or `tuist auth login` to sign in again.');
   }
@@ -95,13 +95,16 @@ async function refresh(serverURL: string, path: string, credentials: TuistCreden
   if (!response.ok) throw new Error(`Refreshing the Tuist session failed (HTTP ${response.status}).`);
   // A refresh token presented again within a minute gets the pair it first minted, which a peer
   // may already have rotated; the stored pair wins once it no longer holds the spent token.
-  const stored = await readCredentials(path);
+  const stored = await readFileCredentials(path);
+  // Someone signed in to another origin of the host meanwhile: keep their session.
+  if (stored && !belongs(stored, serverURL)) return body.access_token as string;
   if (stored?.refreshToken && stored.refreshToken !== spent && !stored.rejected) return stored.accessToken;
   await saveCredentials(path, {
     accessToken: body.access_token as string,
     refreshToken: body.refresh_token as string,
     ...(credentials.oauthClientID ? { oauthClientID: credentials.oauthClientID } : {}),
-    ...(credentials.origin ? { origin: credentials.origin } : {}),
+    // Recording a cleartext origin would make the CLI, which refuses it to files without one, accept it.
+    origin: credentials.origin ?? (/^https:/i.test(serverURL) ? origin(serverURL) : undefined),
   });
   return body.access_token as string;
 }
@@ -167,7 +170,7 @@ export async function tuistLogin(
       const tokens = await response.json() as { access_token: string; refresh_token: string };
       const path = await credentialsPath(serverURL);
       await withLock(lockPath(serverURL), () => saveCredentials(path, {
-        accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
+        accessToken: tokens.access_token, refreshToken: tokens.refresh_token, origin: origin(serverURL),
       }));
       return claims(tokens.access_token)?.preferred_username;
     }
@@ -274,12 +277,33 @@ async function owned(path: string, owner: string) {
   return (await readFile(path, 'utf8').catch(() => undefined)) === owner;
 }
 
-async function readCredentials(path: string): Promise<TuistCredentials | undefined> {
+/** The stored session, or `undefined` when there is none or it belongs to another origin of the host. */
+async function readCredentials(path: string, serverURL: string) {
+  const credentials = await readFileCredentials(path);
+  return credentials && belongs(credentials, serverURL) ? credentials : undefined;
+}
+
+async function readFileCredentials(path: string): Promise<TuistCredentials | undefined> {
   const content = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined;
     throw error;
   });
   return content === undefined ? undefined : JSON.parse(content) as TuistCredentials;
+}
+
+/**
+ * Files are named by host, so an `http://` URL or another port of the host finds the same file
+ * and must not receive its tokens. Files without an origin are still served: Tuist CLI 4.220 and
+ * earlier record none, so signing in again with them would not help.
+ */
+function belongs(credentials: TuistCredentials, serverURL: string) {
+  return typeof credentials.origin !== 'string' || credentials.origin === origin(serverURL);
+}
+
+/** Scheme, host and port, in the form the CLI records in the file. */
+function origin(serverURL: string) {
+  const url = new URL(serverURL);
+  return `${url.protocol}//${normalizedHost(url.hostname)}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
 }
 
 /** Bearer tokens: the directory is private and the file replaced whole, never half-written. */
