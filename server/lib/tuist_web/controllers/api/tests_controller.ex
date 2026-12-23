@@ -6,6 +6,7 @@ defmodule TuistWeb.API.TestsController do
   alias Tuist.IdempotentRequests
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.ReportDate
   alias Tuist.Tests
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Query, as: CoverageQuery
@@ -777,7 +778,14 @@ defmodule TuistWeb.API.TestsController do
   end
 
   def create(%{assigns: %{selected_project: selected_project}, body_params: body_params} = conn, _params) do
-    body_params = conn |> ReportPublishingPlug.parameters(body_params) |> RemoteURL.strip_credentials_from_params()
+    # Limited here, and not where the run is stored, so that the job that writes the
+    # run again after processing its bundle carries the same date.
+    body_params =
+      conn
+      |> ReportPublishingPlug.parameters(body_params)
+      |> RemoteURL.strip_credentials_from_params()
+      |> Map.replace_lazy(:ran_at, &ReportDate.limit/1)
+
     request_id = Map.get(body_params, :id)
 
     run_params =

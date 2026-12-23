@@ -7,6 +7,7 @@ defmodule TuistWeb.API.AnalyticsController do
   alias Tuist.IdempotentRequests
   alias Tuist.Kura.Origins
   alias Tuist.Kura.Regions
+  alias Tuist.ReportDate
   alias Tuist.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Coverage
@@ -871,19 +872,12 @@ defmodule TuistWeb.API.AnalyticsController do
     }
   )
 
-  # `command_events` is partitioned by the month of `ran_at`, so the client can't
-  # choose any date. The CLI reports a run as soon as it ends: a date further away
-  # comes from a wrong clock, and the time the run was received is closer.
   defp date(body_params) do
-    now = DateTime.utc_now()
-
     with date_string when is_binary(date_string) <- Map.get(body_params, :ran_at),
-         {:ok, date, _offset} <- DateTime.from_iso8601(date_string),
-         true <- DateTime.after?(date, DateTime.add(now, -365, :day)),
-         true <- DateTime.before?(date, DateTime.add(now, 1, :day)) do
-      date
+         {:ok, date, _offset} <- DateTime.from_iso8601(date_string) do
+      ReportDate.limit(date)
     else
-      _ -> now
+      _ -> DateTime.utc_now()
     end
   end
 

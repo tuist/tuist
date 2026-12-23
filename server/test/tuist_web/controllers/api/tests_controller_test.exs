@@ -424,11 +424,61 @@ defmodule TuistWeb.API.TestsControllerTest do
       assert json_response(response, :bad_request)
     end
 
+    test "keeps a run's plausible date and replaces any other with the time it was received", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      now = DateTime.utc_now(:second)
+
+      report = fn ran_at, status ->
+        id = UUIDv7.generate()
+
+        conn
+        |> recycle()
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/tests", %{
+          id: id,
+          duration: 100,
+          is_ci: false,
+          status: status,
+          ran_at: DateTime.to_iso8601(ran_at),
+          test_modules: []
+        })
+        |> json_response(:ok)
+
+        {:ok, run} = Tests.get_test(id)
+        {id, run.ran_at}
+      end
+
+      for status <- ["success", "processing"] do
+        for offset_in_days <- [-364, -30, 0] do
+          ran_at = DateTime.add(now, offset_in_days, :day)
+          {_id, stored} = report.(ran_at, status)
+          assert NaiveDateTime.diff(stored, DateTime.to_naive(ran_at)) == 0
+        end
+
+        for ran_at <- [DateTime.add(now, -366, :day), DateTime.add(now, 2, :day), ~U[1970-01-01 00:00:00Z]] do
+          {_id, stored} = report.(ran_at, status)
+          assert NaiveDateTime.diff(stored, DateTime.to_naive(now)) in 0..60
+        end
+      end
+
+      # The job writes the run again once the bundle is parsed, with the date it carries.
+      {id, stored} = report.(~U[1970-01-01 00:00:00Z], "processing")
+      job = Enum.find(all_enqueued(worker: ProcessXcresultWorker), &(&1.args["test_run_id"] == id))
+      {:ok, carried, 0} = DateTime.from_iso8601(job.meta["attrs"]["ran_at"])
+      assert DateTime.to_naive(carried) == stored
+    end
+
     test "persists shard execution timestamps with seconds or milliseconds", %{conn: conn, user: user, project: project} do
+      yesterday = Date.add(Date.utc_today(), -1)
+
       for version <- [0, 1],
           {ran_at, expected} <- [
-            {"2026-10-25T12:34:56Z", ~N[2026-10-25 12:34:56.000000]},
-            {"2026-10-25T12:34:56.123Z", ~N[2026-10-25 12:34:56.123000]}
+            {"#{yesterday}T12:34:56Z", NaiveDateTime.new!(yesterday, ~T[12:34:56.000000])},
+            {"#{yesterday}T12:34:56.123Z", NaiveDateTime.new!(yesterday, ~T[12:34:56.123000])}
           ] do
         plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 1, reporting_version: version)
 
