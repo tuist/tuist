@@ -940,6 +940,15 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
              )
            ) == [{account.id, "created", ""}, {account.id, "simulator_started", ""}, {account.id, "started", "warm"}]
 
+    # Demand grows the pool past its minimum, and it shrinks back after.
+    pool = from(s in Simulator, where: is_nil(s.account_id) and s.state == :ready)
+    stub(SimulatorWarmFloor, :for_platform, fn :android -> {:ok, 3} end)
+    assert :ok = Simulators.refill_warm()
+    wait_until(fn -> Repo.aggregate(pool, :count) == 3 end)
+    stub(SimulatorWarmFloor, :for_platform, fn :android -> {:ok, 0} end)
+    assert :ok = Simulators.refill_warm()
+    assert Repo.aggregate(pool, :count) == 1
+
     # The pool refills, and its emulators outlive the idle timeout until they
     # are an hour old.
     assert :ok = Simulators.refill_warm()
@@ -1262,22 +1271,22 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       wait_until(fn -> pool.() == count and not Repo.exists?(from(s in Simulator, where: s.state == :creating)) end)
     end
 
-    stub(SimulatorWarmFloor, :ios, fn -> {:ok, 3} end)
+    stub(SimulatorWarmFloor, :for_platform, fn :ios -> {:ok, 3} end)
     assert :ok = Simulators.refill_warm()
     settle.(3)
 
     # An outage keeps the size.
-    stub(SimulatorWarmFloor, :ios, fn -> {:error, :down} end)
+    stub(SimulatorWarmFloor, :for_platform, fn :ios -> {:error, :down} end)
     assert :ok = Simulators.refill_warm()
     settle.(3)
 
-    stub(SimulatorWarmFloor, :ios, fn -> {:ok, 0} end)
+    stub(SimulatorWarmFloor, :for_platform, fn :ios -> {:ok, 0} end)
     assert :ok = Simulators.refill_warm()
     settle.(1)
 
     # A minimum of 0 keeps no pool whatever the demand.
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 0 end)
-    stub(SimulatorWarmFloor, :ios, fn -> {:ok, 3} end)
+    stub(SimulatorWarmFloor, :for_platform, fn :ios -> {:ok, 3} end)
     assert :ok = Simulators.refill_warm()
     settle.(0)
   end

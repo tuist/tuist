@@ -524,10 +524,10 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   @doc """
-  Keeps `Tuist.Environment.simulators_android_warm/0` default Android
-  emulators and at least `Tuist.Environment.simulators_ios_warm/0` Macs, each
+  Keeps at least `Tuist.Environment.simulators_android_warm/0` default
+  Android emulators and `Tuist.Environment.simulators_ios_warm/0` Macs, each
   with a default iPhone, booted for `create/3` to claim, and removes ready
-  ones past those numbers. The Macs follow recent demand above that minimum
+  ones past those numbers. Both follow recent demand above their minimum
   (`SimulatorWarmFloor`); a minimum of 0 keeps none. A warm simulator and its host belong to no account until
   claimed (`Sandboxes.create_unowned_sandbox/1`), so nobody reaches the VM,
   the only boundary between accounts, before the account that gets it, and
@@ -540,24 +540,27 @@ defmodule Tuist.Sandboxes.Simulators do
   account's next creates.
   """
   def refill_warm do
-    refill_warm(:android, Environment.simulators_android_warm())
+    refill_warm(:android, warm_size(:android, Environment.simulators_android_warm()))
     ios_warm = Environment.simulators_ios_warm()
-    refill_warm(:ios, if(ios_warm > 0, do: max(ios_warm, learned_warm_macs()), else: 0))
+    refill_warm(:ios, warm_size(:ios, ios_warm))
     if ios_warm > 0, do: refill_spares()
     :ok
   end
 
-  # Without an answer the pool keeps the Macs it has, so a ClickHouse outage
+  # Without an answer the pool keeps the hosts it has, so a ClickHouse outage
   # does not shrink it to its minimum.
-  defp learned_warm_macs do
-    case SimulatorWarmFloor.ios() do
+  defp warm_size(_platform, 0), do: 0
+
+  defp warm_size(platform, minimum) do
+    case SimulatorWarmFloor.for_platform(platform) do
       {:ok, floor} ->
-        floor
+        max(minimum, floor)
 
       {:error, reason} ->
-        Logger.warning("sandboxes: failed to learn the warm Mac floor", reason: inspect(reason))
+        Logger.warning("sandboxes: failed to learn the warm #{platform} floor", reason: inspect(reason))
 
-        Repo.one(from([s] in warm(:ios), where: s.state in [:creating, :ready], select: count(s.sandbox_id, :distinct)))
+        held = from([s] in warm(platform), where: s.state in [:creating, :ready], select: count(s.sandbox_id, :distinct))
+        max(minimum, Repo.one(held))
     end
   end
 

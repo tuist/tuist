@@ -2799,8 +2799,9 @@ defmodule Tuist.Environment do
   def simulators_billing_starts_at, do: datetime_env("TUIST_SIMULATORS_BILLING_STARTS_AT")
 
   @doc """
-  How many Android emulators the warm pool keeps booted for creates to claim
-  (`Tuist.Sandboxes.Simulators.refill_warm/0`), default 0.
+  The fewest Android emulators the warm pool keeps booted for creates to
+  claim (`Tuist.Sandboxes.Simulators.refill_warm/0`); recent demand raises
+  it (`Tuist.Sandboxes.SimulatorWarmFloor`). The default, 0, keeps none.
   """
   def simulators_android_warm, do: positive_integer_env("TUIST_SIMULATORS_ANDROID_WARM") || 0
 

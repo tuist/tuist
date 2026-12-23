@@ -2985,7 +2985,7 @@ sandboxes:
   # Cloud simulators and emulators are billed from here at $0.02 a minute
   # each, on the same meters (Marek's decision, 2026-12-21).
   simulatorsBillingStartsAt: "2026-12-21T00:00:00Z"
-  # Two warm Android emulators and at least two warm Macs, so a create
+  # At least two warm Android emulators and two warm Macs, so a create
   # answers in seconds, and at most 8 of the rack's 76 macOS slots for
   # simulator Macs, warm ones included (Marek's decision, 2026-12-21).
   simulatorsAndroidWarm: 2

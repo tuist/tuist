@@ -9,25 +9,25 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloorTest do
   test "is the 90th percentile of how many creates needed a Mac within 3 minutes" do
     # Bursts of 3 a day apart: each one's creates count 1, 2 and 3.
     for day <- 0..3, offset <- [0, 80, 170], do: create(@hour + day * 24 * @hour - offset)
-    assert SimulatorWarmFloor.ios() == {:ok, 3}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 3}
   end
 
   test "leaves apart creates further apart than a Mac takes to replace" do
     for n <- 0..5, do: create(@hour + n * 181)
-    assert SimulatorWarmFloor.ios() == {:ok, 1}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 1}
   end
 
   test "ignores one large burst among many single creates" do
     for n <- 1..40, do: create(n * @hour)
     for offset <- [1, 2, 3], do: create(@hour + offset)
-    assert SimulatorWarmFloor.ios() == {:ok, 1}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 1}
   end
 
   test "times a create by when it was asked for, not by when it got ready" do
     # Ready together, asked for four minutes apart.
     create(@hour, duration_ms: 10)
     create(@hour, duration_ms: 240_000, boot_source: "cold")
-    assert SimulatorWarmFloor.ios() == {:ok, 1}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 1}
   end
 
   test "counts only creates that needed a Mac" do
@@ -44,19 +44,33 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloorTest do
         ],
         do: create(@hour, ignored)
 
-    assert SimulatorWarmFloor.ios() == {:ok, 2}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 2}
   end
 
   test "drops accounts without a create in 4 days, and is 0 without one in a day" do
     for _ <- 1..5, do: create(5 * 24 * @hour, account_id: 8)
-    assert SimulatorWarmFloor.ios() == {:ok, 0}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 0}
     create(@hour)
-    assert SimulatorWarmFloor.ios() == {:ok, 1}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 1}
   end
 
   test "is 0 once the last create is a day old" do
     create(25 * @hour)
-    assert SimulatorWarmFloor.ios() == {:ok, 0}
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 0}
+  end
+
+  test "counts each platform's creates apart, an emulator's within 2 minutes" do
+    # 150 s apart: a Mac is still filling, an emulator was replaced.
+    for platform <- ["ios", "android"], offset <- [0, 150], do: create(@hour + offset, platform: platform)
+    create(@hour + 10, platform: "android")
+    create(@hour + 20, platform: "android")
+    assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 2}
+    assert SimulatorWarmFloor.for_platform(:android) == {:ok, 3}
+  end
+
+  test "stops at 8" do
+    for _ <- 1..12, do: create(@hour, platform: "android")
+    assert SimulatorWarmFloor.for_platform(:android) == {:ok, 8}
   end
 
   defp create(seconds_ago, attrs \\ []) do

@@ -2015,9 +2015,9 @@ socket, the poller and the caller share a replica:
   create that succeeded. Without `wait_seconds` the request waits as before.
   The warm pool (`refill_warm/0`) keeps default Android emulators (Helm
   `sandboxes.simulatorsAndroidWarm`) and Macs with a booted default iPhone
-  (at least `sandboxes.simulatorsIosWarm`, more once
-  `SimulatorWarmFloor` learned that creates needed more at once in the last
-  14 days, within the Mac cap). An Android create claims a warm emulator
+  (`sandboxes.simulatorsIosWarm`). Both are minimums: `SimulatorWarmFloor`
+  learns from the last 14 days how many creates needed a host at once, up to
+  8, and Macs stay within the Mac cap. An Android create claims a warm emulator
   first; an iOS create first takes room on the account's running Mac
   (`host_with_slot/2`), then a warm Mac, whose iPhone it claims or, for
   another device or runtime, boots its own beside (`boot_on_warm_mac/4`;
