@@ -382,6 +382,38 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert json_response(conn, 400)["scimType"] == "mutability"
     end
 
+    test "refuses to rename a provisioned account while it has an authenticator app", %{conn: conn, organization: org} do
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "with-app@scimusers-example.com"})
+      now = DateTime.utc_now(:second)
+
+      app =
+        Tuist.Repo.insert!(%Tuist.Accounts.UserMFA{
+          user_id: user.id,
+          secret: "s",
+          enrollment_session_hash: "h",
+          enrollment_expires_at: now,
+          confirmed_at: now
+        })
+
+      body = rename_body("admin+with-app@scimusers-example.com")
+      replacement = JSON.encode!(%{userName: "admin+with-app@scimusers-example.com"})
+
+      for refused <- [
+            patch(conn, "/scim/v2/Users/#{user.id}", body),
+            put(conn, "/scim/v2/Users/#{user.id}", replacement)
+          ] do
+        assert %{"scimType" => "mutability", "detail" => detail} = json_response(refused, 400)
+        assert detail =~ "authenticator app"
+      end
+
+      unchanged = Tuist.Repo.reload!(user)
+      assert unchanged.email == user.email
+      refute unchanged.scim_address_unproven
+
+      Tuist.Repo.delete!(app)
+      assert conn |> patch("/scim/v2/Users/#{user.id}", body) |> json_response(200)
+    end
+
     test "refuses to rename a provisioned account that also belongs to another organization", %{
       conn: conn,
       organization: org

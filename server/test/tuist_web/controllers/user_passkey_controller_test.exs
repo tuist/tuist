@@ -587,7 +587,34 @@ defmodule TuistWeb.UserPasskeyControllerTest do
         assert session.user_id == user.id
         assert session.mfa_verified_at
       end
+
+      test "doesn't ask the owner who claims it through #{claim} for the organization's authenticator app" do
+        %{user: user} = provisioned = provisioned_user()
+        provisioned |> sso_sign_in() |> enroll_app()
+        assert UserMFA.enabled?(user)
+
+        owner_browser = claim(unquote(claim), user)
+        assert get_session(owner_browser, :user_token)
+        refute UserMFA.enabled?(user)
+
+        # The owner's own app is theirs to keep, and later sign-ins ask for it.
+        enroll_app(owner_browser)
+        challenged = claim(unquote(claim), user)
+        assert redirected_to(challenged) == ~p"/users/mfa"
+        refute get_session(challenged, :user_token)
+        assert UserMFA.enabled?(user)
+      end
     end
+  end
+
+  defp enroll_app(browser) do
+    enrollment = browser |> recycle() |> post(~p"/users/settings/mfa/enroll")
+    document = enrollment |> html_response(200) |> Floki.parse_document!()
+    [key] = Floki.attribute(document, "#mfa-setup-key", "value")
+    code = key |> String.replace(" ", "") |> Base.decode32!(padding: false) |> NimbleTOTP.verification_code()
+    confirmed = enrollment |> recycle() |> post(~p"/users/settings/mfa/confirm", %{"mfa_code" => code})
+    assert html_response(confirmed, 200)
+    confirmed
   end
 
   defp provisioned_user do

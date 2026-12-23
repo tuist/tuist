@@ -31,6 +31,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserGitHubConnection
+  alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserNotifier
   alias Tuist.Accounts.UserRole
   alias Tuist.Accounts.UserSSHKey
@@ -3170,7 +3171,7 @@ defmodule Tuist.Accounts do
       Repo.one(
         from session in UserToken.valid_session_query(token),
           join: user in assoc(session, :user),
-          left_join: factor in Tuist.Accounts.UserMFA,
+          left_join: factor in UserMFA,
           on: factor.user_id == user.id,
           where: user.active,
           where: is_nil(factor.confirmed_at) or session.mfa_verified_at >= factor.confirmed_at,
@@ -3328,7 +3329,7 @@ defmodule Tuist.Accounts do
         from(u in query, where: is_nil(u.email_verified_at)),
         proof ++ [encrypted_password: User.unset_password_hash()],
         fn ->
-          live_socket_ids = revoke_unproven_credentials(user)
+          live_socket_ids = revoke_unproven_credentials(user, unclaimed?)
           # Revocation covers whole seconds, and the owner's credentials are
           # issued right after this proof, often in the same second. Issuance
           # against the unproven account is already refused under the lock, so
@@ -3412,12 +3413,11 @@ defmodule Tuist.Accounts do
   # (`issue_user_credential/2`, `issue_account_access/2`,
   # `Tuist.Accounts.UserMFA.lock_user/1`), so a request already under way can't add one afterwards.
   # Returns the live socket ids of the ended browser sessions to disconnect.
-  defp revoke_unproven_credentials(%User{id: user_id} = user) do
+  defp revoke_unproven_credentials(%User{id: user_id} = user, unclaimed_scim_account?) do
     session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
     Repo.delete_all(UserToken.by_user_and_contexts_query(user, :all))
     revoke_user_api_credentials(user)
-    # A passkey signs in on its own. An authenticator app is only a second
-    # factor, so one set up meanwhile can't sign anyone in and stays.
+    # A passkey signs in on its own.
     Repo.delete_all(from(p in Tuist.Accounts.UserPasskey, where: p.user_id == ^user_id))
     # So does an identity at an organization's own provider, which a signed-in
     # user can link without the provider asserting this address. Identities at
@@ -3428,6 +3428,14 @@ defmodule Tuist.Accounts do
     Repo.delete_all(
       if(user.scim_address_unproven, do: identities, else: from(i in identities, where: i.provider in [:okta, :oauth2]))
     )
+
+    # An authenticator app signs nobody in, but every sign-in asks for it, so
+    # one the organization set up would lock the owner out. An account that
+    # could become a self-hosted operator keeps its app: it may be the
+    # operator's own, which control of the mailbox alone must not remove.
+    if unclaimed_scim_account? and (Environment.tuist_hosted?() or not records_mailbox_proof?(user)) do
+      Repo.delete_all(from(f in UserMFA, where: f.user_id == ^user_id))
+    end
 
     # A GitHub connection made meanwhile is as unproven as the session that made it.
     Repo.delete_all(from(c in UserGitHubConnection, where: c.user_id == ^user_id))
@@ -3666,7 +3674,7 @@ defmodule Tuist.Accounts do
 
       revoked_session_live_socket_ids =
         if unproven? do
-          revoke_unproven_credentials(user)
+          revoke_unproven_credentials(user, unclaimed?)
         else
           session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
           Repo.delete_all(UserToken.by_user_and_contexts_query(user, :all))

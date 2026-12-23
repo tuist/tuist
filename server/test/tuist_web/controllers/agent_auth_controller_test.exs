@@ -450,6 +450,28 @@ defmodule TuistWeb.AgentAuthControllerTest do
       assert user_id == issued_by_user_id
     end
 
+    test "claims a SCIM-created account without the authenticator app its organization set up", %{conn: conn} do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      email = "agent-owner-#{System.unique_integer([:positive])}@corp.example"
+      {:ok, user} = Tuist.SCIM.provision_user(AccountsFixtures.organization_fixture(), %{user_name: email})
+      now = DateTime.utc_now(:second)
+
+      Repo.insert!(%UserMFA{
+        user_id: user.id,
+        secret: "s",
+        enrollment_session_hash: "h",
+        enrollment_expires_at: now,
+        confirmed_at: now
+      })
+
+      %{claim_token: claim_token, claim_view_token: claim_view_token} = register_agent(email)
+      otp = conn |> get("/agent/auth/claim/view", %{"token" => claim_view_token}) |> html_response(200) |> extract_otp()
+      complete_conn = post(build_conn(), "/agent/auth/claim/complete", %{"claim_token" => claim_token, "otp" => otp})
+
+      assert json_response(complete_conn, 200)["status"] == "claimed"
+      refute UserMFA.enabled?(user)
+    end
+
     test "issues an access token that supports stateless legacy initialization", %{conn: conn} do
       email = AccountsFixtures.unique_user_email()
       %{claim_token: claim_token, claim_view_token: claim_view_token} = register_agent(email)

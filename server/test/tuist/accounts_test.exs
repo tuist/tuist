@@ -3358,7 +3358,7 @@ defmodule Tuist.AccountsTest do
                Accounts.get_oauth2_identity(:oauth2, "evil-#{squatted.id}", "https://idp.evil.example")
 
       assert {:ok, _} = Accounts.get_oauth2_identity(:github, "gh-#{squatted.id}")
-      # A second factor alone signs nobody in, so it stays.
+      # The app may be the operator's own, so the mailbox alone doesn't remove it.
       assert UserMFA.enabled?(squatted)
       refute Accounts.get_user_by_session_token(squatter_session)
       assert_receive %Broadcast{event: "disconnect"}
@@ -3501,6 +3501,22 @@ defmodule Tuist.AccountsTest do
 
       reset_password(user)
       assert Enum.filter(remaining_access(access), &elem(&1, 1)) == []
+    end
+
+    test "keeps the authenticator app of a SCIM-created account in the self-hosted operator domain" do
+      stub(Environment, :tuist_hosted?, fn -> false end)
+      stub(Environment, :operator_email_domain_configured?, fn -> false end)
+      domain = "ops-#{unique_integer()}.example"
+      {:ok, user} = Tuist.SCIM.provision_user(organization_fixture(), %{user_name: "operator@#{domain}"})
+      access = set_up_access(user)
+
+      # The instance names the domain its operators use only afterwards.
+      stub(Environment, :operator_email_domain_configured?, fn -> true end)
+      stub(Environment, :operator_email_domain, fn -> domain end)
+      reset_password(user)
+
+      assert Accounts.tuist_operator?(Repo.get!(User, user.id))
+      assert access |> remaining_access() |> Enum.filter(&elem(&1, 1)) |> Keyword.keys() == [UserMFA]
     end
 
     test "keeps the access of a SCIM-created member whose organization verified the address's domain" do
@@ -7954,6 +7970,17 @@ defmodule Tuist.AccountsTest do
         approved_at: DateTime.utc_now(:second)
       })
 
+    now = DateTime.utc_now(:second)
+
+    authenticator_app =
+      Repo.insert!(%UserMFA{
+        user_id: user.id,
+        secret: "s",
+        enrollment_session_hash: "h",
+        enrollment_expires_at: now,
+        confirmed_at: now
+      })
+
     identity =
       if Keyword.get(opts, :sso_identity, true) do
         oauth2_identity_fixture(
@@ -7986,12 +8013,23 @@ defmodule Tuist.AccountsTest do
       amp_integration: amp_integration(account),
       repository: repository,
       runner_connections: runner_connections(account, unique),
-      session: Accounts.generate_user_session_token(Repo.get!(User, user.id)),
+      session: Accounts.generate_user_session_token(Repo.get!(User, user.id), %{mfa_verified_at: now}),
       project: project,
       registration: registration,
       rows:
         Enum.reject(
-          [account_token, client, policy, connection, passkey, ssh_key, ssh_key_request, webhook, identity],
+          [
+            account_token,
+            client,
+            policy,
+            connection,
+            passkey,
+            authenticator_app,
+            ssh_key,
+            ssh_key_request,
+            webhook,
+            identity
+          ],
           &is_nil/1
         )
     }

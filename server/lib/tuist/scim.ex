@@ -37,6 +37,7 @@ defmodule Tuist.SCIM do
   alias Tuist.Accounts.Role
   alias Tuist.Accounts.SSOLoginDomainTrust
   alias Tuist.Accounts.User
+  alias Tuist.Accounts.UserMFA
   alias Tuist.Base64
   alias Tuist.Environment
   alias Tuist.Repo
@@ -495,6 +496,13 @@ defmodule Tuist.SCIM do
         cond do
           not managed_only_by?(locked, organization) ->
             {:error, :email_not_managed}
+
+          # The first proof of the new address removes the authenticator app
+          # (`Accounts.record_mailbox_proof/1`), so a rename to a mailbox an
+          # administrator reads would let them past a member's own app. No
+          # domain is exempt: who is trusted for it can change before the proof.
+          UserMFA.enabled?(locked) ->
+            {:error, :authenticator_app_enrolled}
 
           operator_email_refused?(organization, downcased) ->
             {:error, operator_email_error(locked, downcased)}
