@@ -178,7 +178,7 @@ server:
       enabled: true
     # Cloak key rotation, step 3 of the Tuist.Vault moduledoc: every value the
     # server reads was re-encrypted under k2026-11 (checked again on
-    # 2026-12-21), so V1 (SECRET_KEYS/encryption) is retired here.
+    # 2026-12-21), so V1 (SECRET_KEYS/encryption) only reads.
     # Do NOT delete V1 from 1Password until both hold:
     # - The retained Thread history (thread_runs.checkpoint,
     #   thread_tool_calls.result, agents/thread/ objects) was re-encrypted or
@@ -189,9 +189,11 @@ server:
     #   needs V1 back in keyIds.
     encryptionKeys:
       enabled: true
-      keyIds: [k2026-11]
+      # V1 is back to read the retained Thread history, only until
+      # Tuist.Release.reencrypt_vault/2 has moved it to k2026-11.
+      keyIds: [V1, k2026-11]
       currentKeyId: k2026-11
-      legacyKey: false
+      legacyKey: true
     originAppKey:
       enabled: true
     # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
