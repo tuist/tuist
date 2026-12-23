@@ -14,6 +14,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
   alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.History
   alias Tuist.Tests.Coverage.Instrumentation
+  alias Tuist.Tests.Coverage.Patch
   alias Tuist.Tests.Coverage.Reported
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -2230,6 +2231,32 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert reasons(reported) == [:listing_missing]
 
     assert_same_from_file_changes(project)
+  end
+
+  # A pull request's second push skips what its first push already ran: the
+  # changed lines are covered by coverage carried from the first push.
+  for {name, head_files} <- [
+        {"a file the runs compiled", [{"Sources/Math.swift", [1, 1, 0]}, {"Sources/Text.swift", [0, 0, 0, 0]}]},
+        {"a file no run compiled", [{"Sources/Math.swift", [1, 1, 0]}]}
+      ] do
+    test "a pull request's patch counts the coverage carried from its earlier push into #{name}", %{
+      project: project,
+      account: account
+    } do
+      base_run(project, account)
+      paths = ["Sources/Math.swift", "Sources/Text.swift", "Tests/AppTests.swift"]
+      CoverageFixtures.seed_listing(account, "head", paths)
+      head_run(project, account, for({path, counts} <- unquote(Macro.escape(head_files)), do: file(path, counts)))
+
+      assert %{reported_kind: "reported"} = summary = Commits.summary(project.id, "head")
+
+      diff = fn "trunk", "head" ->
+        {:ok, %{files: [%{path: "Sources/Text.swift", added_lines: [1, 2, 3, 4]}], truncated: false}}
+      end
+
+      assert %{covered_lines: 3, executable_lines: 4, files: [%{missing_lines: [[4, 4]], targets: ["App"]}]} =
+               Patch.compute(project.id, summary, "trunk", diff)
+    end
   end
 
   test "keeps an unchanged file no run at the commit compiled, with what was carried into it", %{

@@ -92,6 +92,8 @@ defmodule Tuist.Tests.Coverage.Reported do
   @listing_read_paths 900
 
   @carry_timeout to_timeout(minute: 2)
+  # Paths per ClickHouse read, each bound as part of one array parameter.
+  @paths_chunk 500
 
   @doc """
   The commit's reported coverage, or nil when no run measured it.
@@ -490,6 +492,17 @@ defmodule Tuist.Tests.Coverage.Reported do
   end
 
   @doc """
+  `file/4` for each of `paths` that has an answer, by path, in one read of
+  the carry plan instead of one per file.
+  """
+  def files_at(%Project{} = project, sha, paths) do
+    case stored_carry(project.id, sha) do
+      nil -> computed_files(project, sha, paths)
+      carry -> stored_files(project, sha, paths, carry)
+    end
+  end
+
+  @doc """
   Stores the carry plan of a commit's published reported coverage
   (`compute/3`'s `carry`) under the version `version` of its
   `coverage_commits` row, for `file/4`. Only an exact figure's plan is
@@ -579,77 +592,128 @@ defmodule Tuist.Tests.Coverage.Reported do
     end
   end
 
-  # `file/4` from a stored plan: the file's carried lines, and the runs a
-  # file no run at the commit compiled is read from, decided as `compute/3`
-  # decides it (`add_carried_lines/4`, then `add_unbuilt_files/4`) for this
-  # one file.
   defp stored_file(project, sha, path, carry) do
-    if carry.excluded && ExcludedPaths.excluded?(ExcludedPaths.compile(carry.excluded), path) do
-      nil
-    else
-      key = [:coverage_stored_carry_file, project.id, sha, path, carry.version]
+    key = [:coverage_stored_carry_file, project.id, sha, path, carry.version]
 
-      KeyValueStore.get_or_update(key, [ttl: @cache_ttl, locking: false], fn ->
-        {ranges, nearest_run} = stored_carried_lines(project.id, carry, path)
-        {source_run_ids, from_basis?} = unbuilt_source_run_ids(project.id, sha, path, carry, nearest_run)
-
-        %{carried_lines: Evidence.range_lines(ranges), source_run_ids: source_run_ids, from_basis: from_basis?}
-      end)
-    end
+    KeyValueStore.get_or_update(key, [ttl: @cache_ttl, locking: false], fn ->
+      project |> stored_files(sha, [path], carry) |> Map.get(path)
+    end)
   end
 
-  # The file's carried lines, as ranges, with the run of the nearest group
-  # that carried any.
-  defp stored_carried_lines(_project_id, %{plan: []}, _path), do: {[], nil}
+  # `files_at/3` from a stored plan: each file's carried lines, and the runs
+  # a file no run at the commit compiled is read from, decided as `compute/3`
+  # decides it (`add_carried_lines/4`, then `add_unbuilt_files/4`) for these
+  # files.
+  defp stored_files(project, sha, paths, carry) do
+    excluded = carry.excluded && ExcludedPaths.compile(carry.excluded)
 
-  defp stored_carried_lines(project_id, carry, path) do
-    {carried, params} = Carry.lines_sql(project_id, carry.plan, paths: [path], excluded: carry.excluded)
+    paths = paths |> Enum.uniq() |> Enum.reject(&(excluded && ExcludedPaths.excluded?(excluded, &1)))
+    carried = stored_carried_lines(project.id, carry, paths)
+    nearest_runs = for {path, {_lines, run}} when is_binary(run) <- carried, into: %{}, do: {path, run}
+    sources = unbuilt_sources(project.id, sha, paths, carry, nearest_runs)
+
+    Map.new(paths, fn path ->
+      {lines, _run} = Map.get(carried, path, {[], nil})
+      {source_run_ids, from_basis?} = Map.get(sources, path, {[], false})
+      {path, %{carried_lines: lines, source_run_ids: source_run_ids, from_basis: from_basis?}}
+    end)
+  end
+
+  # The files' carried lines, each with the run of the nearest group that
+  # carried any.
+  defp stored_carried_lines(_project_id, %{plan: []}, _paths), do: %{}
+  defp stored_carried_lines(_project_id, _carry, []), do: %{}
+
+  defp stored_carried_lines(project_id, carry, paths) do
+    {carried, params} = Carry.lines_sql(project_id, carry.plan, paths: paths, excluded: carry.excluded)
 
     """
-    SELECT argMin(source_run, rank), arraySort(arrayDistinct(groupArrayArray(lines))) FROM (#{carried}) GROUP BY path
+    SELECT path, argMin(source_run, rank), arraySort(arrayDistinct(groupArrayArray(lines))) FROM (#{carried}) GROUP BY path
     """
     |> Storage.query!(params, repo: ClickHouseRepo, timeout: @carry_timeout)
     |> Map.fetch!(:rows)
-    |> case do
-      [[run, lines]] -> {Evidence.line_ranges(lines), if(run == "", do: nil, else: run)}
-      _ -> {[], nil}
-    end
+    |> Map.new(fn [path, run, lines] -> {path, {lines, if(run == "", do: nil, else: run)}} end)
   end
 
   # A file the basis runs counted is kept from them when its blob is the
   # same at the commit, and dropped when it changed or is gone; with no
   # listing to tell, or when they didn't count it, a file only carried lines
   # reach is read from the nearest source run that reported it. Returns the
-  # runs and whether they are the basis's.
-  defp unbuilt_source_run_ids(project_id, sha, path, carry, nearest_run) do
-    basis_blob = basis_blob(project_id, carry.basis_run_ids, path)
+  # runs and whether they are the basis's, by path, for the files that have
+  # any.
+  defp unbuilt_sources(project_id, sha, paths, carry, nearest_runs) do
+    basis_blobs = basis_blobs(project_id, carry.basis_run_ids, paths)
 
     listed? =
-      basis_blob && carry.repository_id not in [nil, 0] &&
+      basis_blobs != %{} and carry.repository_id not in [nil, 0] and
         GitHistory.listing_complete?(carry.repository_id, sha)
 
-    cond do
-      listed? ->
-        blob = carry.repository_id |> GitHistory.blobs_at(sha, [path]) |> Map.get(path)
-        if blob == basis_blob and blob != "", do: {carry.basis_run_ids, true}, else: {[], false}
+    {in_basis, rest} = if listed?, do: Enum.split_with(paths, &Map.has_key?(basis_blobs, &1)), else: {[], paths}
+    now = if in_basis == [], do: %{}, else: GitHistory.blobs_at(carry.repository_id, sha, in_basis)
 
-      nearest_run && Commits.file_rows(project_id, [nearest_run], path) != [] ->
-        {[nearest_run], false}
+    kept =
+      for path <- in_basis, basis_blobs[path] not in [nil, ""], now[path] == basis_blobs[path], into: %{} do
+        {path, {carry.basis_run_ids, true}}
+      end
 
-      true ->
-        {[], false}
-    end
+    nearest =
+      for {run, paths} <- nearest_runs |> Map.take(rest) |> Enum.group_by(&elem(&1, 1), &elem(&1, 0)),
+          path <- product_paths(project_id, run, paths),
+          into: %{},
+          do: {path, {[run], false}}
+
+    Map.merge(kept, nearest)
   end
 
-  defp basis_blob(_project_id, [], _path), do: nil
+  defp basis_blobs(_project_id, [], _paths), do: %{}
 
-  defp basis_blob(project_id, basis_run_ids, path) do
-    ClickHouseRepo.one(
-      from(f in subquery(Coverage.merged_files_query_for_runs(project_id, basis_run_ids, nil)),
-        where: f.path == ^path,
-        select: f.git_blob_id
+  defp basis_blobs(project_id, basis_run_ids, paths) do
+    for chunk <- Enum.chunk_every(paths, @paths_chunk),
+        {path, blob} <-
+          ClickHouseRepo.all(
+            from(f in subquery(Coverage.merged_files_query_for_runs(project_id, basis_run_ids, nil)),
+              where: f.path in ^chunk,
+              select: {f.path, f.git_blob_id}
+            )
+          ),
+        into: %{},
+        do: {path, blob}
+  end
+
+  # The files among `paths` the run's report holds as product code.
+  defp product_paths(project_id, run_id, paths) do
+    paths
+    |> Enum.chunk_every(@paths_chunk)
+    |> Enum.flat_map(fn chunk ->
+      ClickHouseRepo.all(
+        from(f in Coverage.report_files_for_runs(project_id, [run_id]),
+          where: f.path in ^chunk and not f.is_test,
+          distinct: true,
+          select: f.path
+        )
       )
-    )
+    end)
+  end
+
+  # `files_at/3` of a commit folded before plans were stored.
+  defp computed_files(project, sha, paths) do
+    case settled(project, sha, []) do
+      %{kind: "reported", files: files} = reported ->
+        files = Map.take(files, paths)
+        lines = carried_lines(project, reported, Map.keys(files))
+
+        Map.new(files, fn {path, file} ->
+          {path,
+           %{
+             carried_lines: lines |> Map.get(path, []) |> Evidence.range_lines(),
+             source_run_ids: Map.get(file, :source_run_ids, []),
+             from_basis: Map.get(file, :from_basis, false)
+           }}
+        end)
+
+      _ ->
+        %{}
+    end
   end
 
   defp computed_file(project, sha, path, opts) do

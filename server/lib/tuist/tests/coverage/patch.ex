@@ -13,10 +13,13 @@ defmodule Tuist.Tests.Coverage.Patch do
   the ones the runs counted.
 
   What the commit's runs executed is read from their rows in ClickHouse, only
-  for the changed paths. Coverage carried forward for skipped tests never
-  reaches a changed file: a skipped test carries only when every file it
-  executed is unchanged (`Tuist.Tests.Coverage.Reported`), so a changed
-  file's lines are covered only by what ran at the commit.
+  for the changed paths. On a commit whose skipped tests were all carried
+  forward, the lines carried into a changed file count too, as they do in the
+  commit's total: a skipped test carries when every file it executed has the
+  same contents at the commit (`Tuist.Tests.Coverage.Reported`), which holds
+  for a file an earlier push of the pull request changed and this one didn't.
+  An incomplete commit's carried lines aren't stored, so its patch counts
+  only what ran at the commit.
 
   Tuist stores which paths a commit changed (`Tuist.GitHistory.changed_files/4`)
   but not the files' contents, so the changed line numbers come from the
@@ -29,9 +32,11 @@ defmodule Tuist.Tests.Coverage.Patch do
 
   alias Tuist.ClickHouseRepo
   alias Tuist.GitHistory
+  alias Tuist.Projects
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Evidence
+  alias Tuist.Tests.Coverage.Reported
 
   # Paths per ClickHouse read: one array parameter each, well under its
   # 128 KiB cap.
@@ -62,17 +67,60 @@ defmodule Tuist.Tests.Coverage.Patch do
         _ -> Commits.run_ids(project_id, sha)
       end
 
+    carried = Map.get(head, :reported_kind) == "reported"
+
     case stored_paths(head, base_sha) do
       [] ->
         result([], false)
 
-      paths when is_list(paths) ->
+      paths when is_list(paths) and not carried ->
         lines = head_lines(project_id, run_ids, paths, excluded)
         if map_size(lines) == 0, do: result([], false), else: from_diff(diff, base_sha, sha, fn _paths -> lines end)
 
-      :unknown ->
-        from_diff(diff, base_sha, sha, &head_lines(project_id, run_ids, &1, excluded))
+      _paths ->
+        from_diff(diff, base_sha, sha, fn paths ->
+          lines = head_lines(project_id, run_ids, paths, excluded)
+          if carried, do: with_carried(lines, Projects.get_project_by_id(project_id), sha, paths, excluded), else: lines
+        end)
     end
+  end
+
+  # The changed files' lines as the commit's file pages read them
+  # (`Commits.file_detail/4`): with the lines carried into them, and for a
+  # file no run at the commit compiled, from the runs it was carried from.
+  defp with_carried(lines, project, sha, paths, excluded) do
+    carried = Reported.files_at(project, sha, paths)
+
+    unbuilt =
+      carried
+      |> Map.drop(Map.keys(lines))
+      |> Enum.group_by(fn {_path, file} -> file.source_run_ids end, &elem(&1, 0))
+      |> Enum.flat_map(fn {run_ids, paths} -> head_lines(project.id, run_ids, paths, excluded) end)
+      |> Map.new(fn {path, {executable, covered, targets}} ->
+        reached = carried_into(carried, path, executable)
+
+        # What the basis kept whole counts with the lines it covered.
+        reached =
+          if carried[path].from_basis and MapSet.size(reached) < MapSet.size(covered),
+            do: MapSet.union(reached, covered),
+            else: reached
+
+        {path, {executable, reached, targets}}
+      end)
+
+    lines
+    |> Map.new(fn {path, {executable, covered, targets}} ->
+      {path, {executable, MapSet.union(covered, carried_into(carried, path, executable)), targets}}
+    end)
+    |> Map.merge(unbuilt)
+  end
+
+  defp carried_into(carried, path, executable) do
+    carried
+    |> Map.get(path, %{carried_lines: []})
+    |> Map.fetch!(:carried_lines)
+    |> MapSet.new()
+    |> MapSet.intersection(executable)
   end
 
   # `lines` reads the head's lines for the diff's paths.

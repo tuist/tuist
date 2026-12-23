@@ -64,4 +64,4 @@ The section shows:
 - **Changed lines no test covers**: each changed file with uncovered changed lines and the line numbers to look at.
 - **Files whose coverage changed most**: files whose coverage moved, including files the pull request didn't touch.
 
-Patch coverage needs no extra setup: Tuist works out the changed lines from the commits it already knows and GitHub's comparison of the two commits. It is measured against the commit the pull request branched from, so commits merged into the base branch afterwards don't count as changes. Only the tests that ran at the commit count toward changed lines: coverage carried from tests that selective testing skipped applies only to files the pull request didn't change.
+Patch coverage needs no extra setup: Tuist works out the changed lines from the commits it already knows and GitHub's comparison of the two commits. It is measured against the commit the pull request branched from, so commits merged into the base branch afterwards don't count as changes. When selective testing skips tests an earlier push of the pull request ran, the changed lines those tests cover still count as covered.
