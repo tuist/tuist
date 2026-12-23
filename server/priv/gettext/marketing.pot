@@ -619,9 +619,9 @@ msgstr ""
 msgid "Turn projects defined with a Swift-DSL into Xcode workspaces and projects."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:120
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:121
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:122
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:123
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:124
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:125
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:99
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:100
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:101
@@ -763,8 +763,8 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html.ex:36
 #: lib/tuist_web/marketing/controllers/marketing_html.ex:55
 #: lib/tuist_web/marketing/controllers/marketing_html.ex:74
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:89
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:108
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:92
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:111
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:54
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:80
 #, elixir-autogen, elixir-format
@@ -1757,7 +1757,7 @@ msgstr ""
 msgid "Pricing plans"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:114
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:117
 #, elixir-autogen, elixir-format
 msgid "Speed up test runs by skipping test suites (test targets) whose tests are not impacted by the changes."
 msgstr ""
@@ -2224,8 +2224,8 @@ msgstr ""
 msgid "Tuist is an amazing tool for iOS developers. Since adopting this tool, I haven't had to face conflicts in Xcode projects. Overall, Tuist has reduced build time, so I can use more time on meaningful tasks. Thankfully, Tuist is receiving feedback from Korean users in local social communities. They are always there for you."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:103
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:105
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:106
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:108
 #, elixir-autogen, elixir-format
 msgid "5M passing test cases"
 msgstr ""
@@ -2260,22 +2260,22 @@ msgstr ""
 msgid "Is usage on Tuist Runners billed differently?"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:98
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:101
 #, elixir-autogen, elixir-format
 msgid "Only passing test cases are billed. Failed and skipped test cases, and tests run on Tuist Runners, are free."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:112
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:115
 #, elixir-autogen, elixir-format
 msgid "Selective Testing"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:93
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:96
 #, elixir-autogen, elixir-format
 msgid "Test Insights"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:95
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:98
 #, elixir-autogen, elixir-format
 msgid "Track test results over time and catch flaky tests before they slow your team down."
 msgstr ""
@@ -2285,7 +2285,7 @@ msgstr ""
 msgid "What counts as cache egress and requests?"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:96
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:99
 #, elixir-autogen, elixir-format
 msgid "Which test cases are billed?"
 msgstr ""
@@ -2305,7 +2305,7 @@ msgstr ""
 msgid "per additional GB"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:106
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:109
 #, elixir-autogen, elixir-format
 msgid "per additional million"
 msgstr ""
@@ -2514,18 +2514,16 @@ msgstr ""
 msgid "How are Tuist Runners billed?"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:178
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:181
 #, elixir-autogen, elixir-format
 msgid "Yearly and volume discounts"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:169
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:172
 #, elixir-autogen, elixir-format
 msgid "100 GB of cache volumes free"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:65
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:67
 #: lib/tuist_web/marketing/controllers/marketing_html/compute_pricing.html.heex:9
 #, elixir-autogen, elixir-format
 msgid "100 macOS minutes"
@@ -2551,17 +2549,17 @@ msgstr ""
 msgid "+ from %{macos}/min on macOS and %{linux}/min on Linux"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:179
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:182
 #, elixir-autogen, elixir-format
 msgid "Commit for a year or run at higher volume and we'll lower your rate."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:171
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:174
 #, elixir-autogen, elixir-format
 msgid "Keep dependencies and build outputs between jobs. Beyond 100 GB per account, storage is %{price} per GB-month."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:161
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:164
 #, elixir-autogen, elixir-format
 msgid "100 free macOS and 2,500 free Linux minutes every month"
 msgstr ""
@@ -2942,13 +2940,12 @@ msgstr ""
 msgid "≈ %{price} per hour of compute time"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:163
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:166
 #, elixir-autogen, elixir-format
 msgid "Included for runners on every plan, Air too. Linux minutes are counted on a 2 vCPU / 8 GB machine, so a smaller one runs longer."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:87
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:88
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:91
 #, elixir-autogen, elixir-format
 msgid "Linux compute rates"
 msgstr ""
@@ -3397,4 +3394,20 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Linux and macOS machines for coding agents that reuse what your team, CI, and other sandboxes already built, and read your team's build and test history."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:65
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:67
+#, elixir-autogen, elixir-format
+msgid "100 macOS or 2,500 Linux minutes"
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:88
+#, elixir-autogen, elixir-format
+msgid "Included in free runner minutes"
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:89
+#, elixir-autogen, elixir-format
+msgid "Pauses when they run out, until next month or an upgrade"
 msgstr ""

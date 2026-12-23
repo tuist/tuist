@@ -62,9 +62,9 @@ defmodule TuistWeb.Marketing.MarketingHTML do
         hint: nil,
         link: %{label: dgettext("marketing", "See every machine and rate"), href: "#compute"},
         values: [
-          dgettext("marketing", "100 macOS minutes"),
+          dgettext("marketing", "100 macOS or 2,500 Linux minutes"),
           %{
-            value: dgettext("marketing", "100 macOS minutes"),
+            value: dgettext("marketing", "100 macOS or 2,500 Linux minutes"),
             description:
               dgettext("marketing", "+ from %{macos}/min on macOS and %{linux}/min on Linux",
                 macos: "$0.05",
@@ -84,7 +84,10 @@ defmodule TuistWeb.Marketing.MarketingHTML do
         hint: nil,
         link: %{label: dgettext("marketing", "See shared compute rates"), href: "#compute"},
         values: [
-          dgettext("marketing", "Linux compute rates"),
+          %{
+            value: dgettext("marketing", "Included in free runner minutes"),
+            description: dgettext("marketing", "Pauses when they run out, until next month or an upgrade")
+          },
           dgettext("marketing", "Linux compute rates"),
           dgettext("marketing", "Custom")
         ]
