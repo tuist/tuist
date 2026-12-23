@@ -154,7 +154,7 @@ msgid "Sandboxes"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:232
-#: lib/tuist_web/live/sandbox_live.ex:317
+#: lib/tuist_web/live/sandbox_live.ex:324
 #: lib/tuist_web/live/simulator_live.ex:651
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
@@ -180,7 +180,7 @@ msgstr ""
 msgid "The machine running it reported an error."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:299
+#: lib/tuist_web/live/sandbox_live.ex:306
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox is unreachable. Please retry."
 msgstr ""
@@ -205,7 +205,7 @@ msgstr ""
 msgid "This sandbox failed"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:326
+#: lib/tuist_web/live/sandbox_live.ex:333
 #, elixir-autogen, elixir-format
 msgid "This sandbox was deleted."
 msgstr ""
@@ -1626,7 +1626,7 @@ msgstr ""
 msgid "Preparing the download…"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:380
+#: lib/tuist_web/live/sandbox_live.ex:387
 #, elixir-autogen, elixir-format
 msgid "%{count} allowed destination"
 msgid_plural "%{count} allowed destinations"
@@ -1658,7 +1658,7 @@ msgstr ""
 msgid "Allow and log"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:383
+#: lib/tuist_web/live/sandbox_live.ex:390
 #, elixir-autogen, elixir-format
 msgid "Allowed"
 msgstr ""
@@ -1721,7 +1721,7 @@ msgstr ""
 msgid "Block"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:384
+#: lib/tuist_web/live/sandbox_live.ex:391
 #, elixir-autogen, elixir-format
 msgid "Blocked"
 msgstr ""
@@ -1816,12 +1816,12 @@ msgstr ""
 msgid "Linux sandboxes created with the API, MCP or CLI get this policy unless they set their own. Agent sessions don't."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:365
+#: lib/tuist_web/live/sandbox_live.ex:372
 #, elixir-autogen, elixir-format
 msgid "Logging all traffic (no internet once enforced)"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:394
+#: lib/tuist_web/live/sandbox_live.ex:401
 #, elixir-autogen, elixir-format
 msgid "Lookup"
 msgstr ""
@@ -1852,7 +1852,7 @@ msgstr ""
 msgid "New policy"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:366
+#: lib/tuist_web/live/sandbox_live.ex:373
 #: lib/tuist_web/live/sandbox_network_live.ex:289
 #, elixir-autogen, elixir-format
 msgid "No internet"
@@ -1875,7 +1875,7 @@ msgstr ""
 msgid "No traffic yet"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:374
+#: lib/tuist_web/live/sandbox_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "Observing %{count} allowed destination"
 msgid_plural "Observing %{count} allowed destinations"
@@ -1888,7 +1888,7 @@ msgstr[1] ""
 msgid "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:360
+#: lib/tuist_web/live/sandbox_live.ex:367
 #: lib/tuist_web/live/sandbox_live.html.heex:204
 #, elixir-autogen, elixir-format
 msgid "Open to the internet"
@@ -1974,12 +1974,12 @@ msgstr ""
 msgid "That policy was deleted. Pick another."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:303
+#: lib/tuist_web/live/sandbox_live.ex:310
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox can't change its network access right now. Pause and archive it, then retry."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:310
+#: lib/tuist_web/live/sandbox_live.ex:317
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox couldn't apply the change. It keeps its previous access."
 msgstr ""
@@ -2024,7 +2024,7 @@ msgstr ""
 msgid "Verdict"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:385
+#: lib/tuist_web/live/sandbox_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Would block"
 msgstr ""
@@ -2032,4 +2032,9 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_network_live.ex:233
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_live.ex:300
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
 msgstr ""

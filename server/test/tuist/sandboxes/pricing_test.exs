@@ -8,10 +8,12 @@ defmodule Tuist.Sandboxes.PricingTest do
   alias Tuist.Billing
   alias Tuist.Environment
   alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
+  alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Billing, as: RunnerBilling
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.SandboxEvent
@@ -209,7 +211,7 @@ defmodule Tuist.Sandboxes.PricingTest do
       {from, to} = @period
 
       assert Pricing.metered_units(account.id, from, to) == %{linux: 50 * 60_000}
-      assert Tuist.Repo.reload!(asleep).storage_metered_at == ~U[2026-10-10 01:00:00Z]
+      assert Repo.reload!(asleep).storage_metered_at == ~U[2026-10-10 01:00:00Z]
     end
 
     test "bills nothing while an account's sleeping archives fit in its free 10 GiB", %{account: account} do
@@ -277,7 +279,7 @@ defmodule Tuist.Sandboxes.PricingTest do
       account =
         account
         |> Ecto.Changeset.change(runner_trial_started_at: ~U[2026-09-20 00:00:00Z])
-        |> Tuist.Repo.update!()
+        |> Repo.update!()
 
       assert %{macos: %{billed: billed, trial_covered: trial_covered}} = Allowance.sandbox_charges(account, from, to)
       assert billed == Money.new(0, :USD)
@@ -382,6 +384,32 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert {:error, :allowance_exhausted} = Sandboxes.create_sandbox(account, %{})
       assert Sandboxes.list_sandboxes(account) == []
       assert %{status: :forbidden, code: "allowance_exhausted"} = Query.error(:allowance_exhausted)
+    end
+
+    test "a free account past its minutes cannot resume, and its sandboxes stay as they were", %{account: account} do
+      paused = sandbox_fixture(account: account, state: :paused, node_name: "node-a")
+      archived = sandbox_fixture(account: account, state: :archived, node_name: nil, archive_key: "k")
+      running = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      reject(&Nodes.call/4)
+      reject(&Capacity.place/1)
+
+      for sandbox <- [paused, archived] do
+        assert {:error, :allowance_exhausted} = Sandboxes.resume(sandbox)
+        assert {:error, :allowance_exhausted} = Sandboxes.ensure_running(sandbox)
+        assert {:error, :allowance_exhausted} = Sandboxes.prepare_shared_residency(sandbox, "turn")
+        assert Repo.reload!(sandbox).state == sandbox.state
+      end
+
+      assert {:ok, %{state: :running}} = Sandboxes.ensure_running(running)
+    end
+
+    test "a paid account past the free minutes still resumes", %{account: account} do
+      stub(Billing, :effective_plan, fn _account -> :pro end)
+      paused = sandbox_fixture(account: account, state: :paused, node_name: "node-a")
+      stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %{state: :running}} = Sandboxes.resume(paused)
     end
 
     test "simulator hosts are not refused until simulators are billed", %{account: account} do

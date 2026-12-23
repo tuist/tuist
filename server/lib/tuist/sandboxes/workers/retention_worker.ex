@@ -23,7 +23,10 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorker do
 
   require Logger
 
-  @retention_days 14
+  # Longer than most of a month, so a free account refused a resume once its
+  # monthly minutes are spent (`Tuist.Runners.Allowance`) usually still finds
+  # its files when they reset.
+  @retention_days 30
   @macos_orb_retention_days 7
 
   def retention_days, do: @retention_days

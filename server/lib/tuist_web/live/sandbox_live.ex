@@ -295,6 +295,13 @@ defmodule TuistWeb.SandboxLive do
   defp error_message(:sandbox_member_concurrency_limit),
     do: dgettext("dashboard_sandboxes", "Its creator is already running as many sandboxes as each member may.")
 
+  defp error_message(:allowance_exhausted),
+    do:
+      dgettext(
+        "dashboard_sandboxes",
+        "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
+      )
+
   defp error_message(reason) when reason in [:not_connected, :node_disconnected, :no_node, :timeout],
     do: dgettext("dashboard_sandboxes", "The machine running this sandbox is unreachable. Please retry.")
 

@@ -1141,7 +1141,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   warm; one still refused keeps answering `:no_capacity` until the archive
   completes, after which it restores on any node and cold boots (files kept,
   processes and memory lost). Off with the tier. Archived non-Orb rows keep
-  the 14-day retention of their pause.
+  the 30-day retention of their pause.
   macOS sessions move the same way once evicted (`resident` false; a
   resident pause still holds its VM and is never archived, nor is a
   `simulator_host`, whose simulators a cold boot would lose while their
@@ -1277,7 +1277,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   eviction, about 30 s later). `Commands.read/3` answers an ended command of
   an expired, paused sandbox from its row: resuming to read output would
   start a new lifetime. Archive, not delete: the files survive, a
-  resume restores them, and the 14-day retention deletes the rest. Sandboxes
+  resume restores them, and the 30-day retention deletes the rest. Sandboxes
   of Amp Orbs and agent environments (Claude) have no lifetime and are never
   expired: their integrations own them. They have a maximum run time instead,
   by `running_since` (stamped by `Sandbox.update_changeset/2` and node
@@ -1329,7 +1329,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   archived sandbox; the gateway gives `connect` 90 seconds for a restore.
 - `Tuist.Sandboxes.Workers.RetentionWorker`: daily cron (shared crons in
   `Tuist.Oban.RuntimeConfig`) that deletes sandboxes paused, or errored,
-  for longer than 14 days (both may still hold their disk; a failed macOS
+  for longer than 30 days (both may still hold their disk; a failed macOS
   create no longer does, see Invariants), persistent ones only once errored,
   falling back to
   the row's last update when the node paused the sandbox without the
@@ -1760,7 +1760,8 @@ socket, the poller and the caller share a replica:
   runners' free minutes as one pool, their trials and prepaid credit, and
   `Allowance.exhausted?/1` counts them: `create_sandbox/3` refuses an
   account without a paid plan that spent the pool (`allowance_exhausted`,
-  403). Runners and remote execution spend the pool first
+  403), and so does every resume a use of the sandbox causes
+  (`running_or_resume/1`); running sandboxes keep running until they pause. Runners and remote execution spend the pool first
   (`Allowance.sandbox_charges/3`). Usage before
   `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
   and all of it while that is unset, is early access: never reported,

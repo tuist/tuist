@@ -1019,7 +1019,9 @@ defmodule Tuist.Sandboxes do
   runner minutes, which sandboxes share, answers `:allowance_exhausted` the
   same way, as runner dispatch refuses it a job
   (`Tuist.Runners.Allowance.exhausted?/1`): it has no subscription for the
-  excess to be billed on. Sandboxes already running keep running.
+  excess to be billed on. Resuming a paused or archived sandbox answers the
+  same (`running_or_resume/1`). Sandboxes already running keep running, and
+  asleep ones keep their files until the retention deletes them.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
     # One wait covers the account's limit and then room on a node.
@@ -2469,7 +2471,28 @@ defmodule Tuist.Sandboxes do
 
   defp running_or_resume(%Sandbox{state: :running} = sandbox), do: {:ok, sandbox}
 
-  defp running_or_resume(%Sandbox{state: :paused} = sandbox) do
+  # A free account that spent its minutes could otherwise keep working in the
+  # sandboxes it already has: every pause ends a run, and every resume starts
+  # another. Internal resumes (`resume_after_snapshot/1`,
+  # `sync_paused_disks/1`) call `do_resume/2` and are not refused.
+  defp running_or_resume(%Sandbox{state: state} = sandbox) when state in [:paused, :archived] do
+    if resume_allowance_exhausted?(sandbox), do: {:error, :allowance_exhausted}, else: wake(sandbox)
+  end
+
+  defp running_or_resume(%Sandbox{platform: :linux, state: :error, error_message: "firecracker exited" <> _} = sandbox)
+       when is_binary(sandbox.node_name) do
+    with {:ok, sandbox} <- recover(sandbox), do: running_or_resume(sandbox)
+  end
+
+  defp running_or_resume(%Sandbox{state: state}), do: {:error, {:invalid_state, state}}
+
+  defp resume_allowance_exhausted?(%Sandbox{account_id: nil}), do: false
+
+  defp resume_allowance_exhausted?(%Sandbox{account_id: account_id} = sandbox) do
+    Pricing.billing_started?() and allowance_exhausted?(Repo.get!(Account, account_id), sandbox)
+  end
+
+  defp wake(%Sandbox{state: :paused} = sandbox) do
     case sandbox |> do_resume() |> start_lifetime() do
       # Its own node has no room for it (CI filling it or reserving it), and
       # a paused sandbox can only resume there until it is archived: queue
@@ -2483,7 +2506,7 @@ defmodule Tuist.Sandboxes do
       {:error, reason} = error when reason == :no_capacity or (is_tuple(reason) and elem(reason, 0) == :host_busy) ->
         case Archives.drop_cached_locked(sandbox.id) do
           {:ok, %Sandbox{state: :archived} = archived} ->
-            running_or_resume(archived)
+            wake(archived)
 
           {:ok, :skipped} ->
             Archives.move_off(sandbox)
@@ -2495,14 +2518,7 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp running_or_resume(%Sandbox{state: :archived} = sandbox), do: sandbox |> restore() |> start_lifetime()
-
-  defp running_or_resume(%Sandbox{platform: :linux, state: :error, error_message: "firecracker exited" <> _} = sandbox)
-       when is_binary(sandbox.node_name) do
-    with {:ok, sandbox} <- recover(sandbox), do: running_or_resume(sandbox)
-  end
-
-  defp running_or_resume(%Sandbox{state: state}), do: {:error, {:invalid_state, state}}
+  defp wake(%Sandbox{state: :archived} = sandbox), do: sandbox |> restore() |> start_lifetime()
 
   # A Linux sandbox whose VM died under it (sandboxd saw its Firecracker
   # exit: an OOM kill, a crash) still has its disks on its node. The node
@@ -2755,7 +2771,7 @@ defmodule Tuist.Sandboxes do
   its archive queued, which frees its disk and, on macOS, follows the host's
   eviction of the paused VM. The limit is hard, as an agent extends a
   sandbox it still needs (`extend/2`). The files survive: a resume restores
-  the sandbox and starts a new lifetime, and the 14-day retention deletes it
+  the sandbox and starts a new lifetime, and the 30-day retention deletes it
   otherwise. Run every minute by `Workers.ExpireSandboxesWorker`.
   """
   @expired_note "tuist: the sandbox's lifetime ended, so this command was cancelled and the sandbox paused and archived with its files. Resuming it (any command does) starts a new lifetime; extend a sandbox before long work with `extend_sandbox` or `POST .../extend`."

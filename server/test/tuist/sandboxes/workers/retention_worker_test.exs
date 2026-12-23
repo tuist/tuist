@@ -118,7 +118,11 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorkerTest do
 
   test "falls back to the row's last update when the node paused the sandbox without the server" do
     sandbox = sandbox_fixture(state: :paused, node_name: "node-b", paused_at: nil)
-    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [updated_at: days_ago(30)])
+
+    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+      set: [updated_at: days_ago(RetentionWorker.retention_days() + 1)]
+    )
+
     sandbox_id = sandbox.id
 
     expect(Nodes, :call, fn "node-b", "delete", %{sandbox_id: ^sandbox_id}, _opts -> {:ok, %{}} end)
@@ -128,7 +132,9 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorkerTest do
   end
 
   test "removes the row even when the node is away, leaving the jail to the orphan sweep" do
-    sandbox = sandbox_fixture(state: :paused, node_name: "node-gone", paused_at: days_ago(30))
+    sandbox =
+      sandbox_fixture(state: :paused, node_name: "node-gone", paused_at: days_ago(RetentionWorker.retention_days() + 1))
+
     expect(Nodes, :call, fn "node-gone", "delete", _args, _opts -> {:error, :not_connected} end)
 
     assert :ok = perform_job(RetentionWorker, %{})
@@ -137,7 +143,11 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorkerTest do
 
   test "deletes sandboxes errored for longer than the retention window, whose jails still hold disk" do
     sandbox = sandbox_fixture(state: :error, node_name: "node-c", error_message: "sandbox died")
-    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [updated_at: days_ago(30)])
+
+    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+      set: [updated_at: days_ago(RetentionWorker.retention_days() + 1)]
+    )
+
     fresh = sandbox_fixture(state: :error, node_name: "node-c", error_message: "sandbox died")
     sandbox_id = sandbox.id
 

@@ -1343,7 +1343,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:allowance_exhausted),
     do:
       {:forbidden, "allowance_exhausted",
-       "The account has used this month's free runner minutes, which sandboxes share, and has no paid plan to bill more on. Retrying does not help until next month; an account admin can upgrade the plan to keep creating sandboxes."}
+       "The account has used this month's free runner minutes, which sandboxes share, and has no paid plan to bill more on. Retrying does not help until next month; an account admin can upgrade the plan to keep creating and resuming sandboxes. Paused sandboxes keep their files."}
 
   defp describe({:rate_limited, seconds}),
     do:
