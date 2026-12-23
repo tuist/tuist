@@ -22,7 +22,7 @@ defmodule Tuist.Environment.SecretKeysTest do
   defp keys(base, password, tokens), do: %{"secret_key" => %{"base" => base, "password" => password, "tokens" => tokens}}
 
   test "guards hosted production and canary only" do
-    for env <- [:prod, :can], mode <- [:web, :processor, :swift_registry_sync] do
+    for env <- [:prod, :can], mode <- [:web, :swift_registry_sync] do
       assert Environment.secret_keys_guarded?(true, env, mode)
     end
 
@@ -31,9 +31,10 @@ defmodule Tuist.Environment.SecretKeysTest do
     end
   end
 
-  test "does not require the keys on the xcresult processor, which is not given them" do
-    refute Environment.secret_keys_guarded?(true, :prod, :xcresult_processor)
-    refute Environment.secret_keys_guarded?(true, :can, :xcresult_processor)
+  test "does not require the keys on the processors, which are not given them" do
+    for env <- [:prod, :can], mode <- [:processor, :xcresult_processor] do
+      refute Environment.secret_keys_guarded?(true, env, mode)
+    end
   end
 
   describe "validate_secret_keys!/2" do

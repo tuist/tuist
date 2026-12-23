@@ -2373,10 +2373,10 @@ defmodule Tuist.Environment do
 
   @doc """
   Whether `validate_secret_keys!/2` applies: hosted production and canary,
-  except the xcresult processor. It parses uploaded bundles and neither signs
-  nor verifies credentials, so it is not given these keys.
+  except the processors. They parse customer uploads and neither sign nor
+  verify credentials, so they are not given these keys.
   """
-  def secret_keys_guarded?(_hosted?, _env, :xcresult_processor), do: false
+  def secret_keys_guarded?(_hosted?, _env, mode) when mode in [:processor, :xcresult_processor], do: false
   def secret_keys_guarded?(hosted?, env, _mode), do: hosted? and env in [:prod, :can]
 
   @doc """
