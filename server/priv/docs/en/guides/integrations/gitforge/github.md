@@ -122,6 +122,25 @@ Disabling comments does not disable build or test uploads, GitHub Actions job su
 >
 > You can run the relevant command, like `tuist share`, with the prefixed `GITHUB_REF` environment variable: <code v-pre>GITHUB_REF="refs/pull/${{ github.event.issue.number }}/head" tuist share</code>
 
+## Pull request artifacts {#pull-request-artifacts}
+
+On GitHub.com, Tuist also publishes the run report as a [pull request artifact](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts). It opens in the pull request's **Artifacts** tab and starts with what needs your attention:
+
+- **Test failures**, with the error and how often each test passed in other CI runs of the last 30 days.
+- **Flaky tests** that failed and passed on the same commit, and when they last flaked.
+- **Changed lines without a test**, shown in the code.
+
+Previews, test runs, builds, and coverage by module and file follow.
+
+![The Tuist run report as a pull request artifact, with a summary of tests, coverage, and builds, and a flaky test](/images/guides/integrations/gitforge/github/pull-request-artifact.png)
+
+Pull request artifacts are in public preview, so each person who wants to see the report turns them on for their own GitHub account:
+
+1. On GitHub, click your profile picture, then **Feature preview**.
+2. Select **Pull Request Artifacts**, then click **Enable**.
+
+The pull request comment stays available for everyone else, and for GitHub Enterprise Server. Turning off **Run report comments** in **Project Settings → Integrations** turns off both.
+
 ## GitHub Actions job summary {#github-actions-job-summary}
 
 The Tuist CLI and Gradle plugin write test and build results to the [job summary](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/) in GitHub Actions. The summary links to the full report on Tuist, where richer insights such as flaky tests and bundle-size deltas are available.
