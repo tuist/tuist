@@ -47,7 +47,22 @@ mkdir -p $BUILD_DIRECTORY
 SDK_TARGET=$("$SCRIPT_DIR/../../utilities/install_static_linux_sdk.sh" "$ARCH")
 
 echo "==> Building tuist executable (static musl, $SDK_TARGET)"
-swift build --product tuist --configuration release --build-path "$BUILD_PATH" --replace-scm-with-registry --swift-sdk "$SDK_TARGET"
+# The build looks up registry identities again, even right after a clean resolve.
+# When a lookup times out, SwiftPM adds that package from source control next to
+# its registry copy and fails on duplicate targets. Building again repairs it.
+BUILD_LOG=$(mktemp)
+for attempt in 1 2 3; do
+    swift build --product tuist --configuration release --build-path "$BUILD_PATH" --replace-scm-with-registry --swift-sdk "$SDK_TARGET" 2>&1 | tee "$BUILD_LOG"
+    status=${PIPESTATUS[0]}
+    if [ "$status" -eq 0 ]; then
+        break
+    fi
+    if [ "$attempt" -eq 3 ] || ! grep -q "failed querying registry identity" "$BUILD_LOG"; then
+        exit "$status"
+    fi
+    echo "==> Registry identity lookups failed; building again"
+done
+rm -f "$BUILD_LOG"
 
 BIN_PATH=$(swift build --product tuist --configuration release --build-path "$BUILD_PATH" --swift-sdk "$SDK_TARGET" --show-bin-path)
 echo "==> Copying binary from $BIN_PATH"
