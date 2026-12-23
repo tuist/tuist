@@ -158,7 +158,7 @@ public class CachedManifestLoader: ManifestLoading {
             return try await loader()
         }
 
-        let cachedManifestPath = try cachedPath(for: manifestPath)
+        let cachedManifestPath = try cachedPath(for: manifest, at: manifestPath)
         if let cached: T = try await loadCachedManifest(
             at: cachedManifestPath,
             hashes: hashes
@@ -267,10 +267,14 @@ public class CachedManifestLoader: ManifestLoading {
         return tuistEnvVariables.joined(separator: "-").md5
     }
 
-    private func cachedPath(for manifestPath: AbsolutePath) throws -> AbsolutePath {
+    private func cachedPath(for manifest: Manifest, at manifestPath: AbsolutePath) throws -> AbsolutePath {
         let pathHash = manifestPath.pathString.md5
         let cacheVersion = CachedManifest.currentCacheVersion.description
-        let fileName = [cacheVersion, pathHash].joined(separator: ".")
+        var components = [cacheVersion, pathHash]
+        // A `Package.swift` is loaded both as a package and as package settings. Sharing one entry made each load
+        // evict the other's.
+        if case .packageSettings = manifest { components.append("settings") }
+        let fileName = components.joined(separator: ".")
         return try cacheDirectory.value.appending(component: fileName)
     }
 

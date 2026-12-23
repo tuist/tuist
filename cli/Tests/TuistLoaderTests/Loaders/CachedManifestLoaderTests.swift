@@ -10,6 +10,7 @@ import struct TuistCore.Plugins
 import TuistEnvironment
 import TuistSupport
 import TuistTesting
+import struct XcodeGraph.PackageInfo
 
 import TestCoverageAttribution
 @testable import TuistLoader
@@ -30,6 +31,8 @@ class CachedManifestLoaderTests {
     private var recordedLoadProjectCalls: Int = 0
     private var recordedLoadConfigCalls: Int = 0
     private var recordedLoadPluginCalls: Int = 0
+    private var recordedLoadPackageCalls: Int = 0
+    private var recordedLoadPackageSettingsCalls: Int = 0
     private let fileSystem = FileSystem()
     private var subject: CachedManifestLoader!
 
@@ -134,6 +137,37 @@ class CachedManifestLoaderTests {
         // manifest that has been loaded on every run since it was first cached.
         let lastUsed = try #require(try await fileSystem.fileMetadata(at: entry)?.lastModificationDate)
         #expect(lastUsed > cachedAt)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func load_packageAndPackageSettingsOfTheSameManifestAreBothCached() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        try await fileSystem.writeText("// swift-tools-version: 5.9", at: path.appending(component: "Package.swift"))
+        let package = PackageInfo.test(name: "Dependencies")
+        let settings = ProjectDescription.PackageSettings(productTypes: ["Alamofire": .framework])
+        given(manifestLoader)
+            .loadPackage(at: .any, disableSandbox: .any)
+            .willProduce { [unowned self] _, _ in
+                recordedLoadPackageCalls += 1
+                return package
+            }
+        given(manifestLoader)
+            .loadPackageSettings(at: .any, disableSandbox: .any)
+            .willProduce { [unowned self] _, _ in
+                recordedLoadPackageSettingsCalls += 1
+                return settings
+            }
+
+        // When
+        for _ in 0 ..< 2 {
+            #expect(try await subject.loadPackageSettings(at: path, disableSandbox: false) == settings)
+            #expect(try await subject.loadPackage(at: path, disableSandbox: false) == package)
+        }
+
+        // Then
+        #expect(recordedLoadPackageSettingsCalls == 1)
+        #expect(recordedLoadPackageCalls == 1)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_manifestHashChanged() async throws {
