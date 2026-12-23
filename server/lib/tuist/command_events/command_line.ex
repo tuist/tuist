@@ -66,13 +66,19 @@ defmodule Tuist.CommandEvents.CommandLine do
 
   @harmless_values ~w(YES NO true false)
 
-  # Secrets in what a tool printed, which the command line says nothing about: a
-  # private key, a URL's userinfo (also when the message was cut inside it), known
-  # token formats, an authorization header, and values with a secret's name. The
-  # first group stays. Quantifiers are possessive or bounded, because a regex that
-  # reaches its backtracking limit raises.
+  # Secrets in what a tool printed, which the command line says nothing about: the
+  # input of a failed server request (`operationInput`), which holds the secret of
+  # `tuist runner secret set`, a URL's signature, a private key, a URL's userinfo
+  # (also when the message was cut inside it), known token formats, an
+  # authorization header, and values with a secret's name. The first two come first,
+  # because the others can hide the text they look for, but not the secret after
+  # it. The CLI has those two in `CredentialRedactor.swift`. The first group stays.
+  # Quantifiers are possessive or bounded, because a regex that reaches its
+  # backtracking limit raises.
   @secret_names "password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential"
   @secrets_in_output ~S"""
+                     (operationInput: )(?!\[REDACTED\]).*+
+                     (?i)((?:[?&;]|\\u0026)(?:[\w.-]{0,64}signature|sig)=)(?!REDACTED)[^&#\s"\x27\\<>]++
                      (-----BEGIN [A-Z ]{0,40}PRIVATE KEY).*+
                      (://)(?!git@)[^/\s@"]++(?=@)
                      (://[^/\s:@\["]{1,255}:)(?![0-9]{1,5}\.{0,3}(?:[^\w.~%!$&*+=-]|$))[^/\s@"]++(?!@)

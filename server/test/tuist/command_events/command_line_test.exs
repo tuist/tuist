@@ -105,6 +105,14 @@ defmodule Tuist.CommandEvents.CommandLineTest do
           {"export API_TOKEN\\=S3CRET done", "export API_TOKEN\\=[REDACTED] done"},
           {"    API_TOKEN = S3CRET", "    API_TOKEN = [REDACTED]"},
           {"https%3A%2F%2Fuser%3Agh" <> "p_S3CRETS3CRET%40github.com", "https%3A%2F%2Fuser%3A[REDACTED]%40github.com"},
+          {"PUT https://s3.dev/a?partNumber=1&X-Amz-Signature=S3CRET&b=2 failed",
+           "PUT https://s3.dev/a?partNumber=1&X-Amz-Signature=[REDACTED]&b=2 failed"},
+          {"GET https://a.dev/c?sp=r&sig=S3CRET%3D failed", "GET https://a.dev/c?sp=r&sig=[REDACTED] failed"},
+          # `tuist runner secret set`
+          {~s|operationID: setSecret, operationInput: Input(name: "NPM", value: "S3CRET, request: S3CRET"), request: PUT /a|,
+           "operationID: setSecret, operationInput: [REDACTED]"},
+          {~s|password="abc, operationInput: Input(name: "NPM", value: "S3CRET")|, "password=[REDACTED]"},
+          {"https://a.dev?sig=a/S3CRET&user=me@x.com failed", "https://[REDACTED]@x.com failed"},
           {~s({"password":"ab\\"cd S3CRET"}), "{\"password\":[REDACTED]}"},
           {"The command 'xcodebuild test API_TOKEN=S3CRET' terminated with the code 65",
            "The command 'xcodebuild test [REDACTED]' terminated with the code 65"}
@@ -115,6 +123,9 @@ defmodule Tuist.CommandEvents.CommandLineTest do
 
     for message <- [
           "Could not connect to https://tuist.dev:8080/api: timed out",
+          "Could not open https://tuist.dev/app?design=1&signing=2",
+          # What the CLI already redacted.
+          "PUT https://s3.dev/a?X-Amz-Signature=REDACTED&b=2, operationInput: [REDACTED], request: PUT /a",
           "Failed to clone ssh://git@github.com/tuist/tuist.git",
           "error: unexpected token: expected '}'",
           "The token is invalid or expired. Run tuist auth login",
