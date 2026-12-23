@@ -444,6 +444,11 @@ func main() {
 	flag.StringVar(&rackHostImageMirrorsRaw, "rackhost-image-mirrors", "",
 		"Comma-separated <upstream>=<endpoint> entries naming the rack's VM image caches, which a rack Mac host's tart-kubelet tries "+
 			"in order before the upstream when it pulls a golden base (--image-mirror). Rack hosts only. Flows from the chart's rackFleet.imageCache.")
+	var scalewayImageMirrorsRaw string
+	flag.StringVar(&scalewayImageMirrorsRaw, "scaleway-image-mirrors", "",
+		"Comma-separated <upstream>=<endpoint> entries a rented (Scaleway) Mac host's tart-kubelet tries in order before the upstream "+
+			"when it pulls a golden base (--image-mirror), such as the env's VM image registry. Scaleway hosts only. "+
+			"Flows from the chart's macosFleet.imageMirrors.")
 	var rackHostImageMirrorHostsRaw string
 	flag.StringVar(&rackHostImageMirrorHostsRaw, "rackhost-image-mirror-hosts", "",
 		"Comma-separated RackHost names that get --rackhost-image-mirrors, or * for every rack host. Empty routes none. "+
@@ -633,6 +638,13 @@ func main() {
 	for _, mirror := range rackHostImageMirrors {
 		if err := bootstrap.ValidateImageMirror(mirror); err != nil {
 			setupLog.Error(err, "parse --rackhost-image-mirrors")
+			os.Exit(1)
+		}
+	}
+	scalewayImageMirrors := parseCommaList(scalewayImageMirrorsRaw)
+	for _, mirror := range scalewayImageMirrors {
+		if err := bootstrap.ValidateImageMirror(mirror); err != nil {
+			setupLog.Error(err, "parse --scaleway-image-mirrors")
 			os.Exit(1)
 		}
 	}
@@ -932,6 +944,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The rented hosts' own copy, with their image mirrors: the rack and lease
+	// reconcilers set theirs per host from the shared config, which has none.
+	scalewayFleetConfig := fleetConfig
+	scalewayFleetConfig.ImageMirrors = scalewayImageMirrors
+
 	if err := (&macos.ScalewayAppleSiliconMachineReconciler{
 		APIReader:                     mgr.GetAPIReader(),
 		ProcessorDeploymentName:       fleetSpreadDeployment,
@@ -942,7 +959,7 @@ func main() {
 		Recorder:                      mgr.GetEventRecorderFor("scalewayapplesiliconmachine-controller"),
 		Kubeconfig:                    kubeconfigBuilder,
 		TartKubeletBinarySHA:          binarySHA,
-		FleetConfig:                   fleetConfig,
+		FleetConfig:                   scalewayFleetConfig,
 		TartReleases:                  tartReleases,
 		TailscaleReleases:             tailscaleReleases,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,

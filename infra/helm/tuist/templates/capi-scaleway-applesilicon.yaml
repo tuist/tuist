@@ -778,6 +778,9 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.macosFleet.imageMirrors }}
+            - --scaleway-image-mirrors={{ join "," . }}
+            {{- end }}
             {{- with .Values.macosFleet.apiServerURL }}
             - --api-server-url={{ . }}
             {{- end }}

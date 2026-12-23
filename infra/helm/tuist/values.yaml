@@ -2773,6 +2773,11 @@ macosFleet:
   # set this when the ConfigMap isn't usable (non-kubeadm cluster,
   # split-horizon DNS, ad-hoc override).
   apiServerURL: ""
+  # `<upstream>=<endpoint>` registries the rented (Scaleway) hosts' tart-kubelet
+  # tries in order before the upstream when it pulls a VM image, such as the
+  # env's VM image registry (infra/helm/vm-image-registry). Rack hosts take
+  # theirs from rackFleet.imageCache.
+  imageMirrors: []
 
   # Orphan-reclaim sweep — a leader-gated periodic sweep that returns
   # Scaleway hosts which were claimed by the controller but whose CR is
