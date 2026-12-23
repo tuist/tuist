@@ -75,6 +75,11 @@ struct CommandLineRedactorTests {
             "fatal: unable to access 'https://user:S3CRETS3C... (truncated)",
             "fatal: unable to access 'https://user:[REDACTED] (truncated)"
         ),
+        (
+            #"password="abc, operationInput: Input(name: "NPM", value: "S3CRET")"#,
+            "password=[REDACTED]"
+        ),
+        ("GET https://a.dev/c?sp=r&sig=S3CRET%3D failed", "GET https://a.dev/c?sp=r&sig=REDACTED failed"),
         ("remote: gh" + "p_S3CRETS3CRET is expired", "remote: [REDACTED] is expired"),
         ("Request failed: Bearer ey" + "JS3CRETS3.eyJS3CRET.S3CRET", "Request failed: Bearer [REDACTED]"),
         ("export VERCEL_BYPASS_TOKEN=S3CRET done", "export VERCEL_BYPASS_TOKEN=[REDACTED] done"),
