@@ -472,16 +472,17 @@ test('probe rejects an older candidate image before any build', () => {
   assert.match(result.stdout, /Acceptance ran on candidate@sha256:old, expected candidate@sha256:new/);
 });
 
-for (const mounted of [true, false]) {
-  test(`candidate probe requires a real mount: mounted=${mounted}`, () => {
+for (const [mounted, bundled] of [[true, false], [false, false], [true, true], [false, true]]) {
+  test(`candidate probe requires a real mount: mounted=${mounted}, agent bundle=${bundled}`, () => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-probe-'));
     try {
       const probe = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/runners-docker-cache-probe.yml'), 'utf8'));
       const check = probe.jobs.build.steps.find(step => step.name === 'Require candidate runner and mounted cache');
-      const state = path.join(work, 'state.json');
-      fs.writeFileSync(state, JSON.stringify({ mounted, reason: 'denied', token: 'must-not-log' }));
-      const result = spawnSync('bash', ['-c', check.run.replaceAll('/home/runner/.tuist-docker.json', state)], {
-        encoding: 'utf8', env: { ...process.env, EXPECTED_LINUX_IMAGE: 'candidate', TUIST_RUNNER_IMAGE: 'candidate', GITHUB_STEP_SUMMARY: path.join(work, 'summary') },
+      const stateDir = bundled ? path.join(work, 'state') : work;
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(path.join(stateDir, '.tuist-docker.json'), JSON.stringify({ mounted, reason: 'denied', token: 'must-not-log' }));
+      const result = spawnSync('bash', ['-c', check.run.replaceAll('/home/runner', bundled ? '/nonexistent' : work)], {
+        encoding: 'utf8', env: { ...process.env, EXPECTED_LINUX_IMAGE: 'candidate', TUIST_RUNNER_IMAGE: 'candidate', TUIST_AGENT_ROOT: bundled ? work : '', GITHUB_STEP_SUMMARY: path.join(work, 'summary') },
       });
       assert.equal(result.status === 0, mounted);
       if (!mounted) {

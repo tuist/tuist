@@ -18,7 +18,8 @@ case "$CACHE_PHASE" in
 esac
 
 # The data-root cache is best-effort. Do not misreport a fallback as a warm run.
-jq -e '.mounted == true' /home/runner/.tuist-docker.json >/dev/null
+state="${TUIST_AGENT_ROOT:+$TUIST_AGENT_ROOT/state}"
+jq -e '.mounted == true' "${state:-/home/runner}/.tuist-docker.json" >/dev/null
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 results="${RUNNER_TEMP:?}/docker-build-cache-results"
