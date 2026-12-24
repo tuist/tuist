@@ -1184,6 +1184,9 @@ accountImages:
 # validation Jobs can drive the daemon without going through the server.
 sandboxes:
   enabled: true
+  # Staging test of pausing a free account's simulators; not for main.
+  billingStartsAt: "2026-12-01T00:00:00Z"
+  simulatorsBillingStartsAt: "2026-12-01T00:00:00Z"
   portRelay:
     enabled: true
   # Keep 4 remote execution slots ready on staging's one worker (chart
