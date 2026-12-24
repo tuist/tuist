@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -620,6 +621,49 @@ func TestReservation_ParallelReservationSkipsASiblingThatCannotTakeIt(t *testing
 
 	if !isReserved(nodeByName(t, r, "ax-1")) && !isReserved(nodeByName(t, r, "ax-2")) {
 		t.Fatal("yielded a parallel reservation to a small pool that cannot take it")
+	}
+}
+
+// A half-host shape with queued jobs takes parallel reservations past the
+// fleet's first, one host per two Pods to place (2026-12-23 16:00: 16 vCPU
+// held all three while 8vcpu-32gb waited 7.5 minutes for the first). Its
+// candidate pool keeps to the first, and a warm spare takes no extra host.
+func TestReservationRoom_HalfHostShapeTakesParallelHosts(t *testing.T) {
+	pair := func() *tuistv1.RunnerPool {
+		pool := linuxMidPool()
+		pool.Name = "runner-pool-linux-8vcpu-32gb"
+		pool.Spec.PairOnHost = true
+		return pool
+	}
+	other := heldLinuxNode("ax-0", "runner-pool-linux-16vcpu-64gb", time.Minute)
+	for _, tc := range []struct {
+		name     string
+		pool     *tuistv1.RunnerPool
+		held     int
+		unplaced int
+		backed   bool
+		want     bool
+	}{
+		{name: "second host for three Pods", pool: pair(), unplaced: 3, backed: true, want: true},
+		{name: "one host seats both Pods", pool: pair(), held: 1, unplaced: 2, backed: true},
+		{name: "warm spare", pool: pair(), unplaced: 3},
+		{name: "candidate", pool: func() *tuistv1.RunnerPool {
+			p := pair()
+			p.Labels = map[string]string{runnerImageCandidateLabel: "true"}
+			return p
+		}(), unplaced: 3, backed: true},
+		{name: "full-host shape without largeShapeHosts", pool: linuxMidPool(), unplaced: 3, backed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := []corev1.Node{*other}
+			for i := range tc.held {
+				nodes = append(nodes, *heldLinuxNode(fmt.Sprintf("ax-h%d", i), tc.pool.Name, time.Minute))
+			}
+			nodes = append(nodes, *ax162Node("ax-free"))
+			if got := reservationRoom(tc.pool, nodes, tc.unplaced, tc.backed); got != tc.want {
+				t.Errorf("reservationRoom = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -2535,9 +2579,24 @@ func TestReservation_RestsAHostHeldBySandboxTurns(t *testing.T) {
 		name      string
 		execution bool
 		released  bool
+		// age of the reservation; 0 means past sandboxTurnReservationWait.
+		age time.Duration
+		// queued jobs the signals report; nil leaves demand unknown (backed).
+		queued *int32
+		// turnsReleasedAgo marks the host as released for turns that long ago.
+		turnsReleasedAgo time.Duration
+		rest             time.Duration
 	}{
-		{name: "agent sandboxes in a turn", released: true},
+		{name: "agent sandboxes in a turn", released: true, rest: sandboxTurnReservationRest},
 		{name: "remote execution VMs", execution: true},
+		// 2026-12-23 16:17 to 16:47: srstt and 2j9rr were each released for
+		// turns, taken again and released again, seating nothing.
+		{name: "turns again within the hour", released: true, turnsReleasedAgo: 20 * time.Minute, rest: reservationCooldown},
+		{name: "turns again after the hour", released: true, turnsReleasedAgo: 2 * time.Hour, rest: sandboxTurnReservationRest},
+		// 2026-12-23 18:03 to 18:16: an 8vcpu-32gb spare held the fleet's
+		// first reservation 3 minutes at a time on hosts in a turn.
+		{name: "warm spare stops waiting sooner", released: true, age: time.Minute, queued: ptr.To[int32](0), rest: sandboxTurnReservationRest},
+		{name: "queued job waits the full turn wait", age: time.Minute, queued: ptr.To[int32](1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := linuxMidPool()
@@ -2565,12 +2624,35 @@ func TestReservation_RestsAHostHeldBySandboxTurns(t *testing.T) {
 				Value:  podtemplate.ReservationValue(pool.Name),
 				Effect: corev1.TaintEffectNoSchedule,
 			})
+			age := tc.age
+			if age == 0 {
+				age = sandboxTurnReservationWait + time.Minute
+			}
 			node.Annotations = map[string]string{
-				reservationAtAnnotation: reservationNow.Add(-sandboxTurnReservationWait - time.Minute).Format(time.RFC3339),
+				reservationAtAnnotation: reservationNow.Add(-age).Format(time.RFC3339),
+			}
+			if tc.turnsReleasedAgo > 0 {
+				node.Annotations[sandboxTurnReleasedAtAnnotation] = reservationNow.Add(-tc.turnsReleasedAgo).Format(time.RFC3339)
 			}
 
 			r := reservationReconciler(pool, linuxSmallPool(), node, riseLNode("rl-1"), starved, daemon)
 			r.SandboxesNamespace = "tuist-sandboxes"
+			if tc.queued != nil {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					if req.Method == http.MethodPost {
+						w.WriteHeader(http.StatusNoContent)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: *tc.queued})
+				}))
+				defer server.Close()
+				token := filepath.Join(t.TempDir(), "token")
+				if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				r.SignalsClient = scaling.NewClient(server.URL)
+				r.SignalsClient.TokenPath = token
+			}
 			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
 				t.Fatalf("reconcileReservation: %v", err)
 			}
@@ -2585,11 +2667,14 @@ func TestReservation_RestsAHostHeldBySandboxTurns(t *testing.T) {
 			if !inReservationCooldown(held, reservationNow) {
 				t.Error("rl-0 was released without a cooldown, so it would be reserved again at once")
 			}
-			// Only briefly, though: a host rested as long as a timed-out one
-			// is out of the running for the burst it was reserved for
-			// (2026-12-21).
-			if inReservationCooldown(held, reservationNow.Add(sandboxTurnReservationRest+time.Second)) {
-				t.Errorf("rl-0 still rests after %s; a sandbox turn should not rest it for the full %s", sandboxTurnReservationRest, reservationCooldown)
+			// Only briefly the first time, though: a host rested as long as a
+			// timed-out one is out of the running for the burst it was
+			// reserved for (2026-12-21).
+			if !inReservationCooldown(held, reservationNow.Add(tc.rest-time.Second)) || inReservationCooldown(held, reservationNow.Add(tc.rest+time.Second)) {
+				t.Errorf("rl-0 rests until %s, want %s", held.Annotations[reservationCooldownAnnotation], tc.rest)
+			}
+			if held.Annotations[sandboxTurnReleasedAtAnnotation] != reservationNow.UTC().Format(time.RFC3339) {
+				t.Errorf("rl-0 %s = %q, want this release recorded", sandboxTurnReleasedAtAnnotation, held.Annotations[sandboxTurnReleasedAtAnnotation])
 			}
 			if !isReserved(nodeByName(t, r, "rl-1")) {
 				t.Error("rl-1 seats the shape and should take the reservation")

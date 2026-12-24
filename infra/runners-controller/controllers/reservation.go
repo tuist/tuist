@@ -101,6 +101,18 @@ const (
 	// every other candidate also waits on a turn.
 	sandboxTurnReservationRest = 3 * time.Minute
 
+	// sandboxTurnRepeatWindow: a host its sandbox turns release again within
+	// this long of the last time rests reservationCooldown instead. On
+	// 2026-12-23 from 16:17 to 16:47 six 8vcpu-32gb reservations ended this
+	// way and seated nothing, and srstt and 2j9rr were each taken twice.
+	sandboxTurnRepeatWindow = time.Hour
+
+	// sandboxTurnSpareWait replaces sandboxTurnReservationWait for a warm
+	// spare (no queued job behind it). Long enough for the reserved host's
+	// grant to have the server pause its idle sandboxes, so only a turn
+	// still holds it.
+	sandboxTurnSpareWait = 45 * time.Second
+
 	// reservationRankingLogged is how many ranked candidates a reservation
 	// logs with its choice.
 	reservationRankingLogged = 5
@@ -122,7 +134,11 @@ const (
 	// achieved what it was for, and a later starved Pod deserves a fresh
 	// attempt with no penalty.
 	reservationCooldownAnnotation = "tuist.dev/reservation-cooldown-until"
-	reservationCooldown           = 15 * time.Minute
+
+	// sandboxTurnReleasedAtAnnotation records when sandbox turns last
+	// released a host's reservation (sandboxTurnRepeatWindow).
+	sandboxTurnReleasedAtAnnotation = "tuist.dev/sandbox-turn-released-at"
+	reservationCooldown             = 15 * time.Minute
 
 	// seatGrace is how long a Pod is safe from another pool's drain after
 	// it binds. A reservation releases as soon as its Pod lands, so
@@ -371,18 +387,32 @@ func (r *RunnerPoolReconciler) reconcileHeldReservation(
 			"cooldown", reservationCooldown)
 		return r.releaseReservation(ctx, held, now.Add(reservationCooldown))
 	}
-	if reservationAge(held, now) > sandboxTurnReservationWait {
+	// A warm spare checks for sandbox turns sooner: it waits on no job, and
+	// on 2026-12-23 from 18:03 to 18:16 an 8vcpu-32gb spare held the fleet's
+	// first reservation 3 minutes at a time on two hosts in a turn.
+	wait := sandboxTurnReservationWait
+	if age := reservationAge(held, now); age > sandboxTurnSpareWait && age <= wait && !r.reservationBacked(ctx, pool, pods) {
+		wait = sandboxTurnSpareWait
+	}
+	if reservationAge(held, now) > wait {
 		turns, err := r.reservedHostWaitsOnSandboxTurns(ctx, pool, held, pods)
 		if err != nil {
 			return err
 		}
 		if turns {
 			// Rest the host briefly, so the pass that follows reserves
-			// another host instead of taking this one again.
+			// another host instead of taking this one again, or for
+			// reservationCooldown when its turns already released it
+			// within sandboxTurnRepeatWindow.
+			rest := sandboxTurnReservationRest
+			if at, err := time.Parse(time.RFC3339, held.Annotations[sandboxTurnReleasedAtAnnotation]); err == nil && now.Sub(at) < sandboxTurnRepeatWindow {
+				rest = reservationCooldown
+			}
 			logger.Info("releasing node reservation; sandboxes in a turn hold it",
-				"node", held.Name, "pool", pool.Name, "after", sandboxTurnReservationWait,
-				"cooldown", sandboxTurnReservationRest)
-			return r.releaseReservation(ctx, held, now.Add(sandboxTurnReservationRest))
+				"node", held.Name, "pool", pool.Name, "after", wait, "cooldown", rest)
+			return r.releaseReservationWith(ctx, held, now.Add(rest), map[string]string{
+				sandboxTurnReleasedAtAnnotation: now.UTC().Format(time.RFC3339),
+			})
 		}
 	}
 	return r.retireIdlePodsOnReservedNode(ctx, held, pool, now)
@@ -400,7 +430,7 @@ func (r *RunnerPoolReconciler) releaseSurplusReservations(
 	now time.Time,
 ) error {
 	held := reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))
-	surplus := len(held) - unplaced
+	surplus := len(held) - reservationHostsWanted(pool, unplaced)
 	if surplus <= 0 {
 		return nil
 	}
@@ -417,12 +447,29 @@ func (r *RunnerPoolReconciler) releaseSurplusReservations(
 	return nil
 }
 
+// reservationHostsWanted is how many hosts a pool's unplaced Pods call for:
+// one per Pod, or one per two for a half-host shape (spec.pairOnHost), whose
+// reserved host seats two.
+func reservationHostsWanted(pool *tuistv1.RunnerPool, unplaced int) int {
+	if pool.Spec.PairOnHost {
+		return (unplaced + 1) / 2
+	}
+	return unplaced
+}
+
 // reservationRoom reports whether the pool may take one more host. Each
-// host it holds stands for one Pod still to place. The fleet's first
-// reservation is open to any pool; past it, up to maxParallelReservations,
-// only a pool with queued jobs whose shape takes a whole host may take more.
+// host it holds stands for the Pods one host seats (reservationHostsWanted).
+// The fleet's first reservation is open to any pool; past it, up to
+// maxParallelReservations, only a pool with queued jobs whose shape takes a
+// whole host, or half of one, may take more.
+//
+// The half-host shape (8vcpu-32gb) joined the parallel reservations on
+// 2026-12-24: at 16:00 the day before, 16vcpu-64gb held all three on shared
+// hosts while one account's 13 and then 24 8vcpu-32gb jobs waited for the
+// fleet's first, 7.5 minutes for the first host and up to 677 s per job.
+// A runner image candidate keeps to the first: it serves only the line probe.
 func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, unplaced int, backed bool) bool {
-	if len(reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))) >= unplaced {
+	if len(reservedNodes(nodes, podtemplate.ReservationValue(pool.Name))) >= reservationHostsWanted(pool, unplaced) {
 		return false
 	}
 	total := reservationCount(nodes)
@@ -432,7 +479,7 @@ func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, unplaced int
 	if !backed || total >= maxParallelReservations {
 		return false
 	}
-	if pool.Spec.LargeShapeHosts {
+	if pool.Spec.LargeShapeHosts || (pool.Spec.PairOnHost && !isRunnerImageCandidate(pool)) {
 		return true
 	}
 	return wholeHostMacOSShape(pool, nodes) && (total+1)*4 <= healthyNodes(nodes)
@@ -1669,7 +1716,24 @@ func (r *RunnerPoolReconciler) releaseReservation(
 	node *corev1.Node,
 	cooldownUntil time.Time,
 ) error {
+	return r.releaseReservationWith(ctx, node, cooldownUntil, nil)
+}
+
+// releaseReservationWith releases like releaseReservation and sets
+// `annotations` on the node in the same write.
+func (r *RunnerPoolReconciler) releaseReservationWith(
+	ctx context.Context,
+	node *corev1.Node,
+	cooldownUntil time.Time,
+	annotations map[string]string,
+) error {
 	patched := node.DeepCopy()
+	for key, value := range annotations {
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[key] = value
+	}
 	taints := make([]corev1.Taint, 0, len(patched.Spec.Taints))
 	for _, taint := range patched.Spec.Taints {
 		if taint.Key == podtemplate.ReservationTaintKey {

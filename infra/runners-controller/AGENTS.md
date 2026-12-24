@@ -581,7 +581,11 @@ cancellable and leaves the reserve intact. See
     `wholeHostMacOSShape`) may too, while at least three quarters of the
     fleet's healthy hosts stay unreserved: on 2026-12-17 the rack's two
     16 vCPU pools took its one reservation in turn and their jobs waited up
-    to 14 minutes. Hosts held beyond the Pods
+    to 14 minutes. A Linux pool with `spec.pairOnHost` (8vcpu-32gb, half a
+    host) and queued jobs may too, one host per two Pods
+    (`reservationHostsWanted`); its candidate pool may not: on 2026-12-23
+    the 16 vCPU pool held all three while one account's 13- and 24-job
+    8vcpu-32gb bursts waited for the first. Hosts held beyond the Pods
     still to place go back at once, newest first
     (`releaseSurplusReservations`), and a pool yields only to a
     longer-starved sibling that could take the host itself.
@@ -623,6 +627,11 @@ cancellable and leaves the reserve intact. See
     runner left, and the Pod would fit with the agent daemons at their
     floor): the grant has paused the idle ones by then, so the rest are in
     a turn, which on 2026-12-08 held a 16 vCPU reservation to its timeout.
+    A host its turns release again within an hour (`sandboxTurnRepeatWindow`,
+    annotation `tuist.dev/sandbox-turn-released-at`) rests
+    `reservationCooldown` instead, and a warm spare stops waiting after
+    `sandboxTurnSpareWait` (45s): on 2026-12-23 six 8vcpu-32gb reservations
+    from 16:17 to 16:47 ended this way, two of them on hosts taken twice.
     A remote execution worker's VMs are waited out, since an action lasts
     at most ten minutes.
 
