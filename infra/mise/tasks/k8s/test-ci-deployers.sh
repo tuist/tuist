@@ -424,6 +424,11 @@ spec: {containers: [{name: sandboxd, image: sandboxd}]}
 ---
 apiVersion: v1
 kind: Pod
+metadata: {name: maintenance-runner-cache-grow-x, namespace: tuist-runners}
+spec: {hostPID: true, containers: [{name: maintenance, image: agent, securityContext: {privileged: true}}]}
+---
+apiVersion: v1
+kind: Pod
 metadata: {name: external-secrets-x, namespace: platform}
 spec: {containers: [{name: eso, image: eso}]}
 ---
@@ -503,6 +508,7 @@ check "write tier: debug container in a protected pod" denied "$(debug tuist-san
 check "write tier: change a DaemonSet's image in platform" denied "$(fenced -n platform set image daemonset/agent agent=evil --dry-run=server)"
 check "write tier: exec into platform" denied "$(fenced -n platform exec external-secrets-x -- true)"
 check "write tier: exec into a protected pod" denied "$(fenced -n tuist-sandboxes exec tuist-tuist-sandboxd-x -- true)"
+check "write tier: exec into a maintenance pod" denied "$(fenced -n tuist-runners exec maintenance-runner-cache-grow-x -- true)"
 check "write tier: kubelet exec through nodes/proxy" denied "$(fenced get --raw '/api/v1/nodes/node-a/proxy/exec/tuist/web/web?command=id&output=1')"
 check "write tier: repoint a released volume" denied "$(fenced patch pv released --dry-run=server --type merge -p '{"spec":{"claimRef":{"namespace":"tuist","name":"mine","uid":null}}}')"
 check "write tier: RunnerPool with a foreign image" denied "$(fenced -n tuist-runners patch runnerpool pool --dry-run=server --type merge -p "$(image docker.io/evil/runner)")"

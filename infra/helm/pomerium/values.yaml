@@ -245,6 +245,7 @@ writeTierBoundary:
     - "tuist-tuist-kvm-(device|nri)-plugin-.*"
     - "tuist-tuist-sandboxd-.*"
     - "remote-execution-workers-.*"
+    - "maintenance-.*" # infra/mise/tasks/k8s/cluster-maintenance.sh
     - "tuist-tuist-capi-.*"
     - "tuist-tuist-runners-controller-.*"
     - ".*-kura-controller-.*"
