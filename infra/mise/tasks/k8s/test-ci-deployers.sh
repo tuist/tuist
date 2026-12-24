@@ -740,15 +740,24 @@ check "maintenance: refuses a size that is not the deployed one" "refused 100000
 cache_daemonset 100000
 check "maintenance: refuses a grow that fills the disk" "refused 1000000000" "$(maintain_says "leaves less than" staging runner-cache-grow cache-a) $(size)"
 cache_daemonset 1
+# As the agent writes them. The published one stays through the removal below.
+journal() { printf '{"id":"%s","can_publish":true,"pod_name":"sealed","state":"%s","warm":true}' "$1" "$2" | sudo tee "$host/cache/state/$1.json" >/dev/null; }
+journal published sealed
+for state in allocated active deleted; do
+  journal job "$state"
+  check "maintenance: refuses to remove a cache with a job that is $state" "refused 1000000000" "$(maintain_says "1 unfinished jobs" staging runner-cache-remove cache-a) $(size)"
+done
 echo x | sudo tee "$host/cache/state/job.json" >/dev/null
-check "maintenance: refuses to remove unpublished jobs" "refused 1000000000" "$(maintain_says "unpublished jobs" staging runner-cache-remove cache-a) $(size)"
+check "maintenance: refuses to remove a cache with a journal that is no journal" "refused 1000000000" "$(maintain_says "1 unfinished jobs" staging runner-cache-remove cache-a) $(size)"
+sudo ln -sf missing "$host/cache/state/job.json"
+check "maintenance: refuses to remove a cache with a journal it cannot read" "refused 1000000000" "$(maintain_says "1 unfinished jobs" staging runner-cache-remove cache-a) $(size)"
 sudo rm "$host/cache/state/job.json"
 sudo umount "$host/cache"
 sudo mount -t tmpfs t "$host/cache"
 sudo mkdir "$host/cache/state"
 check "maintenance: refuses a mount that is not the backing file" "refused 1000000000" "$(maintain_says "does not match" staging runner-cache-remove cache-a) $(size)"
 sudo umount "$host/cache" # as a removal that stopped halfway leaves it
-check "maintenance: removes a drained host's cache" "ok gone" "$(maintain staging runner-cache-remove cache-a) $(size)"
+check "maintenance: removes a drained host's cache, published jobs included" "ok gone" "$(maintain staging runner-cache-remove cache-a) $(size)"
 check "maintenance: a repeated removal finds nothing to do" ok "$(maintain staging runner-cache-remove cache-a)"
 ran >/dev/null
 
