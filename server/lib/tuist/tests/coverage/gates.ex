@@ -34,9 +34,7 @@ defmodule Tuist.Tests.Coverage.Gates do
   import Ecto.Query
 
   alias Tuist.Accounts
-  alias Tuist.Accounts.Account
   alias Tuist.Bundles.BundleSizeApprover
-  alias Tuist.FeatureFlags
   alias Tuist.GitHistory
   alias Tuist.Projects.Project
   alias Tuist.Projects.VCSConnection
@@ -53,10 +51,6 @@ defmodule Tuist.Tests.Coverage.Gates do
   alias Tuist.VCS
 
   @check_name "tuist/coverage"
-
-  @doc "Whether the project can have a gate: it reports coverage, and its account has the feature flag."
-  def available?(%Project{} = project),
-    do: Coverage.supported?(project) and FeatureFlags.coverage_gates_enabled?(%Account{id: project.account_id})
 
   @doc "The project's gate, off when it never configured it."
   def policy(%Project{id: project_id}), do: Repo.get(Policy, project_id) || %Policy{project_id: project_id}
@@ -76,9 +70,9 @@ defmodule Tuist.Tests.Coverage.Gates do
 
   def delete_rule(%Rule{} = rule), do: Repo.delete(rule, allow_stale: true)
 
-  @doc "The rules the project's pull requests are checked against: none while gates are unavailable to it (`available?/1`) or its gate is off."
+  @doc "The rules the project's pull requests are checked against: none while it has no coverage (`Coverage.supported?/1`) or its gate is off."
   def active_rules(%Project{} = project) do
-    if available?(project) and policy(project).enabled, do: list_rules(project), else: []
+    if Coverage.supported?(project) and policy(project).enabled, do: list_rules(project), else: []
   end
 
   @doc "Whether the project's pull requests get a check: its gate is on, with a rule."

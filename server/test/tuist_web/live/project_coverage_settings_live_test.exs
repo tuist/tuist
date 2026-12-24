@@ -48,13 +48,17 @@ defmodule TuistWeb.ProjectCoverageSettingsLiveTest do
     refute has_element?(lv, "#coverage-rules-table", "Core")
   end
 
-  test "has no tab or page without the feature flag", %{conn: conn, organization: organization, project: project} do
+  test "has no tab or page when the build system reports no coverage", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
     settings = "/#{organization.account.name}/#{project.name}/settings"
     tab = "a[href='#{settings}/coverage']"
     {:ok, general, _html} = live(conn, settings)
     assert has_element?(general, tab)
 
-    stub(Tuist.FeatureFlags, :coverage_gates_enabled?, fn _account -> false end)
+    project |> Ecto.Changeset.change(build_system: :bazel) |> Tuist.Repo.update!()
     {:ok, general, _html} = live(conn, settings)
     refute has_element?(general, tab)
     assert_raise TuistWeb.Errors.NotFoundError, fn -> live(conn, settings <> "/coverage") end

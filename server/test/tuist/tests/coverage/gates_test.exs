@@ -395,18 +395,6 @@ defmodule Tuist.Tests.Coverage.GatesTest do
     end
   end
 
-  test "in production only an account with the feature flag has gates", %{project: project, account: account} do
-    stub(Tuist.Environment, :env, fn -> :prod end)
-    {:ok, _} = Gates.update_policy(project, %{enabled: true})
-    {:ok, _} = Gates.create_rule(project, %{total_minimum_fail: 1.0})
-
-    FunWithFlags.enable(:coverage_gates, for_actor: AccountsFixtures.user_fixture(preload: [:account]).account)
-    refute Gates.enabled?(project)
-
-    FunWithFlags.enable(:coverage_gates, for_actor: account)
-    assert Gates.enabled?(project)
-  end
-
   test "projects of one repository report under different names, the first keeping its own", %{
     project: project,
     account: account

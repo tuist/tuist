@@ -202,7 +202,7 @@ msgstr ""
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:239
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:448
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:600
-#: lib/tuist_web/live/project_coverage_settings_live.ex:336
+#: lib/tuist_web/live/project_coverage_settings_live.ex:337
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:299
 #: lib/tuist_web/live/project_notifications_live.html.heex:170
 #: lib/tuist_web/live/project_notifications_live.html.heex:330
@@ -576,7 +576,7 @@ msgstr ""
 #: lib/tuist_web/live/project_automation_live.ex:27
 #: lib/tuist_web/live/project_automations_live.ex:42
 #: lib/tuist_web/live/project_bundle_settings_live.ex:19
-#: lib/tuist_web/live/project_coverage_settings_live.ex:29
+#: lib/tuist_web/live/project_coverage_settings_live.ex:30
 #: lib/tuist_web/live/project_integrations_live.ex:13
 #: lib/tuist_web/live/project_notifications_live.ex:31
 #: lib/tuist_web/live/project_notifications_live.ex:132
@@ -708,7 +708,7 @@ msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:1657
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:457
-#: lib/tuist_web/live/project_coverage_settings_live.ex:347
+#: lib/tuist_web/live/project_coverage_settings_live.ex:348
 #: lib/tuist_web/live/project_notifications_live.html.heex:179
 #: lib/tuist_web/live/project_notifications_live.html.heex:338
 #: lib/tuist_web/live/project_settings_live.html.heex:191
@@ -906,7 +906,7 @@ msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.html.heex:1660
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:247
-#: lib/tuist_web/live/project_coverage_settings_live.ex:348
+#: lib/tuist_web/live/project_coverage_settings_live.ex:349
 #: lib/tuist_web/live/projects_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "Create"
@@ -1818,13 +1818,13 @@ msgid "Add approver"
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:340
-#: lib/tuist_web/live/project_coverage_settings_live.ex:413
+#: lib/tuist_web/live/project_coverage_settings_live.ex:414
 #, elixir-autogen, elixir-format
 msgid "Anyone"
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:344
-#: lib/tuist_web/live/project_coverage_settings_live.ex:417
+#: lib/tuist_web/live/project_coverage_settings_live.ex:418
 #, elixir-autogen, elixir-format
 msgid "Anyone with write access to the repository."
 msgstr ""
@@ -1881,13 +1881,13 @@ msgid "Nobody can accept a size increase until a GitHub username is added"
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:348
-#: lib/tuist_web/live/project_coverage_settings_live.ex:420
+#: lib/tuist_web/live/project_coverage_settings_live.ex:421
 #, elixir-autogen, elixir-format
 msgid "Only the GitHub usernames you add below."
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:341
-#: lib/tuist_web/live/project_coverage_settings_live.ex:414
+#: lib/tuist_web/live/project_coverage_settings_live.ex:415
 #, elixir-autogen, elixir-format
 msgid "Selected GitHub users"
 msgstr ""
@@ -3226,7 +3226,7 @@ msgid "Project dashboard"
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.ex:31
-#: lib/tuist_web/live/project_coverage_settings_live.ex:41
+#: lib/tuist_web/live/project_coverage_settings_live.ex:42
 #: lib/tuist_web/live/project_notifications_live.ex:41
 #: lib/tuist_web/live/project_test_selection_settings_live.ex:35
 #, elixir-autogen, elixir-format
@@ -3599,7 +3599,7 @@ msgstr ""
 msgid "Every 6 hours"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:411
+#: lib/tuist_web/live/project_coverage_settings_live.ex:412
 #: lib/tuist_web/live/project_settings_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Off"
@@ -4567,7 +4567,7 @@ msgstr ""
 msgid "Only tests affected by the change run, with basic coverage per source file."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:25
+#: lib/tuist_web/live/project_coverage_settings_live.ex:26
 #: lib/tuist_web/live/project_test_selection_settings_live.ex:22
 #, elixir-autogen, elixir-format
 msgid "Page not found."
@@ -4682,8 +4682,8 @@ msgid "Choose who can accept a pull request whose coverage check failed."
 msgstr ""
 
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:37
-#: lib/tuist_web/live/project_coverage_settings_live.ex:37
-#: lib/tuist_web/live/project_coverage_settings_live.ex:40
+#: lib/tuist_web/live/project_coverage_settings_live.ex:38
+#: lib/tuist_web/live/project_coverage_settings_live.ex:41
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:37
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:44
 #: lib/tuist_web/live/project_integrations_live.html.heex:35
@@ -4694,75 +4694,75 @@ msgstr ""
 msgid "Code coverage"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:423
+#: lib/tuist_web/live/project_coverage_settings_live.ex:424
 #, elixir-autogen, elixir-format
 msgid "Connect the project to a GitHub repository first."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:377
+#: lib/tuist_web/live/project_coverage_settings_live.ex:378
 #, elixir-autogen, elixir-format
 msgid "Coverage drop"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:233
+#: lib/tuist_web/live/project_coverage_settings_live.ex:234
 #, elixir-autogen, elixir-format
 msgid "Enter a number from 0 to 100."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:426
+#: lib/tuist_web/live/project_coverage_settings_live.ex:427
 #, elixir-autogen, elixir-format
 msgid "Enter a valid GitHub username."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:228
+#: lib/tuist_web/live/project_coverage_settings_live.ex:229
 #, elixir-autogen, elixir-format
 msgid "Enter a whole number of lines."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:380
+#: lib/tuist_web/live/project_coverage_settings_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "Fail above (points)"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:372
-#: lib/tuist_web/live/project_coverage_settings_live.ex:392
+#: lib/tuist_web/live/project_coverage_settings_live.ex:373
+#: lib/tuist_web/live/project_coverage_settings_live.ex:393
 #, elixir-autogen, elixir-format
 msgid "Fail below (%)"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:429
+#: lib/tuist_web/live/project_coverage_settings_live.ex:430
 #, elixir-autogen, elixir-format
 msgid "GitHub couldn't be reached. Try again in a moment."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:365
+#: lib/tuist_web/live/project_coverage_settings_live.ex:366
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:139
 #, elixir-autogen, elixir-format
 msgid "Minimum coverage"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:385
+#: lib/tuist_web/live/project_coverage_settings_live.ex:386
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:147
 #, elixir-autogen, elixir-format
 msgid "Minimum patch coverage"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:394
+#: lib/tuist_web/live/project_coverage_settings_live.ex:395
 #, elixir-autogen, elixir-format
 msgid "Minimum size (lines)"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:239
+#: lib/tuist_web/live/project_coverage_settings_live.ex:240
 #, elixir-autogen, elixir-format
 msgid "Must be at or above the failing value."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:236
+#: lib/tuist_web/live/project_coverage_settings_live.ex:237
 #, elixir-autogen, elixir-format
 msgid "Must be at or below the failing value."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:425
+#: lib/tuist_web/live/project_coverage_settings_live.ex:426
 #, elixir-autogen, elixir-format
 msgid "No GitHub user has this username."
 msgstr ""
@@ -4777,18 +4777,18 @@ msgstr ""
 msgid "Remove approver"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:431
+#: lib/tuist_web/live/project_coverage_settings_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "This user is already an approver."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:381
+#: lib/tuist_web/live/project_coverage_settings_live.ex:382
 #, elixir-autogen, elixir-format
 msgid "Warn above (points)"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:373
-#: lib/tuist_web/live/project_coverage_settings_live.ex:393
+#: lib/tuist_web/live/project_coverage_settings_live.ex:374
+#: lib/tuist_web/live/project_coverage_settings_live.ex:394
 #, elixir-autogen, elixir-format
 msgid "Warn below (%)"
 msgstr ""
@@ -4818,43 +4818,43 @@ msgstr ""
 msgid "Pull request gate rules"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:360
+#: lib/tuist_web/live/project_coverage_settings_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "A module"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:277
+#: lib/tuist_web/live/project_coverage_settings_live.ex:278
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Applies to"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:261
+#: lib/tuist_web/live/project_coverage_settings_live.ex:262
 #, elixir-autogen, elixir-format
 msgid "Create coverage rule"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:219
+#: lib/tuist_web/live/project_coverage_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Enter a shorter name."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:218
+#: lib/tuist_web/live/project_coverage_settings_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Enter the module's name."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:404
+#: lib/tuist_web/live/project_coverage_settings_live.ex:405
 #, elixir-autogen, elixir-format
 msgid "Fail %{value}"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:291
+#: lib/tuist_web/live/project_coverage_settings_live.ex:292
 #, elixir-autogen, elixir-format
 msgid "Module"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:298
+#: lib/tuist_web/live/project_coverage_settings_live.ex:299
 #, elixir-autogen, elixir-format
 msgid "Name as shown in Code Coverage"
 msgstr ""
@@ -4864,7 +4864,7 @@ msgstr ""
 msgid "No coverage rules"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:378
+#: lib/tuist_web/live/project_coverage_settings_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "Percentage points lost from the base. 0 catches any drop."
 msgstr ""
@@ -4884,38 +4884,38 @@ msgstr ""
 msgid "Rules"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:225
+#: lib/tuist_web/live/project_coverage_settings_live.ex:226
 #, elixir-autogen, elixir-format
 msgid "Set at least one value."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:387
+#: lib/tuist_web/live/project_coverage_settings_live.ex:388
 #, elixir-autogen, elixir-format
 msgid "The coverage of the lines the pull request changes. Skipped under the minimum size."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:368
+#: lib/tuist_web/live/project_coverage_settings_live.ex:369
 #, elixir-autogen, elixir-format
 msgid "The coverage of the whole project."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:369
+#: lib/tuist_web/live/project_coverage_settings_live.ex:370
 #, elixir-autogen, elixir-format
 msgid "The module's coverage, when the pull request touches it."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:359
+#: lib/tuist_web/live/project_coverage_settings_live.ex:360
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:130
 #, elixir-autogen, elixir-format
 msgid "The project"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:220
+#: lib/tuist_web/live/project_coverage_settings_live.ex:221
 #, elixir-autogen, elixir-format
 msgid "The project already has a rule. Edit it instead."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:221
+#: lib/tuist_web/live/project_coverage_settings_live.ex:222
 #, elixir-autogen, elixir-format
 msgid "This module already has a rule. Edit it instead."
 msgstr ""
@@ -4925,12 +4925,12 @@ msgstr ""
 msgid "Tuist checks these rules on every pull request and reports them as the %{check} check on GitHub. A module's rule applies when the pull request touches the module."
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:260
+#: lib/tuist_web/live/project_coverage_settings_live.ex:261
 #, elixir-autogen, elixir-format
 msgid "Update coverage rule"
 msgstr ""
 
-#: lib/tuist_web/live/project_coverage_settings_live.ex:405
+#: lib/tuist_web/live/project_coverage_settings_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "Warn %{value}"
 msgstr ""

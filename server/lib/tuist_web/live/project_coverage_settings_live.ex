@@ -11,6 +11,7 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
   alias Tuist.Authorization
   alias Tuist.Projects
   alias Tuist.Repo
+  alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Gates
   alias Tuist.Tests.Coverage.Gates.Rule
   alias TuistWeb.Helpers.OpenGraph
@@ -21,7 +22,7 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
 
   @impl true
   def mount(_params, _uri, %{assigns: %{selected_project: project, current_user: current_user}} = socket) do
-    if not Gates.available?(project),
+    if not Coverage.supported?(project),
       do: raise(TuistWeb.Errors.NotFoundError, dgettext("dashboard_projects", "Page not found."))
 
     if Authorization.authorize(:project_update, current_user, project) != :ok do
