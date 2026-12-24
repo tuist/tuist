@@ -1527,6 +1527,80 @@ func TestPausingRefusesExecAndWorker(t *testing.T) {
 	}
 }
 
+// The `ssh tuist.run` gateway dials the node right after the server admits
+// its terminal or port: a pause in progress, or one starting in between,
+// refused it with 503 (2026-12-23).
+func TestTerminalAndPortTicketsAreNotAdmittedOrPausedUnder(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.create(t, testID, 0)
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := func(name string, life time.Duration) protocol.OpenPTYArgs {
+		args := ptyArgs(name, time.Now().Add(life))
+		args.SandboxID = testID
+		return args
+	}
+	port := func(args protocol.OpenPTYArgs) protocol.OpenPortArgs {
+		return protocol.OpenPortArgs{SandboxID: testID, Port: 22, TicketSHA256: args.TicketSHA256, ExpiresAtMs: args.ExpiresAtMs}
+	}
+
+	sb.mu.Lock()
+	sb.pausing = true
+	sb.mu.Unlock()
+	if err := h.m.AdmitPTY(ticket("during-pty", time.Minute)); !errors.Is(err, ErrPausing) {
+		t.Fatalf("open_pty during a pause: %v", err)
+	}
+	if err := h.m.AdmitPort(port(ticket("during-port", time.Minute))); !errors.Is(err, ErrPausing) {
+		t.Fatalf("open_port during a pause: %v", err)
+	}
+	sb.mu.Lock()
+	sb.pausing = false
+	sb.mu.Unlock()
+
+	// An admitted terminal keeps the sandbox up until its ticket is redeemed.
+	if err := h.m.AdmitPTY(ticket("pty", time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Pause(ctx, testID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("paused under an admitted terminal: %v", err)
+	}
+	// The fake agent opens no terminals, which still redeems the ticket.
+	if _, _, err := h.m.OpenPTY(ctx, "pty", vsock.PTYRequest{}); err == nil || errors.Is(err, ErrPTYRefused) || errors.Is(err, ErrPausing) {
+		t.Fatalf("open the terminal: %v", err)
+	}
+	// An admitted port keeps it up until its ticket expires unused.
+	if err := h.m.AdmitPort(port(ticket("port", 200*time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Pause(ctx, testID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("paused under an admitted port: %v", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause after the tickets were redeemed or expired: %v", err)
+	}
+	if err := h.m.AdmitPTY(ticket("paused", time.Minute)); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("open_pty on a paused sandbox: %v", err)
+	}
+	// A shutdown still pauses a sandbox whose terminal was never opened.
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.AdmitPTY(ticket("unused", time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	h.m.Shutdown(ctx)
+	sb.mu.Lock()
+	state := sb.meta.State
+	sb.mu.Unlock()
+	if state != protocol.StatePaused {
+		t.Fatalf("shutdown left the sandbox %s under an unused ticket", state)
+	}
+}
+
 func TestCreateRefusesShapesTheNodeDoesNotOffer(t *testing.T) {
 	h := newHarness(t)
 	h.m.cfg.AllowedShapes = []template.Shape{{VCPUs: 2, MemoryMB: 4096}}

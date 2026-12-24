@@ -34,49 +34,66 @@ type ptyTicket struct {
 	// port is the guest loopback port of a port relay ticket (ports.go).
 	port    int
 	expires time.Time
+	// release ends the hold the admission took on the sandbox
+	// (Manager.admitTicket); it runs once the ticket is taken or expires.
+	release func()
 }
 
 func NewPTYs() *PTYs {
 	return &PTYs{tickets: map[[sha256.Size]byte]ptyTicket{}, now: time.Now}
 }
 
-func (p *PTYs) admit(args protocol.OpenPTYArgs) error {
-	return p.admitTicket(args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, 0)
-}
-
-func (p *PTYs) admitTicket(sandboxID, ticketSHA256 string, expiresAtMs int64, port int) error {
+func (p *PTYs) admitTicket(sandboxID, ticketSHA256 string, expiresAtMs int64, port int, release func()) error {
 	digest, err := hex.DecodeString(ticketSHA256)
 	expires := time.UnixMilli(expiresAtMs)
 	now := p.now()
 	if err != nil || len(digest) != sha256.Size || sandboxID == "" || !expires.After(now) || expires.Sub(now) > maxPTYTicketLife {
 		return errors.New("invalid ticket")
 	}
+	key := [sha256.Size]byte(digest)
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for key, ticket := range p.tickets {
-		if !ticket.expires.After(now) {
-			delete(p.tickets, key)
+	p.tickets[key] = ptyTicket{sandboxID: sandboxID, port: port, expires: expires, release: release}
+	p.mu.Unlock()
+	time.AfterFunc(expires.Sub(now), func() {
+		p.mu.Lock()
+		ticket, ok := p.tickets[key]
+		delete(p.tickets, key)
+		p.mu.Unlock()
+		if ok {
+			ticket.release()
 		}
-	}
-	p.tickets[[sha256.Size]byte(digest)] = ptyTicket{sandboxID: sandboxID, port: port, expires: expires}
+	})
 	return nil
 }
 
-func (p *PTYs) take(ticket string) (string, bool) {
-	admitted, ok := p.takeTicket(ticket)
-	return admitted.sandboxID, ok
-}
-
+// takeTicket redeems ticket. The caller runs the release of the ticket it
+// gets once it holds the sandbox itself.
 func (p *PTYs) takeTicket(ticket string) (ptyTicket, bool) {
 	digest := sha256.Sum256([]byte(ticket))
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	admitted, ok := p.tickets[digest]
 	delete(p.tickets, digest)
-	if !ok || !admitted.expires.After(p.now()) {
+	p.mu.Unlock()
+	if !ok {
+		return ptyTicket{}, false
+	}
+	if !admitted.expires.After(p.now()) {
+		admitted.release()
 		return ptyTicket{}, false
 	}
 	return admitted, true
+}
+
+// drop refuses every ticket not yet redeemed and ends its hold, so a
+// shutdown can pause the sandboxes they were admitted for.
+func (p *PTYs) drop() {
+	p.mu.Lock()
+	tickets := p.tickets
+	p.tickets = map[[sha256.Size]byte]ptyTicket{}
+	p.mu.Unlock()
+	for _, ticket := range tickets {
+		ticket.release()
+	}
 }
 
 func (m *Manager) PTYs() *PTYs { return m.ptys }
@@ -84,10 +101,27 @@ func (m *Manager) PTYs() *PTYs { return m.ptys }
 // AdmitPTY registers the server's ticket for a terminal in a sandbox this
 // node runs.
 func (m *Manager) AdmitPTY(args protocol.OpenPTYArgs) error {
-	if _, err := m.get(args.SandboxID); err != nil {
+	return m.admitTicket(m.ptys, args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, 0)
+}
+
+// admitTicket registers a ticket of tickets and keeps the sandbox busy, as
+// an exec does, until it is redeemed or expires: the caller dials the node
+// right after the server's call, and a pause in between would refuse it.
+// It refuses a sandbox that is pausing or paused, which the server answers
+// by waiting for the pause and resuming the sandbox
+// (Tuist.Sandboxes.await_pause/1).
+func (m *Manager) admitTicket(tickets *PTYs, sandboxID, ticketSHA256 string, expiresAtMs int64, port int) error {
+	sb, _, err := m.acquireAgent(sandboxID)
+	if err != nil {
 		return err
 	}
-	return m.ptys.admit(args)
+	var once sync.Once
+	release := func() { once.Do(sb.releaseAgent) }
+	if err := tickets.admitTicket(sandboxID, ticketSHA256, expiresAtMs, port, release); err != nil {
+		release()
+		return err
+	}
+	return nil
 }
 
 type ptyOpener interface {
@@ -97,10 +131,12 @@ type ptyOpener interface {
 // OpenPTY redeems ticket and starts its terminal. The sandbox counts as busy,
 // so it is not paused under the session, until release is called.
 func (m *Manager) OpenPTY(ctx context.Context, ticket string, req vsock.PTYRequest) (conn net.Conn, release func(), err error) {
-	id, ok := m.ptys.take(ticket)
+	admitted, ok := m.ptys.takeTicket(ticket)
 	if !ok {
 		return nil, nil, ErrPTYRefused
 	}
+	defer admitted.release()
+	id := admitted.sandboxID
 	sb, agent, err := m.acquireAgent(id)
 	if err != nil {
 		return nil, nil, err

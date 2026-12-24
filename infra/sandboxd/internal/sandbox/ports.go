@@ -27,10 +27,7 @@ func (m *Manager) AdmitPort(args protocol.OpenPortArgs) error {
 	if args.Session != "" && args.Session != "new" {
 		return errors.New("the connection is gone")
 	}
-	if _, err := m.get(args.SandboxID); err != nil {
-		return err
-	}
-	return m.ports.admitTicket(args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, args.Port)
+	return m.admitTicket(m.ports, args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, args.Port)
 }
 
 type portConnector interface {
@@ -45,6 +42,7 @@ func (m *Manager) OpenPort(ctx context.Context, ticket string) (conn net.Conn, r
 	if !ok {
 		return nil, nil, ErrPortRefused
 	}
+	defer admitted.release()
 	sb, agent, err := m.acquireAgent(admitted.sandboxID)
 	if err != nil {
 		return nil, nil, err

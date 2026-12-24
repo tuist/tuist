@@ -10,7 +10,7 @@ import (
 func TestPortTicketsCarryTheirPortAndOpenOnlyPorts(t *testing.T) {
 	m := &Manager{ptys: NewPTYs(), ports: NewPTYs()}
 	args := ptyArgs("p", time.Now().Add(time.Minute))
-	if err := m.ports.admitTicket(args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, 3000); err != nil {
+	if err := m.ports.admitTicket(args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, 3000, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	// A port ticket is not a terminal's.

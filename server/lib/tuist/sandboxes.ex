@@ -3366,8 +3366,13 @@ defmodule Tuist.Sandboxes do
   def open_port(%Sandbox{platform: :linux} = sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
     case Keyword.get(opts, :session) do
       # Linux nodes keep no sessions, so there is none to resume.
-      session when is_binary(session) and session != "new" -> {:error, :connection_gone}
-      _new_or_none -> admit_linux_port(sandbox, port, opts)
+      session when is_binary(session) and session != "new" ->
+        {:error, :connection_gone}
+
+      _new_or_none ->
+        if Keyword.get(opts, :resume, true),
+          do: admit_after_pause(sandbox, &admit_linux_port(&1, port, opts)),
+          else: admit_linux_port(sandbox, port, opts)
     end
   end
 
@@ -3462,7 +3467,26 @@ defmodule Tuist.Sandboxes do
   answer names. macOS sandboxes reach their own `sshd` through
   `open_port/3` instead.
   """
-  def open_pty(%Sandbox{platform: :linux} = sandbox) do
+  def open_pty(%Sandbox{platform: :linux} = sandbox), do: admit_after_pause(sandbox, &admit_pty/1)
+
+  def open_pty(%Sandbox{}), do: {:error, :pty_unsupported}
+
+  # A Linux node refuses a terminal or port while it pauses the sandbox, and
+  # the row says running until that pause commits, so `ensure_running/1`
+  # let it through: the `ssh tuist.run` gateway then failed with 503
+  # (2026-12-23). Wait for the pause, resuming the sandbox, and admit again,
+  # as `exec/3` does.
+  defp admit_after_pause(sandbox, admit) do
+    with {:error, reason} = error <- admit.(sandbox) do
+      if interrupted_by_pause?(reason) do
+        with {:ok, running} <- await_pause(sandbox), do: admit.(running)
+      else
+        error
+      end
+    end
+  end
+
+  defp admit_pty(sandbox) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
 
@@ -3485,8 +3509,6 @@ defmodule Tuist.Sandboxes do
       _ -> {:error, :pty_unsupported}
     end
   end
-
-  def open_pty(%Sandbox{}), do: {:error, :pty_unsupported}
 
   defp admit_port(sandbox, op, args, opts \\ []) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)

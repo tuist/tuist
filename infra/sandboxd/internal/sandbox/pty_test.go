@@ -14,39 +14,43 @@ func ptyArgs(ticket string, expires time.Time) protocol.OpenPTYArgs {
 	return protocol.OpenPTYArgs{SandboxID: "sbx", TicketSHA256: hex.EncodeToString(digest[:]), ExpiresAtMs: expires.UnixMilli()}
 }
 
+func admit(p *PTYs, args protocol.OpenPTYArgs) error {
+	return p.admitTicket(args.SandboxID, args.TicketSHA256, args.ExpiresAtMs, 0, func() {})
+}
+
 func TestPTYTicketsAreSingleUseAndExpire(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	ptys := NewPTYs()
 	ptys.now = func() time.Time { return now }
 
-	if err := ptys.admit(ptyArgs("a", now.Add(time.Minute))); err != nil {
+	if err := admit(ptys, ptyArgs("a", now.Add(time.Minute))); err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := ptys.take("wrong"); ok {
-		t.Fatalf("an unknown ticket opened %s", id)
+	if ticket, ok := ptys.takeTicket("wrong"); ok {
+		t.Fatalf("an unknown ticket opened %s", ticket.sandboxID)
 	}
-	if id, ok := ptys.take("a"); !ok || id != "sbx" {
-		t.Fatalf("take = %q, %v", id, ok)
+	if ticket, ok := ptys.takeTicket("a"); !ok || ticket.sandboxID != "sbx" {
+		t.Fatalf("take = %q, %v", ticket.sandboxID, ok)
 	}
-	if _, ok := ptys.take("a"); ok {
+	if _, ok := ptys.takeTicket("a"); ok {
 		t.Fatal("a ticket opened twice")
 	}
 
-	if err := ptys.admit(ptyArgs("b", now.Add(time.Minute))); err != nil {
+	if err := admit(ptys, ptyArgs("b", now.Add(time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
-	if _, ok := ptys.take("b"); ok {
+	if _, ok := ptys.takeTicket("b"); ok {
 		t.Fatal("an expired ticket opened")
 	}
 
 	// The server cannot leave a ticket waiting for long, nor admit one already expired.
 	for _, expires := range []time.Time{now, now.Add(-time.Second), now.Add(3 * time.Minute)} {
-		if err := ptys.admit(ptyArgs("c", expires)); err == nil {
+		if err := admit(ptys, ptyArgs("c", expires)); err == nil {
 			t.Errorf("admitted a ticket expiring at %v", expires.Sub(now))
 		}
 	}
-	if err := ptys.admit(protocol.OpenPTYArgs{SandboxID: "sbx", TicketSHA256: "zz", ExpiresAtMs: now.Add(time.Minute).UnixMilli()}); err == nil {
+	if err := admit(ptys, protocol.OpenPTYArgs{SandboxID: "sbx", TicketSHA256: "zz", ExpiresAtMs: now.Add(time.Minute).UnixMilli()}); err == nil {
 		t.Error("admitted a malformed digest")
 	}
 }

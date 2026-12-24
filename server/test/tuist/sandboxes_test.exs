@@ -1146,6 +1146,45 @@ defmodule Tuist.SandboxesTest do
     end
   end
 
+  describe "open_pty/1 and open_port/3 on Linux" do
+    # The node refuses the admission while it pauses the sandbox; by the time
+    # the admission retries, the pause committed and the row says paused.
+    setup do
+      node_visible()
+
+      stub(Nodes, :lookup, fn "node-a" ->
+        {:ok, self(), %{direct_exec_endpoint: "http://10.0.0.7:7071", port_relay_endpoint: "10.0.0.7:7072"}}
+      end)
+
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+      refuse = fn ->
+        sandbox |> Ecto.Changeset.change(state: :paused) |> Repo.update!()
+        {:error, "sandbox is being paused: #{sandbox.id}"}
+      end
+
+      %{sandbox: sandbox, refuse: refuse}
+    end
+
+    test "a terminal waits out a pause it raced with and resumes the sandbox", %{sandbox: sandbox, refuse: refuse} do
+      expect(Nodes, :call, fn "node-a", "open_pty", _args, _opts -> refuse.() end)
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "open_pty", _args, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %{relay_host: "10.0.0.7", relay_port: 7071}} = Sandboxes.open_pty(sandbox)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+    end
+
+    test "a port waits out a pause it raced with and resumes the sandbox", %{sandbox: sandbox, refuse: refuse} do
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts -> refuse.() end)
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "open_port", %{port: 22}, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %{relay_host: "10.0.0.7", relay_port: 7072}} = Sandboxes.open_port(sandbox, 22)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+    end
+  end
+
   describe "residencies and node events" do
     test "worker_exited clears the residency, bumps the epoch and schedules the pause" do
       agent_environment = agent_environment_fixture(pause_grace_seconds: 45)

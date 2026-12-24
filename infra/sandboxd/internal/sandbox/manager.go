@@ -2672,6 +2672,9 @@ func (m *Manager) Recover(ctx context.Context) error {
 // be paused in time stay running and are marked for a cold boot on
 // recovery.
 func (m *Manager) Shutdown(ctx context.Context) {
+	// A terminal or port admitted but not yet opened would refuse the pause.
+	m.ptys.drop()
+	m.ports.drop()
 	m.stopAll(ctx, func(id string) {
 		// Synced, so the paused sandbox can be archived or saved without its
 		// memory image, like any other pause.
