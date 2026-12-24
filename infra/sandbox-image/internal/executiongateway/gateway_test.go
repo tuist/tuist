@@ -833,11 +833,17 @@ func TestPrefetchReadsTheActionWithItsInputsInOneCall(t *testing.T) {
 // where its files do not fit.
 func TestPrefetchSeedsAMacOSActionsDirectoriesBeforeItsFiles(t *testing.T) {
 	for _, tc := range []struct {
-		os    string
-		leafs bool
-	}{{"Darwin", true}, {"Linux", false}} {
-		t.Run(tc.os, func(t *testing.T) {
-			store := &blobStore{blobs: map[string][]byte{}, tree: true, inputs: true}
+		name, os string
+		// leftOut: Kura's own budget left the leaf out of its answer.
+		leftOut, tree, leaf bool
+	}{
+		{"left out by Kura", "Darwin", true, true, true},
+		{"past the gateway's budget", "Darwin", false, true, true},
+		{"left out and no GetTree", "Darwin", true, false, false},
+		{"Linux", "Linux", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &blobStore{blobs: map[string][]byte{}, tree: tc.tree, inputs: true}
 			wide := &re.Directory{}
 			for i := range 40 {
 				name := strconv.Itoa(i)
@@ -852,12 +858,15 @@ func TestPrefetchSeedsAMacOSActionsDirectoriesBeforeItsFiles(t *testing.T) {
 				root.Files = append(root.Files, &re.FileNode{Name: strconv.Itoa(i), Digest: store.put(data)})
 			}
 			_, _, g := prefetchLab(t, store)
+			command := store.message(&re.Command{Arguments: []string{"true"}})
 			action := store.message(&re.Action{
-				CommandDigest:   store.message(&re.Command{Arguments: []string{"true"}}),
+				CommandDigest:   command,
 				InputRootDigest: store.message(root),
 				Platform:        &re.Platform{Properties: []*re.Platform_Property{{Name: "Arch", Value: "arm64"}, {Name: "OSFamily", Value: tc.os}}},
 			})
-			store.leaveOut = leaf.Hash
+			if tc.leftOut {
+				store.leaveOut = leaf.Hash
+			}
 			encoded, _ := g.prefetch(authenticated(), "tuist", "app", "Bearer secret", action)
 			b, err := base64.StdEncoding.DecodeString(encoded)
 			if err != nil || len(b) == 0 {
@@ -867,11 +876,16 @@ func TestPrefetchSeedsAMacOSActionsDirectoriesBeforeItsFiles(t *testing.T) {
 			if err := proto.Unmarshal(b, &seed); err != nil {
 				t.Fatal(err)
 			}
-			if got := seeded(&seed)[leaf.Hash]; got != tc.leafs {
-				t.Fatalf("leaf directory seeded: %v; want %v", got, tc.leafs)
+			got := seeded(&seed)
+			if got[leaf.Hash] != tc.leaf {
+				t.Fatalf("leaf directory seeded: %v; want %v", got[leaf.Hash], tc.leaf)
 			}
-			if len(b) > prefetchBytes+4096 {
-				t.Fatalf("seed of %d bytes exceeds the budget", len(b))
+			// The files still fill the rest of the budget.
+			if !got[command.Hash] || len(got) < 200 {
+				t.Fatalf("command seeded: %v, %d blobs; want the command and the files that fit", got[command.Hash], len(got))
+			}
+			if len(encoded) > prefetchEncoded {
+				t.Fatalf("seed of %d bytes exceeds the budget", len(encoded))
 			}
 		})
 	}

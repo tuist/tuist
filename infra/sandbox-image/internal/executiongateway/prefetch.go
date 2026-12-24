@@ -270,17 +270,50 @@ func (g *Gateway) prefetch(parent context.Context, account, project, auth string
 	seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: action, Data: response.Responses[0].Data})
 	// Kura spends the budget on each level's files before its directories. A
 	// macOS VM keeps its project's files (executor/blobs.go) but reads every
-	// directory left out one level per round trip, so its actions get the
-	// whole tree first, as below.
+	// directory left out one level per round trip, so its actions are seeded
+	// with the command and directories first, from GetTree when Kura's answer
+	// lacks some.
 	darwin, _ := worker.DarwinPlatform(a.Platform)
-	inputs := response.Responses[1:]
-	if len(inputs) > 0 && !(darwin && g.treeSupported(url) && !holdsTree(inputs, a.InputRootDigest)) {
+	if inputs := response.Responses[1:]; len(inputs) > 0 {
+		have := make(map[string][]byte, len(inputs))
+		var digests []*re.Digest
 		for _, item := range inputs {
-			if matches(item, item.GetDigest()) && len(take(nil, item.GetDigest(), prefetchFile)) == 1 {
-				seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: item.Digest, Data: item.Data})
+			if matches(item, item.GetDigest()) {
+				have[item.Digest.Hash] = item.Data
+				digests = append(digests, item.Digest)
 			}
 		}
+		// Seeds what fits of a queue from the answer and returns the rest.
+		put := func(queue []*re.Digest) (rest []*re.Digest) {
+			for _, d := range queue {
+				if data, ok := have[d.Hash]; ok {
+					seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: d, Data: data})
+				} else {
+					rest = append(rest, d)
+				}
+			}
+			return rest
+		}
 		result = "inputs"
+		if darwin {
+			if _, ok := have[a.CommandDigest.GetHash()]; ok {
+				put(take(nil, a.CommandDigest, prefetchFile))
+			}
+			directories, whole := heldTree(have, a.InputRootDigest)
+			if !whole && g.treeSupported(url) {
+				if dirs := g.readTree(ctx, cas, project, url, a.InputRootDigest); dirs != nil {
+					read(put(seedTree(dirs, a.InputRootDigest, seed, take)))
+					result = "tree"
+					return encode(), &a
+				}
+			}
+			for _, d := range directories {
+				put(take(nil, d, prefetchFile))
+			}
+		}
+		for _, d := range digests {
+			put(take(nil, d, prefetchFile))
+		}
 		return encode(), &a
 	}
 	if worker.ValidDigest(a.InputRootDigest) && g.treeSupported(url) {
@@ -331,29 +364,27 @@ func (g *Gateway) prefetch(parent context.Context, account, project, auth string
 	return encode(), &a
 }
 
-// holdsTree reports whether items include every directory under root.
-func holdsTree(items []*re.BatchReadBlobsResponse_Response, root *re.Digest) bool {
-	data := make(map[string][]byte, len(items))
-	for _, item := range items {
-		data[item.GetDigest().GetHash()] = item.GetData()
-	}
+// heldTree returns the directories under root that have holds, top down, and
+// whether those are all of them.
+func heldTree(have map[string][]byte, root *re.Digest) (held []*re.Digest, whole bool) {
+	whole = true
 	seen := map[string]bool{root.GetHash(): true}
-	for next := []*re.Digest{root}; len(next) > 0; {
-		d := next[len(next)-1]
-		next = next[:len(next)-1]
-		b, ok := data[d.GetHash()]
+	for next := []*re.Digest{root}; len(next) > 0; next = next[1:] {
+		b, ok := have[next[0].GetHash()]
 		var dir re.Directory
 		if !ok || proto.Unmarshal(b, &dir) != nil {
-			return false
+			whole = false
+			continue
 		}
+		held = append(held, next[0])
 		for _, child := range dir.Directories {
-			if !seen[child.GetDigest().GetHash()] {
-				seen[child.GetDigest().GetHash()] = true
+			if h := child.GetDigest().GetHash(); !seen[h] {
+				seen[h] = true
 				next = append(next, child.Digest)
 			}
 		}
 	}
-	return true
+	return held, whole
 }
 
 // seedTree seeds the directories GetTree returned that the tree references by
