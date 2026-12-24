@@ -8,7 +8,7 @@ overrides:
   '@ai-sdk/provider-utils': 4.0.33
   '@opentelemetry/core': 2.8.0
   ajv: 8.18.0
-  axios: 1.21.0
+  axios: 1.22.0
   cross-spawn: 7.1.1
   defu: 6.1.5
   dompurify: 3.5.0
@@ -65,7 +65,7 @@ time:
   '@vue/server-renderer@3.5.42': 2026-08-27T05:48:31.009Z
   '@vue/shared@3.5.42': 2026-08-27T05:48:35.728Z
   agent-base@6.0.2: 2020-10-23T19:33:15.354Z
-  axios@1.21.0: 2026-10-27T07:18:54.313Z
+  axios@1.22.0: 2026-12-02T19:09:08.591Z
   cobe@2.0.1: 2026-03-19T17:01:47.985Z
   commander@8.3.0: 2021-10-22T07:02:06.771Z
   cross-spawn@7.1.1: 2026-11-28T23:09:49.985Z
@@ -775,8 +775,8 @@ packages:
   asynckit@0.4.0:
     resolution: {integrity: sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==}
 
-  axios@1.21.0:
-    resolution: {integrity: sha512-YCzXMB53Q9PZBsh7yN7wtapit4WepwcHS2fP8QhGsBxSz5YtgYobV7GGlWlAJi+RxfU77GQTQi2DSLUma42EYA==}
+  axios@1.22.0:
+    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
 
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
@@ -1435,10 +1435,6 @@ packages:
   protobufjs@7.6.6:
     resolution: {integrity: sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg==}
     engines: {node: '>=12.0.0'}
-
-  proxy-from-env@2.1.0:
-    resolution: {integrity: sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==}
-    engines: {node: '>=10'}
 
   qrcode-generator@2.0.4:
     resolution: {integrity: sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==}
@@ -2196,7 +2192,7 @@ snapshots:
       '@scalar/workspace-store': 0.44.0
       '@types/har-format': 1.2.16
       '@vueuse/core': 13.9.0(vue@3.5.42(typescript@5.9.3))
-      '@vueuse/integrations': 13.9.0(axios@1.21.0)(focus-trap@7.8.0)(fuse.js@7.1.0)(vue@3.5.42(typescript@5.9.3))
+      '@vueuse/integrations': 13.9.0(axios@1.22.0)(focus-trap@7.8.0)(fuse.js@7.1.0)(vue@3.5.42(typescript@5.9.3))
       focus-trap: 7.8.0
       fuse.js: 7.1.0
       js-base64: 3.7.8
@@ -2607,13 +2603,13 @@ snapshots:
       '@vueuse/shared': 13.9.0(vue@3.5.42(typescript@5.9.3))
       vue: 3.5.42(typescript@5.9.3)
 
-  '@vueuse/integrations@13.9.0(axios@1.21.0)(focus-trap@7.8.0)(fuse.js@7.1.0)(vue@3.5.42(typescript@5.9.3))':
+  '@vueuse/integrations@13.9.0(axios@1.22.0)(focus-trap@7.8.0)(fuse.js@7.1.0)(vue@3.5.42(typescript@5.9.3))':
     dependencies:
       '@vueuse/core': 13.9.0(vue@3.5.42(typescript@5.9.3))
       '@vueuse/shared': 13.9.0(vue@3.5.42(typescript@5.9.3))
       vue: 3.5.42(typescript@5.9.3)
     optionalDependencies:
-      axios: 1.21.0
+      axios: 1.22.0
       focus-trap: 7.8.0
       fuse.js: 7.1.0
 
@@ -2665,12 +2661,11 @@ snapshots:
 
   asynckit@0.4.0: {}
 
-  axios@1.21.0:
+  axios@1.22.0:
     dependencies:
       follow-redirects: 1.16.2
       form-data: 4.0.6
       https-proxy-agent: 5.0.1
-      proxy-from-env: 2.1.0
 
   bail@2.0.2: {}
 
@@ -3531,8 +3526,6 @@ snapshots:
       '@types/node': 24.12.0
       long: 5.3.2
 
-  proxy-from-env@2.1.0: {}
-
   qrcode-generator@2.0.4: {}
 
   query-selector-shadow-dom@1.0.1: {}
@@ -3708,7 +3701,7 @@ snapshots:
   typesense@3.0.5(@babel/runtime@7.29.2):
     dependencies:
       '@babel/runtime': 7.29.2
-      axios: 1.21.0
+      axios: 1.22.0
       loglevel: 1.9.2
       tslib: 2.8.1
     transitivePeerDependencies:
