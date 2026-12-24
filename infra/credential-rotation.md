@@ -447,6 +447,9 @@ the registered devices.
   devices from 1Password. If it fails, it puts the items back and revokes the
   certificate it made. The failure goes to the Amp CI failure listener.
 - **Rotate** early: `gh workflow run apple-signing-renewal.yml -f force=true`.
+  The run is refused while a distribution certificate from the last 7 days is
+  active, because Apple allows only a few at once. After a leak, revoke that
+  certificate first.
 - **Add a device**: register it, regenerate the ad-hoc profiles in the portal
   under the same names, and replace their items. The next renewal keeps it.
 - **If a run was killed** after it printed `Created certificate <id>`, that
@@ -471,8 +474,10 @@ Environment `apple-signing-renewal` allows deployments from `main` only and hold
 
 The Admin key can manage the whole App Store Connect team, including users,
 apps and certificates, so it stays out of 1Password and of every other
-environment. Anyone who can push to `main` can use it; add a required reviewer
-to the environment to close that, at the cost of approving every weekly run.
+environment. The job runs on a GitHub-hosted runner, because the hosts of our
+own fleet also run customer and fork jobs. Anyone who can push to `main` can use
+the key; add a required reviewer to the environment to close that, at the cost
+of approving every weekly run.
 
 - **Rotate**: create a second Admin key, replace the secret and the key ID,
   run the workflow, then revoke the old key. For the token, use 1Password's

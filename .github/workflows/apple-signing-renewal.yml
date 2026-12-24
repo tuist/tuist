@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Renew now, even if the certificate is not about to expire
+        description: Renew now, even if the certificate is not about to expire. Refused within 7 days of the last new certificate
         type: boolean
         default: false
   pull_request:
@@ -47,7 +47,9 @@ jobs:
       github.repository == 'tuist/tuist' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    runs-on: tuist-macos
+    # GitHub-hosted on purpose: this job holds an Admin App Store Connect key,
+    # and the hosts of our runner fleet also run customer and fork jobs.
+    runs-on: macos-latest
     timeout-minutes: 20
     environment: apple-signing-renewal
     # Two renewals at once would mix their files in 1Password.

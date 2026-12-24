@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests which image builds main-only-secrets-check.py lets share layer caches."""
+"""Tests main-only-secrets-check.py: layer caches of image builds, and runners of signing jobs."""
 
 import importlib.util
 import pathlib
@@ -15,12 +15,12 @@ MAIN = "github.ref == 'refs/heads/main'"
 CACHE = "'type=registry,ref=ghcr.io/tuist/app:buildcache,mode=max'"
 
 
-def errors(job, on="push", permissions="{contents: read, packages: write}"):
+def errors(job, on="push", permissions="{contents: read, packages: write}", file="image.yml"):
     with tempfile.TemporaryDirectory() as directory:
         workflows = pathlib.Path(directory, ".github/workflows")
         workflows.mkdir(parents=True)
         head = f"on: {on}\n" + (f"permissions: {permissions}\n" if permissions else "") + "jobs:\n"
-        (workflows / "image.yml").write_text(head + textwrap.indent(textwrap.dedent(job), "  "))
+        (workflows / file).write_text(head + textwrap.indent(textwrap.dedent(job), "  "))
         return module.check(pathlib.Path(directory))
 
 
@@ -127,6 +127,31 @@ class LayerCaches(unittest.TestCase):
         self.assertTrue(release(f"{MAIN} && inputs.revision", other, "${{ env.DEPLOY_SHA == github.sha }}"))
         self.assertTrue(release("inputs.revision", sha, f"${{{{ {MAIN} }}}}"))
         self.assertTrue(release(gate, other, "env.DEPLOY_SHA"))
+
+
+class SigningRunners(unittest.TestCase):
+    def rejected(self, runner, environment="apple-signing", secret="", job="sign", file="image.yml"):
+        body = f"{job}:\n  runs-on: {runner}\n  environment: {environment}\n  steps:\n    - run: sign\n"
+        if secret:
+            body += f"      env: {{TOKEN: '${{{{ secrets.{secret} }}}}'}}\n"
+        return [e for e in errors(body, permissions="{contents: read}", file=file) if "signing credential" in e or "no longer signs" in e]
+
+    def test_a_signing_job_runs_only_on_github_hosted_runners(self):
+        self.assertEqual(self.rejected("macos-latest"), [])
+        for runner in ("tuist-macos", "tuist-linux", "macos-27", "[self-hosted, macos]", "{group: default}", "'${{ inputs.runner }}'"):
+            self.assertTrue(self.rejected(runner), runner)
+
+    def test_a_job_signs_when_its_environment_or_a_secret_says_so(self):
+        gated = "\"${{ github.ref == 'refs/heads/main' && 'apple-signing' || '' }}\""
+        for environment in ("apple-signing-renewal", "{name: app-release}", gated):
+            self.assertTrue(self.rejected("tuist-macos", environment), environment)
+        self.assertTrue(self.rejected("tuist-macos", "\"${{ inputs.environment }}\"", "RELEASE_OP_SERVICE_ACCOUNT_TOKEN"))
+        self.assertEqual(self.rejected("tuist-linux", "github-automation"), [])
+
+    def test_the_exceptions_are_exact_and_go_away_with_the_move(self):
+        self.assertEqual(self.rejected("tuist-macos", job="app-device-build", file="app.yml"), [])
+        self.assertTrue(any("job other " in e for e in self.rejected("tuist-macos", job="other", file="app.yml")))
+        self.assertIn("no longer signs", self.rejected("macos-latest", job="app-device-build", file="app.yml")[0])
 
 
 if __name__ == "__main__":

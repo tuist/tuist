@@ -5,7 +5,9 @@ Reads the items in the 1Password vault tuist-apple-signing. When a profile has
 RENEW_BEFORE or less left, or FORCE is "true", it creates a new certificate and
 new profiles, signs a test binary with them, and replaces the 1Password items.
 A profile never outlives its certificate, so the profiles' dates cover both.
-Otherwise it only checks that the App Store Connect key still works.
+Otherwise it only checks that the App Store Connect key still works. FORCE is
+refused while a certificate from the last FORCE_INTERVAL is active, so repeated
+runs cannot use up the few certificates Apple allows.
 
 The stored profiles define what to renew: name, bundle ID and devices are
 copied from them. The previous certificate is never revoked, because ad-hoc
@@ -46,6 +48,7 @@ PROFILES = [
 # The build scripts select the certificate by this name.
 IDENTITY = "Apple Distribution: Tuist GmbH (U6LC622NKF)"
 RENEW_BEFORE = datetime.timedelta(days=30)
+FORCE_INTERVAL = datetime.timedelta(days=7)
 # The system binary on macOS and Linux, whatever else is on PATH.
 OPENSSL = "/usr/bin/openssl"
 KEYCHAIN = pathlib.Path(__file__).resolve().parents[2] / "luft/ios/distribution/keychain.sh"
@@ -154,6 +157,12 @@ def create_certificate(work):
     return api("POST", "/v1/certificates", {"data": {"type": "certificates", "attributes": attributes}})["data"]
 
 
+def issued(certificate):
+    der = base64.b64decode(certificate["attributes"]["certificateContent"])
+    start = run(OPENSSL, "x509", "-inform", "der", "-noout", "-startdate", stdin=der).decode().strip()
+    return datetime.datetime.strptime(start, "notBefore=%b %d %H:%M:%S %Y GMT")
+
+
 def export_p12(certificate, work, password):
     der = base64.b64decode(certificate["attributes"]["certificateContent"])
     (work / "certificate.pem").write_bytes(run(OPENSSL, "x509", "-inform", "der", stdin=der))
@@ -226,7 +235,8 @@ def store(new, old, work):
         if failed:
             raise RestoreFailed(
                 f"{error}. Could not restore {', '.join(failed)}, so the items in {VAULT} may not match and signed "
-                "builds may fail. Restore them from 1Password's item history, or run this workflow again with force"
+                "builds may fail. Restore them from 1Password's item history, or revoke the new certificate and run this "
+                "workflow again with force"
             ) from error
         raise
 
@@ -261,12 +271,20 @@ def main():
         profiles = {source: decode_profile(content) for source, content in files.items()}
         expires = min(profile["ExpirationDate"] for profile in profiles.values())
         # Every run uses the key, so a revoked one fails long before a renewal needs it.
-        api_list("certificates")
+        certificates = api_list("certificates")
         print(f"The signing files expire on {expires:%Y-%m-%d}")
         now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-        if expires - now > RENEW_BEFORE and os.environ.get("FORCE") != "true":
-            print("Nothing to renew")
-            return
+        if expires - now > RENEW_BEFORE:
+            if os.environ.get("FORCE") != "true":
+                print("Nothing to renew")
+                return
+            recent = [c["id"] for c in certificates
+                      if c["attributes"]["certificateType"] == "DISTRIBUTION" and now - issued(c) < FORCE_INTERVAL]
+            if recent:
+                raise RuntimeError(
+                    f"Refusing to force a renewal: {', '.join(recent)} was created less than {FORCE_INTERVAL.days} days "
+                    "ago. Wait, or revoke it if nothing uses it"
+                )
         print(f"Renewed the signing files; they expire on {renew(files, profiles, work):%Y-%m-%d}")
 
 

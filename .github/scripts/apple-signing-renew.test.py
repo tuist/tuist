@@ -52,6 +52,17 @@ else:
 """
 
 
+def listed(der, kind="DISTRIBUTION"):
+    return {"der": der, "certificateType": kind, "certificateContent": base64.b64encode(der).decode()}
+
+
+def aged(der, **age):
+    """Moves a certificate's notBefore, the first UTCTime in it. Nothing checks its signature."""
+    start = der.index(b"\x17\x0d") + 2
+    date = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(**age)
+    return der[:start] + date.strftime("%y%m%d%H%M%SZ").encode() + der[start + 13 :]
+
+
 def openssl(*args, stdin=None):
     return subprocess.run(["/usr/bin/openssl", *args], input=stdin, check=True, capture_output=True).stdout
 
@@ -94,7 +105,7 @@ class Apple(http.server.BaseHTTPRequestHandler):
         state["posts"].append(data)
         if data["type"] == "certificates":
             certificate = self.server.authority.sign(attributes["csrContent"].encode())
-            state["certificates"][id] = {"der": certificate}
+            state["certificates"][id] = listed(certificate, attributes["certificateType"])
             return self.reply(201, {"data": {"id": id, "attributes": {"certificateContent": base64.b64encode(certificate).decode()}}})
         if attributes["name"] == state["refuse"] or attributes["name"] in [p["name"] for p in state["profiles"].values()]:
             return self.reply(409, {"errors": [{"code": "ENTITY_ERROR", "title": "refused"}]})
@@ -150,7 +161,7 @@ class Renewal(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Apple)
         self.server.authority = self.authority
         self.server.state = self.state = {
-            "certificates": {"old": {"der": b"old certificate"}},
+            "certificates": {"old": listed(aged(self.certificate(), days=7, minutes=1))},
             "profiles": {f"old-{i}": {"name": name} for i, name in enumerate(NAMES)} | {"other": {"name": "Tuist Code Ad Hoc 2"}},
             "bundleIds": {f"id-{bundle}": {"identifier": bundle} for bundle in BUNDLES},
             "devices": {f"id-{udid}": {"udid": udid, "status": "ENABLED"} for udid in "ABCD"},
@@ -178,6 +189,13 @@ class Renewal(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def certificate(self):
+        key = openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048")
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(key)
+            file.flush()
+            return self.authority.sign(openssl("req", "-new", "-key", file.name, "-subj", "/CN=Test"))
 
     def fill_vault(self, days):
         """Fills the vault; `days` are the days each profile has left."""
@@ -228,6 +246,25 @@ class Renewal(unittest.TestCase):
         self.fill_vault([300] * 4)
         with mock.patch.dict(os.environ, FORCE="true"):
             renew.main()
+        self.assertIn("new-0", self.state["certificates"])
+
+    def test_force_is_refused_for_a_week_after_a_new_certificate(self):
+        self.fill_vault([300] * 4)
+        self.state["certificates"]["old"] = listed(aged(self.certificate(), days=6, hours=23))
+        with mock.patch.dict(os.environ, FORCE="true"):
+            with self.assertRaisesRegex(RuntimeError, "Refusing to force a renewal: old "):
+                renew.main()
+            self.assert_untouched()
+            self.assertEqual(self.state["posts"], [])
+            # Certificates people create to develop do not count.
+            self.state["certificates"]["old"]["certificateType"] = "DEVELOPMENT"
+            renew.main()
+        self.assertIn("new-0", self.state["certificates"])
+
+    def test_a_due_renewal_ignores_recent_certificates(self):
+        self.fill_vault([29] * 4)
+        self.state["certificates"]["old"] = listed(self.certificate())
+        renew.main()
         self.assertIn("new-0", self.state["certificates"])
 
     def test_a_refused_profile_leaves_the_vault_alone_and_the_next_run_recovers(self):

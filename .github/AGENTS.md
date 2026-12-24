@@ -379,7 +379,12 @@ never persist it or extend its host scope beyond github.com.
 
 ## Runner profiles
 
-macOS jobs in every `tuist` repository run on `runs-on: tuist-macos`, the
+Jobs that sign or publish what customers install, or hold the credentials to,
+run on GitHub-hosted runners: the hosts of our fleet also run customer and fork
+jobs. `scripts/main-only-secrets-check.py` enforces it, except for the release
+jobs in its `SHARED_POOL_SIGNING_JOBS`, which have yet to move. Never add one.
+
+Other macOS jobs in every `tuist` repository run on `runs-on: tuist-macos`, the
 `tuist` account's protected `macos` profile. That profile, not the
 workflows, chooses the Xcode, and it follows the catalog default
 (`default: true` in `runnersFleet.xcodeVersions`,

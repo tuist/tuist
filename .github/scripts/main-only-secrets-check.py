@@ -31,6 +31,11 @@ read them:
   permissions, nor a persistent builder. It never runs for a pull request,
   whose branch chooses the actions and code that would hold the token.
 - A registry layer cache is written only by a build of main's own head.
+- A job that holds a signing or store publishing credential runs on a
+  GitHub-hosted runner. The hosts of our own runner fleet also run customer
+  and fork jobs, and whoever controls a host can read its VMs' memory. The
+  jobs in SHARED_POOL_SIGNING_JOBS predate the rule: never add one, and
+  remove each once it moves.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -48,6 +53,19 @@ MAIN_ONLY_SECRETS = {
     "TUIST_AUTOMATION_APP_PRIVATE_KEY": AUTOMATION_ENVIRONMENTS,
     # Creates and revokes Apple certificates, and manages the whole App Store Connect team.
     "APP_STORE_CONNECT_ADMIN_KEY": {"apple-signing-renewal"},
+}
+SIGNING_ENVIRONMENTS = re.compile(r"(?<![\w-])(?:apple-signing(?:-renewal)?|app-release|desktop-release|google-play|gradle-plugin-portal)(?![\w-])")
+SIGNING_SECRETS = re.compile(r"secrets\.(?:APP_STORE_CONNECT_ADMIN_KEY|RELEASE_OP_SERVICE_ACCOUNT_TOKEN)\b")
+# Exact labels, because our self-hosted image builders carry labels like `macos-27`.
+GITHUB_HOSTED_RUNNERS = {"macos-latest", "ubuntu-24.04", "ubuntu-latest", "windows-2022"}
+SHARED_POOL_SIGNING_JOBS = {
+    ("app-release.yml", "release-android"),
+    ("app-release.yml", "release-app"),
+    ("app-release.yml", "release-ios"),
+    ("app.yml", "app-device-build"),
+    ("cli-build-publish.yml", "release-cli"),
+    ("gradle-release.yml", "release"),
+    ("luft.yml", "apple"),
 }
 # The github-app-token composite takes TUIST_AUTOMATION_APP_PRIVATE_KEY.
 ACTION = ("actions/github-app-token", "TUIST_AUTOMATION_APP_PRIVATE_KEY")
@@ -363,6 +381,15 @@ def build_output_cache_uses(job, workflow, github):
             )
 
 
+def signs_on_shared_pool(job):
+    """Whether a job holds a signing credential on a runner that is not known to
+    be GitHub's. An expression or a runner group counts as unknown."""
+    if not (SIGNING_ENVIRONMENTS.search(str(environment_name(job))) or SIGNING_SECRETS.search(text(job))):
+        return False
+    runner = job.get("runs-on")
+    return not isinstance(runner, str) or runner not in GITHUB_HOSTED_RUNNERS
+
+
 def check(root):
     errors = []
     github = root / ".github"
@@ -382,9 +409,17 @@ def check(root):
         for secret in MAIN_ONLY_SECRETS:
             if f"secrets.{secret}" in workflow_env:
                 errors.append(f"{name}: {secret} in workflow-level env")
+        exempt = {job_id for workflow_name, job_id in SHARED_POOL_SIGNING_JOBS if workflow_name == path.name}
         for job_id, job in (workflow.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
+            if "uses" not in job and signs_on_shared_pool(job):
+                if job_id not in exempt:
+                    errors.append(
+                        f"{name}: job {job_id} holds a signing credential on {job.get('runs-on')!r}, whose hosts may run other "
+                        f"accounts' jobs; use one of {sorted(GITHUB_HOSTED_RUNNERS)}"
+                    )
+                exempt.discard(job_id)
             for reason in pull_request_errors(job_id, workflow):
                 errors.append(f"{name}: job {job_id} {reason}")
             if "uses" in job:
@@ -426,6 +461,8 @@ def check(root):
                     f"{name}: job {job_id} uses OP_SERVICE_ACCOUNT_TOKEN with environment {environment!r}; "
                     "it must run in an environment that holds its own token, never the repository-level one"
                 )
+        for job_id in sorted(exempt):
+            errors.append(f"{name}: job {job_id} no longer signs on a shared pool; remove it from SHARED_POOL_SIGNING_JOBS")
     return errors
 
 
