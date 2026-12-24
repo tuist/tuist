@@ -1435,8 +1435,10 @@ inside an error.
 (histograms), `sandboxd_sandboxes{state}`, `sandboxd_workers_running`
 (gauges), `sandboxd_operations_total{op,result}` (`result` is `ok`,
 `error`, `refused` for a command the sandbox could not take yet and the
-server retries: disks still loading from an archive, a worker or exec
-running, a pause in progress, or `cancelled` for one a resume, a delete or
+server retries: disks still loading from an archive or a pause in progress,
+`busy` for a pause refused while a worker, exec, terminal or port
+connection holds the sandbox (retried every 15 s for as long as it does),
+or `cancelled` for one a resume, a delete or
 the end of its connection stopped, such as an archive a server rollout
 cut off) and
 `sandboxd_sandbox_deaths_total{cause}` (counters; `cause` is `oom` when the

@@ -59,9 +59,13 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
       # sandbox running with nothing left to pause it. A macOS host also
       # refuses while a port forward or `-R` listener is open, which keeps the
       # sandbox awake for as long as it is: a forward's close schedules the
-      # pause again, but not when its web pod died first (a deploy).
+      # pause again, but not when its web pod died first (a deploy). On Linux
+      # an open terminal or port connection (an `ssh -L` forward, an exposed
+      # port's client) holds the sandbox the same way, and its close reaches
+      # no one, so this retry is what pauses the sandbox after it: a longer
+      # backoff would bill the idle time in between.
       {:error, "sandbox has a worker or exec running" <> _id} ->
-        Logger.info("sandboxes: scheduled pause waits for an exec to end", sandbox_id: sandbox_id)
+        Logger.info("sandboxes: scheduled pause waits for an exec or connection to end", sandbox_id: sandbox_id)
         {:snooze, @busy_snooze_seconds}
 
       {:error, "sandbox has active work"} ->

@@ -138,8 +138,15 @@ func (m *Metrics) observe(op string, err error) {
 	// server retries (a pause of a restore whose lazy disks still load waits
 	// minutes): counting them as errors made the pause error rate follow how
 	// many archive restores ran, not how many pauses failed.
-	case errors.Is(err, ErrDisksLoading), errors.Is(err, ErrBusy), errors.Is(err, ErrPausing):
+	case errors.Is(err, ErrDisksLoading), errors.Is(err, ErrPausing):
 		result = "refused"
+	// A sandbox in use: an exec, a terminal or a port connection holds it,
+	// and the server asks again every 15 s until the hold ends, since no
+	// close reaches it. One T3 Code client kept a sandbox connected for
+	// seven hours on 2026-12-23, and its 1,842 retries buried the other
+	// refusals in a day's count.
+	case errors.Is(err, ErrBusy):
+		result = "busy"
 	// A resume or delete cancels an archive in flight, and so does the end of
 	// the connection that carried the command, which every server rollout
 	// causes. The server skips these and archives again later: counted as

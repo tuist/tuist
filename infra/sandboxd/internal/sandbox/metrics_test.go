@@ -19,7 +19,7 @@ func TestObserveCountsRefusalsApartFromErrors(t *testing.T) {
 	m.observe("pause", fmt.Errorf("%w: sbx", ErrPausing))
 	m.observe("pause", errors.New("snapshot failed"))
 
-	for result, want := range map[string]float64{"ok": 1, "refused": 3, "error": 1} {
+	for result, want := range map[string]float64{"ok": 1, "refused": 2, "busy": 1, "error": 1} {
 		if got := testutil.ToFloat64(m.Operations.WithLabelValues("pause", result)); got != want {
 			t.Errorf("pause %s = %v, want %v", result, got, want)
 		}
