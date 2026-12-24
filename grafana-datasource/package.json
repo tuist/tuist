@@ -94,6 +94,9 @@
     "react-router-dom-v5-compat": {
       "react-router": "7.18.5"
     },
-    "minimatch@>=10 <11": "11.0.1"
+    "cross-spawn@>=7.0.0 <8.0.0": "7.1.0",
+    "minimatch@>=10 <11": "11.0.8",
+    "terser@>=5.0.0 <6.0.0": "5.51.3",
+    "websocket-driver@<0.8.0": "0.8.1"
   }
 }
