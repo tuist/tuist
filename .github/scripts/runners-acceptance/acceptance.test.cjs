@@ -147,7 +147,7 @@ const successfulJobs = [
 // `runs` lists the probe runs the gate dispatches after the first, as
 // { jobs, conclusion, annotations }; annotations map a job id to the gate's
 // filtered "level<TAB>title<TAB>message" lines.
-function runScript(script, jobs, conclusion = 'success', env = {}, annotations = {}, runs = []) {
+function runScript(script, jobs, conclusion = 'success', env = {}, annotations = {}, runs = [], bin = '') {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-gate-'));
   try {
     [{ jobs, conclusion, annotations }, ...runs].forEach((run, index) => {
@@ -183,7 +183,7 @@ esac
 `, { mode: 0o755 });
     const result = spawnSync('bash', [path.join(__dirname, script)], {
       encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TEST_WORK: work,
+      env: { ...process.env, PATH: `${work}:${bin ? `${bin}:` : ''}${process.env.PATH}`, TEST_WORK: work,
         GITHUB_REPOSITORY: 'tuist/tuist',
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: path.join(work, 'summary'),
         DOCKER_CACHE_PROBES: 'true', ENVIRONMENT: 'canary', EXPECTED_LINUX_IMAGE: 'ghcr.io/tuist/tuist-linux-runner@sha256:' + 'a'.repeat(64), EXPECTED_PROBE_JOBS: '7', MACOS_PICKUP_MINUTES: '15', LINUX_PICKUP_MINUTES: '10',
@@ -293,6 +293,75 @@ test('watchdog fails and cancels when only the Linux container probe never start
   assert.notEqual(result.status, 0);
   assert.equal(result.cancelled, true);
   assert.match(result.stdout, /Linux container/);
+});
+
+// Tuist's answer about the stuck job comes from a stand-in for curl. `sleep`
+// ends the script, so SIGTERM means the watchdog chose to keep waiting.
+function runLimitedWatchdog(waitedMinutes, answer) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-limit-'));
+  try {
+    fs.writeFileSync(path.join(work, 'sleep'), '#!/usr/bin/env bash\nkill -TERM "$PPID"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(work, 'curl'), `#!/usr/bin/env bash
+case "$*" in
+  *oidc.example*) echo '{"value":"oidc"}' ;;
+  *api/auth/oidc/token) cat > /dev/null; echo '{"access_token":"token"}' ;;
+  *api/accounts/tuist/runners/jobs/6) echo '${answer}' ;;
+  *) echo "Unexpected curl call: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const jobs = successfulJobs.map(job => job.id === 6 ? { ...job, status: 'queued', conclusion: null,
+      started_at: null, created_at: new Date(Date.now() - waitedMinutes * 60000).toISOString().replace(/\.\d+Z/, 'Z') } : job);
+    return runScript('dispatch-watchdog.sh', jobs, 'success', {
+      TUIST_URL: 'https://tuist.example', LIMIT_WAIT_MINUTES: '45',
+      ACTIONS_ID_TOKEN_REQUEST_URL: 'https://oidc.example?v=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request',
+    }, {}, [], work);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test('watchdog keeps waiting while the account is at its concurrency limit', () => {
+  const result = runLimitedWatchdog(20, '{"waiting_for_concurrency_limit":true}');
+  assert.equal(result.signal, 'SIGTERM', result.stdout + result.stderr);
+  assert.equal(result.cancelled, false);
+  assert.match(result.stdout, /waiting for the account's concurrency limit/);
+  assert.doesNotMatch(result.stdout, /::error/);
+});
+
+test('watchdog reports a limit that never cleared as inconclusive', () => {
+  const result = runLimitedWatchdog(46, '{"waiting_for_concurrency_limit":true}');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.cancelled, true);
+  assert.match(result.stdout, /::warning title=Dispatch inconclusive::/);
+});
+
+for (const answer of ['{"waiting_for_concurrency_limit":false}', '{"message":"Runner job not found."}', '{"status":"queued"}', 'not json']) {
+  test(`watchdog still fails a stuck job when Tuist answers ${answer}`, () => {
+    const result = runLimitedWatchdog(20, answer);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(result.cancelled, true);
+    assert.match(result.stdout, /::error title=Dispatch::/);
+  });
+}
+
+test('time to start leaves out a probe cancelled before it got a runner', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'image-start-'));
+  try {
+    const job = { name: 'Linux account image (a)', created_at: '2026-01-01T00:00:00Z' };
+    fs.writeFileSync(path.join(work, 'jobs.json'), JSON.stringify({ jobs: [
+      { ...job, started_at: '2026-01-01T00:00:00Z', runner_id: 0, conclusion: 'cancelled' },
+      { ...job, name: 'Linux account image (b)', started_at: '2026-01-01T00:00:10Z', runner_id: 7, conclusion: 'success' },
+    ] }));
+    fs.writeFileSync(path.join(work, 'gh'), `#!/usr/bin/env bash\ncat '${work}/jobs.json'\n`, { mode: 0o755 });
+    const result = spawnSync('bash', ['-c', workflow.jobs['linux-image-start'].steps[0].run], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${work}:${process.env.PATH}`, GITHUB_REPOSITORY: 'tuist/tuist',
+        GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: path.join(work, 'summary'), WARN_SECONDS: '90' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'Linux account image (b): started 10s after it was queued\n');
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test('Docker phases are sequential, canary-only, and use one immutable workflow revision', () => {

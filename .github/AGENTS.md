@@ -835,6 +835,11 @@ covered only by the production schedule.
   `gate.sh` reports it as a warning and dispatches the probe run once more
   within the same `GATE_MINUTES`; a second failure blocks the deploy. Any other
   failing layer is never retried.
+- Production's probes share the `tuist` account's concurrency limit with our own
+  CI. The watchdog asks the server (`waiting_for_concurrency_limit` on the job)
+  before failing a stuck probe: one held by the limit gets `LIMIT_WAIT_MINUTES`,
+  then ends as `Dispatch inconclusive`. Any other answer fails as `Dispatch`.
+  Canary leaves it off, because its run gates deploys.
 - Each Linux target runs a native probe (image/toolchains, KVM, Docker, Go,
   setup-beam, process file limits, and Kura) and a
   real job-container probe (workspace/actions/externals mounts and environment

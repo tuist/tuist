@@ -145,6 +145,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -161,6 +162,11 @@ jobs:
           # the watchdog keeps watching until every expected probe has started.
           DOCKER_CACHE_PROBES: ${{ inputs.environment == 'canary' && inputs.docker_cache != false && 'true' || 'false' }}
           EXPECTED_PROBE_JOBS: ${{ needs.plan.outputs.probe_jobs }}
+          # Production's probes share the `tuist` account's limit with our own
+          # CI, so a busy hour can hold them back. Canary's run gates deploys
+          # and keeps the short bounds.
+          TUIST_URL: ${{ needs.plan.outputs.server }}
+          LIMIT_WAIT_MINUTES: ${{ inputs.environment != 'canary' && '45' || '' }}
         run: .github/scripts/runners-acceptance/dispatch-watchdog.sh
 
   macos:
@@ -453,7 +459,9 @@ jobs:
       - run: |
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
-            | jq -r '.jobs[] | select(.name | test("^Linux account image ")) | select(.started_at != null)
+            | jq -r '.jobs[] | select(.name | test("^Linux account image "))
+                # GitHub gives a job cancelled in the queue a start time, but no runner.
+                | select(.started_at != null and (.runner_id // 0) != 0)
                 | [.name, ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601))] | @tsv' \
             | while IFS=$'\t' read -r name seconds; do
                 echo "${name}: started ${seconds}s after it was queued"
