@@ -3810,7 +3810,18 @@ defmodule Tuist.AccountsTest do
         }
 
         {:ok, _} = Accounts.link_oauth_identity_by_email(user, earlier)
-        {:ok, renamed} = Tuist.SCIM.replace_user(organization, user.id, %{user_name: "victim-#{user.id}@corp.example"})
+
+        # As SCIM left it before renames were limited to the organization's login domain.
+        renamed =
+          User
+          |> Repo.get!(user.id)
+          |> Ecto.Changeset.change(
+            email: "victim-#{user.id}@corp.example",
+            email_verified_at: nil,
+            scim_address_unproven: true
+          )
+          |> Repo.update!()
+
         access = set_up_access(renamed, sso_identity: false)
         stale = Repo.get!(User, user.id)
 

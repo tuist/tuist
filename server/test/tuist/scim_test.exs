@@ -574,7 +574,7 @@ defmodule Tuist.SCIMTest do
       refute Accounts.belongs_to_organization?(user, org)
     end
 
-    test "deprovisioning in the same request as a rename into the trusted domain still ends the membership" do
+    test "deprovisioning in the same request as a rename still ends the membership" do
       domain = "rename-#{System.unique_integer([:positive])}.test"
 
       org =
@@ -592,7 +592,7 @@ defmodule Tuist.SCIMTest do
       oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: org.sso_organization_id)
 
       {:ok, user} =
-        SCIM.patch_user(org, user.id, [%{"op" => "replace", "path" => "userName", "value" => "old@elsewhere.test"}])
+        SCIM.patch_user(org, user.id, [%{"op" => "replace", "path" => "userName", "value" => "old@#{domain}"}])
 
       ops = [
         %{"op" => "replace", "path" => "userName", "value" => "new@#{domain}"},
@@ -814,14 +814,60 @@ defmodule Tuist.SCIMTest do
 
       # The Workspace domain is only a label an administrator typed, and a
       # colleague of theirs may own the account, so a rename takes DNS proof.
-      assert {:error, :email_not_managed} = rename.(organization)
+      assert {:error, :email_outside_login_domain} = rename.(organization)
+      refute SCIM.managed_only_by?(Repo.reload!(user), organization)
       verified = [sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]]
 
       elsewhere = organization |> Ecto.Changeset.change([sso_login_domain: "other.example"] ++ verified) |> Repo.update!()
-      assert {:error, :email_not_managed} = rename.(elsewhere)
+      assert {:error, :email_outside_login_domain} = rename.(elsewhere)
+      refute SCIM.managed_only_by?(Repo.reload!(user), elsewhere)
 
       proven = elsewhere |> Ecto.Changeset.change([sso_login_domain: "scim-google.example"] ++ verified) |> Repo.update!()
       assert {:ok, %{email: "renamed@scim-google.example"}} = rename.(proven)
+    end
+
+    test "are renamed only from and to the organization's trusted login domain, whether or not they signed in", %{
+      organization: organization
+    } do
+      domain = "scim-trusted.example"
+      verified_at = ~U[2026-07-24 12:00:00Z]
+      never_signed_in = &elem(SCIM.provision_user(organization, %{user_name: &1}), 1)
+      rename = fn organization, user, email -> SCIM.replace_user(organization, user.id, %{user_name: email}) end
+
+      trust = fn domain, verified_at ->
+        organization
+        |> Ecto.Changeset.change(sso_login_domain: domain, sso_login_domain_verified_at: verified_at)
+        |> Repo.update!()
+      end
+
+      inside = never_signed_in.("inside@#{domain}")
+      outside = never_signed_in.("outside@scim-contractor.example")
+
+      for untrusted <- [organization, trust.(domain, nil), trust.("scim-other.example", verified_at)] do
+        assert {:error, :email_outside_login_domain} = rename.(untrusted, inside, "new@#{domain}")
+      end
+
+      trusted = trust.(domain, verified_at)
+      assert {:error, :email_outside_login_domain} = rename.(trusted, outside, "new@#{domain}")
+      assert {:error, :email_outside_login_domain} = rename.(trusted, inside, "new@scim-contractor.example")
+      assert {:error, :email_outside_login_domain} = rename.(trusted, inside, "new@sub.#{domain}")
+      assert Repo.reload!(inside).email == "inside@#{domain}"
+      assert {:ok, %{email: "new@" <> ^domain}} = rename.(trusted, inside, "New@SCIM-Trusted.example")
+    end
+
+    test "are renamed on a self-hosted instance within the saved login domain, until another organization verifies it", %{
+      organization: organization
+    } do
+      stub(Environment, :tuist_hosted?, fn -> false end)
+      stub(Environment, :sso_require_login_domain_verification?, fn -> false end)
+      domain = "scim-instance.example"
+      organization = organization |> Ecto.Changeset.change(sso_login_domain: domain) |> Repo.update!()
+      {:ok, user} = SCIM.provision_user(organization, %{user_name: "before@#{domain}"})
+      rename = &SCIM.replace_user(organization, user.id, %{user_name: "#{&1}@#{domain}"})
+
+      assert {:ok, %{email: "after@" <> _}} = rename.("after")
+      organization_fixture(sso_login_domain: domain, sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z])
+      assert {:error, :reserved_email} = rename.("later")
     end
 
     test "stay managed while the organization's own identity is linked", %{
@@ -833,9 +879,7 @@ defmodule Tuist.SCIMTest do
       Accounts.touch_last_sign_in(user)
       {:ok, _} = SCIM.deactivate_user(organization, user.id)
       assert {:ok, _} = SCIM.provision_user(organization, %{user_name: user.email})
-
-      assert {:ok, %{email: "renamed@scim-elsewhere.example"}} =
-               SCIM.replace_user(organization, user.id, %{user_name: "renamed@scim-elsewhere.example"})
+      assert SCIM.managed_only_by?(Repo.reload!(user), organization)
     end
 
     test "can't be renamed by an unverified Google organization they signed in to before proofs were recorded" do
@@ -845,14 +889,16 @@ defmodule Tuist.SCIMTest do
       refute Repo.reload!(user).email_verified_at
 
       rename = fn -> SCIM.replace_user(organization, user.id, %{user_name: "admin@scim-legacy.example"}) end
-      assert {:error, :email_not_managed} = rename.()
+      assert {:error, :email_outside_login_domain} = rename.()
+      refute SCIM.managed_only_by?(Repo.reload!(user), organization)
 
       # Removing them unlinks the identity, and SCIM can add them back.
       Accounts.touch_last_sign_in(user)
       :ok = Accounts.remove_user_from_organization(user, organization)
       refute Accounts.belongs_to_sso_organization?(user, organization)
       {:ok, _} = SCIM.provision_user(organization, %{user_name: user.email})
-      assert {:error, :email_not_managed} = rename.()
+      assert {:error, :email_outside_login_domain} = rename.()
+      refute SCIM.managed_only_by?(Repo.reload!(user), organization)
 
       # Nor does replacing the provider make them the organization's to rename or link.
       for {provider, issuer} <- [{nil, nil}, {:oauth2, "https://idp.scim-legacy.example"}] do
@@ -861,7 +907,7 @@ defmodule Tuist.SCIMTest do
 
         refute SCIM.managed_only_by?(Repo.reload!(user), switched)
 
-        assert {:error, :email_not_managed} =
+        assert {:error, :email_outside_login_domain} =
                  SCIM.replace_user(switched, user.id, %{user_name: "admin@scim-legacy.example"})
       end
     end
@@ -1003,8 +1049,7 @@ defmodule Tuist.SCIMTest do
 
       :ok = Accounts.add_user_to_organization(user, organization)
 
-      assert {:error, :email_not_managed} =
-               SCIM.replace_user(organization, user.id, %{user_name: "mailbox@scim-attacker.example"})
+      refute SCIM.managed_only_by?(Repo.reload!(user), organization)
     end
 
     test "refuse a link the organization's provider started before the claim", %{user: user, identity: identity} do

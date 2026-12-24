@@ -13,6 +13,7 @@ defmodule TuistWeb.SCIM.UsersController do
   @reserved_email_detail "userName is in a reserved email domain"
   @mutability_details %{
     email_not_managed: "userName can only be changed for users this organization provisioned",
+    email_outside_login_domain: "userName can only be changed within this organization's verified login email domain",
     authenticator_app_enrolled: "userName can't be changed while the user has an authenticator app",
     account_owner: "This organization is the user's own account, so they can't be removed from it"
   }

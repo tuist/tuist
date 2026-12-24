@@ -4379,7 +4379,7 @@ msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:627
 #, elixir-autogen, elixir-format
-msgid "Optional. Once verified, SCIM can change the email address of members who already signed in with Google, and add existing users from this domain."
+msgid "Optional. Once verified, SCIM can change email addresses within this domain, and add existing users from it."
 msgstr ""
 
 #: lib/tuist_web/live/user_permissions_live.ex:400

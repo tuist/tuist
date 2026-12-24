@@ -343,7 +343,7 @@ defmodule Tuist.SCIM do
 
       {:error, :not_found} ->
         cond do
-          operator_email_refused?(organization, email) -> {:error, operator_email_error(%User{}, email)}
+          operator_email_refused?(organization, email) -> {:error, operator_email_error(email)}
           reserved_email?(email, organization) -> {:error, :reserved_email}
           true -> create_provisioned_user(email, organization)
         end
@@ -412,8 +412,8 @@ defmodule Tuist.SCIM do
              SSOLoginDomainTrust.email_domain(email) == organization.sso_login_domain)
   end
 
-  defp operator_email_error(user, email) do
-    user
+  defp operator_email_error(email) do
+    %User{}
     |> Ecto.Changeset.change(email: email)
     |> Ecto.Changeset.add_error(:email, "is reserved for Tuist operators")
   end
@@ -497,8 +497,9 @@ defmodule Tuist.SCIM do
 
   # Renaming an account sends its password resets to the new address, so an
   # organization may rename only accounts it still manages on its own (see
-  # `managed_only_by?/2`). The new address is unproven until its owner confirms
-  # it.
+  # `managed_only_by?/2`), from and to its trusted login domain, which it proved
+  # it controls or the instance trusts it for. The new address is unproven until
+  # its owner confirms it.
   defp maybe_update_email(multi, user, organization, %{user_name: new_email}) when is_binary(new_email) do
     downcased = String.downcase(new_email)
 
@@ -513,6 +514,9 @@ defmodule Tuist.SCIM do
         locked = repo.one!(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE"))
 
         cond do
+          not Enum.all?([locked.email, downcased], &SSOLoginDomainTrust.trusted_for_email?(organization, &1)) ->
+            {:error, :email_outside_login_domain}
+
           not managed_only_by?(locked, organization) ->
             {:error, :email_not_managed}
 
@@ -522,9 +526,6 @@ defmodule Tuist.SCIM do
           # domain is exempt: who is trusted for it can change before the proof.
           UserMFA.enabled?(locked) ->
             {:error, :authenticator_app_enrolled}
-
-          operator_email_refused?(organization, downcased) ->
-            {:error, operator_email_error(locked, downcased)}
 
           reserved_email?(downcased, organization) ->
             {:error, :reserved_email}
@@ -545,7 +546,8 @@ defmodule Tuist.SCIM do
   # Addresses an identity provider never gets to assign: on tuist.dev, the
   # operator email domain, and a login domain another organization verified,
   # which that organization's SCIM would attach. On self-hosted instances,
-  # `operator_email_refused?/2` covers the operator domain.
+  # the operator domain takes DNS proof instead (`operator_email_refused?/2`,
+  # `SSOLoginDomainTrust`).
   defp reserved_email?(email, %Organization{id: organization_id}) do
     domain = SSOLoginDomainTrust.email_domain(email)
 

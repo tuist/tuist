@@ -626,7 +626,7 @@
               <% @selected_provider == "google" -> %>
                 {dgettext(
                   "dashboard_account",
-                  "Optional. Once verified, SCIM can change the email address of members who already signed in with Google, and add existing users from this domain."
+                  "Optional. Once verified, SCIM can change email addresses within this domain, and add existing users from it."
                 )}
               <% @login_domain_trust in [:instance, :dns_verified] -> %>
                 {dgettext(

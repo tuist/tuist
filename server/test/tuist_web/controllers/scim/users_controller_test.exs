@@ -513,7 +513,8 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("cfo@victim.test"))
 
-      assert json_response(conn, 400)["scimType"] == "invalidValue"
+      assert %{"scimType" => "mutability", "detail" => detail} = json_response(conn, 400)
+      assert detail =~ "verified login email domain"
     end
 
     test "refuses to rename an attached user who signed up on their own", %{conn: conn, organization: org} do
@@ -591,7 +592,7 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("probe@TUIST.dev"))
 
-      assert json_response(conn, 400)["scimType"] == "invalidValue"
+      assert json_response(conn, 400)["scimType"] == "mutability"
       assert Accounts.get_user_by_id(user.id).email == "would-be-operator@scimusers-example.com"
     end
 
@@ -638,9 +639,33 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", body)
 
-      assert json_response(conn, 400)["scimType"] == "invalidValue"
+      assert json_response(conn, 400)["scimType"] == "mutability"
       assert Accounts.get_user_by_id(user.id).email == "member@scimusers-example.com"
       refute Accounts.tuist_operator?(Accounts.get_user_by_id(user.id))
+    end
+
+    test "refuses to rename within the operator domain for an organization that only saved it", %{
+      conn: conn,
+      organization: org,
+      operator_email: operator_email
+    } do
+      stub(Tuist.Environment, :sso_require_login_domain_verification?, fn -> false end)
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "early-operator@scimusers-example.com"})
+      user |> Tuist.Repo.reload!() |> Ecto.Changeset.change(email: operator_email) |> Tuist.Repo.update!()
+
+      org
+      |> Ecto.Changeset.change(
+        sso_provider: :okta,
+        sso_organization_id: "scimusers-operator.okta.example",
+        sso_login_domain: Tuist.Environment.operator_email_domain(),
+        sso_login_domain_verified_at: nil
+      )
+      |> Tuist.Repo.update!()
+
+      conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("probe-#{operator_email}"))
+
+      assert json_response(conn, 400)["scimType"] == "mutability"
+      assert Accounts.get_user_by_id(user.id).email == operator_email
     end
 
     test "creates operator-domain users for an organization that DNS-verified that domain", %{
