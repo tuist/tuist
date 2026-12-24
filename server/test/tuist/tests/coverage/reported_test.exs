@@ -2414,6 +2414,157 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     end
   end
 
+  describe "a pull request's later push whose changed target reaches a file the pull request left alone" do
+    # Launch.swift is the same at every commit. The base's run covered lines 1,
+    # 3 and 4 of it, 3 and 4 outside any test. The pull request changes
+    # AppTests' test file, so its hash, and its second push only documentation.
+    setup %{project: project, account: account} do
+      CoverageFixtures.seed_history(account, [
+        CoverageFixtures.commit("h1", ["base"], 2),
+        CoverageFixtures.commit("m1", ["base", "h1"], 3),
+        CoverageFixtures.commit("h2", ["h1"], 4),
+        CoverageFixtures.commit("m2", ["base", "h2"], 5)
+      ])
+
+      repository_id = CoverageFixtures.repository_id(account)
+      launch = %{"Sources/Launch.swift" => "blob-Sources/Launch.swift"}
+      push(repository_id, "base", Map.put(launch, "Tests/AppTests.swift", "blob-Tests/AppTests.swift"))
+      push(repository_id, "m1", Map.put(launch, "Tests/AppTests.swift", "tests-pr"))
+      push(repository_id, "m2", Map.merge(launch, %{"Tests/AppTests.swift" => "tests-pr", "README.md" => "docs"}))
+
+      base = launch_run(project, account, "base", [1, 0, 1, 1, 0], tests: ["testHome()", "testGone()"], minutes: -2)
+      launch_targets(project, base, [{"AppTests", :miss, "base-hash"}, {"KitTests", :miss, "kit-hash"}])
+      :ok
+    end
+
+    defp launch_run(project, account, sha, counts, opts) do
+      tests = Keyword.fetch!(opts, :tests)
+      blob = if sha == "base", do: "blob-Tests/AppTests.swift", else: "tests-pr"
+
+      CoverageFixtures.run_with_coverage(
+        project,
+        account,
+        [
+          file("Sources/Launch.swift", counts, targets: ["Core.framework"]),
+          file("Tests/AppTests.swift", [1, 1], is_test: true, git_blob_id: blob, targets: ["AppTests.xctest"])
+        ],
+        Map.merge(
+          %{
+            git_commit_sha: sha,
+            status: Keyword.get(opts, :status, "success"),
+            only_test_identifiers: Keyword.get(opts, :only_test_identifiers, []),
+            test_impact_run_id: Keyword.get(opts, :test_impact_run_id),
+            ran_at: NaiveDateTime.add(NaiveDateTime.utc_now(), opts[:minutes], :minute),
+            test_modules: if(tests == [], do: [], else: modules(Enum.map(tests, &test_case(&1, "HomeTests")))),
+            coverage_evidence: %{
+              paths: ["Sources/Launch.swift", "Tests/AppTests.swift"],
+              scopes:
+                for test <- tests do
+                  %{kind: "test", module: "AppTests", suite: "HomeTests", name: test, files: [0], lines: [[1, 1]]}
+                end
+            }
+          },
+          if(sha == "base", do: %{}, else: pull_request())
+        )
+      )
+    end
+
+    defp launch_targets(project, run, hits) do
+      event = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", test_run_id: run.id)
+
+      for {name, hit, hash} <- hits ++ [{"Core", :miss, nil}] do
+        XcodeFixtures.xcode_target_fixture(
+          command_event_id: event.id,
+          name: name,
+          product_name: name,
+          selective_testing_hash: hash,
+          selective_testing_hit: hit,
+          dependencies: if(name == "Core", do: [], else: ["Core"])
+        )
+      end
+    end
+
+    defp docs_push(project, account, app_hash \\ "pr-hash") do
+      {:ok, second} = nothing_to_run_test(project, account, "m2", pull_request())
+      launch_targets(project, second, [{"AppTests", :local, app_hash}, {"KitTests", :local, "kit-hash"}])
+      complete(project, "m2")
+      Commits.summary(project.id, "m2")
+    end
+
+    test "keeps what the first push covered outside its tests", %{project: project, account: account} do
+      # Line 5, not lines 3 and 4, is what now runs outside the tests.
+      first = launch_run(project, account, "m1", [1, 0, 0, 0, 1], tests: ["testHome()"], minutes: -1)
+      launch_targets(project, first, [{"AppTests", :miss, "pr-hash"}, {"KitTests", :remote, "kit-hash"}])
+
+      summary = docs_push(project, account)
+      assert {summary.reported_kind, reasons(summary)} == {"reported", []}
+      assert totals(project, "m2") == %{reported_covered_lines: 2, reported_executable_lines: 5}
+      assert totals(project, "m2") == totals(project, "m1")
+
+      # The file's page reads the same run, not the base's.
+      assert %{covered_lines: 2, executable_lines: 5} = Commits.file_detail(project.id, "m2", "Sources/Launch.swift")
+    end
+
+    test "is a gap when a target that reaches the file has another hash", %{project: project, account: account} do
+      first = launch_run(project, account, "m1", [1, 0, 0, 0, 1], tests: ["testHome()"], minutes: -1)
+      launch_targets(project, first, [{"AppTests", :miss, "pr-hash"}, {"KitTests", :remote, "other-kit-hash"}])
+
+      summary = docs_push(project, account)
+      assert {summary.reported_kind, reasons(summary)} == {"partial", [:unbuilt_file_uncarried]}
+    end
+
+    # The first push built AppTests, and its test selection skipped every test.
+    defp selected_first_push(project, account, status, only \\ []) do
+      {:ok, %{run: impact_run}} =
+        Runs.create(project, %{
+          build_system: "xcode",
+          head_sha: "m1",
+          baseline_sha: "base",
+          git_branch: "feature",
+          modules: [%{name: "AppTests", skipped: false}],
+          changed_files: [],
+          xcode: %{scheme: "App"}
+        })
+
+      first =
+        launch_run(project, account, "m1", [0, 0, 0, 0, 1],
+          tests: [],
+          minutes: -1,
+          status: status,
+          only_test_identifiers: only,
+          test_impact_run_id: impact_run.id
+        )
+
+      launch_targets(project, first, [{"AppTests", :miss, "pr-hash"}, {"KitTests", :remote, "kit-hash"}])
+    end
+
+    test "keeps the figure of a first push whose selection skipped every test", %{project: project, account: account} do
+      selected_first_push(project, account, "success")
+      summary = docs_push(project, account)
+
+      assert {summary.reported_kind, reasons(summary)} == {"reported", []}
+      assert %{skipped_tests_count: 2, carried_tests_count: 2} = summary
+      # Line 1 is carried from the tests it skipped, and line 5 is its own.
+      assert totals(project, "m2") == %{reported_covered_lines: 2, reported_executable_lines: 5}
+      assert %{covered_lines: 2} = Commits.file_detail(project.id, "m2", "Sources/Launch.swift")
+    end
+
+    for {name, status, only} <- [
+          {"failed", "failure", []},
+          {"ran only another target its caller chose", "success", ["KitTests"]}
+        ] do
+      test "is a gap when that first push #{name}", %{project: project, account: account} do
+        selected_first_push(project, account, unquote(status), unquote(only))
+        summary = docs_push(project, account)
+
+        assert summary.reported_kind == "partial"
+        assert reasons(summary) -- [:test_list_changed, :unbuilt_file_uncarried] == []
+        assert :test_list_changed in reasons(summary)
+        assert :unbuilt_file_uncarried in reasons(summary)
+      end
+    end
+  end
+
   test "keeps an unchanged file no run at the commit compiled, with what was carried into it", %{
     project: project,
     account: account

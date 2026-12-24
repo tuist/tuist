@@ -99,11 +99,14 @@ defmodule Tuist.Tests.Coverage.Patch do
       |> Map.new(fn {path, {executable, covered, targets}} ->
         reached = carried_into(carried, path, executable)
 
-        # What the basis kept whole counts with the lines it covered.
+        # What the basis kept whole counts with the lines it covered, and so
+        # does a file read from an earlier push, whose own tests may have
+        # covered other lines than those carried.
         reached =
-          if carried[path].from_basis and MapSet.size(reached) < MapSet.size(covered),
-            do: MapSet.union(reached, covered),
-            else: reached
+          if carried[path].from_earlier or
+               (carried[path].from_basis and MapSet.size(reached) < MapSet.size(covered)),
+             do: MapSet.union(reached, covered),
+             else: reached
 
         {path, {executable, reached, targets}}
       end)

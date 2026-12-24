@@ -176,10 +176,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
   def skipped_unchanged(project_id, basis_runs, hits) do
     run_ids = Enum.map(basis_runs, & &1.test_run_id)
     graph = graph_targets(project_id, run_ids)
-    names = Enum.group_by(graph, &product(&1), & &1.name)
-
-    dependencies =
-      graph |> Enum.group_by(& &1.name, & &1.dependencies) |> Map.new(fn {name, lists} -> {name, Enum.concat(lists)} end)
+    dependencies = dependencies(graph)
 
     hashes =
       Enum.group_by(Enum.reject(graph, &is_nil(&1.hash)), &{&1.test_run_id, &1.name}, & &1.hash)
@@ -197,8 +194,51 @@ defmodule Tuist.Tests.Coverage.Xcode do
         ran != [] and ran == hit
       end)
 
-    unchanged = unchanged |> Enum.map(&elem(&1, 1)) |> reachable(dependencies, MapSet.new())
-    others = others |> Enum.map(&elem(&1, 1)) |> reachable(dependencies, MapSet.new())
+    reached_only_by(graph, dependencies, known?, {Enum.map(unchanged, &elem(&1, 1)), Enum.map(others, &elem(&1, 1))})
+  end
+
+  @doc """
+  `skipped_unchanged/3` against one run of the pull request's earlier pushes:
+  whether every test target that reaches a file is as it was in `run`, so
+  that what the run covered in the file still stands.
+
+  Here a target the run built or skipped itself counts too, not only one it
+  executed: under the same hash, its tests are carried into both commits
+  alike. One the run built without recording a test of it counts only when
+  `ran_none?` says, by name, that it had none to run. The answer is no when the commit skipped a target the run
+  doesn't name, or one of another scheme.
+  """
+  def unchanged_since_run(project_id, run, hits, ran_none?) do
+    graph = graph_targets(project_id, [run.test_run_id])
+    dependencies = dependencies(graph)
+    executed = [run.test_run_id] |> executed_targets() |> MapSet.new(&elem(&1, 1))
+    hit_hashes = Enum.group_by(hits, &elem(&1, 1), &elem(&1, 2))
+    tested = graph |> Enum.reject(&is_nil(&1.hash)) |> Enum.group_by(& &1.name)
+
+    known? =
+      Enum.all?(hits, fn {scheme, name, _hash} -> scheme == run.scheme and is_map_key(tested, name) end) and
+        Enum.all?(executed, &is_map_key(dependencies, &1))
+
+    {unchanged, others} =
+      Enum.split_with(tested, fn {name, targets} ->
+        same? = targets |> Enum.map(& &1.hash) |> Enum.uniq() == hit_hashes |> Map.get(name, []) |> Enum.uniq()
+        skipped? = Enum.all?(targets, &(&1.hit in ["local", "remote"]))
+        same? and (skipped? or MapSet.member?(executed, name) or ran_none?.(name))
+      end)
+
+    reached_only_by(graph, dependencies, known?, {Enum.map(unchanged, &elem(&1, 0)), Enum.map(others, &elem(&1, 0))})
+  end
+
+  defp dependencies(graph) do
+    graph |> Enum.group_by(& &1.name, & &1.dependencies) |> Map.new(fn {name, lists} -> {name, Enum.concat(lists)} end)
+  end
+
+  # Whether some of the `unchanged` test targets and none of the `others`
+  # reach a file, as a function of the targets that compiled it.
+  defp reached_only_by(graph, dependencies, known?, {unchanged, others}) do
+    names = Enum.group_by(graph, &product(&1), & &1.name)
+    unchanged = reachable(unchanged, dependencies, MapSet.new())
+    others = reachable(others, dependencies, MapSet.new())
 
     fn targets ->
       compiled = Enum.map(targets, &Map.get(names, compiled_product(&1), []))
@@ -250,6 +290,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
             name: t.name,
             product_name: t.product_name,
             hash: t.selective_testing_hash,
+            hit: t.selective_testing_hit,
             dependencies: t.dependencies
           }
         )

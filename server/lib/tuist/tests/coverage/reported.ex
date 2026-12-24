@@ -260,7 +260,7 @@ defmodule Tuist.Tests.Coverage.Reported do
     basis_run_ids = Enum.map(basis_runs || [], & &1.test_run_id)
     {observed, sources, basis_carried} = add_carried_lines(observed, context, {run_ids, basis_run_ids}, carry)
 
-    {files, gap_files, file_reasons} = add_unbuilt_files(observed, context, basis_runs, basis_carried)
+    {files, gap_files, file_reasons} = add_unbuilt_files(observed, context, basis_runs, basis_carried, carry)
 
     kept = MapSet.new(carried_tests, & &1.test_case_id)
     gaps = Enum.reject(skipped, &MapSet.member?(kept, &1.test_case_id))
@@ -273,7 +273,11 @@ defmodule Tuist.Tests.Coverage.Reported do
     |> result(kind, skipped, carried_tests, {gap_files, test_reasons ++ file_reasons ++ run_gaps}, shas)
     |> Map.put(
       :carry,
-      Map.merge(carry, %{basis_run_ids: basis_run_ids, earlier_run_ids: earlier_run_ids(files, context)})
+      Map.merge(carry, %{
+        basis_run_ids: basis_run_ids,
+        earlier_run_ids: earlier_run_ids(files, context),
+        earlier_paths: for({path, %{from_earlier: true}} <- files, do: path)
+      })
     )
   end
 
@@ -558,13 +562,15 @@ defmodule Tuist.Tests.Coverage.Reported do
     {filesets, filesets_params} =
       Storage.joined_param("filesets", for({group, rank} <- ranked, fileset <- group.filesets, do: "#{rank}:#{fileset}"))
 
+    {earlier_paths, earlier_paths_params} = Storage.strings_param("earlier_paths", Map.get(carry, :earlier_paths, []))
+
     Storage.query!(
       """
       INSERT INTO coverage_commit_carry
-        (project_id, git_commit_sha, commit_version, excluded, basis_run_ids, earlier_run_ids, source_run_ids, sets,
-          filesets, inserted_at)
+        (project_id, git_commit_sha, commit_version, excluded, basis_run_ids, earlier_run_ids, earlier_paths,
+          source_run_ids, sets, filesets, inserted_at)
       SELECT {project_id:Int64}, {sha:String}, {version:Int64}, {excluded:String}, {basis_run_ids:Array(String)},
-        {earlier_run_ids:Array(String)}, {source_run_ids:Array(String)},
+        {earlier_run_ids:Array(String)}, #{earlier_paths}, {source_run_ids:Array(String)},
         arrayMap(r -> arrayMap(x -> (toDate(splitByChar(':', x)[2]), toUInt64(splitByChar(':', x)[3])),
           arrayFilter(x -> toUInt64(splitByChar(':', x)[1]) = r, s)), range(length({source_run_ids:Array(String)}))),
         arrayMap(r -> arrayMap(x -> toUInt64(splitByChar(':', x)[2]),
@@ -574,6 +580,7 @@ defmodule Tuist.Tests.Coverage.Reported do
       """,
       sets_params
       |> Map.merge(filesets_params)
+      |> Map.merge(earlier_paths_params)
       |> Map.merge(%{
         project_id: project_id,
         sha: sha,
@@ -592,9 +599,9 @@ defmodule Tuist.Tests.Coverage.Reported do
   # exact.
   defp stored_carry(project_id, sha) do
     with %{reported_kind: "reported", version: version} = summary <- Commits.summary(project_id, sha),
-         [[excluded, basis_run_ids, earlier_run_ids, source_run_ids, sets, filesets]] <-
+         [[excluded, basis_run_ids, earlier_run_ids, earlier_paths, source_run_ids, sets, filesets]] <-
            """
-           SELECT excluded, basis_run_ids, earlier_run_ids, source_run_ids,
+           SELECT excluded, basis_run_ids, earlier_run_ids, earlier_paths, source_run_ids,
              arrayMap(g -> arrayMap(t -> concat(toString(tupleElement(t, 1)), ':', toString(tupleElement(t, 2))), g), sets),
              filesets
            FROM coverage_commit_carry
@@ -624,7 +631,8 @@ defmodule Tuist.Tests.Coverage.Reported do
         plan: plan,
         excluded: if(excluded == "", do: nil, else: excluded),
         basis_run_ids: basis_run_ids,
-        earlier_run_ids: earlier_run_ids
+        earlier_run_ids: earlier_run_ids,
+        earlier_paths: MapSet.new(earlier_paths)
       }
     else
       _ -> nil
@@ -653,8 +661,15 @@ defmodule Tuist.Tests.Coverage.Reported do
 
     Map.new(paths, fn path ->
       {lines, _run} = Map.get(carried, path, {[], nil})
-      {source_run_ids, from_basis?} = Map.get(sources, path, {[], false})
-      {path, %{carried_lines: lines, source_run_ids: source_run_ids, from_basis: from_basis?}}
+      {source_run_ids, from} = Map.get(sources, path, {[], nil})
+
+      {path,
+       %{
+         carried_lines: lines,
+         source_run_ids: source_run_ids,
+         from_basis: from in [:basis, :earlier],
+         from_earlier: from == :earlier
+       }}
     end)
   end
 
@@ -680,8 +695,8 @@ defmodule Tuist.Tests.Coverage.Reported do
   # reach is read from the nearest source run that reported it. One the basis
   # doesn't keep is first looked for in the earlier pushes' runs the fold read
   # files from (`with_earlier_files/4`). Returns the
-  # runs and whether they are the basis's, by path, for the files that have
-  # any.
+  # runs and whether they are the basis's (`:basis`) or an earlier push's
+  # (`:earlier`), by path, for the files that have any.
   defp unbuilt_sources(project_id, sha, paths, carry, nearest_runs) do
     basis_blobs = basis_blobs(project_id, carry.basis_run_ids, paths)
 
@@ -693,15 +708,18 @@ defmodule Tuist.Tests.Coverage.Reported do
     now = if in_basis == [], do: %{}, else: GitHistory.blobs_at(carry.repository_id, sha, in_basis)
 
     kept =
-      for path <- in_basis, basis_blobs[path] not in [nil, ""], now[path] == basis_blobs[path], into: %{} do
-        {path, {carry.basis_run_ids, true}}
+      for path <- in_basis,
+          basis_blobs[path] not in [nil, ""] and now[path] == basis_blobs[path],
+          not MapSet.member?(carry.earlier_paths, path),
+          into: %{} do
+        {path, {carry.basis_run_ids, :basis}}
       end
 
     nearest =
       for {run, paths} <- nearest_runs |> Map.take(rest) |> Enum.group_by(&elem(&1, 1), &elem(&1, 0)),
           path <- product_paths(project_id, run, paths),
           into: %{},
-          do: {path, {[run], false}}
+          do: {path, {[run], nil}}
 
     kept |> Map.merge(nearest) |> Map.merge(earlier_sources(project_id, sha, paths -- Map.keys(kept), carry))
   end
@@ -715,7 +733,7 @@ defmodule Tuist.Tests.Coverage.Reported do
 
     for %{path: path, run: run} <- newest_reports(project_id, Enum.map(carry.earlier_run_ids, &%{test_run_id: &1}), blobs),
         into: %{},
-        do: {path, {[run.test_run_id], true}}
+        do: {path, {[run.test_run_id], :earlier}}
   end
 
   defp basis_blobs(_project_id, [], _paths), do: %{}
@@ -764,7 +782,8 @@ defmodule Tuist.Tests.Coverage.Reported do
            %{
              carried_lines: lines |> Map.get(path, []) |> Evidence.range_lines(),
              source_run_ids: Map.get(file, :source_run_ids, []),
-             from_basis: Map.get(file, :from_basis, false)
+             from_basis: Map.get(file, :from_basis, false),
+             from_earlier: Map.get(file, :from_earlier, false)
            }}
         end)
 
@@ -787,7 +806,8 @@ defmodule Tuist.Tests.Coverage.Reported do
         %{
           carried_lines: Evidence.range_lines(ranges),
           source_run_ids: Map.get(file, :source_run_ids, []),
-          from_basis: Map.get(file, :from_basis, false)
+          from_basis: Map.get(file, :from_basis, false),
+          from_earlier: Map.get(file, :from_earlier, false)
         }
 
       _ ->
@@ -946,22 +966,26 @@ defmodule Tuist.Tests.Coverage.Reported do
   end
 
   # The tests of the skipped targets the baseline can't list, by target, from
-  # the pull request's newest earlier run that executed the target under the
+  # the pull request's newest earlier run that built the target under the
   # hash it was skipped with: the hash covers the target's test files, so it
   # holds the same tests. They are those the run executed and those its
   # coverage-based test selection skipped; a run whose caller left out some of
   # the target's tests, or whose decision isn't stored, can't tell them all.
+  # A run that executed none of them has to say so (`ran_none?/3`).
   defp earlier_inventory(%{earlier: []}, _modules, _skipped_in, _hashes), do: %{}
   defp earlier_inventory(_context, [], _skipped_in, _hashes), do: %{}
 
   defp earlier_inventory(%{project: project, earlier: runs}, modules, skipped_in, hashes) do
     run_ids = Enum.map(runs, & &1.test_run_id)
     executed = run_ids |> run_modules(modules) |> MapSet.new()
+    passed = passed_runs(project.id, run_ids)
+    by_id = Map.new(runs, &{&1.test_run_id, &1})
 
     built =
       for %{hit: hit} = target <- Xcode.selective_testing_hashes(project.id, run_ids),
           hit not in ["local", "remote"] and target.hash == hashes[target.name],
-          MapSet.member?(executed, {target.test_run_id, target.name}),
+          MapSet.member?(executed, {target.test_run_id, target.name}) or
+            ran_none?(by_id[target.test_run_id], target.name, passed),
           into: MapSet.new(),
           do: {target.test_run_id, target.name}
 
@@ -972,6 +996,14 @@ defmodule Tuist.Tests.Coverage.Reported do
       tests = Enum.filter(run_tests(project.id, run.test_run_id, [module]), &MapSet.member?(ran, &1.test_case_id))
       {module, Enum.uniq_by(tests ++ Enum.filter(skipped, &(&1.module_name == module)), & &1.test_case_id)}
     end
+  end
+
+  # Whether a run that built a target and recorded no test of it had none to
+  # run: it passed, since a bundle that crashed at launch records none either,
+  # and its caller didn't leave the target out.
+  defp ran_none?(run, module, passed) do
+    MapSet.member?(passed, run.test_run_id) and run.only_test_identifiers == [] and
+      module not in named_targets(run.skip_test_identifiers)
   end
 
   # The run with the tests its selection skipped, when it says every test of
@@ -1542,10 +1574,10 @@ defmodule Tuist.Tests.Coverage.Reported do
   # executed it with (`Xcode.skipped_unchanged/3`): the same targets would run
   # the same code again, what ran outside any test included.
   # Returns the files and the gap files and their reasons.
-  defp add_unbuilt_files(files, _context, nil, _basis_carried), do: {files, 0, []}
-  defp add_unbuilt_files(files, _context, [], _basis_carried), do: {files, 1, [:unbuilt_file_unknown]}
+  defp add_unbuilt_files(files, _context, nil, _basis_carried, _carry), do: {files, 0, []}
+  defp add_unbuilt_files(files, _context, [], _basis_carried, _carry), do: {files, 1, [:unbuilt_file_unknown]}
 
-  defp add_unbuilt_files(files, context, basis_runs, basis_carried) do
+  defp add_unbuilt_files(files, context, basis_runs, basis_carried, carry) do
     basis_run_ids = Enum.map(basis_runs, & &1.test_run_id)
     skip? = &(Map.has_key?(context.observed, &1) or ExcludedPaths.excluded?(context.excluded, &1))
 
@@ -1553,9 +1585,10 @@ defmodule Tuist.Tests.Coverage.Reported do
       context.project.id
       |> unbuilt_files(context.repository_id, context.sha, basis_run_ids, skip?)
       |> with_earlier_files(context, basis_runs, skip?)
-      |> Enum.map(fn {file, state} -> {file, state, basis_lines(file, files, basis_carried)} end)
+      |> with_lines(context, files, basis_carried, carry)
 
     unchanged = unchanged_since(context, unbuilt, basis_runs)
+    {unbuilt, unchanged} = with_unchanged_earlier_files(unbuilt, unchanged, context, files, carry)
 
     unbuilt
     |> Enum.reduce({files, 0, []}, fn
@@ -1570,7 +1603,8 @@ defmodule Tuist.Tests.Coverage.Reported do
 
       {file, :kept, {carried, with_basis}}, {files, gaps, reasons} ->
         run = Map.get(file, :run)
-        gap? = carried < file.covered_lines and not unchanged[run && run.test_run_id].(file.targets)
+        short? = short?(file, {carried, with_basis})
+        gap? = short? and not unchanged[run && run.test_run_id].(file.targets)
 
         files =
           Map.put(files, file.path, %{
@@ -1579,7 +1613,7 @@ defmodule Tuist.Tests.Coverage.Reported do
             from_basis: true,
             from_earlier: not is_nil(run),
             targets: file.targets,
-            covered_lines: if(carried < file.covered_lines and not gap?, do: with_basis, else: carried),
+            covered_lines: if(short? and not gap?, do: with_basis, else: carried),
             executable_lines: file.executable_lines
           })
 
@@ -1590,14 +1624,52 @@ defmodule Tuist.Tests.Coverage.Reported do
     |> then(fn {files, gaps, reasons} -> {files, gaps, Enum.uniq(reasons)} end)
   end
 
-  # `skipped_unchanged/2` of each run short files were read from, nil for the
-  # basis runs. The targets are read only when some file is short.
-  defp unchanged_since(context, unbuilt, basis_runs) do
-    runs = for {file, :kept, {carried, _}} <- unbuilt, carried < file.covered_lines, uniq: true, do: Map.get(file, :run)
+  # Whether what an unbuilt file's source covered in it was not all carried.
+  defp short?(%{run: _run}, {carried, with_run}), do: carried < with_run
+  defp short?(file, {carried, _with_basis}), do: carried < file.covered_lines
 
-    Map.new(runs, fn run ->
-      {run && run.test_run_id, skipped_unchanged(context, if(run, do: [run], else: basis_runs))}
+  # Whether the targets that reach a file are unchanged since each run short
+  # files were read from, nil for the basis runs. The targets are read only
+  # when some file is short.
+  defp unchanged_since(context, unbuilt, basis_runs) do
+    runs = for {file, :kept, lines} <- unbuilt, short?(file, lines), uniq: true, do: Map.get(file, :run)
+
+    Map.new(runs, fn
+      nil -> {nil, skipped_unchanged(context, basis_runs)}
+      run -> {run.test_run_id, unchanged_since_run(context, run)}
     end)
+  end
+
+  # A file unchanged since the basis runs is still short of what they covered
+  # when the pull request changed a target that reaches it. The newest earlier
+  # push that compiled it ran that target as it is now, so the file is read
+  # from it instead, as one the pull request changed is.
+  defp with_unchanged_earlier_files(unbuilt, unchanged, %{earlier: []}, _files, _carry), do: {unbuilt, unchanged}
+
+  defp with_unchanged_earlier_files(unbuilt, unchanged, context, files, carry) do
+    gaps =
+      for {file, :kept, lines} <- unbuilt,
+          not is_map_key(file, :run),
+          short?(file, lines) and not unchanged[nil].(file.targets),
+          into: %{},
+          do: {file.path, file.git_blob_id}
+
+    reports = newest_reports(context.project.id, context.earlier, gaps)
+
+    unchanged =
+      for %{run: run} <- Enum.uniq_by(reports, & &1.run.test_run_id),
+          not is_map_key(unchanged, run.test_run_id),
+          into: unchanged,
+          do: {run.test_run_id, unchanged_since_run(context, run)}
+
+    earlier =
+      reports
+      |> Enum.filter(&unchanged[&1.run.test_run_id].(&1.targets))
+      |> Enum.map(&{&1, :kept})
+      |> with_lines(context, files, %{}, carry)
+      |> Map.new(fn {file, _state, _lines} = kept -> {file.path, kept} end)
+
+    {Enum.map(unbuilt, fn {file, _state, _lines} = own -> Map.get(earlier, file.path, own) end), unchanged}
   end
 
   # The unbuilt files with those only an earlier push of the pull request
@@ -1677,34 +1749,96 @@ defmodule Tuist.Tests.Coverage.Reported do
     end)
   end
 
-  # How many of an unbuilt file's lines were carried, and how many are with
-  # those the basis runs covered. Rows without lines hold only counts, which
-  # cap the source's, as they do for a file read from an earlier push: the
-  # basis runs' rows are of another version of it.
-  defp basis_lines(file, files, basis_carried) do
-    case if(is_map_key(file, :run), do: nil, else: basis_carried[file.path]) do
-      nil ->
-        carried = min(Map.get(files, file.path, %{covered_lines: 0}).covered_lines, file.executable_lines)
-        {carried, max(carried, file.covered_lines)}
+  # The unbuilt files, each with how many of its lines were carried, and how
+  # many are with those the runs it is read from covered. Rows without lines
+  # hold only counts, which cap the source's.
+  defp with_lines(unbuilt, context, files, basis_carried, carry) do
+    earlier_carried = earlier_carried(context.project.id, for({%{run: _} = file, :kept} <- unbuilt, do: file), carry)
 
-      lines ->
-        lines
-    end
+    Enum.map(unbuilt, fn {file, state} ->
+      counted =
+        if is_map_key(file, :run),
+          do: earlier_carried[{file.run.test_run_id, file.path}],
+          else: basis_carried[file.path]
+
+      {file, state, counted || counts(file, files)}
+    end)
+  end
+
+  defp counts(file, files) do
+    carried = min(Map.get(files, file.path, %{covered_lines: 0}).covered_lines, file.executable_lines)
+    {carried, max(carried, file.covered_lines)}
+  end
+
+  # What `add_carried_lines/4` counts among the basis runs' lines, among those
+  # of the earlier push's run each of the files is read from, by run and path.
+  # The run may have skipped tests that cover other lines than those it ran,
+  # so the counts alone don't tell how many lines both cover.
+  defp earlier_carried(_project_id, [], _carry), do: %{}
+
+  defp earlier_carried(project_id, files, %{plan: plan, excluded: excluded}) do
+    for {run, files} <- Enum.group_by(files, & &1.run.test_run_id),
+        paths <- files |> Enum.map(& &1.path) |> Enum.chunk_every(@paths_chunk),
+        [path, carried, with_run] <- earlier_carried_rows(project_id, run, paths, plan, excluded),
+        into: %{},
+        do: {{run, path}, {carried, with_run}}
+  end
+
+  defp earlier_carried_rows(project_id, run, paths, plan, excluded) do
+    {carried, params} =
+      if plan == [],
+        do: {"SELECT '' AS path, emptyArrayUInt32() AS lines WHERE 0", %{}},
+        else: Carry.lines_sql(project_id, plan, paths: paths, excluded: excluded)
+
+    reported = Coverage.inline_sql(Coverage.report_files_for_runs(project_id, [run]))
+
+    """
+    SELECT r.path, length(arrayIntersect(c.lines, r.executable)),
+      length(arrayDistinct(arrayConcat(r.covered, arrayIntersect(c.lines, r.executable))))
+    FROM (
+      SELECT path, groupUniqArrayArray(line_numbers) AS executable,
+        groupUniqArrayArray(arrayFilter((l, c) -> c > 0, line_numbers, execution_counts)) AS covered
+      FROM (#{reported}) WHERE NOT is_test AND path IN {earlier_paths:Array(String)}
+      GROUP BY path HAVING notEmpty(executable)
+    ) AS r
+    LEFT JOIN (
+      SELECT path, arrayDistinct(groupArrayArray(lines)) AS lines FROM (#{carried}) GROUP BY path
+    ) AS c ON c.path = r.path
+    SETTINGS join_use_nulls = 0
+    """
+    |> Storage.query!(Map.put(params, :earlier_paths, paths), repo: ClickHouseRepo, timeout: @carry_timeout)
+    |> Map.fetch!(:rows)
   end
 
   # Nothing holds across a tracked-file change, as for the tests' own lines.
-  defp skipped_unchanged(context, [%{git_commit_sha: basis} | _] = basis_runs) do
-    schemes = Map.new(context.scope_runs, &{&1.test_run_id, &1.scheme})
-    hits = Enum.map(context.hits, &{schemes[&1.test_run_id], &1.name, &1.hash})
+  defp skipped_unchanged(context, basis_runs) do
+    hits = scheme_hits(context)
 
-    same_tracked? =
-      hits != [] and context.tracked_digest != "mixed" and
-        tracked_digest(context.project, basis_runs, context.tracked) == context.tracked_digest and
-        commit_validity(context, basis) == :ok
-
-    if same_tracked?,
+    if same_tracked?(context, basis_runs, hits),
       do: Xcode.skipped_unchanged(context.project.id, basis_runs, hits),
       else: fn _targets -> false end
+  end
+
+  defp unchanged_since_run(context, run) do
+    hits = scheme_hits(context)
+
+    if same_tracked?(context, [run], hits) do
+      passed = passed_runs(context.project.id, [run.test_run_id])
+      Xcode.unchanged_since_run(context.project.id, run, hits, &ran_none?(run, &1, passed))
+    else
+      fn _targets -> false end
+    end
+  end
+
+  defp scheme_hits(context) do
+    schemes = Map.new(context.scope_runs, &{&1.test_run_id, &1.scheme})
+    Enum.map(context.hits, &{schemes[&1.test_run_id], &1.name, &1.hash})
+  end
+
+  defp same_tracked?(context, [%{git_commit_sha: sha} | _] = runs, hits) do
+    hits != [] and context.tracked_digest != "mixed" and
+      tracked_digest(context.project, runs, context.tracked) == context.tracked_digest and
+      commit_validity(context, sha) == :ok
   end
 
   # The files the basis runs counted that `skip?` does not rule out, each with

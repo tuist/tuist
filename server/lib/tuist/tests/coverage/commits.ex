@@ -2052,7 +2052,8 @@ defmodule Tuist.Tests.Coverage.Commits do
   # Nothing at the commit executed a file it did not compile. Only an exact
   # figure has a carried file, so one short of what the nearest measured
   # ancestor covered in it was kept whole by its test targets' hashes
-  # (`Reported`'s unbuilt files), and that ancestor's lines count too.
+  # (`Reported`'s unbuilt files), and that ancestor's lines count too. So do
+  # those of an earlier push of the pull request the file is read from.
   defp unbuilt_detail(project_id, path, carried) do
     rows = file_rows(project_id, carried.source_run_ids, path)
 
@@ -2063,9 +2064,10 @@ defmodule Tuist.Tests.Coverage.Commits do
     carried_count = Enum.count(carried.carried_lines, &MapSet.member?(executable, &1))
 
     carried =
-      if Map.get(carried, :from_basis, false) and carried_count < length(covered),
-        do: %{carried | carried_lines: Enum.uniq(carried.carried_lines ++ covered)},
-        else: carried
+      if Map.get(carried, :from_earlier, false) or
+           (Map.get(carried, :from_basis, false) and carried_count < length(covered)),
+         do: %{carried | carried_lines: Enum.uniq(carried.carried_lines ++ covered)},
+         else: carried
 
     rows
     |> Enum.map(&%{&1 | execution_counts: Enum.map(&1.execution_counts, fn _ -> 0 end), covered_lines: 0})
