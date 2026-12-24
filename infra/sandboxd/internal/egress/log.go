@@ -8,7 +8,7 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
-// MaxLogRecords bounds the distinct records the node holds between two
+// MaxLogRecords bounds the records the node holds between two
 // drains, across its sandboxes; more are counted as dropped.
 const MaxLogRecords = 20000
 
@@ -16,11 +16,29 @@ const MaxLogRecords = 20000
 // looks up endless names loses its own records before its neighbors'.
 const MaxSandboxLogRecords = 1000
 
-// Log sums restricted guests' lookups and new connections by namespace,
-// destination and verdict until Drain takes them.
+// MaxSandboxLogSingles is how many records a sandbox gets before its repeats
+// are summed, and MaxLogSingles how many the node holds before every
+// sandbox's are: the rest of the bounds above is left for destinations not
+// yet seen, so a busy guest's repeats don't push them out.
+const (
+	MaxSandboxLogSingles = MaxSandboxLogRecords / 2
+	MaxLogSingles        = MaxLogRecords / 2
+)
+
+// lookupWindow joins a resolver's questions for one name, such as its A and
+// AAAA lookups, into one record.
+const lookupWindow = time.Second
+
+// Log holds restricted guests' lookups and new connections, a record each,
+// until Drain takes them. Past MaxSandboxLogSingles or MaxLogSingles it sums
+// them by namespace, destination and verdict.
 type Log struct {
 	mu      sync.Mutex
-	records map[logKey]*protocol.EgressRecord
+	records []*protocol.EgressRecord
+	// owners is the namespace of each of records.
+	owners []string
+	// latest is each destination's last record, which repeats are summed into.
+	latest  map[logKey]*protocol.EgressRecord
 	held    map[string]int
 	dropped map[string]int64
 	now     func() time.Time
@@ -50,15 +68,21 @@ func (l *Log) Record(ns string, r protocol.EgressRecord, addr netip.Addr) {
 	key := logKey{ns: ns, kind: r.Kind, host: r.Host, addr: addr, port: r.Port, protocol: r.Protocol, verdict: r.Verdict}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.records == nil {
-		l.records = map[logKey]*protocol.EgressRecord{}
+	if l.latest == nil {
+		l.latest = map[logKey]*protocol.EgressRecord{}
 		l.held = map[string]int{}
 		l.dropped = map[string]int64{}
 	}
-	if rec, ok := l.records[key]; ok {
-		rec.Count++
-		rec.LastSeenMs = now.UnixMilli()
-		return
+	if rec, ok := l.latest[key]; ok {
+		full := len(l.records) >= MaxLogSingles || l.held[ns] >= MaxSandboxLogSingles
+		// Never two records of one destination in the same millisecond, which
+		// a reader could not tell apart.
+		sameLookup := r.Kind == protocol.EgressDNS && now.UnixMilli()-rec.FirstSeenMs < lookupWindow.Milliseconds()
+		if full || sameLookup || rec.LastSeenMs >= now.UnixMilli() {
+			rec.Count++
+			rec.LastSeenMs = max(rec.LastSeenMs, now.UnixMilli())
+			return
+		}
 	}
 	if len(l.records) >= MaxLogRecords || l.held[ns] >= MaxSandboxLogRecords {
 		l.dropped[ns]++
@@ -71,19 +95,21 @@ func (l *Log) Record(ns string, r protocol.EgressRecord, addr netip.Addr) {
 	if addr.IsValid() {
 		r.Addr = addr.String()
 	}
-	l.records[key] = &r
+	l.records = append(l.records, &r)
+	l.owners = append(l.owners, ns)
+	l.latest[key] = &r
 }
 
 // Drain returns the records and how many were dropped, both by namespace,
 // and starts over.
 func (l *Log) Drain() (map[string][]protocol.EgressRecord, map[string]int64) {
 	l.mu.Lock()
-	records, dropped := l.records, l.dropped
-	l.records, l.held, l.dropped = nil, nil, nil
+	records, owners, dropped := l.records, l.owners, l.dropped
+	l.records, l.owners, l.latest, l.held, l.dropped = nil, nil, nil, nil, nil
 	l.mu.Unlock()
 	byNS := map[string][]protocol.EgressRecord{}
-	for key, rec := range records {
-		byNS[key.ns] = append(byNS[key.ns], *rec)
+	for i, rec := range records {
+		byNS[owners[i]] = append(byNS[owners[i]], *rec)
 	}
 	return byNS, dropped
 }

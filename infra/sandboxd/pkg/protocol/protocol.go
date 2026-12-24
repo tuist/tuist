@@ -519,7 +519,7 @@ const (
 )
 
 // EgressLog is a FrameEgressLog: per sandbox, what its guest looked up and
-// connected to, summed by destination and verdict.
+// connected to.
 type EgressLog struct {
 	Type      string             `json:"type"`
 	Sandboxes []EgressLogSandbox `json:"sandboxes"`
@@ -534,8 +534,9 @@ type EgressLogSandbox struct {
 	Dropped int64 `json:"dropped,omitempty"`
 }
 
-// EgressRecord sums one kind of traffic to one destination with one
-// verdict. A "dns" record counts lookups of Host; a "connection" record
+// EgressRecord is one lookup or new connection, or, from a busy guest and
+// from daemons that predate single records, several to one destination with
+// one verdict. A "dns" record counts lookups of Host; a "connection" record
 // counts new connections to Addr:Port over Protocol ("tcp", "udp" or
 // "icmp"), with Host the name the guest last resolved Addr from, if any.
 type EgressRecord struct {

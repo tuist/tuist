@@ -555,8 +555,10 @@ memory.
 each new connection with `NFLOG` group 37 (prefix = verdict, 64 bytes copied,
 at most 20 a second per rule): the daemon reads each restricted netns's group
 on its own netlink socket (`network/egress_linux.go`) and names the address
-from the filter's last answer for it. `egress.Log` sums both by sandbox,
-destination and verdict (at most 20,000 records, 1,000 of them one
+from the filter's last answer for it. `egress.Log` keeps a record of each
+(questions for one name within a second are one lookup) and, past 500
+records of a sandbox or 10,000 of the node, sums repeats by destination and
+verdict (at most 20,000 records, 1,000 of them one
 sandbox's so a guest looking up endless names loses only its own; the rest
 counted as `dropped`, per sandbox and in total), and every 15 s the client sends them as an `egress_log` frame
 (`protocol.EgressLog`) and starts over. A frame that fails to send is lost.

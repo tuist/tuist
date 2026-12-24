@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -348,33 +349,71 @@ func TestResolvedIsWhatTheGuestHoldsAndFitsAnArchiveHeader(t *testing.T) {
 	}
 }
 
-func TestLogSumsByDestinationAndBoundsItsRecords(t *testing.T) {
-	l := &Log{}
+func TestLogKeepsEachAttemptUntilAGuestIsBusy(t *testing.T) {
+	at := time.UnixMilli(1_800_000_000_000)
+	l := &Log{now: func() time.Time { return at }}
 	dst := netip.MustParseAddr("203.0.113.7")
-	for range 3 {
-		l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Port: 443, Protocol: "tcp", Verdict: protocol.EgressDenied}, dst)
+	connect := func(port int) {
+		l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Port: port, Protocol: "tcp", Verdict: protocol.EgressDenied}, dst)
 	}
-	l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Port: 80, Protocol: "tcp", Verdict: protocol.EgressDenied}, dst)
+	resolve := func() {
+		l.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressDNS, Host: "a.test", Verdict: protocol.EgressDenied}, netip.Addr{})
+	}
+	// Connections a millisecond apart are two records. The A and AAAA
+	// questions of one lookup are one, and a lookup a second later another.
+	connect(443)
+	resolve()
+	at = at.Add(time.Millisecond)
+	connect(443)
+	resolve()
+	at = at.Add(time.Second)
+	resolve()
 	byNS, dropped := l.Drain()
-	if len(dropped) != 0 || len(byNS["sbx-a"]) != 2 {
+	var counts []int64
+	for _, r := range byNS["sbx-a"] {
+		counts = append(counts, r.Count)
+	}
+	if len(dropped) != 0 || !slices.Equal(counts, []int64{1, 2, 1, 1}) {
 		t.Fatalf("drained %v, dropped %v", byNS, dropped)
 	}
+
+	// A busy guest's repeats are summed, leaving room for a new destination.
+	for range 5000 {
+		at = at.Add(time.Millisecond)
+		connect(443)
+	}
+	connect(80)
+	byNS, dropped = l.Drain()
+	total := int64(0)
 	for _, r := range byNS["sbx-a"] {
-		if want := map[int]int64{443: 3, 80: 1}[r.Port]; r.Count != want || r.Addr != "203.0.113.7" {
-			t.Fatalf("record %+v, want count %d", r, want)
-		}
+		total += r.Count
+	}
+	records := byNS["sbx-a"]
+	if len(dropped) != 0 || len(records) != MaxSandboxLogSingles+1 || total != 5001 || records[len(records)-1].Port != 80 {
+		t.Fatalf("%d records of %d attempts, dropped %v", len(records), total, dropped)
+	}
+	if last := records[len(records)-2]; last.LastSeenMs != at.UnixMilli() {
+		t.Fatalf("the summed record ends at %d, want %d", last.LastSeenMs, at.UnixMilli())
+	}
+}
+
+func TestLogBoundsItsRecords(t *testing.T) {
+	l := &Log{}
+	lookup := func(ns string, i int) {
+		l.Record(ns, protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
+	}
+	lookup("sbx-a", 0)
+	if byNS, _ := l.Drain(); len(byNS["sbx-a"]) != 1 {
+		t.Fatalf("drained %v", byNS)
 	}
 	if again, _ := l.Drain(); len(again) != 0 {
 		t.Fatalf("a drain starts over, got %v", again)
-	}
-	lookup := func(ns string, i int) {
-		l.Record(ns, protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
 	}
 	// The node's bound, reached by many sandboxes under their own.
 	for i := range MaxLogRecords + 5 {
 		lookup(fmt.Sprintf("sbx-%d", i%(2*MaxLogRecords/MaxSandboxLogRecords)), i)
 	}
-	byNS, dropped = l.Drain()
+	byNS, dropped := l.Drain()
 	kept, lost := 0, int64(0)
 	for _, records := range byNS {
 		kept += len(records)
