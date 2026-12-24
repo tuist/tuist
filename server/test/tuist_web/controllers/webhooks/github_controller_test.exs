@@ -1774,10 +1774,8 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       {:ok, _} = Gates.update_policy(project, %{approval_policy: :selected})
       Repo.insert!(%Approver{project_id: project.id, github_handle: "lead", github_id: "1"})
 
-      check =
-        project
-        |> Gates.ensure_check("head", "head")
-        |> Gates.update_check(%{github_check_run_id: 77, conclusion: "action_required"})
+      {:ok, check} = Gates.ensure_check(project, "head", "head")
+      check = Gates.update_check(check, %{github_check_run_id: 77, conclusion: "action_required"})
 
       press = fn installation, repository, sender ->
         %{

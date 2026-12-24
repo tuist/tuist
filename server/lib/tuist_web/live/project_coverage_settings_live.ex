@@ -15,6 +15,8 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
   alias Tuist.Tests.Coverage.Gates.Rule
   alias TuistWeb.Helpers.OpenGraph
 
+  require Logger
+
   @fields [:module, :patch_minimum_lines | Rule.thresholds()]
 
   @impl true
@@ -56,6 +58,7 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
   def handle_event("toggle_gate", %{"checked" => checked}, %{assigns: %{selected_project: project}} = socket)
       when is_boolean(checked) do
     {:ok, policy} = Gates.update_policy(project, %{enabled: checked})
+    log_change(socket, "gate turned #{if policy.enabled, do: "on", else: "off"}")
     {:noreply, assign(socket, enabled: policy.enabled, check_name: Gates.check_name(project))}
   end
 
@@ -89,7 +92,8 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
     attrs = if socket.assigns.rule_target == :project, do: %{attrs | "module" => ""}, else: attrs
 
     with :ok <- validate_target(socket.assigns.rule_target, attrs),
-         {:ok, _rule} <- write_rule(project, socket.assigns.edited_rule, attrs) do
+         {:ok, rule} <- write_rule(project, socket.assigns.edited_rule, attrs) do
+      log_change(socket, "rule set to #{rule_text(rule)} (was #{rule_text(socket.assigns.edited_rule)})")
       {:noreply, socket |> assign(:rules, Gates.list_rules(project)) |> close_rule_modal()}
     else
       {:error, errors} -> {:noreply, assign(socket, rule_form: form, rule_errors: error_messages(errors, socket))}
@@ -97,13 +101,18 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
   end
 
   def handle_event("delete_rule", %{"id" => id}, %{assigns: %{selected_project: project}} = socket) do
-    if rule = find_rule(socket, id), do: Gates.delete_rule(rule)
+    if rule = find_rule(socket, id) do
+      {:ok, _rule} = Gates.delete_rule(rule)
+      log_change(socket, "rule #{rule_text(rule)} deleted")
+    end
+
     {:noreply, assign(socket, :rules, Gates.list_rules(project))}
   end
 
   def handle_event("select_approval_policy", %{"policy" => policy}, %{assigns: %{selected_project: project}} = socket)
       when policy in ["everyone", "selected"] do
     {:ok, policy} = Gates.update_policy(project, %{approval_policy: policy})
+    log_change(socket, "approval policy set to #{policy.approval_policy}")
     {:noreply, assign(socket, :approval_policy, policy.approval_policy)}
   end
 
@@ -121,7 +130,8 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
 
   def handle_event("add_approver", _params, %{assigns: %{selected_project: project}} = socket) do
     case Gates.add_approver(project, socket.assigns.approver_handle) do
-      {:ok, _approver} ->
+      {:ok, approver} ->
+        log_change(socket, "approver #{approver.github_handle} (GitHub id #{approver.github_id}) added")
         {:noreply, socket |> assign(:approvers, Gates.list_approvers(project)) |> close_approver_modal()}
 
       # Keeps the modal open so the message lands next to the field it is about.
@@ -131,9 +141,22 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
   end
 
   def handle_event("delete_approver", %{"id" => id}, %{assigns: %{selected_project: project}} = socket) do
-    Gates.delete_approver(project, id)
+    approver = Enum.find(socket.assigns.approvers, &(&1.id == id))
+    :ok = Gates.delete_approver(project, id)
+
+    if approver do
+      log_change(socket, "approver #{approver.github_handle} (GitHub id #{approver.github_id}) removed")
+    end
+
     {:noreply, assign(socket, :approvers, Gates.list_approvers(project))}
   end
+
+  # The gate decides what may merge, so who changed it is recorded.
+  defp log_change(%{assigns: %{selected_project: project, current_user: user}}, change),
+    do: Logger.info("coverage gates: #{change} in project #{project.id} by user #{user.id}")
+
+  defp rule_text(%Rule{id: nil}), do: "none"
+  defp rule_text(rule), do: inspect(Map.take(rule, @fields))
 
   defp close_approver_modal(socket) do
     socket

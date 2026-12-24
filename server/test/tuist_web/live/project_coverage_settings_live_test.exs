@@ -3,6 +3,7 @@ defmodule TuistWeb.ProjectCoverageSettingsLiveTest do
   use TuistTestSupport.Cases.LiveCase
   use TuistTestSupport.Cases.StubCase, dashboard_project: true
 
+  import ExUnit.CaptureLog
   import Mimic
   import Phoenix.LiveViewTest
 
@@ -70,6 +71,35 @@ defmodule TuistWeb.ProjectCoverageSettingsLiveTest do
     render_hook(lv, "toggle_gate", %{"checked" => true})
     assert Gates.enabled?(project)
     assert has_element?(lv, "#coverage-rules-table")
+  end
+
+  test "logs who changed the gate", %{lv: lv, project: project, user: user} do
+    Logger.put_module_level(TuistWeb.ProjectCoverageSettingsLive, :info)
+    on_exit(fn -> Logger.delete_module_level(TuistWeb.ProjectCoverageSettingsLive) end)
+    stub(VCS, :get_user_by_username, fn _params -> {:ok, %VCS.User{id: "583231", username: "octocat"}} end)
+
+    log =
+      capture_log([level: :info], fn ->
+        render_hook(lv, "open_rule_modal", %{})
+        render_hook(lv, "save_rule", %{"total_minimum_fail" => "75"})
+        [%{id: id}] = Gates.list_rules(project)
+        render_hook(lv, "open_rule_modal", %{"id" => id})
+        render_hook(lv, "save_rule", %{"total_minimum_fail" => "10"})
+        render_hook(lv, "delete_rule", %{"id" => id})
+        render_hook(lv, "select_approval_policy", %{"policy" => "selected"})
+        render_hook(lv, "update_approver_handle", %{"value" => "octocat"})
+        render_hook(lv, "add_approver", %{})
+        [%{id: approver_id}] = Gates.list_approvers(project)
+        render_hook(lv, "delete_approver", %{"id" => approver_id})
+        render_hook(lv, "toggle_gate", %{"checked" => false})
+      end)
+
+    assert log =~ ~r/rule set to .*total_minimum_fail: 10.0.* \(was .*total_minimum_fail: 75.0/
+    assert log =~ ~r/rule .*total_minimum_fail: 10.0.* deleted/
+    assert log =~ "approval policy set to selected"
+    assert log =~ "approver octocat (GitHub id 583231) added"
+    assert log =~ "approver octocat (GitHub id 583231) removed"
+    assert log =~ "gate turned off in project #{project.id} by user #{user.id}"
   end
 
   test "adds an approver, and keeps an unknown username next to its error", %{lv: lv, project: project} do

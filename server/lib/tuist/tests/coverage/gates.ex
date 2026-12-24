@@ -488,17 +488,26 @@ defmodule Tuist.Tests.Coverage.Gates do
 
   @doc """
   The head commit's check, created on first use. Another commit measured for
-  the same head (a merge checkout made again) keeps its acceptance.
+  the same head (a merge checkout made again) takes the check over, keeping
+  its acceptance, only until a rule was decided on it. A decided result then
+  changes only with the commit it was decided on, so no other commit can
+  clear a failure.
   """
   def ensure_check(%Project{id: project_id} = project, head_sha, measured_sha) do
+    take_over =
+      from(c in Check,
+        where: is_nil(c.evaluated_at) or c.measured_sha == ^measured_sha,
+        update: [set: [measured_sha: ^measured_sha, updated_at: ^DateTime.utc_now(:second)]]
+      )
+
     %Check{}
     |> Check.changeset(%{project_id: project_id, head_sha: head_sha, measured_sha: measured_sha})
-    |> Repo.insert!(
-      on_conflict: {:replace, [:measured_sha, :updated_at]},
-      conflict_target: [:project_id, :head_sha]
-    )
+    |> Repo.insert!(on_conflict: take_over, conflict_target: [:project_id, :head_sha], allow_stale: true)
 
-    get_check(project, head_sha)
+    case get_check(project, head_sha) do
+      %Check{measured_sha: ^measured_sha} = check -> {:ok, check}
+      _ -> {:error, :decided}
+    end
   end
 
   @doc "Drops the checks last updated before `cutoff`."

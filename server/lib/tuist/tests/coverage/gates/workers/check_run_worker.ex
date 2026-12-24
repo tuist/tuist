@@ -77,16 +77,17 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
     rules = Gates.active_rules(project)
     summary = Commits.summary(project.id, sha)
 
-    with {:ok, head} <- pull_request_head(project, sha, summary) do
+    with {:ok, head} <- pull_request_head(project, sha, summary, Run.number(job)) do
       cond do
         # The gate or its rules were turned off after the check was created.
         rules == [] ->
-          if Gates.get_check(project, head.sha),
+          # True of the check whichever commit it reports.
+          if check = Gates.get_check(project, head.sha),
             do:
               post(
                 project,
                 head,
-                sha,
+                check.measured_sha,
                 completed("neutral", "Coverage gate off", "This project has no coverage rules turned on.")
               ),
             else: :ok
@@ -168,7 +169,13 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
     do: %{status: "completed", conclusion: conclusion, output: %{title: title, summary: summary}}
 
   defp post(project, head, sha, report, decided? \\ false) do
-    check = Gates.ensure_check(project, head.sha, sha)
+    case Gates.ensure_check(project, head.sha, sha) do
+      {:ok, check} -> publish(project, head, check, report, decided?)
+      {:error, :decided} -> {:cancel, "Another commit's coverage already decided the check"}
+    end
+  end
+
+  defp publish(project, head, check, report, decided?) do
     url = Environment.app_url(path: "/#{project.account.name}/#{project.name}/tests/coverage/pulls/#{head.number}")
 
     params =
@@ -226,15 +233,17 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
   # The pull request's head commit, which its checks go on. A job on GitHub's
   # merge ref measures a merge commit GitHub made, "Merge <head> into <base>".
   # The message tells it from a head that is itself a merge, such as the base
-  # branch merged into the pull request's.
-  defp pull_request_head(project, sha, summary) do
+  # branch merged into the pull request's, but anyone can write one, so GitHub
+  # has to name the commit as the pull request's merge too.
+  defp pull_request_head(project, sha, summary, run) do
+    number = if summary, do: summary.pull_request_number, else: 0
+
     case Client.get_git_commit(Map.put(repository(project), :sha, sha)) do
       {:ok, commit} ->
-        head_sha = merged_head(commit) || sha
-
-        case summary do
-          %{pull_request_number: number} when number > 0 -> {:ok, %{sha: head_sha, number: number}}
-          _ -> open_pull_request(project, head_sha)
+        case merged_head(commit) do
+          nil when number > 0 -> {:ok, %{sha: sha, number: number}}
+          nil -> open_pull_request(project, sha)
+          head_sha -> merge_head(project, sha, head_sha, number, run)
         end
 
       error ->
@@ -246,6 +255,45 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorker do
     do: if(String.starts_with?(message, "Merge #{head} into #{base}"), do: head)
 
   defp merged_head(_commit), do: nil
+
+  # A check that already reports the merge was verified when it was created.
+  # GitHub replaces a pull request's merge commit in time, and an acceptance
+  # can come after that.
+  defp merge_head(project, sha, head_sha, number, run) do
+    check = Gates.get_check(project, head_sha)
+    recorded? = not is_nil(check) and check.measured_sha == sha
+
+    with {:ok, pulls} <- merge_candidates(project, head_sha, number) do
+      pulls = Enum.filter(pulls, &(&1["head"]["sha"] == head_sha))
+
+      cond do
+        pull = Enum.find(pulls, &(recorded? or &1["merge_commit_sha"] == sha)) ->
+          {:ok, %{sha: head_sha, number: pull["number"]}}
+
+        # GitHub is still making the merge commit.
+        run < @grace_runs and Enum.any?(pulls, &is_nil(&1["merge_commit_sha"])) ->
+          {:snooze, @snooze_seconds}
+
+        # Not GitHub's merge, so at most the head of a pull request of its own.
+        true ->
+          open_pull_request(project, sha)
+      end
+    end
+  end
+
+  defp merge_candidates(project, _head_sha, number) when number > 0 do
+    case Client.get_pull_request(Map.put(repository(project), :pr_number, number)) do
+      {:ok, pull} -> {:ok, [pull]}
+      error -> rejected(error)
+    end
+  end
+
+  defp merge_candidates(project, head_sha, _number) do
+    case Client.list_commit_pull_requests(Map.put(repository(project), :sha, head_sha)) do
+      {:ok, pulls} -> {:ok, Enum.filter(pulls, &(&1["state"] == "open"))}
+      error -> rejected(error)
+    end
+  end
 
   # A commit without coverage names no pull request, so GitHub is asked; one
   # that heads none (a push to the default branch) gets no check.

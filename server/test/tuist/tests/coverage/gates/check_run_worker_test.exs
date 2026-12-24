@@ -42,17 +42,31 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorkerTest do
     %{account: account, project: project}
   end
 
-  defp measure(project, account, covered) do
+  defp measure(project, account, covered, sha \\ "p") do
     CoverageFixtures.run_with_coverage(
       project,
       account,
       [CoverageFixtures.file("Sources/Core.swift", List.duplicate(1, covered) ++ List.duplicate(0, 10 - covered))],
-      %{git_commit_sha: "p", git_ref: "refs/pull/7/merge", is_pull_request: true, pull_request_number: 7}
+      %{git_commit_sha: sha, git_ref: "refs/pull/7/merge", is_pull_request: true, pull_request_number: 7}
     )
 
-    Commits.signal_complete(project, "p")
+    Commits.signal_complete(project, sha)
     # The fold the run's report scheduled has run.
     Tuist.Repo.delete_all(from(j in Oban.Job, where: j.worker == ^inspect(CommitWorker)))
+  end
+
+  # A commit whose message says it merges `head`, and pull request 7 as GitHub
+  # reports it: headed by `head`, with `merge` as its merge commit.
+  defp stub_merge(head, merge) do
+    pull = %{"state" => "open", "number" => 7, "head" => %{"sha" => head}, "merge_commit_sha" => merge}
+
+    stub(Client, :get_git_commit, fn _params ->
+      {:ok, %{"message" => "Merge #{head} into m", "parents" => [%{"sha" => "m"}, %{"sha" => head}]}}
+    end)
+
+    stub(Client, :get_pull_request, fn %{pr_number: 7} -> {:ok, pull} end)
+
+    stub(Client, :list_commit_pull_requests, fn %{sha: sha} -> {:ok, if(sha == head, do: [pull], else: [])} end)
   end
 
   defp turn_on(project, values) do
@@ -60,12 +74,12 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorkerTest do
     {:ok, _} = Gates.create_rule(project, values)
   end
 
-  defp perform(project, attempt \\ 1) do
+  defp perform(project, attempt \\ 1, sha \\ "p") do
     CheckRunWorker.perform(%Oban.Job{
       id: 1,
       worker: inspect(CheckRunWorker),
       attempt: attempt,
-      args: %{"project_id" => project.id, "git_commit_sha" => "p"}
+      args: %{"project_id" => project.id, "git_commit_sha" => sha}
     })
   end
 
@@ -89,9 +103,7 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorkerTest do
     turn_on(project, %{total_minimum_fail: 50.0})
     measure(project, account, 4)
 
-    stub(Client, :get_git_commit, fn _params ->
-      {:ok, %{"message" => "Merge h1 into m", "parents" => [%{"sha" => "m"}, %{"sha" => "h1"}]}}
-    end)
+    stub_merge("h1", "p")
 
     assert :ok = perform(project)
     assert_received {:created, %{head_sha: "h1", name: "tuist/coverage", conclusion: "action_required"} = created}
@@ -101,15 +113,16 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorkerTest do
     check = Gates.get_check(project, "h1")
     assert check.id == created.external_id
     assert check.evaluated_at
+
+    # GitHub has made the pull request's merge commit again since.
+    stub_merge("h1", "p2")
     {:ok, _} = Gates.accept(check, %{handle: "octocat", user_github_id: nil})
     assert :ok = perform(project)
     assert_received {:updated, %{check_run_id: 42, conclusion: "success", actions: []} = updated}
     assert updated.output.summary =~ "Accepted by @octocat"
 
     # The next commit isn't accepted.
-    stub(Client, :get_git_commit, fn _params ->
-      {:ok, %{"message" => "Merge h2 into m", "parents" => [%{"sha" => "m"}, %{"sha" => "h2"}]}}
-    end)
+    stub_merge("h2", "p")
 
     assert :ok = perform(project)
     assert_received {:created, %{head_sha: "h2", conclusion: "action_required"}}
@@ -207,5 +220,67 @@ defmodule Tuist.Tests.Coverage.Gates.Workers.CheckRunWorkerTest do
 
     assert :ok = perform(project, 4)
     refute_received {:created, _}
+  end
+
+  # The author of a commit writes its message, so it can name any commit as merged.
+  test "leaves a pull request's failed check alone when another branch's commit claims to merge its head", %{
+    project: project,
+    account: account
+  } do
+    turn_on(project, %{total_minimum_fail: 50.0})
+    measure(project, account, 4)
+    stub_merge("h1", "p")
+    assert :ok = perform(project)
+    assert_received {:created, %{head_sha: "h1", conclusion: "action_required"}}
+
+    assert Commits.signal_complete(project, "forged") == nil
+    assert_enqueued(worker: CheckRunWorker, args: %{git_commit_sha: "forged"})
+    perform(project, 4, "forged")
+
+    refute_received {:updated, _}
+    assert %{conclusion: "action_required", measured_sha: "p"} = Gates.get_check(project, "h1")
+  end
+
+  test "creates no check for a commit that claims to merge a pull request's head", %{project: project, account: account} do
+    turn_on(project, %{total_minimum_fail: 50.0})
+    stub_merge("h1", "p")
+
+    assert :ok = perform(project, 4, "forged")
+
+    # Its run can name the pull request too.
+    measure(project, account, 10, "forged")
+    assert :ok = perform(project, 4, "forged")
+
+    refute_received {:created, _}
+    assert Gates.get_check(project, "h1") == nil
+  end
+
+  test "keeps a decided result when the head itself is reported without coverage", %{project: project, account: account} do
+    turn_on(project, %{total_minimum_fail: 50.0})
+    measure(project, account, 4)
+    stub_merge("h1", "p")
+    assert :ok = perform(project)
+    assert_received {:created, %{head_sha: "h1", conclusion: "action_required"}}
+
+    stub(Client, :get_git_commit, fn %{sha: "h1"} ->
+      {:ok, %{"message" => "Change", "parents" => [%{"sha" => "m"}]}}
+    end)
+
+    assert {:cancel, _} = perform(project, 1, "h1")
+    assert {:cancel, _} = perform(project, 4, "h1")
+    refute_received {:updated, _}
+    assert %{conclusion: "action_required", measured_sha: "p"} = Gates.get_check(project, "h1")
+  end
+
+  test "waits for GitHub to make the pull request's merge commit", %{project: project, account: account} do
+    turn_on(project, %{total_minimum_fail: 50.0})
+    measure(project, account, 4)
+    stub_merge("h1", nil)
+    assert {:snooze, _} = perform(project)
+    refute_received {:created, _}
+
+    stub_merge("h1", "p")
+    assert :ok = perform(project, 2)
+    assert_received {:created, %{head_sha: "h1", conclusion: "action_required"}}
   end
 end
