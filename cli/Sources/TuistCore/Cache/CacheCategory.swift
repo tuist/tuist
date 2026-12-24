@@ -15,6 +15,9 @@ public enum CacheCategory: String, CaseIterable, RawRepresentable {
     /// The manifests cache
     case manifests
 
+    /// The content hashes of precompiled binaries
+    case binaryHashes
+
     /// The edit projects cache
     case editProjects
 
@@ -43,6 +46,8 @@ public enum CacheCategory: String, CaseIterable, RawRepresentable {
             return "ProjectDescriptionHelpers"
         case .manifests:
             return "Manifests"
+        case .binaryHashes:
+            return "BinaryHashes"
         case .editProjects:
             return "EditProjects"
         case .runs:
@@ -87,9 +92,9 @@ public enum CacheCategory: String, CaseIterable, RawRepresentable {
             // which deletes it. A survivor is a run whose process died, and nothing will ever
             // upload it.
             return .support(maxAge: Self.day)
-        case .manifests, .projectDescriptionHelpers, .editProjects, .generatedAutomationProjects:
-            // Recomputed from the sources they were derived from: a manifest reload, one swiftc
-            // invocation, a project generation.
+        case .manifests, .binaryHashes, .projectDescriptionHelpers, .editProjects, .generatedAutomationProjects:
+            // Recomputed from the sources they were derived from: a manifest reload, reading a binary,
+            // one swiftc invocation, a project generation.
             return .support(maxAge: 7 * Self.day)
         case .plugins, .selectiveTests, .generationMetadata, .cargo:
             // Refetched over the network, or read long after the run that wrote them, so these are
@@ -113,6 +118,7 @@ public enum CacheCategory: String, CaseIterable, RawRepresentable {
     public static let supportCaches: [CacheCategory] = [
         .runs,
         .manifests,
+        .binaryHashes,
         .editProjects,
         .generatedAutomationProjects,
         .projectDescriptionHelpers,

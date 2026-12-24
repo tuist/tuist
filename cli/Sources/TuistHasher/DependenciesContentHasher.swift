@@ -54,13 +54,22 @@ enum DependenciesContentHasherError: FatalError, Equatable {
 /// is responsible for computing a hash that uniquely identifies a target dependency
 public struct DependenciesContentHasher: DependenciesContentHashing {
     private let contentHasher: ContentHashing
+    private let precompiledBinaryHashStore: PrecompiledBinaryHashStore
 
     // MARK: - Init
 
     public init(
         contentHasher: ContentHashing
     ) {
+        self.init(contentHasher: contentHasher, precompiledBinaryHashStore: PrecompiledBinaryHashStore())
+    }
+
+    init(
+        contentHasher: ContentHashing,
+        precompiledBinaryHashStore: PrecompiledBinaryHashStore
+    ) {
         self.contentHasher = contentHasher
+        self.precompiledBinaryHashStore = precompiledBinaryHashStore
     }
 
     // MARK: - DependenciesContentHashing
@@ -133,7 +142,9 @@ public struct DependenciesContentHasher: DependenciesContentHashing {
                     hash: pathHash
                 )
             } else {
-                let pathHash = try await contentHasher.hash(path: path)
+                let pathHash = try await precompiledBinaryHashStore.hash(path: path) {
+                    try await contentHasher.hash(path: path)
+                }
                 hashedPaths[path] = pathHash
                 return DependenciesContentHash(
                     hashedPaths: hashedPaths,
