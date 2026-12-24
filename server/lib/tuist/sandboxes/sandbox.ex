@@ -171,7 +171,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     # (`Tuist.Sandboxes.Archives.cached?/1`); a resume makes the archive stale.
     field :archive_cached_epoch, :integer
     # The runner cache volume and saved generation the sandbox's cache drive
-    # was copied from at creation (`Tuist.Runners.CacheVolumes.sandbox_cache/2`).
+    # was copied from at creation (`Tuist.Runners.CacheVolumes.sandbox_caches/2`).
     field :cache_volume_id, Ecto.UUID
     field :cache_generation, :integer
     # A sandbox created through the account API runs at most this long after

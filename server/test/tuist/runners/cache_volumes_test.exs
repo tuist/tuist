@@ -3582,7 +3582,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
     end
   end
 
-  describe "sandbox_cache/2" do
+  describe "sandbox_caches/2" do
     setup do
       stub(VCS, :get_github_app_installation_for_account, fn _ -> {:ok, %{installation_id: "99", client_url: nil}} end)
       stub(VCS, :installation_api_url, fn _ -> "https://api.github.com" end)
@@ -3621,11 +3621,11 @@ defmodule Tuist.Runners.CacheVolumesTest do
       volume_id
     end
 
-    test "offers the head the repository's next CI job would mount, of its most recently used Linux volume", %{
+    test "lists the heads the repository's next CI jobs would mount, most recently used Linux volume first", %{
       account: account,
       job: job
     } do
-      _older = saved_linux_volume(job, "older", 5)
+      older = saved_linux_volume(job, "older", 5)
       recent = saved_linux_volume(job, "recent", 1)
       # Newer still, but never offered: the session's checkout comes separately,
       # and a Docker data root is not a cache drive.
@@ -3638,7 +3638,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       {:ok, next_job} =
         CacheVolumes.allocate_for_job(%{job | workflow_job_id: 999_001}, identity(), %{attrs("next") | key: "recent"})
 
-      assert %{volume_id: ^recent} = cache = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+      assert [%{volume_id: ^recent} = cache, %{volume_id: ^older}] = CacheVolumes.sandbox_caches(account.id, "Org/Repo")
       assert cache.base_generation == next_job.base_generation
       assert cache.base_generation > 0
       assert cache.image_digest == next_job.image_digest
@@ -3648,30 +3648,22 @@ defmodule Tuist.Runners.CacheVolumesTest do
       refute Repo.exists?(from(u in Usage, where: u.volume_id == ^recent and like(u.pod_name, "sandbox-%")))
     end
 
-    test "prefers the volume whose paths a session binds into its checkout, then into its home", %{
+    test "ranks volumes whose paths a session binds into its checkout first, then into its home", %{
       account: account,
       job: job
     } do
       # Ordered oldest to newest; each newer volume binds less of what a session uses.
       checkout = saved_linux_volume(job, "deps", 4, ["server/deps", "/opt/mise"])
       home = saved_linux_volume(job, "mix", 3, ["~/.cache/mix"])
-      _unknown = saved_linux_volume(job, "legacy", 2)
+      unknown = saved_linux_volume(job, "legacy", 2)
       runner_only = saved_linux_volume(job, "toolchain", 1, ["/opt/hostedtoolcache"])
 
       assert Repo.get!(Volume, checkout).paths == ["server/deps", "/opt/mise"]
       assert Repo.get!(Volume, runner_only).paths == ["/opt/hostedtoolcache"]
-      assert %{volume_id: ^checkout} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
 
-      Repo.update_all(from(v in Volume, where: v.id == ^checkout), set: [deleted_at: DateTime.utc_now()])
-      assert %{volume_id: ^home} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
-
-      # A volume whose paths are unknown still beats one with only the runner's own paths.
-      Repo.update_all(from(v in Volume, where: v.id == ^home), set: [deleted_at: DateTime.utc_now()])
-      assert %{volume_id: volume_id} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
-      refute volume_id == runner_only
-
-      Repo.update_all(from(v in Volume, where: v.id == ^volume_id), set: [deleted_at: DateTime.utc_now()])
-      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+      # The volume with only the runner's own paths is not listed at all.
+      assert [%{volume_id: ^checkout}, %{volume_id: ^home}, %{volume_id: ^unknown}] =
+               CacheVolumes.sandbox_caches(account.id, "Org/Repo")
     end
 
     test "leaves paths unknown when a host reports more than it may", %{job: job} do
@@ -3689,19 +3681,19 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
       complete(job)
       publish_report("node", fork.id)
-      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+      assert CacheVolumes.sandbox_caches(account.id, "Org/Repo") == []
 
       # A macOS volume, and one idle past retention that the next sweep clears.
       mac = saved_linux_volume(job, "mac", 1)
       Repo.update_all(from(v in Volume, where: v.id == ^mac), set: [platform: "macos"])
       saved_linux_volume(job, "idle", 8 * 24)
-      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+      assert CacheVolumes.sandbox_caches(account.id, "Org/Repo") == []
 
       # A repository the installation cannot read gets nothing, even with a head.
       saved_linux_volume(job, "fresh", 1)
-      assert %{} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+      assert [%{}] = CacheVolumes.sandbox_caches(account.id, "Org/Repo")
       stub(GitHubClient, :get_repository, fn _, _ -> {:error, "Not Found"} end)
-      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+      assert CacheVolumes.sandbox_caches(account.id, "Org/Repo") == []
     end
   end
 

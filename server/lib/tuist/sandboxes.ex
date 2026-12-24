@@ -1003,9 +1003,10 @@ defmodule Tuist.Sandboxes do
   room, such as the nodes holding the session repository's checkout
   (`Capacity.place/3`).
 
-  `cache:` (`Tuist.Runners.CacheVolumes.sandbox_cache/2`) gives a new Linux
-  sandbox a copy of a CI cache volume as its cache drive, on a node that can
-  attach it (`create_call/3`); elsewhere the sandbox starts without it.
+  `caches:` (`Tuist.Runners.CacheVolumes.sandbox_caches/2`) gives a new Linux
+  sandbox a copy of a CI cache volume as its cache drive: the first of them
+  its node holds, if the node can attach it (`create_call/3`). Elsewhere the
+  sandbox starts without one.
 
   `capacity_wait_ms:` is how long the create may wait, in total, first for
   the account's limit and then for room. At the limit it is admitted again
@@ -1078,7 +1079,7 @@ defmodule Tuist.Sandboxes do
           sandbox,
           Keyword.get(opts, :from_disk_snapshot),
           Keyword.get(opts, :prefer_nodes, []),
-          Keyword.get(opts, :cache),
+          Keyword.get(opts, :caches, []),
           max(deadline - System.monotonic_time(:millisecond), 0)
         )
 
@@ -1249,27 +1250,34 @@ defmodule Tuist.Sandboxes do
   defp boot_template(_account, attrs, _snapshot), do: {:ok, attrs}
 
   @doc """
-  The connected nodes that would attach `cache` to a template create: they
-  accept cache grants, their shape snapshots carry the cache placeholder, and
-  their labels advertise the volume's master. `[]` without a cache.
+  The connected nodes that would attach the first of `caches` to a template
+  create: they accept cache grants, their shape snapshots carry the cache
+  placeholder, and their labels advertise the volume's master. The other
+  caches do not count: most nodes hold one of them, and preferring those
+  would put them ahead of the nodes holding the session's checkout.
   """
-  def cache_nodes(nil), do: []
+  def cache_nodes([]), do: []
 
-  def cache_nodes(%{scope: scope}) do
+  def cache_nodes([%{scope: scope} | _]) do
     for %{name: name, cache_grants: true, cache_drive_in_template: true} <- Nodes.connected_nodes(),
         VolumeAffinities.holds_volume?(name, scope),
         do: name
   end
 
-  # The nodes that would attach `cache` to a sandbox created from a disk
-  # snapshot's archive.
-  defp archive_cache_nodes(nil), do: []
+  # The nodes that would attach the first of `caches` to a sandbox created
+  # from a disk snapshot's archive.
+  defp archive_cache_nodes([]), do: []
 
-  defp archive_cache_nodes(%{scope: scope}) do
+  defp archive_cache_nodes([%{scope: scope} | _]) do
     for %{name: name, cache_grants: true, cache_grants_from_archive: true} <- Nodes.connected_nodes(),
         VolumeAffinities.holds_volume?(name, scope),
         do: name
   end
+
+  # Why a sandbox offered `caches` started without one, or nil.
+  # `with_caches/4` offers none to a snapshot's memory.
+  defp cache_skip_reason([_ | _], args, _data) when not is_map_key(args, :caches), do: "memory_snapshot"
+  defp cache_skip_reason(_caches, _args, data), do: data["cache_skipped"]
 
   # The node attaches an older generation of the lineage when its agent keeps
   # only that; daemons that predate `cache_generation` attach the granted one.
@@ -1297,7 +1305,7 @@ defmodule Tuist.Sandboxes do
     if sandbox.egress, do: Map.put(args, :egress_sandbox, sandbox), else: args
   end
 
-  defp boot(%Sandbox{} = sandbox, source, prefer \\ [], cache \\ nil, capacity_wait_ms \\ 0) do
+  defp boot(%Sandbox{} = sandbox, source, prefer \\ [], caches \\ [], capacity_wait_ms \\ 0) do
     hostname = "sbx-" <> String.slice(sandbox.id, 0, 8)
     started_at = System.monotonic_time(:millisecond)
 
@@ -1305,7 +1313,7 @@ defmodule Tuist.Sandboxes do
       sandbox
       |> create_args(hostname)
       |> with_xcode_version(sandbox)
-      |> with_cache(sandbox, source, cache)
+      |> with_caches(sandbox, source, caches)
       |> with_rootfs_source(source)
 
     deadline = System.monotonic_time(:millisecond) + capacity_wait_ms
@@ -1325,7 +1333,9 @@ defmodule Tuist.Sandboxes do
           disk_snapshot_copy: data["disk_snapshot_copy"],
           memory_restored: data["memory_restored"] == true,
           from_archive: match?({:archive, _}, source),
-          cache_offered: Map.has_key?(args, :cache),
+          cache_offered: Map.has_key?(args, :caches),
+          cache_offered_volume_id: List.first(caches)[:volume_id],
+          cache_skipped: cache_skip_reason(caches, args, data),
           cache_attached: not is_nil(attached_cache),
           cache_volume_id: cache_volume_id,
           cache_generation: cache_generation,
@@ -1538,15 +1548,15 @@ defmodule Tuist.Sandboxes do
   defp capacity_poll_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_poll_ms, @capacity_poll_ms)
 
-  # Only a new Linux sandbox takes a cache; `create_call/3` attaches it on a
+  # Only a new Linux sandbox takes a cache; `create_call/3` attaches one on a
   # node that can. A snapshot's memory restores a guest that never had one,
   # and a cache would make its node cold boot the disks instead.
-  defp with_cache(args, _sandbox, %DiskSnapshot{memory_mb: memory_mb}, _cache) when is_integer(memory_mb), do: args
+  defp with_caches(args, _sandbox, %DiskSnapshot{memory_mb: memory_mb}, _caches) when is_integer(memory_mb), do: args
 
-  defp with_cache(args, %Sandbox{platform: :linux}, source, cache) when not is_nil(cache) and not is_tuple(source),
-    do: Map.put(args, :cache, cache)
+  defp with_caches(args, %Sandbox{platform: :linux}, source, [_ | _] = caches) when not is_tuple(source),
+    do: Map.put(args, :caches, caches)
 
-  defp with_cache(args, _sandbox, _source, _cache), do: args
+  defp with_caches(args, _sandbox, _source, _caches), do: args
 
   # A Linux node booting a repository disk snapshot of an older template tag
   # takes its current kernel and tools drive when the snapshot's rootfs has
@@ -2104,7 +2114,7 @@ defmodule Tuist.Sandboxes do
 
   defp create_from_disk_snapshot_archive(sandbox, args, %DiskSnapshot{archived_at: %DateTime{}} = disk_snapshot) do
     with {:ok, source} <- Archives.restore_source(disk_snapshot),
-         {:ok, node_name} <- place_restore(sandbox, disk_snapshot, archive_cache_nodes(args[:cache])) do
+         {:ok, node_name} <- place_restore(sandbox, disk_snapshot, archive_cache_nodes(Map.get(args, :caches, []))) do
       # The node gives up on the restore when the server stops waiting for
       # it, instead of finishing it in the background (up to 15 minutes).
       expires_at = DateTime.add(DateTime.utc_now(), @restore_timeout, :millisecond)
@@ -4940,25 +4950,26 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # Every Linux create goes through here. A new sandbox's cache (`:cache`,
-  # from `Tuist.Runners.CacheVolumes.sandbox_cache/2`) becomes the create's
-  # `cache_grant` only on a node that accepts grants, can attach one to this
-  # kind of create, and advertises the volume's master; otherwise the sandbox
-  # is created without it. A cache is never worth failing a create for: one
-  # the node could not copy (the master went since its label was read) is
-  # retried without it. sandboxd resolves the grant before it creates
+  # Every Linux create goes through here. Of a new sandbox's caches (`:caches`,
+  # best first, from `Tuist.Runners.CacheVolumes.sandbox_caches/2`), the first
+  # whose master the node advertises becomes the create's `cache_grant`, if the
+  # node accepts grants and can attach one to this kind of create; otherwise
+  # the sandbox is created without one. The choice waits for the node because
+  # a disk snapshot's holders are few and may lack the best volume. A cache is
+  # never worth failing a create for: one the node could not copy (the master
+  # went since its label was read) is retried without it. sandboxd resolves the grant before it creates
   # anything, so the retry reuses the id. The answer names the attached cache
-  # under "cache".
+  # under "cache", or why none was under "cache_skipped".
   defp create_call(node_name, args, opts) do
-    {cache, args} = Map.pop(args, :cache)
+    {caches, args} = Map.pop(args, :caches, [])
     args = with_egress(args, node_name)
 
-    case cache_grant(node_name, args, cache) do
-      nil ->
-        send_create(node_name, args, opts)
+    case pick_cache(node_name, args, caches) do
+      {:skip, reason} ->
+        node_name |> send_create(args, opts) |> cache_skipped(reason)
 
-      grant ->
-        case send_create(node_name, Map.put(args, :cache_grant, grant), opts) do
+      {:ok, cache} ->
+        case send_create(node_name, Map.put(args, :cache_grant, cache_grant(args, cache)), opts) do
           {:ok, data} ->
             {:ok, Map.put(data, "cache", cache)}
 
@@ -4967,10 +4978,11 @@ defmodule Tuist.Sandboxes do
               Logger.warning("sandboxes: cache not attached, creating without it",
                 sandbox_id: args.sandbox_id,
                 node: node_name,
+                cache_volume_id: cache.volume_id,
                 reason: reason
               )
 
-              send_create(node_name, args, opts)
+              node_name |> send_create(args, opts) |> cache_skipped("node_refused")
             else
               error
             end
@@ -5141,24 +5153,33 @@ defmodule Tuist.Sandboxes do
   # sandbox restored from a disk snapshot's archive (no memory image) on a
   # daemon that takes grants with archives. Only those creates carry a
   # cache with `from_archive`: an archived session's restore never does
-  # (`with_cache/4`).
-  defp cache_grant(_node_name, _args, nil), do: nil
+  # (`with_caches/4`).
+  defp pick_cache(_node_name, _args, []), do: {:skip, nil}
 
-  defp cache_grant(node_name, args, cache) do
-    with {:ok, _pid, %{cache_grants: true} = node} <- Nodes.lookup(node_name),
-         true <- cache_drive_attachable?(node, args),
-         true <- VolumeAffinities.holds_volume?(node_name, cache.scope) do
-      %{
-        id: args.sandbox_id,
-        scope: cache.scope,
-        base_generation: cache.base_generation,
-        image_digest: cache.image_digest,
-        content_digest: cache.content_digest
-      }
+  defp pick_cache(node_name, args, caches) do
+    with {:grants, {:ok, _pid, %{cache_grants: true} = node}} <- {:grants, Nodes.lookup(node_name)},
+         {:attachable, true} <- {:attachable, cache_drive_attachable?(node, args)},
+         %{} = cache <- Enum.find(caches, &VolumeAffinities.holds_volume?(node_name, &1.scope)) do
+      {:ok, cache}
     else
-      _ -> nil
+      {:grants, _} -> {:skip, "node_takes_no_grants"}
+      {:attachable, _} -> {:skip, "node_cannot_attach"}
+      nil -> {:skip, "node_holds_none"}
     end
   end
+
+  defp cache_grant(args, cache) do
+    %{
+      id: args.sandbox_id,
+      scope: cache.scope,
+      base_generation: cache.base_generation,
+      image_digest: cache.image_digest,
+      content_digest: cache.content_digest
+    }
+  end
+
+  defp cache_skipped({:ok, data}, reason) when is_binary(reason), do: {:ok, Map.put(data, "cache_skipped", reason)}
+  defp cache_skipped(result, _reason), do: result
 
   # A disk snapshot's archive has a tail only for its lazy disks, and
   # still cold boots.

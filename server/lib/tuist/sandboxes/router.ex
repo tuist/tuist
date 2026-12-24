@@ -206,8 +206,8 @@ defmodule Tuist.Sandboxes.Router do
   is cloned from `opts[:from_disk_snapshot]` when given, and otherwise goes
   to the `prefer_nodes:` first when they have room
   (`Tuist.Sandboxes.create_sandbox/3`). A created Linux sandbox starts with
-  the `cache:` (`Tuist.Runners.CacheVolumes.sandbox_cache/2`) when its node
-  can attach it. It follows the environment's egress policy, else the
+  the first of the `caches:` (`Tuist.Runners.CacheVolumes.sandbox_caches/2`)
+  its node holds and can attach. It follows the environment's egress policy, else the
   account's default, and reaches
   its agent's hosts whatever the policy says (`Egress.agent_hosts/2`), which
   `repository_url:`, the repository cloned into it, can add to.
@@ -236,17 +236,17 @@ defmodule Tuist.Sandboxes.Router do
     end
   end
 
-  # `cache:` is the session's cache, or a function that finds it, called only
-  # when a sandbox is created. Nodes holding it go first.
+  # `caches:` are the session's caches, or a function that finds them, called
+  # only when a sandbox is created. Nodes holding the best one go first.
   defp create_sandbox(agent_environment, session_id, opts) do
-    cache =
-      case Keyword.get(opts, :cache) do
+    caches =
+      case Keyword.get(opts, :caches, []) do
         find when is_function(find, 0) -> find.()
-        cache -> cache
+        caches -> caches
       end
 
-    prefer_nodes = Enum.uniq(Sandboxes.cache_nodes(cache) ++ Keyword.get(opts, :prefer_nodes, []))
-    opts = Keyword.merge(opts, cache: cache, prefer_nodes: prefer_nodes)
+    prefer_nodes = Enum.uniq(Sandboxes.cache_nodes(caches) ++ Keyword.get(opts, :prefer_nodes, []))
+    opts = Keyword.merge(opts, caches: caches, prefer_nodes: prefer_nodes)
 
     with {:ok, account} <- Accounts.get_account_by_id(agent_environment.account_id),
          {:ok, sandbox} <-
@@ -265,7 +265,7 @@ defmodule Tuist.Sandboxes.Router do
                workspace_gb: agent_environment.workspace_gb,
                created_by_user_id: session_creator_id(agent_environment, session_id)
              }),
-             Keyword.take(opts, [:from_disk_snapshot, :prefer_nodes, :cache])
+             Keyword.take(opts, [:from_disk_snapshot, :prefer_nodes, :caches])
            ) do
       {:ok, sandbox, true}
     end

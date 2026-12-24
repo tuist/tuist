@@ -109,6 +109,16 @@ defmodule Tuist.Runners.VolumeHeads do
 
   def get_head(_account_id, _volume_name), do: nil
 
+  @doc "The heads `get_head/2` returns for `volume_names`, by name, without those that have none."
+  def get_heads(account_id, volume_names) when is_integer(account_id) and is_list(volume_names) do
+    from(h in VolumeHead,
+      where: h.account_id == ^account_id and h.volume_name in ^volume_names,
+      select: {h.volume_name, %{generation: h.generation, tree_digest: h.tree_digest, content_digest: h.content_digest}}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
   def delete_head(account_id, volume_name) do
     Repo.delete_all(from(h in VolumeHead, where: h.account_id == ^account_id and h.volume_name == ^volume_name))
   end

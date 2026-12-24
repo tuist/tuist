@@ -327,48 +327,51 @@ defmodule Tuist.Runners.CacheVolumes do
   end
 
   @doc """
-  The cache a new Linux sandbox of a session on the GitHub repository
-  `repository` (`owner/name`) starts with, or nil: the saved head of one of
-  the repository's Linux custom cache volumes, the same head the repository's
-  next CI job would mount. A volume whose paths a session binds into its
-  checkout wins, then one with paths under home, then one whose paths are
-  unknown; one with only absolute paths is never chosen. Last use breaks ties.
+  The caches a new Linux sandbox of a session on the GitHub repository
+  `repository` (`owner/name`) can start with, best first: the saved heads of
+  the repository's Linux custom cache volumes, the same heads the repository's
+  next CI job would mount. The sandbox gets the first one its node holds.
+  Volumes whose paths a session binds into its checkout come first, then those
+  with paths under home, then those whose paths are unknown; one with only
+  absolute paths is never listed. Last use breaks ties.
   The account's github.com
   installation must read the repository, as for the session's checkout
   (`allocate_sandbox_checkout/3`). The checkout and Docker volumes are never
-  chosen: the session gets its checkout separately, and a Docker data root is
+  listed: the session gets its checkout separately, and a Docker data root is
   only ever mounted by a privileged guest's own daemon.
 
   The sandbox receives a copy of the head (sandboxd's `cache_grant`), so
   nothing is allocated, published or recorded on the volume: its last use stays
-  a CI signal. Returns `%{volume_id, scope, generation, base_generation,
+  a CI signal. Each is `%{volume_id, scope, generation, base_generation,
   image_digest, content_digest}`.
   """
-  def sandbox_cache(account_id, repository) when is_integer(account_id) do
+  def sandbox_caches(account_id, repository) when is_integer(account_id) do
     with true <- Environment.runner_cache_volumes_enabled?(:linux),
-         {:ok, _installation, %{"id" => repository_id}} <- github_repository(account_id, repository),
-         %Volume{} = volume <- sandbox_cache_volume(account_id, repository_id),
-         %{generation: generation} = head when generation > 0 <-
-           VolumeHeads.get_head(account_id, storage_name(volume)) do
-      %{
-        volume_id: volume.id,
-        scope: scope(volume),
-        generation: volume.generation,
-        base_generation: generation,
-        image_digest: head.tree_digest,
-        content_digest: head.content_digest
-      }
+         {:ok, _installation, %{"id" => repository_id}} <- github_repository(account_id, repository) do
+      volumes = sandbox_cache_volumes(account_id, repository_id)
+      heads = VolumeHeads.get_heads(account_id, Enum.map(volumes, &storage_name/1))
+
+      for volume <- volumes, %{generation: generation} = head when generation > 0 <- [heads[storage_name(volume)]] do
+        %{
+          volume_id: volume.id,
+          scope: scope(volume),
+          generation: volume.generation,
+          base_generation: generation,
+          image_digest: head.tree_digest,
+          content_digest: head.content_digest
+        }
+      end
     else
-      _ -> nil
+      _ -> []
     end
   end
 
-  def sandbox_cache(_account_id, _repository), do: nil
+  def sandbox_caches(_account_id, _repository), do: []
 
   # A volume unused for the retention period is cleared by the next sweep, so
   # it is never offered. Volumes rank by what a session can bind from their
   # paths (`sandbox_paths_rank/1`), then by last use.
-  defp sandbox_cache_volume(account_id, repository_id) do
+  defp sandbox_cache_volumes(account_id, repository_id) do
     active_since = DateTime.add(DateTime.utc_now(), -@retention_seconds)
 
     from(v in Volume,
@@ -384,8 +387,8 @@ defmodule Tuist.Runners.CacheVolumes do
     |> Repo.all()
     |> Enum.map(&{sandbox_paths_rank(&1.paths), &1})
     |> Enum.reject(fn {rank, _volume} -> is_nil(rank) end)
-    |> Enum.min_by(fn {rank, _volume} -> rank end, fn -> {nil, nil} end)
-    |> elem(1)
+    |> Enum.sort_by(fn {rank, _volume} -> rank end)
+    |> Enum.map(fn {_rank, volume} -> volume end)
   end
 
   # The sandbox binds relative spellings into the session's checkout, which is

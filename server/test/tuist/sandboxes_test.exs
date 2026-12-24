@@ -2309,7 +2309,7 @@ defmodule Tuist.SandboxesTest do
       expect(VolumeAffinities, :holds_volume?, fn "node-a", scope -> scope == cache.scope end)
 
       expect(Nodes, :call, fn "node-a", "create", args, _opts ->
-        refute Map.has_key?(args, :cache)
+        refute Map.has_key?(args, :caches)
 
         assert args.cache_grant == %{
                  id: args.sandbox_id,
@@ -2322,7 +2322,7 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"boot_ms" => 170}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert sandbox.cache_volume_id == cache.volume_id
       assert sandbox.cache_generation == 7
     end
@@ -2332,7 +2332,7 @@ defmodule Tuist.SandboxesTest do
       stub(VolumeAffinities, :holds_volume?, fn "node-a", _scope -> true end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 170, "cache_generation" => 5}} end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert sandbox.cache_volume_id == cache.volume_id
       assert sandbox.cache_generation == 5
     end
@@ -2344,7 +2344,7 @@ defmodule Tuist.SandboxesTest do
       stub(Storage, :supports_signed_upload_headers?, fn _account -> true end)
       stub(Storage, :multipart_generate_url, fn key, "upload-1", part, _account, _opts -> "https://s3/#{key}?#{part}" end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 170, "cache_generation" => 5}} end)
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
 
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
       assert {:ok, %Sandbox{state: :paused}} = Sandboxes.pause(sandbox)
@@ -2387,11 +2387,11 @@ defmodule Tuist.SandboxesTest do
 
       expect(Nodes, :call, fn "node-a", "create", args, _opts ->
         refute Map.has_key?(args, :cache_grant)
-        refute Map.has_key?(args, :cache)
+        refute Map.has_key?(args, :caches)
         {:ok, %{"boot_ms" => 170}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert is_nil(sandbox.cache_volume_id)
       assert is_nil(sandbox.cache_generation)
     end
@@ -2406,7 +2406,7 @@ defmodule Tuist.SandboxesTest do
           else: {:ok, %{"boot_ms" => 1200}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert sandbox.state == :running
       assert is_nil(sandbox.cache_volume_id)
     end
@@ -2416,7 +2416,7 @@ defmodule Tuist.SandboxesTest do
       stub(VolumeAffinities, :holds_volume?, fn _node, _scope -> true end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:error, "jailer exited with status 1"} end)
 
-      assert {:error, "jailer exited with status 1"} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:error, "jailer exited with status 1"} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
     end
   end
 
@@ -2475,9 +2475,31 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"boot_ms" => 900}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, caches: [cache])
       assert sandbox.cache_volume_id == cache.volume_id
       assert sandbox.cache_generation == 7
+    end
+
+    test "grants the best cache the snapshot's node holds when it lacks the first", %{account: account, cache: cache} do
+      [missing, held, worse] =
+        for c <- ["d", "e", "f"], do: %{cache | volume_id: Ecto.UUID.generate(), scope: String.duplicate(c, 64)}
+
+      snapshot = disk_snapshot_fixture(account: account, node_name: "node-a")
+      archive_nodes(%{})
+      stub(VolumeAffinities, :holds_volume?, fn "node-a", scope -> scope in [held.scope, worse.scope] end)
+      expect(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", args, _opts ->
+        assert args.from_disk_snapshot == snapshot.id
+        assert args.cache_grant.scope == held.scope
+        refute Map.has_key?(args, :caches)
+        {:ok, %{"boot_ms" => 250}}
+      end)
+
+      assert {:ok, sandbox} =
+               Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, caches: [missing, held, worse])
+
+      assert sandbox.cache_volume_id == held.volume_id
     end
 
     test "restores without it on a daemon that refuses grants with archives", %{
@@ -2497,7 +2519,7 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"boot_ms" => 900}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, caches: [cache])
       assert is_nil(sandbox.cache_volume_id)
     end
   end

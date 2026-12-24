@@ -403,7 +403,7 @@ defmodule Tuist.FeatureFlags do
   @doc """
   Whether a new Linux sandbox of the account's Claude Code sessions starts with
   a copy of its repository's CI cache volume
-  (`Tuist.Runners.CacheVolumes.sandbox_cache/2`). Production requires the
+  (`Tuist.Runners.CacheVolumes.sandbox_caches/2`). Production requires the
   `:sandbox_runner_cache` flag for the account during the rollout; nodes attach
   a cache only where sandboxd copies them (`CACHE_IMAGES_GIB`).
   """
