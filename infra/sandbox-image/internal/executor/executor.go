@@ -85,6 +85,9 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 		return "", err
 	}
 	defer conn.Close()
+	// An action whose inputs all came with the request reads nothing before it
+	// uploads, so connect while it runs instead of making the upload wait.
+	conn.Connect()
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token, "x-tuist-account-handle", r.Account))
