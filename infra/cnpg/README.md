@@ -254,20 +254,72 @@ needs investigation. To roll back, set the managed `client_idle_timeout` to
 
 ## Password rotation
 
+Each environment has its own item in the vault `tuist-k8s-<env>`, so rotate one
+environment at a time, staging first. The namespace is `tuist-staging`,
+`tuist-canary`, or `tuist` for production.
+
+| Role | 1Password item | ExternalSecret for the role | Second ExternalSecret, for the clients |
+| --- | --- | --- | --- |
+| `tuist_processor` | `PROCESSOR_DATABASE_PASSWORD` | `tuist-tuist-pg-tuist-processor` | `tuist-tuist-processor-external-secrets` |
+| `tuist_swift_registry_sync` | `SWIFT_REGISTRY_SYNC_DATABASE_PASSWORD` | `tuist-tuist-pg-tuist-swift-registry-sync` | `tuist-tuist-swift-registry-sync-external-secrets` |
+| `tuist_web` | `WEB_DATABASE_PASSWORD` | `tuist-tuist-pg-tuist-web` | |
+| `tuist_ops_ro` | `OPS_DATABASE_PASSWORD` | `tuist-tuist-pg-tuist-ops-ro` | |
+| `tuist_grafana_ro` | `GRAFANA_DATABASE_PASSWORD` | `tuist-tuist-pg-tuist-grafana-ro` | |
+
+A person changes the item. `--generate-password` keeps the value out of the
+shell history, and discarding the output keeps it off the screen:
+
 ```bash
-ENV=staging   # or canary | production
-ROLE=tuist_processor  # or tuist_ops_ro
-
-NEW_PW="$(openssl rand -base64 32 | tr -d '/+=')"
-op item edit "op://tuist-k8s-$ENV/$(echo "$ROLE" | tr '[:lower:]' '[:upper:]')_PASSWORD" password="$NEW_PW"
-
-# Force ESO to re-sync before CNPG's next reconcile, otherwise the
-# rotation takes up to `refreshInterval` to land.
-kubectl -n tuist-$ENV annotate externalsecret \
-  tuist-tuist-pg-$ROLE force-sync=$(date +%s) --overwrite
+op item edit PROCESSOR_DATABASE_PASSWORD --vault tuist-k8s-<env> \
+  --generate-password='letters,digits,48' >/dev/null
 ```
 
-CNPG sees the updated Secret on its next reconcile and runs `ALTER ROLE … PASSWORD …` itself; no manual psql step.
+Then sync every ExternalSecret in the role's row. Once
+`.status.syncedResourceVersion` has changed on each, ask CNPG to reconcile. It
+runs `ALTER ROLE … PASSWORD …` itself:
+
+```bash
+kubectl -n <ns> annotate externalsecret <name> force-sync="$(date +%s)" --overwrite
+kubectl -n <ns> annotate cluster.postgresql.cnpg.io tuist-tuist-pg \
+  cnpg.io/reloadedAt="$(date -u +%FT%TZ)" --overwrite
+```
+
+The second command is needed because CNPG only reacts to a changed password
+Secret by itself when the Secret has the label `cnpg.io/reload: "true"`, and
+ours do not. Without it, Postgres keeps the old password until something else
+triggers a reconcile. It does not restart Postgres. The role has the new
+password once its entry in the Cluster's
+`.status.managedRolesStatus.passwordStatus` has a new `resourceVersion`.
+
+Postgres accepts only one password per role, and pods read theirs when they
+start. Open connections survive the change, but a pod still holding the old
+password cannot open new ones. Restart every client of the role afterwards.
+
+### `tuist_processor`
+
+Two Deployments log in as this role: `tuist-tuist-processor` and
+`tuist-tuist-xcresult-processor`. Stop both before the change, so that no job
+fails halfway through. Uploads keep queueing in `oban_jobs` and run once the
+processors return.
+
+1. Check that no server deploy is running or about to start in the environment:
+   a deploy sets the replicas back. Note both replica counts.
+2. Scale both Deployments to 0 and wait until their pods are gone. They finish
+   their running jobs first.
+3. Change the item, sync both ExternalSecrets and reload CNPG as above. The
+   hourly refresh can pick up a changed item by itself, so do not change it
+   before step 2.
+4. Wait for the role's new `resourceVersion`.
+5. Scale both Deployments back to the counts from step 1. Check that they
+   become Ready and complete queued jobs in both `process_build` and
+   `process_xcresult`.
+
+In the staging rehearsal on 2026-12-24, syncing took 5 seconds and the CNPG
+reload 4 seconds. After scaling back, the Linux processor took its first job in
+76 seconds and the macOS processor, which boots a VM, in 2 minutes 36 seconds.
+
+If the processors cannot log in, generate another password and repeat from step
+3. The previous value is not needed to recover.
 
 ## Backup configuration
 
