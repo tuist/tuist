@@ -105,6 +105,20 @@ defmodule Atlas.Orbit.InferenceRoleTest do
     assert response.resp_body =~ "atlas_orbit"
   end
 
+  test "a request body over 8 MB is refused instead of crashing" do
+    options = PlugAdapter.http_options({LocalTransport, role: :orbit})
+
+    for {bytes, status} <- [{8_000_000, 503}, {8_000_001, 413}] do
+      body = JSON.encode!(%{"messages" => ""})
+      body = String.replace(body, ~s(""), ~s("#{String.duplicate("a", bytes - byte_size(body))}"))
+
+      response = Req.post!([url: "http://atlas.internal/chat/completions", body: body, retry: false] ++ options)
+
+      assert response.status == status
+      assert %{"error" => %{"message" => _}} = response.body
+    end
+  end
+
   test "requests for the Orbit role relay through its own profile and record usage", %{conn: conn} do
     {profile, token} = orbit_profile_fixture()
     test_pid = self()

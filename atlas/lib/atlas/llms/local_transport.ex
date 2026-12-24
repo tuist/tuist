@@ -38,17 +38,18 @@ defmodule Atlas.LLMs.LocalTransport do
 
   @impl true
   def call(conn, opts) do
-    case Keyword.get(opts, :role) do
-      nil -> call_for_role(conn, role_for_path(conn.path_info))
-      role -> call_for_explicit_role(conn, role)
+    case {fetch_params(conn), Keyword.get(opts, :role)} do
+      {:too_large, _role} -> too_large(conn)
+      {{:ok, params}, nil} -> call_for_role(conn, role_for_path(conn.path_info), params)
+      {{:ok, params}, role} -> call_for_explicit_role(conn, role, params)
     end
   end
 
-  defp call_for_explicit_role(conn, role) do
+  defp call_for_explicit_role(conn, role, params) do
     if chat_completions?(conn.path_info) do
       case Inference.fetch_atlas_role(role) do
         {:ok, binding, token} ->
-          params = conn |> decode_params() |> Map.put("model", binding.name)
+          params = Map.put(params, "model", binding.name)
 
           conn
           |> assign(:inference_token, token)
@@ -63,7 +64,7 @@ defmodule Atlas.LLMs.LocalTransport do
     end
   end
 
-  defp call_for_role(conn, role) do
+  defp call_for_role(conn, role, params) do
     with %ModelBinding{} = binding <- Inference.get_atlas_profile(role),
          %Token{} = token <- fetch_role_token(binding, role) do
       # The profile marked with the atlas role IS the "default profile"
@@ -72,10 +73,7 @@ defmodule Atlas.LLMs.LocalTransport do
       # binding's real name so the downstream `Inference.model_allowed?/3`
       # check succeeds without the caller having to know which profile
       # is currently default.
-      params =
-        conn
-        |> decode_params()
-        |> Map.put("model", binding.name)
+      params = Map.put(params, "model", binding.name)
 
       conn
       |> assign(:inference_token, token)
@@ -114,18 +112,18 @@ defmodule Atlas.LLMs.LocalTransport do
     )
   end
 
-  defp decode_params(conn) do
+  defp fetch_params(conn) do
     case conn.body_params do
       # `PlugAdapter` leaves the body unread, and `Plug.Conn.Unfetched` is a map too.
       params when is_map(params) and not is_struct(params) and map_size(params) > 0 ->
-        params
+        {:ok, params}
 
       _ ->
-        {:ok, body, _conn} = read_body(conn)
-
-        case body do
-          "" -> %{}
-          binary when is_binary(binary) -> JSON.decode!(binary)
+        # `read_body/1` stops at 8 MB, the endpoint's limit for the public API.
+        case read_body(conn) do
+          {:ok, "", _conn} -> {:ok, %{}}
+          {:ok, body, _conn} -> {:ok, JSON.decode!(body)}
+          {:more, _partial, _conn} -> :too_large
         end
     end
   end
@@ -138,19 +136,18 @@ defmodule Atlas.LLMs.LocalTransport do
     InferenceController.embeddings(conn, params)
   end
 
+  defp too_large(conn) do
+    send_error(conn, 413, "The request body is over 8 MB.", "invalid_request_error")
+  end
+
   defp unavailable(conn, role) do
+    message = "No enabled profile assigned to atlas_#{role}, or no bound token available."
+    send_error(conn, 503, message, "server_error")
+  end
+
+  defp send_error(conn, status, message, type) do
     conn
     |> put_resp_content_type("application/json")
-    |> put_status(:service_unavailable)
-    |> send_resp(
-      503,
-      JSON.encode!(%{
-        error: %{
-          message: "No enabled profile assigned to atlas_#{role}, or no bound token available.",
-          type: "server_error",
-          code: nil
-        }
-      })
-    )
+    |> send_resp(status, JSON.encode!(%{error: %{message: message, type: type, code: nil}}))
   end
 end
