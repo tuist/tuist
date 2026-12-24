@@ -375,10 +375,16 @@ or a pushed branch, the jobs that sign run without an environment.
 | `apple-signing` | `tuist-apple-signing` | `cli-build-publish.yml` `release-cli` (CLI and backports), `app-release.yml` `release-ios`, `app.yml` `app-device-build` (main only), `luft.yml` `apple` (signed legs on main only) |
 | `apple-signing-renewal` | `tuist-apple-signing`, **read and write**, and `tuist-apple-signing-renewal` (the Admin App Store Connect key) | `apple-signing-renewal.yml` `renew` |
 | `app-release` | `tuist-apple-signing`, `tuist-sparkle` | `app-release.yml` `release-app` (macOS app, appcast) |
-| `desktop-release` | `tuist-apple-signing` (Luft desktop update keys) | `luft-desktop-release.yml` `keys`, `sign-windows`, `publish` |
+| `desktop-release` (**not set up yet**, see below) | `tuist-apple-signing` (Luft desktop update keys) | `luft-desktop-release.yml` `keys`, `sign-windows`, `publish` |
 | `google-play` | `tuist-google-play` | `app-release.yml` `release-android` |
 | `gradle-plugin-portal` | `tuist-gradle-plugin-portal` | `gradle-release.yml` `release` |
 | `hex-publish` | none (Hex Workload Identity) | `publish` in `condukt-release.yml`, `noora-release.yml`, `tuist-ex-release.yml` |
+
+As of 2026-12-24 the `desktop-release` environment does not exist, and Windows
+signing for it is undecided. Create the environment, with deployments from
+`main` only, before dispatching `luft-desktop-release.yml`: GitHub creates a
+missing environment on first use, without that restriction. Its contents are in
+[`luft/distribution/README.md`](../luft/distribution/README.md#publishing).
 
 1Password service accounts cannot gain or lose vault access after creation,
 so changing what an environment reads means creating a new service account.
