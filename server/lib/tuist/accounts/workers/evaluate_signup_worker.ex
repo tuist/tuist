@@ -6,6 +6,9 @@ defmodule Tuist.Accounts.Workers.EvaluateSignupWorker do
 
   The evaluation names the user by email instead of a Stripe customer, so that
   a sign-up does not create one: accounts get theirs when they first need billing.
+
+  A browser that gave no Radar session is evaluated by its IP address and user
+  agent, Stripe's documented fallback.
   """
   # A Radar session expires shortly after the browser creates it, so a late
   # retry has nothing left to evaluate.
@@ -24,18 +27,31 @@ defmodule Tuist.Accounts.Workers.EvaluateSignupWorker do
   @signal "user_multi_accounting"
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"user_id" => user_id, "radar_session" => radar_session}}) do
-    case Repo.get(User, user_id) do
-      nil -> :ok
-      %User{} when is_nil(radar_session) -> record(%SignupEvaluation{user_id: user_id})
-      %User{email: email} -> evaluate(user_id, email, radar_session)
+  def perform(%Oban.Job{args: %{"user_id" => user_id} = args} = job) do
+    evaluation = %SignupEvaluation{user_id: user_id, session_error: args["session_error"]}
+
+    case {Repo.get(User, user_id), client_details(args)} do
+      {nil, _client_details} -> :ok
+      {%User{}, nil} -> record(evaluation)
+      {%User{email: email}, client_details} -> evaluate(job, evaluation, email, client_details)
     end
   end
 
   @impl Oban.Worker
   def backoff(_job), do: 5
 
-  defp evaluate(user_id, email, radar_session) do
+  defp client_details(%{"radar_session" => session}) when is_binary(session), do: %{radar_session: session}
+
+  defp client_details(%{"ip" => ip} = args) when is_binary(ip) do
+    case args["user_agent"] do
+      nil -> %{data: %{ip: ip}}
+      user_agent -> %{data: %{ip: ip, user_agent: user_agent}}
+    end
+  end
+
+  defp client_details(_args), do: nil
+
+  defp evaluate(job, evaluation, email, client_details) do
     response =
       Req.post(@url,
         auth: {:bearer, Environment.stripe_api_key()},
@@ -46,7 +62,7 @@ defmodule Tuist.Accounts.Workers.EvaluateSignupWorker do
           account_activity_details: %{
             data: %{
               type: "registration_attempt",
-              registration_attempt: %{client_details: %{radar_session: radar_session}}
+              registration_attempt: %{client_details: client_details}
             }
           }
         },
@@ -56,11 +72,11 @@ defmodule Tuist.Accounts.Workers.EvaluateSignupWorker do
 
     case response do
       {:ok, %Req.Response{status: 200, body: %{"evaluated_signals" => %{@signal => signal}} = body}} ->
-        record(%SignupEvaluation{
-          user_id: user_id,
-          stripe_evaluation_id: body["id"],
-          risk_level: signal["risk_level"],
-          score: score(signal["score"])
+        record(%{
+          evaluation
+          | stripe_evaluation_id: body["id"],
+            risk_level: signal["risk_level"],
+            score: score(signal["score"])
         })
 
       # Such as an account without Radar Pro or an expired session: a retry
@@ -68,14 +84,21 @@ defmodule Tuist.Accounts.Workers.EvaluateSignupWorker do
       {:ok, %Req.Response{status: status, body: body}} when status in 400..499 and status != 429 ->
         code = error_code(body)
         Logger.warning("sign-up evaluation refused by Stripe", status: status, error_code: code)
+        record(%{evaluation | refusal: String.slice(code || "HTTP #{status}", 0, 64)})
         {:cancel, "Stripe answered #{status} #{code}"}
 
       {:ok, %Req.Response{status: status}} ->
-        {:error, "Stripe answered #{status} without a score"}
+        unavailable(job, evaluation, "Stripe answered #{status} without a score")
 
       {:error, exception} ->
-        {:error, exception}
+        unavailable(job, evaluation, exception)
     end
+  end
+
+  # The last attempt leaves a record, or the sign-up would look unevaluated.
+  defp unavailable(%Oban.Job{attempt: attempt, max_attempts: max_attempts}, evaluation, reason) do
+    if attempt >= max_attempts, do: record(%{evaluation | refusal: "unavailable"})
+    {:error, reason}
   end
 
   defp record(evaluation) do

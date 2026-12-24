@@ -1190,17 +1190,22 @@ page's campaign parameters along links within the site.
   the `signup_evaluations` flag is on, one row per browser sign-up by email or
   through GitHub, Google or Apple, with `user_id`, Stripe's evaluation ID
   (`stripe_evaluation_id`), `risk_level`, `score` (0 to 100, how likely the
-  person already has other accounts) and `inserted_at`. The level and score are
-  null when the browser gave no Radar session. Organization single sign-on and
-  SCIM users are not evaluated. The sign-up page loads Stripe's Radar.js, which
+  person already has other accounts), `session_error` (why the browser gave no
+  Radar session), `refusal` (Stripe's error code when it declined to score, or
+  `unavailable`) and `inserted_at`. Organization single sign-on and SCIM users are not evaluated. The sign-up page loads Stripe's Radar.js, which
   sends the browser's IP address and device details straight to Stripe; Tuist
-  sends Stripe the email and the Radar session ID and stores neither the IP
-  address nor the device details. The session ID stays in the job's arguments
-  (`oban_jobs`, worker `Tuist.Accounts.Workers.EvaluateSignupWorker`) until
-  Oban prunes it. Stripe keeps evaluations for 180 days. The row lives as long
-  as the user and cascades on user deletion. Export with `SELECT
-  stripe_evaluation_id, risk_level, score, inserted_at FROM signup_evaluations
-  WHERE user_id = $1`.
+  sends Stripe the email and the Radar session ID. Without a session, Tuist
+  sends the browser's IP address and user agent instead of its ID. The session
+  ID, or the address, user agent and `session_error`, stay in the job's
+  arguments (`oban_jobs`, worker `Tuist.Accounts.Workers.EvaluateSignupWorker`)
+  until Oban prunes it, two hours after it finishes. Export retained jobs with
+  `SELECT args, state, inserted_at FROM oban_jobs WHERE worker =
+  'Tuist.Accounts.Workers.EvaluateSignupWorker' AND args->>'user_id' = $1`
+  (bind the user ID as text). Error reports of the job leave its arguments out.
+  Stripe keeps evaluations for 180 days. The row lives as long as the user and
+  cascades on user deletion. Export with `SELECT stripe_evaluation_id,
+  risk_level, score, session_error, refusal, inserted_at FROM
+  signup_evaluations WHERE user_id = $1`.
 - Atlas payment evidence: Atlas joins attributed account owners to the exact
   `accounts.customer_id` and keeps a minimal read-only Stripe invoice-history
   snapshot in `acquisition_paid_histories`. Include this account-linked copy

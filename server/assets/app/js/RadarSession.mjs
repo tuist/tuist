@@ -1,6 +1,6 @@
 const SCRIPT_URL = "https://js.stripe.com/endive/radar.js";
 // The longest a sign-up waits for Stripe. A sign-up without a session goes
-// through and is recorded as one.
+// through and carries the reason instead.
 const TIMEOUT_MS = 2000;
 
 let scriptPromise = null;
@@ -24,29 +24,39 @@ function loadScript() {
 }
 
 async function createSession(publishableKey) {
-  await loadScript();
-  const { radarSession } = await window.Radar(publishableKey).createRadarSession();
-  return radarSession?.id ?? "";
+  try {
+    await loadScript();
+  } catch {
+    return { error: "script_failed" };
+  }
+
+  try {
+    const { radarSession } = await window.Radar(publishableKey).createRadarSession();
+    return radarSession?.id ? { id: radarSession.id } : { error: "session_failed" };
+  } catch {
+    return { error: "session_failed" };
+  }
 }
 
 function withTimeout(promise) {
   return new Promise((resolve) => {
-    const timeout = setTimeout(() => resolve(""), TIMEOUT_MS);
-    promise
-      .catch(() => "")
-      .then((value) => {
-        clearTimeout(timeout);
-        resolve(value);
-      });
+    const timeout = setTimeout(() => resolve({ error: "timeout" }), TIMEOUT_MS);
+    promise.then((value) => {
+      clearTimeout(timeout);
+      resolve(value);
+    });
   });
 }
 
-// Fills the form's hidden field with a Stripe Radar session. Sessions expire
-// quickly, so it holds each submit, creates one, and submits again.
+// Fills the form's hidden fields with a Stripe Radar session, or with why there
+// is none. Sessions expire quickly, so it holds each submit, creates one, and
+// submits again.
 const RadarSession = {
   mounted() {
     this.form = this.el.closest("form");
-    this.field = this.el.querySelector("input");
+    this.sessionField = this.el.querySelector("[name='radar-session']");
+    // Missing when a server from before this field rendered the form, during a deploy.
+    this.errorField = this.el.querySelector("[name='radar-session-error']");
     this.state = "idle";
     loadScript().catch(() => {});
 
@@ -61,8 +71,9 @@ const RadarSession = {
       if (this.state === "creating") return;
 
       this.state = "creating";
-      withTimeout(createSession(this.el.dataset.publishableKey)).then((session) => {
-        this.field.value = session;
+      withTimeout(createSession(this.el.dataset.publishableKey)).then(({ id, error }) => {
+        this.sessionField.value = id ?? "";
+        if (this.errorField) this.errorField.value = error ?? "";
         this.state = "ready";
         this.form.requestSubmit(event.submitter);
         // A submit the browser refused, such as over a field emptied in the

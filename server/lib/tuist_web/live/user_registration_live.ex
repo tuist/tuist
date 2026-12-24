@@ -324,6 +324,7 @@ defmodule TuistWeb.UserRegistrationLive do
         |> assign(:signup_attribution, Attribution.signup_from_params(params))
         |> assign(:campaign_params, Attribution.campaign_query(params))
         |> assign(:radar_publishable_key, SignupRadar.publishable_key())
+        |> assign(:radar_client, SignupRadar.client(session, socket))
         |> assign(:turnstile_required?, Turnstile.required?())
         |> assign(:turnstile_site_key, Turnstile.site_key())
         |> assign(:turnstile_error, nil)
@@ -460,7 +461,7 @@ defmodule TuistWeb.UserRegistrationLive do
            attribution: socket.assigns.signup_attribution
          ) do
       {:ok, user} ->
-        SignupRadar.evaluate(user, params)
+        SignupRadar.evaluate(user, params, socket.assigns.radar_client)
 
         if Environment.skip_email_confirmation?() do
           # When email confirmation is skipped, redirect to login page with success message

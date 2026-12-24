@@ -38,6 +38,7 @@ defmodule TuistWeb.ChooseUsernameLive do
             Attribution.held(["oauth_signup", oauth_data["provider"], oauth_data["uid"]])
           )
           |> assign(:radar_publishable_key, radar_publishable_key(oauth_data))
+          |> assign(:radar_client, SignupRadar.client(session, socket))
           |> assign(:turnstile_required?, Turnstile.required?())
           |> assign(:turnstile_site_key, Turnstile.site_key())
           |> assign(:turnstile_error, nil)
@@ -229,7 +230,9 @@ defmodule TuistWeb.ChooseUsernameLive do
 
     case Accounts.create_user_from_pending_oauth(oauth_data, username, attribution: socket.assigns.signup_attribution) do
       {:ok, user} ->
-        if socket.assigns.radar_publishable_key, do: SignupRadar.evaluate(user, params)
+        if socket.assigns.radar_publishable_key,
+          do: SignupRadar.evaluate(user, params, socket.assigns.radar_client)
+
         token = generate_signup_completion_token(user.id, oauth_data["oauth_return_url"])
         {:noreply, redirect(socket, to: ~p"/auth/complete-signup?token=#{token}")}
 

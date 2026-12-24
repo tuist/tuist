@@ -1,7 +1,7 @@
 ---
 title: Privacy policy
 description: This privacy policy governs your use of the application located at https://tuist.dev and any related services provided by Tuist.
-last_updated: 2026-12-23
+last_updated: 2026-12-24
 ---
 
 Your privacy is important to us. It is Tuist’s policy to respect your privacy and comply with any applicable law and regulation regarding any personal information we may collect about you, including across our application, [https://tuist.dev](https://tuist.dev), and other sites we own and operate.
@@ -68,7 +68,7 @@ We collect and use your personal information when we have legitimate reasons for
 
 ### Preventing Abuse at Sign-up
 
-When you create an account by email or through GitHub, Google or Apple, we may ask Stripe to estimate whether the same person is opening several accounts. The sign-up page loads a Stripe script that sends Stripe your IP address and details of your browser and device, and we send Stripe your email address. Stripe returns a risk score, which we keep for as long as your user account exists. We do not store the device details ourselves. People who join through their organization's single sign-on are not evaluated.
+When you create an account by email or through GitHub, Google or Apple, we may ask Stripe to estimate whether the same person is opening several accounts. The sign-up page loads a Stripe script that sends Stripe your IP address and details of your browser and device, and we send Stripe your email address. If that script is blocked, fails or takes too long, our servers send Stripe your IP address and your browser's user agent instead; we hold these two only to make the request, and they are normally deleted within a few hours. Stripe returns a risk score. We keep the score, and any reason the script or the scoring failed, for as long as your user account exists. We do not store other device details ourselves. People who join through their organization's single sign-on are not evaluated.
 
 We process this data on the basis of our legitimate interest in preventing fraud and abuse of our service. The score alone does not decide whether you can create an account. Stripe describes how it handles this data in its [privacy policy](https://stripe.com/privacy).
 

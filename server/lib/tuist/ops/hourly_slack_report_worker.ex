@@ -3,7 +3,8 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
   Reports new organizations and users to #gtm for the UTC hour preceding job insertion.
   Retries retain the original window, and large reports include a bounded preview.
   A user whose sign-up Stripe Radar evaluated (`Tuist.Accounts.SignupEvaluation`)
-  carries the score, from 0 to 100, that they already have other accounts.
+  carries the score, from 0 to 100, that they already have other accounts, or
+  that Stripe refused, and why the browser gave no Radar session if it did not.
   """
   use Oban.Worker
 
@@ -15,6 +16,9 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
 
   @max_accounts 20
   @max_line_length 120
+  # Slack rejects a section over 3000 characters, and a line with its risk can
+  # take 270.
+  @lines_per_section 10
 
   @impl Oban.Worker
   def perform(%Oban.Job{inserted_at: inserted_at}) do
@@ -28,28 +32,25 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
     if organizations_and_users == [] do
       :ok
     else
-      bullet_list =
+      [first_lines | more_lines] =
         organizations_and_users
         |> Enum.take(@max_accounts)
-        |> Enum.map_join("\n", &account_line/1)
+        |> Enum.map(&account_line/1)
+        |> Enum.chunk_every(@lines_per_section)
+        |> Enum.map(&Enum.join(&1, "\n"))
 
       omitted_count = max(length(organizations_and_users) - @max_accounts, 0)
-      overflow = if omitted_count > 0, do: "\n… #{omitted_count} more accounts not shown.", else: ""
+      overflow = if omitted_count > 0, do: ["… #{omitted_count} more accounts not shown."], else: []
+
+      header = """
+      The following organizations and users have been created in #{Tuist.Environment.env()}:
+      #{Calendar.strftime(start_at, "%Y-%m-%d %H:%M")} – #{Calendar.strftime(end_at, "%Y-%m-%d %H:%M")} UTC
+      """
 
       Slack.send_message(
-        [
-          %{
-            type: "section",
-            text: %{
-              type: "plain_text",
-              text: ~s"""
-              The following organizations and users have been created in #{Tuist.Environment.env()}:
-              #{Calendar.strftime(start_at, "%Y-%m-%d %H:%M")} – #{Calendar.strftime(end_at, "%Y-%m-%d %H:%M")} UTC
-              #{bullet_list}#{overflow}
-              """
-            }
-          }
-        ],
+        Enum.map([header <> first_lines | more_lines ++ overflow], fn text ->
+          %{type: "section", text: %{type: "plain_text", text: text <> "\n"}}
+        end),
         channel: "#gtm"
       )
     end
@@ -74,10 +75,18 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
     end
   end
 
-  defp multi_account_risk(%User{signup_evaluation: %SignupEvaluation{score: nil}}), do: " - Multi-account risk: no score"
-
-  defp multi_account_risk(%User{signup_evaluation: %SignupEvaluation{score: score, risk_level: risk_level}}),
-    do: " - Multi-account risk: #{round(score)}/100 (#{risk_level})"
+  defp multi_account_risk(%User{signup_evaluation: %SignupEvaluation{} = evaluation}),
+    do: " - Multi-account risk: #{outcome(evaluation)}#{missing_session(evaluation)}"
 
   defp multi_account_risk(_account), do: ""
+
+  defp outcome(%SignupEvaluation{refusal: "unavailable"}), do: "Stripe unavailable"
+  defp outcome(%SignupEvaluation{refusal: refusal}) when is_binary(refusal), do: "refused by Stripe (#{refusal})"
+  defp outcome(%SignupEvaluation{score: nil}), do: "no score"
+  defp outcome(%SignupEvaluation{score: score, risk_level: risk_level}), do: "#{round(score)}/100 (#{risk_level})"
+
+  defp missing_session(%SignupEvaluation{session_error: nil}), do: ""
+
+  defp missing_session(%SignupEvaluation{session_error: error}),
+    do: ", no browser session (#{String.replace(error, "_", " ")})"
 end

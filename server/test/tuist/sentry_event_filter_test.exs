@@ -39,6 +39,21 @@ defmodule Tuist.SentryEventFilterTest do
       assert SentryEventFilter.before_send(event) == false
     end
 
+    test "keeps the address of a person signing up out of failed evaluations" do
+      args = %{"user_id" => 1, "ip" => "203.0.113.42", "user_agent" => "Mozilla/5.0"}
+
+      event =
+        event(%{
+          tags: %{oban_worker: "Tuist.Accounts.Workers.EvaluateSignupWorker"},
+          extra: %{args: args, attempt: 1}
+        })
+
+      assert %Sentry.Event{} = sent = SentryEventFilter.before_send(event)
+      refute inspect(sent) =~ "203.0.113.42"
+      refute inspect(sent) =~ "Mozilla"
+      assert %{attempt: 1} = sent.extra
+    end
+
     test "keeps Oban.PerformError events from other workers" do
       event =
         event(%{

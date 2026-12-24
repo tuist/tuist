@@ -34,7 +34,7 @@ defmodule TuistWeb.Endpoint do
     # negotiates permessage-deflate, and on long round trips the uncompressed
     # reply costs several extra round trips per navigation.
     websocket: [compress: true, connect_info: [:user_agent, session: @session_options]],
-    longpoll: [connect_info: [session: @session_options]]
+    longpoll: [connect_info: [:user_agent, session: @session_options]]
 
   socket "/socket", TuistWeb.Socket,
     websocket: true,

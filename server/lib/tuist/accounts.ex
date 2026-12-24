@@ -1412,11 +1412,13 @@ defmodule Tuist.Accounts do
 
   @doc """
   Has Stripe Radar score the sign-up of `user` in the background
-  (`Tuist.Accounts.Workers.EvaluateSignupWorker`). `radar_session` is nil when
-  the browser gave none.
+  (`Tuist.Accounts.Workers.EvaluateSignupWorker`). `client` holds the browser's
+  `radar_session` or, when it gave none, the `session_error` that says why with
+  the `ip` and `user_agent` to score instead.
   """
-  def evaluate_signup(%User{id: user_id}, radar_session) do
-    %{user_id: user_id, radar_session: radar_session}
+  def evaluate_signup(%User{id: user_id}, client) do
+    client
+    |> Map.put(:user_id, user_id)
     |> EvaluateSignupWorker.new()
     |> Oban.insert()
   end

@@ -47,12 +47,27 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
       not_evaluated = AccountsFixtures.user_fixture(created_at: created_at)
       Repo.insert!(%SignupEvaluation{user_id: scored.id, risk_level: "highest", score: 87.6})
       Repo.insert!(%SignupEvaluation{user_id: unscored.id})
+      refused = AccountsFixtures.user_fixture(created_at: created_at)
+      Repo.insert!(%SignupEvaluation{user_id: refused.id, refusal: "signal_type_access_denied"})
+      sessionless = AccountsFixtures.user_fixture(created_at: created_at)
+
+      Repo.insert!(%SignupEvaluation{
+        user_id: sessionless.id,
+        risk_level: "normal",
+        score: 20.0,
+        session_error: "script_failed"
+      })
 
       expect(Slack, :send_message, fn [%{text: %{text: text}}], [channel: "#gtm"] ->
         lines = String.split(text, "\n")
         assert Enum.any?(lines, &(&1 =~ scored.account.name and &1 =~ "… - Multi-account risk: 88/100 (highest)"))
         assert "• User: #{unscored.account.name} - #{unscored.email} - Multi-account risk: no score" in lines
         assert "• User: #{not_evaluated.account.name} - #{not_evaluated.email}" in lines
+
+        assert "• User: #{refused.account.name} - #{refused.email} - Multi-account risk: refused by Stripe (signal_type_access_denied)" in lines
+
+        assert "• User: #{sessionless.account.name} - #{sessionless.email} - Multi-account risk: 20/100 (normal), no browser session (script failed)" in lines
+
         :ok
       end)
 
@@ -112,13 +127,21 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
       organizations = List.duplicate(%Organization{account: %Account{name: String.duplicate("o", 300)}}, 10)
 
       users =
-        List.duplicate(%User{account: %Account{name: String.duplicate("u", 300)}, email: "signup@example.com"}, 10_000)
+        List.duplicate(
+          %User{
+            account: %Account{name: String.duplicate("u", 300)},
+            email: "signup@example.com",
+            signup_evaluation: %SignupEvaluation{refusal: String.duplicate("r", 64), session_error: "session_failed"}
+          },
+          10_000
+        )
 
       stub(Accounts, :new_organizations_in_period, fn _, _ -> organizations end)
       stub(Accounts, :new_users_in_period, fn _, _ -> users end)
 
-      expect(Slack, :send_message, fn [%{text: %{text: text}}], [channel: "#gtm"] ->
-        assert String.length(text) <= 3000
+      expect(Slack, :send_message, fn sections, [channel: "#gtm"] ->
+        assert Enum.all?(sections, &(String.length(&1.text.text) <= 3000))
+        text = Enum.map_join(sections, & &1.text.text)
         assert length(Regex.scan(~r/^• /m, text)) == 20
         assert text =~ "9990 more accounts not shown."
         assert text =~ "• Organization: "
