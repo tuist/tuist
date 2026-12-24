@@ -172,7 +172,9 @@ public struct ServerSessionController: ServerSessionControlling {
         switch token {
         case let .user(accessToken: accessToken, refreshToken: _):
             return accessToken.preferredUsername
-        case .project, .account:
+        case let .account(accessToken):
+            return accessToken.preferredUsername
+        case .project:
             return nil
         }
     }
