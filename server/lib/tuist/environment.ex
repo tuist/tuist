@@ -1496,6 +1496,17 @@ defmodule Tuist.Environment do
     slack_client_id(secrets) != nil and slack_client_secret(secrets) != nil
   end
 
+  def signup_domain_allowlist(secrets \\ secrets()) do
+    [:signup_domain_filter, :allowlist]
+    |> get(secrets, default_value: "")
+    |> String.downcase()
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+  end
+
+  def castle_publishable_key(secrets \\ secrets()), do: get([:castle, :publishable_key], secrets)
+  def castle_api_secret(secrets \\ secrets()), do: get([:castle, :api_secret], secrets)
+
   def stripe_api_key(secrets \\ secrets()) do
     get([:stripe, :secret_key], secrets)
   end

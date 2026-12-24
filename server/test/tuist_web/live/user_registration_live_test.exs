@@ -13,6 +13,20 @@ defmodule TuistWeb.UserRegistrationLiveTest do
   alias TuistWeb.Turnstile
 
   describe "Registration page" do
+    test "hosted signups reject disposable and programmatic addresses without sending email", %{conn: conn} do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.FeatureFlags, :castle_signups_enabled?, fn -> false end)
+      {:ok, lv, _} = live(conn, ~p"/users/register")
+
+      for email <- ["person@agentmail.to", " Person+test@Inbox.AGENTMAIL.TO ", "person@mailinator.com"] do
+        user = %{"email" => email, "password" => "a-long-password-1", "username" => "user#{unique_integer()}"}
+        assert render_submit(lv, "save", %{"user" => user}) =~ "different work or personal email"
+        assert {:error, :not_found} = Tuist.Accounts.get_user_by_email(String.downcase(String.trim(email)))
+      end
+
+      refute_enqueued(worker: DeliverConfirmationInstructionsWorker)
+    end
+
     test "renders registration page", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/users/register")
 

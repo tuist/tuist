@@ -65,6 +65,7 @@ defmodule Tuist.Application do
     Logger.info("Starting Tuist version #{Environment.version()}")
 
     load_secrets_in_application()
+    if Environment.web?() and Environment.tuist_hosted?(), do: Tuist.Authentication.SignupDomains.load!()
     start_telemetry()
     start_sentry_logger()
     start_loki_logger()

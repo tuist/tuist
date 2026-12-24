@@ -47,20 +47,6 @@ defmodule TuistWeb.SignupRadar do
     """
   end
 
-  @doc """
-  The IP address and user agent of the browser, read while the LiveView mounts.
-  The address is the one its `live_session` carries for password resets.
-  """
-  def client(session, socket) do
-    %{ip: session["reset_requester"], user_agent: user_agent(socket)}
-  end
-
-  # Browsers can send any bytes, and a job's arguments must be valid text.
-  defp user_agent(socket) do
-    user_agent = Phoenix.LiveView.get_connect_info(socket, :user_agent)
-    if is_binary(user_agent) and String.valid?(user_agent), do: user_agent
-  end
-
   def evaluate(%User{} = user, params, client) do
     if FeatureFlags.signup_evaluations_enabled?() do
       Accounts.evaluate_signup(user, evaluated_client(params, client))

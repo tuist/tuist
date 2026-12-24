@@ -647,6 +647,23 @@ defmodule Tuist.FeatureFlags do
     )
   end
 
+  def signup_domain_filter_enabled?(flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :signup_domain_filter,
+      nil,
+      Environment.tuist_hosted?() and not flag_enabled?(:signup_domain_filter_kill_switch, nil, flags)
+    )
+  end
+
+  def castle_signups_enabled?(flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :castle_signups,
+      nil,
+      Environment.tuist_hosted?() and Environment.castle_publishable_key() not in [nil, ""] and
+        Environment.castle_api_secret() not in [nil, ""] and flag_enabled?(:castle_signups, nil, flags)
+    )
+  end
+
   @doc """
   Whether browser sign-ups are scored by Stripe Radar for one person opening
   many accounts (`TuistWeb.SignupRadar`). Off until the global

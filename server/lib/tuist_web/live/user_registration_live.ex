@@ -12,7 +12,6 @@ defmodule TuistWeb.UserRegistrationLive do
   alias Tuist.Marketing.Attribution
   alias TuistWeb.GoogleOneTap
   alias TuistWeb.SignupProtection
-  alias TuistWeb.SignupRadar
   alias TuistWeb.Turnstile
 
   require Logger
@@ -221,7 +220,7 @@ defmodule TuistWeb.UserRegistrationLive do
               >
                 <input data-turnstile-response name="cf-turnstile-response" type="hidden" />
               </div>
-              <SignupRadar.field id="email-signup-radar" publishable_key={@radar_publishable_key} />
+              <SignupProtection.field id="email-signup-protection" provider={@signup_provider} />
               <span :if={@turnstile_error} data-part="turnstile-error">{@turnstile_error}</span>
               <span
                 :if={@submit_pending?}
@@ -323,8 +322,8 @@ defmodule TuistWeb.UserRegistrationLive do
         # The campaign rides in the page's URL, so it needs no cookie or session.
         |> assign(:signup_attribution, Attribution.signup_from_params(params))
         |> assign(:campaign_params, Attribution.campaign_query(params))
-        |> assign(:radar_publishable_key, SignupRadar.publishable_key())
-        |> assign(:radar_client, SignupRadar.client(session, socket))
+        |> assign(:signup_provider, SignupProtection.provider(nil))
+        |> assign(:signup_client, SignupProtection.client(session, socket))
         |> assign(:turnstile_required?, Turnstile.required?())
         |> assign(:turnstile_site_key, Turnstile.site_key())
         |> assign(:turnstile_error, nil)
@@ -374,9 +373,31 @@ defmodule TuistWeb.UserRegistrationLive do
   defp handle_save(params, socket) do
     socket = assign(socket, :submit_pending?, false)
 
-    case SignupProtection.verify(socket.assigns.registration_session_token, params, "email_signup") do
-      :ok ->
-        save_user(Map.get(params, "user", %{}), params, assign(socket, :turnstile_error, nil))
+    case SignupProtection.verify_signup(socket.assigns, params, "email_signup") do
+      {:ok, on_success} ->
+        save_user(Map.get(params, "user", %{}), on_success, assign(socket, :turnstile_error, nil))
+
+      {:error, :unsupported_email} ->
+        {:noreply,
+         socket
+         |> assign(form: to_form(Map.take(params["user"], ~w(email username)), as: :user), errors: %{})
+         |> put_flash(
+           :error,
+           dgettext(
+             "dashboard_auth",
+             "We can't accept this email address. Please use a different work or personal email."
+           )
+         )
+         |> reset_turnstile()}
+
+      {:error, :castle_failed} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :error,
+           dgettext("dashboard_auth", "We couldn't verify your sign-up. Please reload the page and try again.")
+         )
+         |> reset_turnstile()}
 
       {:error, :rate_limited} ->
         {:noreply,
@@ -451,7 +472,7 @@ defmodule TuistWeb.UserRegistrationLive do
     )
   end
 
-  defp save_user(user_params, params, socket) do
+  defp save_user(user_params, on_success, socket) do
     case user_params
          |> Map.get("email", "")
          |> String.trim()
@@ -461,7 +482,7 @@ defmodule TuistWeb.UserRegistrationLive do
            attribution: socket.assigns.signup_attribution
          ) do
       {:ok, user} ->
-        SignupRadar.evaluate(user, params, socket.assigns.radar_client)
+        on_success.(user)
 
         if Environment.skip_email_confirmation?() do
           # When email confirmation is skipped, redirect to login page with success message

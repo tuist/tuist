@@ -652,7 +652,7 @@ msgid "We couldn't start the SSO flow for this organization. Please verify the S
 msgstr ""
 
 #: lib/tuist_web/controllers/auth_controller.ex:1056
-#: lib/tuist_web/live/choose_username_live.ex:267
+#: lib/tuist_web/live/choose_username_live.ex:281
 #, elixir-autogen, elixir-format
 msgid "Your SSO session has expired. Please restart the sign-in flow from the login page."
 msgstr ""

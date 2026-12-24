@@ -68,6 +68,9 @@ defmodule Tuist.Ops.FeatureFlags do
     {:kura_rollout_orchestration_kill_switch, "global", "Enabling stops Kura rollout orchestration."},
     {:snapshots_rack_storage_kill_switch, "global",
      "Enabling sends rack Macs' snapshot uploads and diffs to the account's storage instead of the rack's store; reads keep trying both."},
+    {:castle_signups, "global",
+     "Check hosted browser sign-ups with Castle instead of Radar. API outages allow sign-ups."},
+    {:signup_domain_filter_kill_switch, "global", "Enabling disables only the hosted sign-up domain list."},
     {:signup_evaluations, "global",
      "Opt-in Stripe Radar scoring of browser sign-ups; needs Radar Pro. Scores are recorded, never acted on."},
     {:turnstile_kill_switch, "global", "Enabling disables Turnstile; environment configuration still applies."},
@@ -113,6 +116,8 @@ defmodule Tuist.Ops.FeatureFlags do
     kura_account_rename: {Identity, :rename_allowed?},
     build_entities: {FeatureFlags, :build_entities_enabled?},
     kura_rollout_orchestration_kill_switch: {FeatureFlags, :kura_rollout_orchestration_enabled?},
+    castle_signups: {FeatureFlags, :castle_signups_enabled?},
+    signup_domain_filter_kill_switch: {FeatureFlags, :signup_domain_filter_enabled?},
     signup_evaluations: {FeatureFlags, :signup_evaluations_enabled?},
     turnstile_kill_switch: {FeatureFlags, :turnstile_enabled?},
     macos_relay_derived_address_kill_switch: {FeatureFlags, :macos_relay_derived_address_enabled?},
@@ -122,6 +127,7 @@ defmodule Tuist.Ops.FeatureFlags do
     runner_concurrency_growth_paused: :runner_concurrency_growth,
     kura_rollout_orchestration_kill_switch: :kura_rollout_orchestration,
     turnstile_kill_switch: :turnstile,
+    signup_domain_filter_kill_switch: :signup_domain_filter,
     macos_relay_derived_address_kill_switch: :macos_relay_derived_address,
     public_page_challenge_kill_switch: :public_page_challenge
   }

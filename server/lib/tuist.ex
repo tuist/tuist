@@ -257,6 +257,7 @@ defmodule Tuist do
       Accounts.UserSSHKey,
       Accounts.UserToken,
       Authentication,
+      Authentication.SignupDomains,
       Authentication.UnavailableError,
       Authentication.SubjectCache,
       Authentication.RefreshReplays,

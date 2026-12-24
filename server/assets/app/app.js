@@ -57,6 +57,7 @@ import SimulatorPanel from "./js/SimulatorPanel.js";
 import SimulatorScreen from "./js/SimulatorScreen.js";
 import DesktopScreen from "./js/DesktopScreen.js";
 import Turnstile from "./js/Turnstile.js";
+import CastleToken from "./js/CastleToken.mjs";
 import RadarSession from "./js/RadarSession.mjs";
 import { setupQueryMemory } from "./js/QueryMemory.js";
 import { trackBrowserSessionPath } from "./js/BrowserSessionPath.mjs";
@@ -106,6 +107,7 @@ Hooks.SimulatorScreen = SimulatorScreen;
 Hooks.DesktopScreen = DesktopScreen;
 Hooks.RunnerVNCFullscreen = RunnerVNCFullscreen;
 Hooks.Turnstile = Turnstile;
+Hooks.CastleToken = CastleToken;
 Hooks.RadarSession = RadarSession;
 Hooks.PasskeyLogin = PasskeyLogin;
 

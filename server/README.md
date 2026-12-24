@@ -6,6 +6,39 @@ This repository contains the source code of the server-side application that ext
 
 Contributions to the Tuist Server require signing a Contributor License Agreement (CLA). Please see [CLA.md](./CLA.md) for details before submitting pull requests that modify server components.
 
+## Hosted sign-up checks
+
+Hosted web nodes load two MIT-licensed snapshots from `priv/signup` at startup:
+the standard [disposable domains](https://github.com/disposable/disposable-email-domains/blob/master/domains.txt)
+and [mail services](https://github.com/disposable/static-disposable-lists/blob/master/mailservices.json).
+Public email and social registrations reject exact disposable domains. Only
+reviewed programmatic providers (currently AgentMail) also block subdomains.
+Don't use the strict list or block all providers without identity checks:
+that would reject Outlook users. Organization SSO and on-premise signups skip
+this policy. No network lookup or Castle credentials are required.
+
+The daily **Signup domains** workflow validates both downloads and produces
+`signup-domains.patch` when they change. Review the diff before applying it
+with `git apply signup-domains.patch` and deploying a new image. For a false
+positive, set `TUIST_SIGNUP_DOMAIN_FILTER_ALLOWLIST` to comma-separated exact
+domains on all replicas and report it upstream. For widespread mistakes, enable
+`signup_domain_filter_kill_switch` in `/ops/flags` to stop local filtering on
+submission without disabling other checks. The counter
+`tuist_authentication_signup_domain_rejected_total` groups attempts by reason
+only. Compare rates against normal traffic before setting an alert threshold.
+
+Set `TUIST_CASTLE_PUBLISHABLE_KEY` and `TUIST_CASTLE_API_SECRET` for the same
+Castle environment on all hosted replicas before enabling `castle_signups`.
+Test the policy in staging first. Castle runs after the local check.
+
+Reject denials, challenges, missing or invalid tokens and malformed decisions.
+If the Filter API is unreachable, returns 5xx, rate limits the server (429),
+or rejects its credentials (401/403), log the failure and continue without
+reporting success to Castle. Browser SDK failures still prevent token creation.
+Disable `castle_signups` to restore the previous
+flow, including observational Radar scoring if `signup_evaluations` is on.
+On-premise installations need no configuration.
+
 ## Development
 
 ### Requirements

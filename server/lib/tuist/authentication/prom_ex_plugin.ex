@@ -15,6 +15,11 @@ defmodule Tuist.Authentication.PromExPlugin do
           description: "The number of token refresh errors.",
           tags: [:cli_version, :reason]
         ),
+        counter([:tuist, :authentication, :signup_domain_rejected, :total],
+          event_name: [:tuist, :authentication, :signup_domain_rejected],
+          description: "Hosted sign-up attempts rejected by the local email domain policy.",
+          tags: [:reason]
+        ),
         counter([:tuist, :authentication, :bcrypt_verification, :total],
           event_name: [:tuist, :authentication, :bcrypt_verification],
           description: "The number of uncached token bcrypt verifications on this replica.",

@@ -48,7 +48,8 @@ defmodule Tuist.Ops.FeatureFlagsTest do
     assert {:ok, result} = FeatureFlags.evaluate(%{"account_id" => excluded.id})
     assert result.resource == %{account_id: excluded.id, project_id: nil}
     assert result.environment == "prod"
-    assert length(result.evaluations) == 32
+    assert length(result.evaluations) == 34
+    refute enabled?(result, "castle_signups")
     refute enabled?(result, "runner_shard_storage")
     refute enabled?(result, "public_shard_storage")
     refute Enum.any?(result.evaluations, &(&1.actor_type == "project"))
@@ -106,7 +107,7 @@ defmodule Tuist.Ops.FeatureFlagsTest do
 
     assert {:ok, result} = FeatureFlags.evaluate(%{"project_id" => project.id})
     assert result.resource == %{account_id: project.account_id, project_id: project.id}
-    assert length(result.evaluations) == 33
+    assert length(result.evaluations) == 35
     assert enabled?(result, "build_entities")
     assert enabled?(result, "runner_site_cache")
     assert Enum.find(result.evaluations, &(&1.name == "runner_site_cache")).actor_id == project.account_id
@@ -140,11 +141,13 @@ defmodule Tuist.Ops.FeatureFlagsTest do
   test "inverted global helpers identify their effective feature and direct pause gates keep their polarity" do
     account = AccountsFixtures.user_fixture().account
     stub(Environment, :turnstile_required?, fn -> true end)
+    stub(Environment, :tuist_hosted?, fn -> true end)
     stub(Environment, :public_page_challenge_required?, fn -> true end)
 
     pairs = [
       {"kura_rollout_orchestration_kill_switch", "kura_rollout_orchestration"},
       {"turnstile_kill_switch", "turnstile"},
+      {"signup_domain_filter_kill_switch", "signup_domain_filter"},
       {"macos_relay_derived_address_kill_switch", "macos_relay_derived_address"},
       {"public_page_challenge_kill_switch", "public_page_challenge"}
     ]

@@ -1186,8 +1186,19 @@ page's campaign parameters along links within the site.
   provider identity, and then expire. The row lives as long as the user and
   cascades on user deletion. Export with `SELECT source, medium, campaign,
   content, term, inserted_at FROM signup_attributions WHERE user_id = $1`.
+- Castle sign-up checks: only Tuist-hosted deployments with both
+  `TUIST_CASTLE_PUBLISHABLE_KEY` and `TUIST_CASTLE_API_SECRET` and the
+  `castle_signups` flag enabled use Castle instead of Radar. For email, GitHub,
+  Google and Apple registration attempts, Tuist sends Castle the email, IP,
+  user agent and a browser token containing device signals. During API outages,
+  throttling or credential failures, registration continues without a follow-up
+  event. After an `allow` decision and successful registration Tuist sends the user ID
+  as text and the registered email to link the device. Organization SSO and
+  SCIM are excluded. Tuist does not persist Castle tokens or decisions. For
+  export or erasure, look up registration events in Castle by email and,
+  for completed registrations, user ID. Castle's retention terms apply.
 - Sign-up evaluations (`signup_evaluations`, PostgreSQL): on tuist.dev, while
-  the `signup_evaluations` flag is on, one row per browser sign-up by email or
+  the `signup_evaluations` flag is on and Castle is off, one row per browser sign-up by email or
   through GitHub, Google or Apple, with `user_id`, Stripe's evaluation ID
   (`stripe_evaluation_id`), `risk_level`, `score` (0 to 100, how likely the
   person already has other accounts), `session_error` (why the browser gave no

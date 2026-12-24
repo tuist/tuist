@@ -9,7 +9,6 @@ defmodule TuistWeb.ChooseUsernameLive do
   alias Tuist.Ecto.Utils
   alias Tuist.Marketing.Attribution
   alias TuistWeb.SignupProtection
-  alias TuistWeb.SignupRadar
   alias TuistWeb.Turnstile
 
   require Logger
@@ -37,8 +36,8 @@ defmodule TuistWeb.ChooseUsernameLive do
             :signup_attribution,
             Attribution.held(["oauth_signup", oauth_data["provider"], oauth_data["uid"]])
           )
-          |> assign(:radar_publishable_key, radar_publishable_key(oauth_data))
-          |> assign(:radar_client, SignupRadar.client(session, socket))
+          |> assign(:signup_provider, SignupProtection.provider(oauth_data))
+          |> assign(:signup_client, SignupProtection.client(session, socket))
           |> assign(:turnstile_required?, Turnstile.required?())
           |> assign(:turnstile_site_key, Turnstile.site_key())
           |> assign(:turnstile_error, nil)
@@ -93,7 +92,7 @@ defmodule TuistWeb.ChooseUsernameLive do
               >
                 <input data-turnstile-response name="cf-turnstile-response" type="hidden" />
               </div>
-              <SignupRadar.field id="oauth-signup-radar" publishable_key={@radar_publishable_key} />
+              <SignupProtection.field id="oauth-signup-protection" provider={@signup_provider} />
               <span :if={@turnstile_error} data-part="turnstile-error">{@turnstile_error}</span>
               <span
                 :if={@submit_pending?}
@@ -146,9 +145,30 @@ defmodule TuistWeb.ChooseUsernameLive do
   defp handle_choose_username(%{"account" => %{"name" => username}} = params, socket) do
     socket = assign(socket, :submit_pending?, false)
 
-    case SignupProtection.verify(socket.assigns.registration_session_token, params, "oauth_signup") do
-      :ok ->
-        choose_username(username, params, assign(socket, :turnstile_error, nil))
+    case SignupProtection.verify_signup(socket.assigns, params, "oauth_signup") do
+      {:ok, on_success} ->
+        choose_username(username, on_success, assign(socket, :turnstile_error, nil))
+
+      {:error, :unsupported_email} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :error,
+           dgettext(
+             "dashboard_auth",
+             "We can't accept this email address. Please use a different work or personal email."
+           )
+         )
+         |> redirect(to: ~p"/users/register")}
+
+      {:error, :castle_failed} ->
+        {:noreply,
+         socket
+         |> assign(
+           :error,
+           dgettext("dashboard_auth", "We couldn't verify your sign-up. Please reload the page and try again.")
+         )
+         |> reset_turnstile()}
 
       {:error, :rate_limited} ->
         {:noreply,
@@ -219,19 +239,13 @@ defmodule TuistWeb.ChooseUsernameLive do
     )
   end
 
-  # A company's own single sign-on vouches for its people, so they are not
-  # evaluated and Stripe never hears of them.
-  defp radar_publishable_key(%{"provider" => provider}) when provider in ["okta", "oauth2"], do: nil
-  defp radar_publishable_key(_oauth_data), do: SignupRadar.publishable_key()
-
-  defp choose_username(username, params, socket) do
+  defp choose_username(username, on_success, socket) do
     username = String.trim(username)
     oauth_data = socket.assigns.oauth_data
 
     case Accounts.create_user_from_pending_oauth(oauth_data, username, attribution: socket.assigns.signup_attribution) do
       {:ok, user} ->
-        if socket.assigns.radar_publishable_key,
-          do: SignupRadar.evaluate(user, params, socket.assigns.radar_client)
+        on_success.(user)
 
         token = generate_signup_completion_token(user.id, oauth_data["oauth_return_url"])
         {:noreply, redirect(socket, to: ~p"/auth/complete-signup?token=#{token}")}
