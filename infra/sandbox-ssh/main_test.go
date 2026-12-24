@@ -47,6 +47,9 @@ type fakeControl struct {
 	calls      chan map[string]string
 	keepalive  int
 	authStatus int
+	// limited is how many keepalives after the first get an empty 429, as
+	// from a rate limit, before the member's access is gone.
+	limited int
 	// approve makes link_status add the polled key, as a member confirming
 	// the link page would.
 	approve bool
@@ -158,6 +161,10 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answers["forward"] = connection{RelayHost: host, RelayPort: portNumber, Ticket: "port-" + body["port"], Sandbox: linux}
 	case "keepalive":
 		f.keepalive++
+		if f.keepalive > 1 && f.keepalive <= 1+f.limited {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		if f.keepalive > 1 {
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": "Sandbox not found."})
@@ -502,11 +509,13 @@ func TestLobbySSHKeyCommands(t *testing.T) {
 
 func TestControlOutageIsNotReportedAsUnknownKey(t *testing.T) {
 	member := newSigner(t)
-	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), authStatus: http.StatusBadGateway}, time.Minute)
+	for _, status := range []int{http.StatusBadGateway, http.StatusTooManyRequests} {
+		addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), authStatus: status}, time.Minute)
 
-	out, code := run(t, dial(t, addr, "", member), "ls", "")
-	if code != 1 || !strings.Contains(out, "could not check your SSH key") || strings.Contains(out, "not on a Tuist profile") {
-		t.Fatalf("code %d, output %q", code, out)
+		out, code := run(t, dial(t, addr, "", member), "ls", "")
+		if code != 1 || !strings.Contains(out, "could not check your SSH key") || strings.Contains(out, "not on a Tuist profile") {
+			t.Fatalf("%d: code %d, output %q", status, code, out)
+		}
 	}
 }
 
@@ -640,7 +649,9 @@ func TestTerminalSizeReachesTheSandbox(t *testing.T) {
 
 func TestLostAccessEndsAnOpenSession(t *testing.T) {
 	member := newSigner(t)
-	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, true)}
+	// A rate limit says nothing about the member's access, so only the 404
+	// after it ends the session.
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, true), limited: 3}
 	addr := startGateway(t, control, 50*time.Millisecond)
 
 	session, err := dial(t, addr, "abcd", member).NewSession()
@@ -868,6 +879,9 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 				t.Fatalf("code %d", code)
 			}
 			want := map[string]string{"v1": "203.0.113.7", "v2": "198.51.100.9"}[name]
+			if signIn := <-calls; signIn["operation"] != "authenticate" || signIn["client_ip"] != want {
+				t.Fatalf("%s from %q, want %q", signIn["operation"], signIn["client_ip"], want)
+			}
 			for len(calls) > 0 {
 				if call := <-calls; call["operation"] == "link_start" && call["client_ip"] != want {
 					t.Fatalf("link_start from %q, want %q", call["client_ip"], want)
@@ -1111,6 +1125,45 @@ func TestForwardEndsWithItsClientOrTheMembersAccess(t *testing.T) {
 		case <-closed:
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s: the connection to the sandbox stayed open", name)
+		}
+	}
+}
+
+func TestForwardsOfOneConnectionAreCapped(t *testing.T) {
+	member := newSigner(t)
+	relay, _ := fakePortRelay(t, "port-3773")
+	calls := make(chan map[string]string, 2*maxForwards)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), relay: relay, calls: calls}, time.Minute)
+	client := dial(t, addr, "abcd", member)
+
+	var first net.Conn
+	for i := range maxForwards {
+		conn, err := client.Dial("tcp", "localhost:3773")
+		if err != nil {
+			t.Fatalf("forward %d: %v", i, err)
+		}
+		if first == nil {
+			first = conn
+		}
+	}
+	asked := len(calls)
+	var refused *ssh.OpenChannelError
+	if _, err := client.Dial("tcp", "localhost:3773"); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("over the cap: %v", err)
+	}
+	if len(calls) != asked {
+		t.Fatal("a forward over the cap reached the server")
+	}
+	// Another connection has its own, and a closed forward frees its slot.
+	if _, err := dial(t, addr, "abcd", member).Dial("tcp", "localhost:3773"); err != nil {
+		t.Fatalf("another connection: %v", err)
+	}
+	first.Close()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := client.Dial("tcp", "localhost:3773"); err == nil {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("after closing one: %v", err)
 		}
 	}
 }

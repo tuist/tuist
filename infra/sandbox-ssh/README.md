@@ -62,8 +62,19 @@ removes keys but does not add them: a key that could add keys would let one
 mistaken approval outlive the key's removal.
 
 The gateway logs each handshake failure, session start (address, handle, key
-fingerprint, target) and end; the server logs link starts, approvals, wrong
-confirmations and key additions and removals.
+fingerprint, target) and end, and each `ssh -L` connection it refused (with the
+reason) or closed (with how long it was open); the server logs link starts,
+approvals, wrong confirmations and key additions and removals.
+
+## Limits
+
+All members' control calls come from the gateway's few Pod addresses, so the
+server limits each caller, not each peer: 600 calls a minute per key, and 600
+sign-ins a minute per client address, since anyone can offer any key.
+Keepalives don't count: the gateway keeps a session open through a 429, so a
+member who lost access could otherwise stay by using up their own limit. Only
+failed gateway sign-ins count per peer address. One client connection holds at
+most 64 `ssh -L` connections at once (`maxForwards`).
 
 ## Where sessions go
 
@@ -143,6 +154,11 @@ Deploy the server before a gateway that calls a new operation: `forward`
 needs a server that knows it, and an older one refuses each `ssh -L`
 connection. Its network policies (gateway to sandboxd's port relay) ship in
 the chart.
+
+A server from before the per-caller limits answers every member on a gateway
+Pod with 429 once they pass 6,000 calls a minute together. Either side can
+deploy first: a gateway without `client_ip` on `authenticate` has its sign-ins
+limited per key.
 
 Deploy the gateway before a server that changes the link protocol. A gateway
 that predates `approved` and `link_confirm` keeps polling an approved request

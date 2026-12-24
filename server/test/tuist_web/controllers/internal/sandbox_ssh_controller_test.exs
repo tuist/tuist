@@ -11,6 +11,7 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
   alias Tuist.Sandboxes
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
+  alias TuistWeb.RateLimit
 
   @username "system:serviceaccount:tuist:tuist-sandbox-ssh"
   @line "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8"
@@ -94,6 +95,64 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     end
 
     assert conn |> recycle() |> call(%{forward | port: "ssh"}) |> response(400)
+  end
+
+  describe "rate limits" do
+    # The real limits, small enough to reach. The day-long window keeps their
+    # counters apart from the other tests' and from a minute boundary.
+    setup do
+      stub(RateLimit, :hit, fn key, opts ->
+        call_original(RateLimit, :hit, [key, Keyword.merge(opts, limit: 3, window: to_timeout(day: 1))])
+      end)
+
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      session = user |> Accounts.generate_user_session_token() |> Accounts.get_user_session()
+      line = random_key()
+      {:ok, _} = UserSSHKey.add(user, session, line)
+      %{key: line}
+    end
+
+    test "one member's calls use up only their own limit", %{conn: conn, key: line} do
+      forward = %{operation: "forward", public_key: @line, target: "nobody", port: "3773"}
+      for _ <- 1..3, do: assert(conn |> call(forward) |> response(404))
+      assert %{"code" => "rate_limited"} = conn |> call(forward) |> json_response(429)
+
+      # Same gateway Pod address, another member.
+      assert conn |> call(%{forward | public_key: line}) |> response(404)
+    end
+
+    test "a member over their limit still has their access checked", %{conn: conn, key: line} do
+      for _ <- 1..4, do: call(conn, %{operation: "list", public_key: line})
+      assert conn |> call(%{operation: "list", public_key: line}) |> response(429)
+
+      # The gateway keeps the session on a 429, so this must be the refusal.
+      assert conn |> call(%{operation: "keepalive", public_key: line, id: Ecto.UUID.generate()}) |> response(404)
+    end
+
+    test "sign-ins count per client address, whichever keys it offers", %{conn: conn, key: line} do
+      sign_in = fn key, ip -> call(conn, %{operation: "authenticate", public_key: key, client_ip: ip}) end
+      flooding = random_ip()
+
+      for _ <- 1..3, do: assert(random_key() |> sign_in.(flooding) |> response(401))
+      assert random_key() |> sign_in.(flooding) |> response(429)
+      assert line |> sign_in.(random_ip()) |> response(200)
+    end
+
+    test "callers that are not the gateway are limited before a token review", %{conn: conn, key: line} do
+      conn = %{conn | remote_ip: List.to_tuple(for _ <- 1..4, do: :rand.uniform(254))}
+      body = %{operation: "authenticate", public_key: line}
+      for _ <- 1..4, do: assert(conn |> call(body, "other") |> response(401))
+
+      reject(&Client.create_bound_token_review/3)
+      assert conn |> call(body, "other") |> response(429)
+    end
+
+    defp random_key do
+      blob = <<11::32, "ssh-ed25519", 32::32, :crypto.strong_rand_bytes(32)::binary>>
+      "ssh-ed25519 " <> Base.encode64(blob)
+    end
+
+    defp random_ip, do: Enum.map_join(1..4, ".", fn _ -> :rand.uniform(254) end)
   end
 
   test "an unknown key gets a link and the session learns when it's added", %{conn: conn} do

@@ -55,6 +55,10 @@ const (
 
 const keepaliveInterval = 2 * time.Minute
 
+// maxForwards is how many `ssh -L` connections one client connection holds
+// at once, counting those still waiting for their sandbox to resume.
+const maxForwards = 64
+
 // unavailable marks a connection whose key could not be checked, as
 // opposed to one no profile holds.
 const unavailable = "!unavailable"
@@ -168,8 +172,8 @@ func (g *gateway) drain(timeout time.Duration) bool {
 func (g *gateway) serverConfig(hostKey ssh.Signer) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-Tuist",
-		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			perms, unknown := g.authenticate(key)
+		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			perms, unknown := g.authenticate(key, remoteIP(meta))
 			if unknown == "" {
 				return perms, nil
 			}
@@ -191,13 +195,14 @@ func (g *gateway) serverConfig(hostKey ssh.Signer) *ssh.ServerConfig {
 
 // authenticate asks Phoenix who holds key. It returns the session's
 // permissions, or why it cannot sign in: the key's line when no profile
-// holds it, `unavailable` when Phoenix could not say.
-func (g *gateway) authenticate(key ssh.PublicKey) (*ssh.Permissions, string) {
+// holds it, `unavailable` when Phoenix could not say, which includes its rate
+// limit. That limit is per clientIP, since anyone can offer any key here.
+func (g *gateway) authenticate(key ssh.PublicKey, clientIP string) (*ssh.Permissions, string) {
 	line := keyLine(key)
 	var who struct {
 		Handle string `json:"handle"`
 	}
-	if err := g.control(context.Background(), "authenticate", line, nil, &who); err != nil {
+	if err := g.control(context.Background(), "authenticate", line, map[string]string{"client_ip": clientIP}, &who); err != nil {
 		var refusal *controlError
 		if errors.As(err, &refusal) && refusal.Status == http.StatusUnauthorized {
 			return nil, line
@@ -213,8 +218,8 @@ func (g *gateway) authenticate(key ssh.PublicKey) (*ssh.Permissions, string) {
 // keyboard-interactive lets it in only to add the proven key.
 func (g *gateway) afterUnknownKey(unknown string) ssh.ServerAuthCallbacks {
 	return ssh.ServerAuthCallbacks{
-		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if perms, reason := g.authenticate(key); reason == "" {
+		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if perms, reason := g.authenticate(key, remoteIP(meta)); reason == "" {
 				return perms, nil
 			}
 			return nil, errors.New("unknown key")
@@ -263,9 +268,10 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 			// Ends the forwards of a client that went away.
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			forwards := make(chan struct{}, maxForwards)
 			for next := range channels {
 				if next.ChannelType() == "direct-tcpip" {
-					go g.forward(ctx, conn, next)
+					go g.forward(ctx, conn, next, forwards)
 					continue
 				}
 				if next.ChannelType() != "session" {
@@ -504,7 +510,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		if err != nil {
 			return 1
 		}
-		perms, reason := g.authenticate(parsed)
+		perms, reason := g.authenticate(parsed, remoteIP(conn))
 		if reason != "" {
 			fmt.Fprintf(notes, "Tuist could not check your SSH key right now. Run ssh %s again.\n", hostName)
 			return 1
@@ -770,7 +776,7 @@ func fingerprintOf(conn *ssh.ServerConn) string {
 	return "none"
 }
 
-func remoteIP(conn *ssh.ServerConn) string {
+func remoteIP(conn ssh.ConnMetadata) string {
 	if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 		return addr.IP.String()
 	}
@@ -1185,7 +1191,10 @@ func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.C
 
 // keepAlive rechecks access every few minutes, so removing the key or
 // leaving the account ends open sessions, and keeps the sandbox from the
-// idle pause.
+// idle pause. Only a refusal about this member ends the session: a rate limit
+// or a failing server says nothing about their access. The server exempts
+// keepalives from the member's own limit, so nobody can hold a revoked
+// session open by using that limit up.
 func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key, id string, out io.Writer) {
 	ticker := time.NewTicker(g.keepalive)
 	defer ticker.Stop()
@@ -1195,7 +1204,7 @@ func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key,
 			return
 		case <-ticker.C:
 			var refusal *controlError
-			if err := g.control(ctx, "keepalive", key, map[string]string{"id": id}, nil); errors.As(err, &refusal) && refusal.Status < 500 {
+			if err := g.control(ctx, "keepalive", key, map[string]string{"id": id}, nil); errors.As(err, &refusal) && refusal.Status < 500 && refusal.Status != http.StatusTooManyRequests {
 				fmt.Fprintf(out, "\r\nAccess to this sandbox ended: %v\r\n", err)
 				cancel()
 				return
@@ -1410,40 +1419,53 @@ func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channe
 // loopback, resuming the sandbox first. The server checks the key and the
 // member's access for each one, and keepAlive while it is open. It never
 // dials another host, so a sandbox is no way into the network around it.
-func (g *gateway) forward(ctx context.Context, conn *ssh.ServerConn, next ssh.NewChannel) {
+// open holds one slot per forward of this client connection.
+func (g *gateway) forward(ctx context.Context, conn *ssh.ServerConn, next ssh.NewChannel, open chan struct{}) {
 	var to struct {
 		Host       string
 		Port       uint32
 		OriginHost string
 		OriginPort uint32
 	}
+	started := time.Now()
+	refuse := func(reason ssh.RejectionReason, message string) {
+		log.Printf("forward from %s refused after %s: key=%s target=%q to=%q port=%d: %s", conn.RemoteAddr(), time.Since(started).Round(time.Millisecond), fingerprintOf(conn), conn.User(), to.Host, to.Port, message)
+		_ = next.Reject(reason, message)
+	}
 	if err := ssh.Unmarshal(next.ExtraData(), &to); err != nil {
-		_ = next.Reject(ssh.ConnectionFailed, "malformed forward")
+		refuse(ssh.ConnectionFailed, "malformed forward")
 		return
 	}
 	if to.Host != "localhost" && to.Host != "127.0.0.1" && to.Host != "::1" {
-		_ = next.Reject(ssh.Prohibited, "only the sandbox's own ports can be forwarded, such as -L 8080:localhost:8080")
+		refuse(ssh.Prohibited, "only the sandbox's own ports can be forwarded, such as -L 8080:localhost:8080")
 		return
 	}
 	key := conn.Permissions.Extensions["public_key"]
 	if key == "" {
-		_ = next.Reject(ssh.Prohibited, "add this key to your Tuist profile first: ssh "+hostName)
+		refuse(ssh.Prohibited, "add this key to your Tuist profile first: ssh "+hostName)
+		return
+	}
+	select {
+	case open <- struct{}{}:
+		defer func() { <-open }()
+	default:
+		refuse(ssh.ResourceShortage, fmt.Sprintf("this connection already has %d forwards open", maxForwards))
 		return
 	}
 	var target connection
 	values := map[string]string{"target": targetOf(conn.User()), "port": strconv.Itoa(int(to.Port)), "client_ip": remoteIP(conn)}
 	if err := g.control(ctx, "forward", key, values, &target); err != nil {
-		_ = next.Reject(ssh.ConnectionFailed, err.Error())
+		refuse(ssh.ConnectionFailed, err.Error())
 		return
 	}
 	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(target.RelayHost, strconv.Itoa(target.RelayPort)))
 	if err != nil {
-		_ = next.Reject(ssh.ConnectionFailed, "the sandbox's port relay is unavailable")
+		refuse(ssh.ConnectionFailed, "the sandbox's port relay is unavailable")
 		return
 	}
 	defer raw.Close()
 	if _, err := fmt.Fprintf(raw, "tuist-port-ticket %s\n", target.Ticket); err != nil {
-		_ = next.Reject(ssh.ConnectionFailed, "the sandbox's port relay is unavailable")
+		refuse(ssh.ConnectionFailed, "the sandbox's port relay is unavailable")
 		return
 	}
 	channel, reqs, err := next.Accept()
@@ -1451,6 +1473,10 @@ func (g *gateway) forward(ctx context.Context, conn *ssh.ServerConn, next ssh.Ne
 		return
 	}
 	defer channel.Close()
+	opened := time.Now()
+	defer func() {
+		log.Printf("forward from %s closed after %s: key=%s sandbox=%s port=%d", conn.RemoteAddr(), time.Since(opened).Round(time.Millisecond), fingerprintOf(conn), target.Sandbox.ID, to.Port)
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { <-ctx.Done(); raw.Close() }()

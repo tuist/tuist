@@ -17,8 +17,12 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   require Logger
 
-  plug :rate_limit
+  @window to_timeout(minute: 1)
+  @failed_sign_ins_per_peer 6000
+  @calls_per_caller 600
+
   plug :authenticate_gateway
+  plug :rate_limit
 
   # A key no profile holds yet: the terminal shows a link where a member adds
   # it, then waits on `link_status`.
@@ -229,24 +233,59 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   defp refuse(conn, status, code, message), do: conn |> put_status(status) |> json(%{code: code, message: message})
 
+  # Every member's calls arrive from the gateway's few Pod addresses, so a
+  # limit per peer would let one member use up everyone's. Each caller has
+  # their own instead.
   defp rate_limit(conn, _opts) do
-    peer = conn.remote_ip |> :inet.ntoa() |> to_string()
-
-    case RateLimit.hit("sandbox_ssh:ip:#{peer}", limit: 6000, window: to_timeout(minute: 1)) do
-      {:allow, _} -> conn
-      {:deny, _} -> conn |> send_resp(:too_many_requests, "") |> halt()
+    with caller when is_binary(caller) <- caller(conn.body_params),
+         {:deny, _} <- RateLimit.hit("sandbox_ssh:#{caller}", limit: @calls_per_caller, window: @window) do
+      conn |> refuse(:too_many_requests, "rate_limited", "Too many requests. Try again in a minute.") |> halt()
+    else
+      _ -> conn
     end
   end
 
+  # The gateway keeps a session open through a 429, so counting its access
+  # checks would let a member who lost access stay by using up their limit.
+  defp caller(%{"operation" => "keepalive"}), do: nil
+
+  # Anyone can offer any number of keys, so sign-ins count per address.
+  # Gateways that predate `client_ip` here fall back to the key.
+  defp caller(%{"operation" => "authenticate", "public_key" => public_key} = params) when is_binary(public_key) do
+    case client_ip(params["client_ip"]) do
+      nil -> key_caller(public_key)
+      ip -> "client:#{ip}"
+    end
+  end
+
+  defp caller(%{"public_key" => public_key}) when is_binary(public_key), do: key_caller(public_key)
+  defp caller(_params), do: nil
+
+  defp key_caller(public_key), do: "key:#{:sha256 |> :crypto.hash(public_key) |> Base.encode16(case: :lower)}"
+
+  # Only failures count towards the peer's limit, which bounds the token
+  # reviews a caller that is not the gateway can cause.
   defp authenticate_gateway(conn, _opts) do
     conn = put_resp_header(conn, "cache-control", "no-store")
 
-    with expected when is_binary(expected) and expected != "" <- Environment.sandbox_ssh_service_account_username(),
+    with {:allow, _} <- count_failed_sign_ins(conn, 0),
+         expected when is_binary(expected) and expected != "" <- Environment.sandbox_ssh_service_account_username(),
          ["Bearer " <> token] <- get_req_header(conn, "authorization"),
          {:ok, %{username: ^expected}} <- Client.create_bound_token_review(token, "tuist-sandbox-ssh", timeout: 5000) do
       conn
     else
-      _ -> conn |> send_resp(:unauthorized, "") |> halt()
+      {:deny, _} ->
+        conn |> send_resp(:too_many_requests, "") |> halt()
+
+      _ ->
+        count_failed_sign_ins(conn, 1)
+        conn |> send_resp(:unauthorized, "") |> halt()
     end
+  end
+
+  defp count_failed_sign_ins(conn, increment) do
+    peer = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+    RateLimit.hit("sandbox_ssh:failed:#{peer}", limit: @failed_sign_ins_per_peer, window: @window, increment: increment)
   end
 end
