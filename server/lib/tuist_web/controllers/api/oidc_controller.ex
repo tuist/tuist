@@ -360,10 +360,12 @@ defmodule TuistWeb.API.OIDCController do
 
   defp simulators_probe_grant(_account, _identity), do: %{}
 
-  # The workflow run the token was issued to, so what the token changes can be
-  # traced to it. Attribution only, never authorization evidence.
-  defp github_run_claim(%{repository: repository, workflow_ref: workflow_ref, ref: ref, run_id: run_id}),
-    do: %{"github_run" => %{"repository" => repository, "workflow_ref" => workflow_ref, "ref" => ref, "run_id" => run_id}}
+  # The workflow run the token was issued to, as GitHub signed it, so what the
+  # token changes can be traced to it.
+  defp github_run_claim(%{workflow_ref: _workflow_ref} = identity) do
+    run = Map.take(identity, [:repository, :repository_id, :workflow_ref, :ref, :event_name, :run_id])
+    %{"github_run" => Map.new(run, fn {key, value} -> {to_string(key), value} end)}
+  end
 
   defp github_run_claim(_identity), do: %{}
 

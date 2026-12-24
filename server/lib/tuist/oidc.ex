@@ -319,16 +319,19 @@ defmodule Tuist.OIDC do
     end
   end
 
-  # The workflow file and the branch it ran on, both GitHub's word, so the
-  # exchange can grant one workflow more than its repository gets and what the
-  # token changes can be traced to its run.
+  # The workflow file, the branch it ran on and the event that started it, all
+  # GitHub's word, so the exchange can grant one workflow more than its
+  # repository gets, what the token changes can be traced to its run, and a
+  # default branch run can be told from a pull request's.
   defp identity_from_claims(claims, :github_actions) do
     with {:ok, repository} <- repository_from_claims(claims, :github_actions) do
       {:ok,
        %{
          repository: repository,
+         repository_id: claims["repository_id"],
          workflow_ref: claims["job_workflow_ref"],
          ref: claims["ref"],
+         event_name: claims["event_name"],
          run_id: claims["run_id"]
        }}
     end

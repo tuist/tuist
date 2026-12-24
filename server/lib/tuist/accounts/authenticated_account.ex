@@ -21,8 +21,8 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     can end with it. `:simulators_probe` marks the cloud simulators probe
     workflow's token, which no record revokes.
   - `github_run` - The GitHub Actions run a token was exchanged for, as GitHub
-    signed it (`repository`, `workflow_ref`, `ref` and `run_id`). It attributes
-    what the token changes and never authorizes anything.
+    signed it (`repository`, `repository_id`, `workflow_ref`, `ref`,
+    `event_name` and `run_id`). It attributes what the token changes.
   """
   @enforce_keys [:account, :scopes]
   defstruct [
