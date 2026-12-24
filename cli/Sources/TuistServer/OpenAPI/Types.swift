@@ -43839,6 +43839,10 @@ public enum Components {
             public var updated_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/RunnerJobDetail/vcpus`.
             public var vcpus: Swift.Int
+            /// Whether the job is queued because running it now would exceed the account's concurrency limit.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerJobDetail/waiting_for_concurrency_limit`.
+            public var waiting_for_concurrency_limit: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/RunnerJobDetail/workflow_job_id`.
             public var workflow_job_id: Swift.Int
             /// - Remark: Generated from `#/components/schemas/RunnerJobDetail/workflow_name`.
@@ -43866,6 +43870,7 @@ public enum Components {
             ///   - status:
             ///   - updated_at:
             ///   - vcpus:
+            ///   - waiting_for_concurrency_limit: Whether the job is queued because running it now would exceed the account's concurrency limit.
             ///   - workflow_job_id:
             ///   - workflow_name:
             ///   - workflow_run_id:
@@ -43888,6 +43893,7 @@ public enum Components {
                 status: Swift.String,
                 updated_at: Foundation.Date,
                 vcpus: Swift.Int,
+                waiting_for_concurrency_limit: Swift.Bool? = nil,
                 workflow_job_id: Swift.Int,
                 workflow_name: Swift.String,
                 workflow_run_id: Swift.Int
@@ -43910,6 +43916,7 @@ public enum Components {
                 self.status = status
                 self.updated_at = updated_at
                 self.vcpus = vcpus
+                self.waiting_for_concurrency_limit = waiting_for_concurrency_limit
                 self.workflow_job_id = workflow_job_id
                 self.workflow_name = workflow_name
                 self.workflow_run_id = workflow_run_id
@@ -43933,6 +43940,7 @@ public enum Components {
                 case status
                 case updated_at
                 case vcpus
+                case waiting_for_concurrency_limit
                 case workflow_job_id
                 case workflow_name
                 case workflow_run_id
@@ -66040,6 +66048,10 @@ public enum Operations {
                         public var updated_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/GET/responses/200/content/json/vcpus`.
                         public var vcpus: Swift.Int
+                        /// Whether the job is queued because running it now would exceed the account's concurrency limit.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/GET/responses/200/content/json/waiting_for_concurrency_limit`.
+                        public var waiting_for_concurrency_limit: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/GET/responses/200/content/json/workflow_job_id`.
                         public var workflow_job_id: Swift.Int
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/GET/responses/200/content/json/workflow_name`.
@@ -66067,6 +66079,7 @@ public enum Operations {
                         ///   - status:
                         ///   - updated_at:
                         ///   - vcpus:
+                        ///   - waiting_for_concurrency_limit: Whether the job is queued because running it now would exceed the account's concurrency limit.
                         ///   - workflow_job_id:
                         ///   - workflow_name:
                         ///   - workflow_run_id:
@@ -66089,6 +66102,7 @@ public enum Operations {
                             status: Swift.String,
                             updated_at: Foundation.Date,
                             vcpus: Swift.Int,
+                            waiting_for_concurrency_limit: Swift.Bool? = nil,
                             workflow_job_id: Swift.Int,
                             workflow_name: Swift.String,
                             workflow_run_id: Swift.Int
@@ -66111,6 +66125,7 @@ public enum Operations {
                             self.status = status
                             self.updated_at = updated_at
                             self.vcpus = vcpus
+                            self.waiting_for_concurrency_limit = waiting_for_concurrency_limit
                             self.workflow_job_id = workflow_job_id
                             self.workflow_name = workflow_name
                             self.workflow_run_id = workflow_run_id
@@ -66134,6 +66149,7 @@ public enum Operations {
                             case status
                             case updated_at
                             case vcpus
+                            case waiting_for_concurrency_limit
                             case workflow_job_id
                             case workflow_name
                             case workflow_run_id

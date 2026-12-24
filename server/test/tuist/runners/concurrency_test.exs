@@ -511,6 +511,21 @@ defmodule Tuist.Runners.ConcurrencyTest do
       assert Concurrency.limit_held?(account.id, :macos, shape, at, at)
     end
 
+    test "holding_back?/1 is true only for a queued job the limit leaves no room for" do
+      account = pro_account_fixture()
+      started_at = DateTime.add(DateTime.utc_now(), -60, :second)
+      job = %{account_id: account.id, status: "queued", platform: "macos", vcpus: 8, memory_gb: 24}
+
+      # The job fills the 16 vCPU / 48 GB limit exactly.
+      open_session!(account, %{platform: :macos, vcpus: 8, memory_gb: 24, started_at: started_at})
+      refute Concurrency.holding_back?(job)
+
+      open_session!(account, %{platform: :macos, vcpus: 1, memory_gb: 1, started_at: started_at})
+      assert Concurrency.holding_back?(job)
+      refute Concurrency.holding_back?(%{job | platform: "linux"})
+      refute Concurrency.holding_back?(%{job | status: "running"})
+    end
+
     test "holds a job the limit blocked only between the ends of its wait" do
       account = pro_account_fixture()
       enqueued_at = DateTime.utc_now()

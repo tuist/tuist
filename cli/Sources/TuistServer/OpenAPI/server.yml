@@ -22704,6 +22704,11 @@ components:
           type: integer
           x-struct:
           x-validate:
+        waiting_for_concurrency_limit:
+          description: Whether the job is queued because running it now would exceed the account's concurrency limit.
+          type: boolean
+          x-struct:
+          x-validate:
         workflow_job_id:
           type: integer
           x-struct:
@@ -33801,6 +33806,11 @@ paths:
                     x-validate:
                   vcpus:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  waiting_for_concurrency_limit:
+                    description: Whether the job is queued because running it now would exceed the account's concurrency limit.
+                    type: boolean
                     x-struct:
                     x-validate:
                   workflow_job_id:

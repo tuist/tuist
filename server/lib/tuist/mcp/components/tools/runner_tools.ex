@@ -80,11 +80,15 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
   end
 
   @doc """
-  `job_schema/0` plus `out_of_memory`, which only `get_runner_job` returns:
-  it reads the job's machine metrics.
+  `job_schema/0` plus the fields only `get_runner_job` returns, because each
+  takes its own query: `waiting_for_concurrency_limit` and `out_of_memory`.
   """
   def job_detail_schema do
     job_schema()
+    |> put_in(["properties", "waiting_for_concurrency_limit"], %{
+      "type" => "boolean",
+      "description" => "Whether the job is queued because running it now would exceed the account's concurrency limit."
+    })
     |> put_in(["properties", "out_of_memory"], %{
       "type" => ["object", "null"],
       "description" =>
@@ -115,7 +119,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
       "required" => ["kill_count", "first_kill_at", "victim", "description"],
       "additionalProperties" => false
     })
-    |> Map.update!("required", &(&1 ++ ["out_of_memory"]))
+    |> Map.update!("required", &(&1 ++ ["waiting_for_concurrency_limit", "out_of_memory"]))
   end
 
   def workflow_schema do
@@ -627,6 +631,7 @@ defmodule Tuist.MCP.Components.Tools.GetRunnerJob do
 
   alias Tuist.MCP.Components.Tools.RunnerTools
   alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobMetrics
 
   @impl EMCP.Tool
@@ -641,6 +646,7 @@ defmodule Tuist.MCP.Components.Tools.GetRunnerJob do
          {:ok, job} <- RunnerTools.with_job(conn.assigns, account, workflow_job_id, &{:ok, &1}) do
       job
       |> RunnerTools.serialize_job()
+      |> Map.put(:waiting_for_concurrency_limit, Concurrency.holding_back?(job))
       |> Map.put(:out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id))
       |> MCPTool.json_response(__MODULE__)
     else

@@ -9,6 +9,7 @@ defmodule TuistWeb.API.RunnersController do
   alias Tuist.Projects
   alias Tuist.Projects.Project
   alias Tuist.Runners.APIJobs
+  alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.JobMetrics
   alias Tuist.Runners.Jobs
@@ -116,7 +117,12 @@ defmodule TuistWeb.API.RunnersController do
     @runner_job_schema
     | title: "RunnerJobDetail",
       properties:
-        Map.put(@runner_job_schema.properties, :out_of_memory, %Schema{
+        @runner_job_schema.properties
+        |> Map.put(:waiting_for_concurrency_limit, %Schema{
+          type: :boolean,
+          description: "Whether the job is queued because running it now would exceed the account's concurrency limit."
+        })
+        |> Map.put(:out_of_memory, %Schema{
           title: "RunnerJobOutOfMemory",
           type: :object,
           nullable: true,
@@ -559,7 +565,13 @@ defmodule TuistWeb.API.RunnersController do
     if Environment.runners_available?() do
       case Jobs.get_for_account(account.id, workflow_job_id) do
         {:ok, job} ->
-          json(conn, Map.put(serialize_job(job), :out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id)))
+          json(
+            conn,
+            job
+            |> serialize_job()
+            |> Map.put(:waiting_for_concurrency_limit, Concurrency.holding_back?(job))
+            |> Map.put(:out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id))
+          )
 
         {:error, :not_found} ->
           conn |> put_status(:not_found) |> json(%{message: "Runner job not found."})

@@ -342,7 +342,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     assert description =~ "It stopped java, which was using 27.9 GB, in the container gradle-build (gradle:8-jdk21)."
     assert description =~ "org.gradle.jvmargs"
 
-    assert %{"out_of_memory" => nil} =
+    assert %{"out_of_memory" => nil, "waiting_for_concurrency_limit" => false} =
              conn |> get(~p"/api/accounts/#{account.name}/runners/jobs/920102") |> json_response(:ok)
   end
 

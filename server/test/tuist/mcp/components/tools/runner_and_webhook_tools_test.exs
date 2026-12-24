@@ -68,7 +68,8 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
                GetRunnerJob.call(conn, %{"account_handle" => "acme", "workflow_job_id" => 42})
 
-      assert %{"workflow_job_id" => 42, "out_of_memory" => nil} = JSON.decode!(text)
+      assert %{"workflow_job_id" => 42, "out_of_memory" => nil, "waiting_for_concurrency_limit" => false} =
+               JSON.decode!(text)
     end
 
     test "says what the job's machine stopped for running out of memory" do
