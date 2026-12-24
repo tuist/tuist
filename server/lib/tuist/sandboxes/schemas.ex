@@ -209,6 +209,11 @@ defmodule Tuist.Sandboxes.Schemas do
           description:
             "The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted."
         },
+        created_by_me: %Schema{
+          type: :boolean,
+          description:
+            "Whether the caller created the sandbox: the same user, or the same account token when no user did. False when it names no creator. Returned by create, get and list only. Names are unique per account, not per member, so check this before putting credentials in a sandbox found by its name."
+        },
         labels: %{labels() | description: "The labels its creator gave it. Empty when it has none."},
         egress: %{
           egress()

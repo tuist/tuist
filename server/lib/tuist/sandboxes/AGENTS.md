@@ -1253,6 +1253,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   refusals are not `sandbox_limit_refusals` (they must not grow account
   limits). Spend is not limited per member: usage rides the runner meters
   per account.
+- Names are unique per account, so any member can take one first. Create, get
+  and list return `created_by_me` (`Sandboxes.created_by?/2`) for clients that
+  find a sandbox by name before putting credentials in it, as `t3-sandbox` does.
 - Creator-only access (`Sandboxes.creator_access?/2`, account
   `sandbox_creator_only_access`, off by default; set with the per-member
   limit's settings surfaces): while on, only a plain sandbox's creator reaches

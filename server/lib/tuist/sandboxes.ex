@@ -867,7 +867,7 @@ defmodule Tuist.Sandboxes do
   def creator_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
-    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox) or
+    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created_by?(subject, sandbox) or
       simulator_host?(sandbox)
   end
 
@@ -876,19 +876,24 @@ defmodule Tuist.Sandboxes do
 
   defp simulator_host?(_sandbox), do: false
 
-  defp created?({:mcp_user, subject}, sandbox), do: created?(subject, sandbox)
-  defp created?(%User{id: id}, %Sandbox{created_by_user_id: id}) when not is_nil(id), do: true
+  @doc """
+  Whether `subject` created `sandbox`: the user, through any of their
+  credentials, or the same account token when no user did. False when the
+  sandbox names no creator.
+  """
+  def created_by?({:mcp_user, subject}, sandbox), do: created_by?(subject, sandbox)
+  def created_by?(%User{id: id}, %Sandbox{created_by_user_id: id}) when not is_nil(id), do: true
 
-  defp created?(%AuthenticatedAccount{issued_by: %User{id: id}}, %Sandbox{created_by_user_id: id}) when not is_nil(id),
+  def created_by?(%AuthenticatedAccount{issued_by: %User{id: id}}, %Sandbox{created_by_user_id: id}) when not is_nil(id),
     do: true
 
-  defp created?(%AuthenticatedAccount{issued_by: nil, token_id: id}, %Sandbox{
-         created_by_user_id: nil,
-         created_by_account_token_id: id
-       })
-       when not is_nil(id), do: true
+  def created_by?(%AuthenticatedAccount{issued_by: nil, token_id: id}, %Sandbox{
+        created_by_user_id: nil,
+        created_by_account_token_id: id
+      })
+      when not is_nil(id), do: true
 
-  defp created?(_subject, _sandbox), do: false
+  def created_by?(_subject, _sandbox), do: false
 
   @doc """
   Logs who acted inside a sandbox's guest, through the API's exec and

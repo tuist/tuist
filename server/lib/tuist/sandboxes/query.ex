@@ -110,26 +110,6 @@ defmodule Tuist.Sandboxes.Query do
   # read, for the dashboard.
   def run(:list_repository_setups, account, _params), do: {:ok, RepositorySetups.list(account)}
 
-  def run(:list, %Account{} = account, params) do
-    with {:ok, page, size} <- pagination(params),
-         {:ok, opts} <- filters(params) do
-      count = Sandboxes.count_sandboxes(account, opts)
-
-      {:ok,
-       %{
-         sandboxes:
-           account
-           |> Sandboxes.list_sandboxes(opts ++ [limit: size, offset: (page - 1) * size])
-           |> Enum.map(&sandbox/1),
-         pagination_metadata: metadata(page, size, count)
-       }}
-    end
-  end
-
-  def run(:show, account, params) do
-    with {:ok, found} <- find(account, params), do: {:ok, sandbox(found)}
-  end
-
   def run(:unexpose_port, account, params) do
     with {:ok, sandbox} <- find(account, params),
          :ok <- Ports.unexpose(sandbox, params["port"]) do
@@ -478,6 +458,27 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # `viewer` is the caller, for `created_by_me`.
+  def run(:list, %Account{} = account, params, viewer) do
+    with {:ok, page, size} <- pagination(params),
+         {:ok, opts} <- filters(params) do
+      count = Sandboxes.count_sandboxes(account, opts)
+
+      {:ok,
+       %{
+         sandboxes:
+           account
+           |> Sandboxes.list_sandboxes(opts ++ [limit: size, offset: (page - 1) * size])
+           |> Enum.map(&sandbox(&1, viewer)),
+         pagination_metadata: metadata(page, size, count)
+       }}
+    end
+  end
+
+  def run(:show, account, params, viewer) do
+    with {:ok, found} <- find(account, params), do: {:ok, sandbox(found, viewer)}
+  end
+
   # The whole new policy, of its own (`egress`; null opens the sandbox) or
   # copied from a named one (`egress_policy`). `actor` is recorded.
   def run(:update_egress, account, %{"egress_policy" => ref} = params, actor) when is_binary(ref) do
@@ -802,7 +803,7 @@ defmodule Tuist.Sandboxes.Query do
       held = kept(created)
 
       set_up_mac(source, account, created, held, created_by)
-      {:ok, sandbox(held)}
+      {:ok, sandbox(held, created_by)}
     end
   end
 
@@ -1755,6 +1756,11 @@ defmodule Tuist.Sandboxes.Query do
     |> Map.put(:egress_policy_id, sandbox.egress_policy_id)
     |> Map.put(:guaranteed_vcpus, Sandbox.vcpus(Sandbox.guaranteed_cpu_milli(sandbox)))
   end
+
+  # With whether `viewer` created it, so a client can tell its caller's own
+  # sandbox from a teammate's of the same name before trusting it.
+  defp sandbox(%Sandbox{} = sandbox, viewer),
+    do: sandbox |> sandbox() |> Map.put(:created_by_me, Sandboxes.created_by?(viewer, sandbox))
 
   defp status(%Sandbox{state: :running, residency_work_id: work}) when is_binary(work), do: "active"
   defp status(%Sandbox{state: :running}), do: "idle"

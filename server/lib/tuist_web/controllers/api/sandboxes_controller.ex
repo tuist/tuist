@@ -887,7 +887,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def index(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:list, account, string_keys(params)))
+    do: respond(conn, Query.run(:list, account, string_keys(params), TuistWeb.Authentication.authenticated_subject(conn)))
 
   operation(:analytics,
     tags: ["Sandboxes"],
@@ -1603,7 +1603,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def show(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:show, account, string_keys(params)))
+    do: respond(conn, Query.run(:show, account, string_keys(params), TuistWeb.Authentication.authenticated_subject(conn)))
 
   operation(:exec,
     tags: ["Sandbox commands"],

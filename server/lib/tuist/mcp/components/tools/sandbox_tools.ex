@@ -202,6 +202,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run(action, account, args, command_subject(conn))
   end
 
+  defp run(action, account, args, conn) when action in [:list, :show] do
+    Query.run(action, account, args, command_subject(conn))
+  end
+
   defp run(:create_snapshot, account, args, conn) do
     Query.run(:create_snapshot, account, args, command_subject(conn))
   end

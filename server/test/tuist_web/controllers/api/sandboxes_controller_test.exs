@@ -2574,6 +2574,48 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:forbidden)
     end
 
+    test "tells the caller whether they created a sandbox a name finds", %{conn: conn} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      account = organization.account
+      [creator, other] = for _ <- 1..2, do: AccountsFixtures.user_fixture()
+      for member <- [creator, other], do: :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+
+      token_subject = fn attrs ->
+        token = AccountsFixtures.account_token_fixture(account: account, scopes: ["account:sandboxes:write"])
+        struct!(%AuthenticatedAccount{account: account, scopes: ["account:sandboxes:write"], token_id: token.id}, attrs)
+      end
+
+      as = fn
+        %AuthenticatedAccount{} = subject ->
+          build_conn() |> assign(:current_subject, subject) |> put_req_header("content-type", "application/json")
+
+        user ->
+          Authentication.put_current_user(conn, user)
+      end
+
+      stub(Capacity, :place, fn _attrs -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      base = "/api/accounts/#{account.name}/sandboxes"
+      [token, other_token] = [token_subject.(%{}), token_subject.(%{})]
+      creators_token = token_subject.(%{issued_by: creator})
+      sandbox_fixture(account: account, name: "nobodys")
+
+      for {subject, name} <- [{creator, "by-user"}, {token, "by-token"}] do
+        assert %{"created_by_me" => true} = subject |> as.() |> post(base, %{name: name}) |> json_response(:created)
+      end
+
+      for {name, creators} <- [{"by-user", [creator, creators_token]}, {"by-token", [token]}, {"nobodys", []}],
+          subject <- [creator, creators_token, other, token, other_token] do
+        mine? = subject in creators
+
+        assert %{"sandboxes" => [%{"id" => id, "created_by_me" => ^mine?}]} =
+                 subject |> as.() |> get("#{base}?name=#{name}") |> json_response(:ok)
+
+        assert %{"created_by_me" => ^mine?} = subject |> as.() |> get("#{base}/#{id}") |> json_response(:ok)
+      end
+    end
+
     test "with creator-only access, only a sandbox's creator reaches inside it, while everyone still manages it", %{
       conn: conn
     } do
