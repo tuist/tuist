@@ -37,7 +37,6 @@ permissions:
   pull-requests: read
   statuses: write
   packages: write
-  id-token: write
 
 concurrency:
   # Shared with pulse-promote.yml so version resolution and tag creation never race.

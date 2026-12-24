@@ -60,6 +60,13 @@ jobs:
       github.event.workflow_run.conclusion == 'success'))
     runs-on: tuist-linux
     timeout-minutes: 10
+    # The workflow's permissions without id-token: this job runs the input
+    # branch's code, which could sign in to Tuist as a run of main.
+    permissions:
+      contents: write
+      pull-requests: read
+      statuses: write
+      packages: write
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       sha: ${{ steps.resolve.outputs.sha }}
