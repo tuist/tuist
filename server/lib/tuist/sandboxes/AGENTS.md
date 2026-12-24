@@ -687,9 +687,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   rather than run open. Nodes send `egress_log` frames about every 15 s;
   `EgressLog.ingest/2` drops records for sandboxes the node doesn't host and
   writes `sandbox_egress_events` (ClickHouse, 30-day TTL); `EgressLog.traffic/2`
-  sums them for the API, MCP and dashboard and suggests an enforcing policy
+  sums them for the API and MCP and suggests an enforcing policy
   (the guest chose the names, so ones no policy can hold and `*.` names are
-  left out);
+  left out); `entries/3` pages through them unsummed for the sandbox page's
+  Network tab;
   `account_traffic/2` and `destination_detail/3` feed the account's
   Network page and its destination pages (`SandboxNetworkLive`,
   `SandboxNetworkDestinationLive`), which counts a name's lookups, not the
@@ -2340,7 +2341,7 @@ socket, the poller and the caller share a replica:
   sandbox's ID. It runs as a sandbox command, so a watched sandbox does not
   pause; simstream exits 5 minutes after its last viewer. The Screen tab
   starts it as it opens, like a runner job's VNC tab, so `dashboard_url`
-  (`?tab=screen`) shows the screen at once; only the Overview tab is safe to
+  (`?tab=screen`) shows the screen at once; the other tabs are safe to
   leave open on a paused sandbox, since starting resumes it. Simulator hosts have none: their screen shows every
   simulator on them. Gated by `FeatureFlags.sandbox_desktop_view_enabled?/1`;
   an image without the mode answers `desktop_view_unavailable`.

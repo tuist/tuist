@@ -28,8 +28,9 @@ defmodule TuistWeb.SimulatorsLive do
     if connected?(socket), do: Process.send_after(self(), :refresh, @refresh_interval)
 
     # The app layout renders no flashes, so one left over from another page,
-    # such as the login's "Welcome back!", would otherwise surface here, as
-    # `TuistWeb.ImagesLive` notes. This page only shows its own errors.
+    # such as the sign-up's "Account created successfully!", would otherwise
+    # surface here, as `TuistWeb.ImagesLive` notes. This page only shows its
+    # own errors.
     {:ok,
      socket
      |> clear_flash()

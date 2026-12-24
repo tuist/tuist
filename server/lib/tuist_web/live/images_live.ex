@@ -39,8 +39,8 @@ defmodule TuistWeb.ImagesLive do
     if not enabled?(user, account), do: raise(NotFoundError)
 
     # The app layout renders no flashes, so one left over from another page,
-    # such as the login's "Welcome back!", would otherwise surface here. This
-    # page only shows the errors its own events raise.
+    # such as the sign-up's "Account created successfully!", would otherwise
+    # surface here. This page only shows the errors its own events raise.
     {:ok,
      socket
      |> clear_flash()

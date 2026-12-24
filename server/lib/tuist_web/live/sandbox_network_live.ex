@@ -294,7 +294,7 @@ defmodule TuistWeb.SandboxNetworkLive do
       )
 
   @doc "Why an egress change was refused for coming too soon (`EgressPolicies.allow_change/2`)."
-  def change_limit_message(seconds) do
+  defp change_limit_message(seconds) do
     dngettext(
       "dashboard_sandboxes",
       "This account changed its sandboxes' network access too often. Retry in %{count} minute.",
@@ -319,7 +319,7 @@ defmodule TuistWeb.SandboxNetworkLive do
   """
   def date_range(params) do
     %{preset: preset, period: {start_at, end_at}} =
-      DatePicker.date_picker_params(params, @date_prefix, default_preset: "last-24-hours", default_days: 1)
+      DatePicker.date_picker_params(params, @date_prefix)
 
     oldest = DateTime.add(DateTime.utc_now(), -@retention_days, :day)
     %{preset: preset, period: {Enum.max([start_at, oldest], DateTime), DateTime.add(end_at, 1, :second)}}

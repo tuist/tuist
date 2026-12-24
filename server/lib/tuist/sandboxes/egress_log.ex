@@ -2,10 +2,12 @@ defmodule Tuist.Sandboxes.EgressLog do
   @moduledoc """
   What restricted Linux sandboxes looked up and connected to, with each
   verdict: `allowed`, `denied`, or `observed` (refused by the policy, but let
-  through in observe mode). sandboxd sums its guests' traffic by destination
-  and sends it every 15 seconds as an `egress_log` frame
+  through in observe mode). sandboxd records each lookup and connection of
+  its guests, sums a busy guest's repeats by destination, and sends them
+  every 15 seconds as an `egress_log` frame
   (`infra/sandboxd/AGENTS.md`, "Egress"); `ingest/2` stores it in
-  `sandbox_egress_events`, kept 30 days, and `traffic/2` reads it back. Lookups
+  `sandbox_egress_events`, kept 30 days. `traffic/2` reads it back summed by
+  destination and `entries/3` as it was reported. Lookups
   count each question the guest asked; connections count each new one, at
   most 20 a second per verdict, so a flood of refused packets shows as a
   sample.
@@ -173,19 +175,7 @@ defmodule Tuist.Sandboxes.EgressLog do
       |> Enum.map(&present/1)
 
     history_since = history_since(sandbox.account_id)
-    first_reached = first_reached(sandbox.account_id, records |> Enum.map(&record_destination/1) |> Enum.uniq())
-
-    records =
-      Enum.map(records, fn record ->
-        # A record is in the log, so its destination was reached; the
-        # fallback only covers a lookup that expired from the log.
-        first_seen = get_in(first_reached, [record_destination(record), :at]) || record.first_seen
-
-        Map.merge(record, %{
-          account_first_seen: first_seen,
-          new: new?(first_seen, sandbox.inserted_at, history_since)
-        })
-      end)
+    records = mark_new(records, sandbox, history_since)
 
     %{
       since: since,
@@ -194,6 +184,103 @@ defmodule Tuist.Sandboxes.EgressLog do
       history_since: history_since,
       new_destinations: for(%{new: true} = record <- records, uniq: true, do: record_destination(record))
     }
+  end
+
+  @doc """
+  A page of the sandbox's traffic in `{start_at, end_at}` as its node reported
+  it: a record per lookup or connection, or for a busy sandbox per
+  destination and verdict, with its attempts as `count`. Records have `new` as in `traffic/2`.
+  Returns `{records, has_next_page?}`. Options:
+
+    * `:page`, from 1, and `:page_size`
+    * `:sort_by`, `"requested_at"` (default) or `"destination"`, and
+      `:sort_order`, `"desc"` (default) or `"asc"`
+    * `:search`, part of a name or address
+    * `:filters`, `{field, operator, value}` with `"outcome"` (a verdict) or
+      `"type"` (`"dns"` or a connection's protocol), and `:==` or `:!=`
+  """
+  def entries(%Sandbox{} = sandbox, {start_at, end_at}, opts \\ []) do
+    page = Keyword.get(opts, :page, 1)
+    page_size = Keyword.get(opts, :page_size, 25)
+    direction = if Keyword.get(opts, :sort_order) == "asc", do: :asc, else: :desc
+
+    query =
+      from(e in SandboxEgressEvent,
+        where: e.account_id == ^sandbox.account_id and e.sandbox_id == ^sandbox.id,
+        where: e.last_seen >= ^start_at and e.last_seen <= ^end_at,
+        select: map(e, [:kind, :host, :addr, :port, :protocol, :verdict, :count, :first_seen, :last_seen]),
+        limit: ^(page_size + 1),
+        offset: ^((page - 1) * page_size)
+      )
+
+    query =
+      case Keyword.get(opts, :search, "") do
+        "" ->
+          query
+
+        search ->
+          where(
+            query,
+            [e],
+            fragment(
+              "positionCaseInsensitive(?, ?) > 0 OR positionCaseInsensitive(?, ?) > 0",
+              e.host,
+              ^search,
+              e.addr,
+              ^search
+            )
+          )
+      end
+
+    records =
+      opts
+      |> Keyword.get(:filters, [])
+      |> Enum.reduce(query, &filter_entries/2)
+      |> order_by(^entries_order(Keyword.get(opts, :sort_by), direction))
+      |> ClickHouseRepo.all()
+
+    page_records = records |> Enum.take(page_size) |> Enum.map(&present/1)
+    history_since = if page_records != [], do: history_since(sandbox.account_id)
+    {mark_new(page_records, sandbox, history_since), length(records) > page_size}
+  end
+
+  defp filter_entries({"outcome", :==, value}, query), do: where(query, [e], e.verdict == ^value)
+  defp filter_entries({"outcome", :!=, value}, query), do: where(query, [e], e.verdict != ^value)
+  defp filter_entries({"type", :==, "dns"}, query), do: where(query, [e], e.kind == "dns")
+  defp filter_entries({"type", :!=, "dns"}, query), do: where(query, [e], e.kind != "dns")
+
+  defp filter_entries({"type", :==, protocol}, query),
+    do: where(query, [e], e.kind == "connection" and e.protocol == ^protocol)
+
+  defp filter_entries({"type", :!=, protocol}, query),
+    do: where(query, [e], e.kind != "connection" or e.protocol != ^protocol)
+
+  # Ends in every column that tells records apart, so pages never overlap.
+  defp entries_order(sort_by, direction) do
+    destination = dynamic([e], fragment("if(? != '', ?, ?)", e.host, e.host, e.addr))
+
+    first =
+      case sort_by do
+        "destination" -> [{direction, destination}, {:desc, dynamic([e], e.last_seen)}]
+        _requested_at -> [{direction, dynamic([e], e.last_seen)}]
+      end
+
+    first ++ [asc: destination, asc: :kind, asc: :addr, asc: :port, asc: :protocol, asc: :verdict, asc: :first_seen]
+  end
+
+  defp mark_new(records, sandbox, history_since) do
+    first_reached = first_reached(sandbox.account_id, records |> Enum.map(&record_destination/1) |> Enum.uniq())
+
+    Enum.map(records, fn record ->
+      # A record is in the log, so its destination was reached; the
+      # fallback only covers a lookup that expired from the log.
+      first_seen = get_in(first_reached, [record_destination(record), :at]) || record.first_seen
+
+      Map.merge(record, %{
+        account_first_seen: first_seen,
+        new: new?(first_seen, sandbox.inserted_at, history_since)
+      })
+    end)
   end
 
   @doc """

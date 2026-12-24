@@ -38,7 +38,9 @@
       {dgettext("dashboard_sandboxes", "First reached %{when} by",
         when: relative(@first_reached.at)
       )}
-      <.link navigate={~p"/#{@selected_account.name}/sandboxes/#{@first_reached.sandbox_id}"}>
+      <.link navigate={
+        ~p"/#{@selected_account.name}/sandboxes/#{@first_reached.sandbox_id}?tab=network"
+      }>
         {@first_reached.name || @first_reached.sandbox_id}
       </.link>
     </span>
@@ -118,7 +120,9 @@
         id="sandbox-network-destination-sandboxes-table"
         rows={@rows}
         row_key={fn row -> "#{row.verdict}-#{row.sandbox_id}" end}
-        row_navigate={fn row -> ~p"/#{@selected_account.name}/sandboxes/#{row.sandbox_id}" end}
+        row_navigate={
+          fn row -> ~p"/#{@selected_account.name}/sandboxes/#{row.sandbox_id}?tab=network" end
+        }
       >
         <:col :let={row} label={dgettext("dashboard_sandboxes", "Sandbox")}>
           <.text_cell label={row.name || row.sandbox_id} />

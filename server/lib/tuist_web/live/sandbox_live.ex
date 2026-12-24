@@ -3,6 +3,8 @@ defmodule TuistWeb.SandboxLive do
   use TuistWeb, :live_view
   use Noora
 
+  import Noora.Filter
+
   import TuistWeb.SandboxesLive,
     only: [
       display_name: 1,
@@ -14,6 +16,7 @@ defmodule TuistWeb.SandboxLive do
       time: 1
     ]
 
+  alias Noora.Filter
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
   alias Tuist.Sandboxes
@@ -21,14 +24,17 @@ defmodule TuistWeb.SandboxLive do
   alias Tuist.Sandboxes.Egress
   alias Tuist.Sandboxes.EgressLog
   alias Tuist.Sandboxes.EgressPolicies
-  alias Tuist.Sandboxes.EgressPolicy
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.SandboxesLive
   alias TuistWeb.SandboxNetworkLive
+  alias TuistWeb.Utilities.Query
 
   @refresh_interval 5_000
+  @traffic_page_size 25
+  @traffic_sorts ~w(requested_at destination)
 
   @impl true
   def mount(%{"sandbox_id" => id}, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
@@ -52,14 +58,12 @@ defmodule TuistWeb.SandboxLive do
        view_state: :idle,
        selected_tab: "overview",
        egress_access?: false,
-       egress_editing?: false,
-       egress_error: nil,
-       egress_policies: if(sandbox.platform == :linux, do: EgressPolicies.list(account.id), else: []),
-       egress_policy_choice: "custom"
+       egress_log: nil,
+       available_filters: available_filters(),
+       egress_policies: if(sandbox.platform == :linux, do: EgressPolicies.list(account.id), else: [])
      )
      |> assign_sandbox(sandbox)
-     |> assign_egress_access()
-     |> assign_egress_log()}
+     |> assign_egress_access()}
   end
 
   # The Screen tab starts the stream as it opens, as a runner job's VNC tab
@@ -67,23 +71,47 @@ defmodule TuistWeb.SandboxLive do
   # screen at once. Leaving the tab drops the stream; simstream stops five
   # minutes later unless someone comes back.
   @impl true
-  def handle_params(params, _uri, socket) do
-    tab = if params["tab"] == "screen" and socket.assigns.screen_tab, do: "screen", else: "overview"
+  def handle_params(params, uri, socket) do
+    tab = selected_tab(params["tab"], socket.assigns)
 
     socket =
       cond do
         tab == "screen" and connected?(socket) and socket.assigns.view_state == :idle ->
           open_view(socket)
 
-        tab == "overview" and socket.assigns.view_state != :idle ->
+        tab != "screen" and socket.assigns.view_state != :idle ->
           socket |> cancel_async(:view) |> assign(view_state: :idle)
 
         true ->
           socket
       end
 
-    {:noreply, assign(socket, selected_tab: tab)}
+    {:noreply, socket |> assign(selected_tab: tab) |> assign_traffic_params(params, uri) |> assign_egress_log()}
   end
+
+  # What the Network tab's traffic table shows. `preset` and `period` are the
+  # date picker's; refreshes read the period anew from `params`, so one that
+  # ends now takes in new traffic without redrawing an open picker.
+  defp assign_traffic_params(socket, params, uri) do
+    %{preset: preset, period: period} = SandboxNetworkLive.date_range(params)
+    sort_by = if params["sort_by"] in @traffic_sorts, do: params["sort_by"], else: "requested_at"
+
+    assign(socket,
+      uri: URI.parse(uri),
+      traffic_params: Map.take(params, ~w(traffic-date-range traffic-start-date traffic-end-date)),
+      preset: preset,
+      period: period,
+      active_filters: Filter.Operations.decode_filters_from_query(params, socket.assigns.available_filters),
+      search: String.slice(params["search"] || "", 0, 200),
+      sort_by: sort_by,
+      sort_order: if(params["sort_order"] in ["asc", "desc"], do: params["sort_order"], else: default_order(sort_by)),
+      page: SandboxNetworkLive.parse_page(params["page"])
+    )
+  end
+
+  defp selected_tab("screen", %{screen_tab: true}), do: "screen"
+  defp selected_tab("network", %{sandbox: %Sandbox{platform: :linux}}), do: "network"
+  defp selected_tab(_tab, _assigns), do: "overview"
 
   @impl true
   def handle_info(:refresh, socket) do
@@ -96,59 +124,6 @@ defmodule TuistWeb.SandboxLive do
     run(socket, String.to_existing_atom(action))
   end
 
-  # The form starts on the policy the sandbox follows, if it still exists.
-  def handle_event("edit_egress", _params, %{assigns: %{egress_access?: true, selected_account: account}} = socket) do
-    policies = EgressPolicies.list(account.id)
-    choice = Enum.find_value(policies, "custom", &(&1.id == socket.assigns.sandbox.egress_policy_id && &1.id))
-
-    {:noreply,
-     assign(socket, egress_editing?: true, egress_error: nil, egress_policies: policies, egress_policy_choice: choice)}
-  end
-
-  def handle_event("pick_egress_policy", %{"value" => [choice | _]}, socket),
-    do: {:noreply, assign(socket, egress_policy_choice: choice)}
-
-  def handle_event("cancel_egress", _params, socket),
-    do: {:noreply, assign(socket, egress_editing?: false, egress_error: nil)}
-
-  # A named policy's rules, as they are now; the sandbox follows it until
-  # its own rules change.
-  def handle_event(
-        "save_egress",
-        %{"egress" => %{"policy" => ref}},
-        %{assigns: %{pending: nil, egress_access?: true, selected_account: account}} = socket
-      )
-      when ref not in [nil, "", "custom"] do
-    case EgressPolicies.get(account.id, ref) do
-      {:ok, policy} ->
-        run(socket, {:egress, policy})
-
-      {:error, :egress_policy_not_found} ->
-        {:noreply,
-         assign(socket, egress_error: dgettext("dashboard_sandboxes", "That policy was deleted. Pick another."))}
-    end
-  end
-
-  def handle_event("save_egress", %{"egress" => params}, %{assigns: %{pending: nil, egress_access?: true}} = socket) do
-    mode = if params["mode"] == "observe", do: "observe", else: "enforce"
-
-    case Egress.from_entries(params["entries"] || "", mode) do
-      {:ok, egress} -> run(socket, {:egress, egress})
-      {:error, message} -> {:noreply, assign(socket, egress_error: message)}
-    end
-  end
-
-  def handle_event("open_egress", _params, %{assigns: %{pending: nil, egress_access?: true}} = socket),
-    do: run(socket, {:egress, nil})
-
-  # Enforces the policy plus what observe mode let through (`EgressLog.traffic/2`).
-  def handle_event("enforce_suggested", _params, %{assigns: %{pending: nil, egress_access?: true}} = socket) do
-    case socket.assigns.egress_log do
-      %{suggested_egress: %{} = suggested} -> run(socket, {:egress, suggested})
-      _ -> {:noreply, socket}
-    end
-  end
-
   def handle_event("request_delete", _params, %{assigns: %{can_manage: true}} = socket) do
     {:noreply, push_event(socket, "open-modal", %{id: "sandbox-confirm-delete"})}
   end
@@ -159,6 +134,39 @@ defmodule TuistWeb.SandboxLive do
 
   def handle_event("delete", _params, %{assigns: %{pending: nil}} = socket) do
     run(push_event(socket, "close-modal", %{id: "sandbox-confirm-delete"}), :delete)
+  end
+
+  def handle_event("search", %{"search" => search}, socket),
+    do: {:noreply, patch_traffic(socket, Query.put(socket.assigns.uri.query, "search", search))}
+
+  def handle_event(
+        "date_range_changed",
+        %{"value" => %{"start" => start_date, "end" => end_date}, "preset" => preset},
+        socket
+      ) do
+    query = SandboxNetworkLive.put_date_range(socket.assigns.uri.query, preset, start_date, end_date)
+    {:noreply, patch_traffic(socket, query)}
+  end
+
+  def handle_event("add_filter", %{"value" => filter_id}, socket) do
+    params = Filter.Operations.add_filter_to_query(filter_id, socket, URI.decode_query(socket.assigns.uri.query || ""))
+
+    {:noreply,
+     socket
+     |> patch_traffic(URI.encode_query(params))
+     |> push_event("open-dropdown", %{id: "filter-#{filter_id}-value-dropdown"})
+     |> push_event("open-popover", %{id: "filter-#{filter_id}-value-popover"})}
+  end
+
+  def handle_event("update_filter", params, socket) do
+    params =
+      Filter.Operations.update_filters_in_query(params, socket, URI.decode_query(socket.assigns.uri.query || ""))
+
+    {:noreply,
+     socket
+     |> patch_traffic(URI.encode_query(params))
+     |> push_event("close-dropdown", %{id: "all", all: true})
+     |> push_event("close-popover", %{id: "all", all: true})}
   end
 
   # The hook asks again when its socket drops, for a fresh grant.
@@ -213,14 +221,6 @@ defmodule TuistWeb.SandboxLive do
      |> refresh_sandbox()}
   end
 
-  def handle_async(:action, {:ok, {{:egress, _egress}, {:ok, _}}}, socket) do
-    {:noreply,
-     socket
-     |> assign(pending: nil, egress_editing?: false, egress_error: nil)
-     |> put_flash(:info, dgettext("dashboard_sandboxes", "Network access updated."))
-     |> refresh_sandbox()}
-  end
-
   def handle_async(:action, {:ok, {_action, {:ok, _}}}, socket) do
     {:noreply, socket |> assign(:pending, nil) |> refresh_sandbox()}
   end
@@ -241,12 +241,11 @@ defmodule TuistWeb.SandboxLive do
   # LiveView process. Authorization and the flag are rechecked on every
   # action, since an open page can outlive both.
   defp run(%{assigns: %{selected_account: account, current_user: user, sandbox: sandbox}} = socket, action) do
-    if FeatureFlags.sandboxes_enabled?(account) and Authorization.authorize(:sandboxes_update, user, account) == :ok and
-         (not match?({:egress, _}, action) or egress_access?(user, sandbox)) do
+    if FeatureFlags.sandboxes_enabled?(account) and Authorization.authorize(:sandboxes_update, user, account) == :ok do
       {:noreply,
        socket
        |> assign(:pending, action)
-       |> start_async(:action, fn -> {action, perform(action, sandbox, user)} end)}
+       |> start_async(:action, fn -> {action, perform(action, sandbox)} end)}
     else
       {:noreply, socket}
     end
@@ -278,15 +277,10 @@ defmodule TuistWeb.SandboxLive do
     do: dgettext("dashboard_sandboxes", "The live view could not start. Retry in a moment.")
 
   # An idle pause leaves a sandbox an agent is working in alone.
-  defp perform(:pause, sandbox, _user), do: Sandboxes.pause_idle(sandbox.id)
-  defp perform(:resume, sandbox, _user), do: Sandboxes.resume(sandbox)
-  defp perform(:delete, sandbox, _user), do: Sandboxes.delete(sandbox)
-  defp perform(:archive, sandbox, _user), do: Sandboxes.archive(sandbox)
-
-  defp perform({:egress, %EgressPolicy{} = policy}, sandbox, user),
-    do: Sandboxes.update_egress(sandbox, policy.egress, user, policy.id)
-
-  defp perform({:egress, egress}, sandbox, user), do: Sandboxes.update_egress(sandbox, egress, user)
+  defp perform(:pause, sandbox), do: Sandboxes.pause_idle(sandbox.id)
+  defp perform(:resume, sandbox), do: Sandboxes.resume(sandbox)
+  defp perform(:delete, sandbox), do: Sandboxes.delete(sandbox)
+  defp perform(:archive, sandbox), do: Sandboxes.archive(sandbox)
 
   defp error_message({:invalid_state, _state}),
     do: dgettext("dashboard_sandboxes", "The sandbox changed state in the meantime. Please retry.")
@@ -310,24 +304,6 @@ defmodule TuistWeb.SandboxLive do
   defp error_message(reason) when reason in [:not_connected, :node_disconnected, :no_node, :timeout],
     do: dgettext("dashboard_sandboxes", "The machine running this sandbox is unreachable. Please retry.")
 
-  defp error_message(reason) when reason in [:egress_change_unsupported, :node_unavailable],
-    do:
-      dgettext(
-        "dashboard_sandboxes",
-        "The machine running this sandbox can't change its network access right now. Pause and archive it, then retry."
-      )
-
-  defp error_message({:egress_change_failed, _reason}),
-    do:
-      dgettext(
-        "dashboard_sandboxes",
-        "The machine running this sandbox couldn't apply the change. It keeps its previous access."
-      )
-
-  defp error_message({:egress_change_limit, seconds}), do: SandboxNetworkLive.change_limit_message(seconds)
-
-  defp error_message({:invalid_input, message}), do: message
-
   defp error_message(_reason), do: dgettext("dashboard_sandboxes", "Something went wrong. Please retry.")
 
   defp refresh_sandbox(%{assigns: %{selected_account: account, sandbox: sandbox}} = socket) do
@@ -349,31 +325,137 @@ defmodule TuistWeb.SandboxLive do
     screen_tab = socket.assigns.desktop_view and sandbox.state in [:running, :paused, :resuming]
     socket = assign(socket, sandbox: sandbox, screen_tab: screen_tab)
 
-    if screen_tab or socket.assigns.selected_tab == "overview",
+    if screen_tab or socket.assigns.selected_tab != "screen",
       do: socket,
       else: socket |> cancel_async(:view) |> assign(selected_tab: "overview", view_state: :idle)
   end
 
-  # Changing what a sandbox reaches and reading what it reached take the
-  # access running commands in it does, as in the API and MCP.
+  # Reading what a sandbox reached takes the access running commands in it
+  # does, as in the API and MCP.
   defp egress_access?(user, sandbox), do: not sandbox.simulator_host and Ports.authorize(user, sandbox) == :ok
 
-  # Logs each time the page starts showing the traffic, its first render
-  # included, not every refresh. Losing access closes the form.
-  defp assign_egress_access(%{assigns: %{current_user: user, sandbox: sandbox} = assigns} = socket) do
-    access? = egress_access?(user, sandbox)
+  defp assign_egress_access(%{assigns: %{current_user: user, sandbox: sandbox}} = socket),
+    do: assign(socket, egress_access?: egress_access?(user, sandbox))
 
-    if access? and not assigns.egress_access? and sandbox.platform == :linux,
-      do: Sandboxes.log_guest_action(sandbox, "egress log", user)
+  # Read only while the Network tab, which only Linux sandboxes have, shows it.
+  # Logs who reads it each time the tab opens, not every refresh.
+  defp assign_egress_log(%{assigns: %{egress_access?: true, selected_tab: "network"} = assigns} = socket) do
+    if is_nil(assigns.egress_log),
+      do: Sandboxes.log_guest_action(assigns.sandbox, "egress log", assigns.current_user)
 
-    assign(socket, egress_access?: access?, egress_editing?: access? and assigns.egress_editing?)
+    {records, has_next_page?} =
+      EgressLog.entries(assigns.sandbox, SandboxNetworkLive.date_range(assigns.traffic_params).period,
+        page: assigns.page,
+        page_size: @traffic_page_size,
+        sort_by: assigns.sort_by,
+        sort_order: assigns.sort_order,
+        search: assigns.search,
+        filters:
+          for(
+            %{value: value} = filter when not is_nil(value) <- assigns.active_filters,
+            do: {filter.id, filter.operator, value}
+          )
+      )
+
+    assign(socket, egress_log: %{records: records, has_next_page?: has_next_page?})
   end
 
-  # Only Linux sandboxes take a policy; one without any has no log to read.
-  defp assign_egress_log(%{assigns: %{egress_access?: true, sandbox: %Sandbox{platform: :linux} = sandbox}} = socket),
-    do: assign(socket, egress_log: EgressLog.traffic(sandbox))
-
   defp assign_egress_log(socket), do: assign(socket, egress_log: nil)
+
+  # Back on the first page, since what the table holds changed.
+  defp patch_traffic(%{assigns: %{uri: uri}} = socket, query),
+    do: push_patch(socket, to: uri.path <> "?" <> Query.drop(query, "page"))
+
+  def traffic_page_patch(uri, page), do: "?" <> Query.put(uri.query, "page", to_string(page))
+
+  @doc "Sorting by `column`: the current one flips its order, another starts in its default. Back to page 1."
+  def traffic_sort_patch(assigns, column) do
+    order =
+      if assigns.sort_by == column,
+        do: if(assigns.sort_order == "asc", do: "desc", else: "asc"),
+        else: default_order(column)
+
+    "?" <>
+      (assigns.uri.query |> Query.put("sort_by", column) |> Query.put("sort_order", order) |> Query.drop("page"))
+  end
+
+  defp default_order("destination"), do: "asc"
+  defp default_order(_sort_by), do: "desc"
+
+  def traffic_sort_options do
+    [
+      {"requested_at", dgettext("dashboard_sandboxes", "Requested at")},
+      {"destination", dgettext("dashboard_sandboxes", "Destination")}
+    ]
+  end
+
+  def traffic_sort_label(sort_by), do: traffic_sort_options() |> List.keyfind(sort_by, 0) |> elem(1)
+
+  defp available_filters do
+    outcomes = SandboxNetworkLive.outcomes()
+
+    [
+      %Filter.Filter{
+        id: "outcome",
+        field: :outcome,
+        display_name: dgettext("dashboard_sandboxes", "Outcome"),
+        searchable: false,
+        type: :option,
+        options: outcomes,
+        options_display_names: Map.new(outcomes, &{&1, verdict_badge(&1).label}),
+        options_badge_colors: Map.new(outcomes, &{&1, verdict_badge(&1).color}),
+        operator: :==,
+        value: nil
+      },
+      %Filter.Filter{
+        id: "type",
+        field: :type,
+        display_name: dgettext("dashboard_sandboxes", "Type"),
+        searchable: false,
+        type: :option,
+        options: ~w(dns tcp udp icmp),
+        options_display_names: %{
+          "dns" => dgettext("dashboard_sandboxes", "Lookup"),
+          "tcp" => "TCP",
+          "udp" => "UDP",
+          "icmp" => "ICMP"
+        },
+        operator: :==,
+        value: nil
+      }
+    ]
+  end
+
+  def traffic_row_key(record) do
+    Enum.join(
+      [
+        DateTime.to_unix(record.last_seen, :millisecond),
+        record.kind,
+        record.host,
+        record.addr,
+        record.port,
+        record.protocol,
+        record.verdict
+      ],
+      "-"
+    )
+  end
+
+  @doc "Why the traffic table is empty, as `{title, subtitle}`."
+  def no_traffic(%{active_filters: filters, search: search}) when filters != [] or search != "",
+    do:
+      {dgettext("dashboard_sandboxes", "No matching traffic"),
+       dgettext("dashboard_sandboxes", "Change the search, the filters or the period to see more.")}
+
+  def no_traffic(%{sandbox: %Sandbox{egress: nil}}),
+    do:
+      {dgettext("dashboard_sandboxes", "No traffic in this period"),
+       dgettext("dashboard_sandboxes", "Traffic is logged only while the sandbox has a network policy.")}
+
+  def no_traffic(_assigns),
+    do:
+      {dgettext("dashboard_sandboxes", "No traffic in this period"),
+       dgettext("dashboard_sandboxes", "Lookups and connections show up here about 15 seconds after they happen.")}
 
   @doc "The name of the policy the sandbox follows, or nil when its rules are its own or the policy is gone."
   def egress_policy_name(%Sandbox{egress_policy_id: nil}, _policies), do: nil
@@ -382,9 +464,6 @@ defmodule TuistWeb.SandboxLive do
     do: Enum.find_value(policies, &(&1.id == id && &1.name))
 
   def observing?(sandbox), do: not is_nil(sandbox.egress) and Egress.observe?(sandbox.egress)
-
-  def can_change_egress?(%Sandbox{platform: :linux, state: state}), do: state in [:running, :paused, :archived]
-  def can_change_egress?(%Sandbox{}), do: false
 
   def egress_summary(nil), do: dgettext("dashboard_sandboxes", "Open to the internet")
 
@@ -419,6 +498,11 @@ defmodule TuistWeb.SandboxLive do
     target = Enum.join(Enum.reject([record.addr, record.port], &is_nil/1), ":")
     if record.host, do: "#{record.host} (#{target})", else: target
   end
+
+  # Whether a record sums several attempts. A resolver's A and AAAA questions
+  # for a name, which sandboxd joins within a second, are one lookup.
+  def combined?(%{kind: "dns", count: 2} = record), do: DateTime.diff(record.last_seen, record.first_seen) >= 1
+  def combined?(%{count: count}), do: count > 1
 
   def traffic_kind(%{kind: "dns"}), do: dgettext("dashboard_sandboxes", "Lookup")
   def traffic_kind(%{protocol: protocol}), do: String.upcase(protocol || "")

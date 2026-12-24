@@ -473,9 +473,9 @@
   }
 }
 
-/* The Network card: the sandbox's egress policy, a form to change it and the
-   traffic its node reported. */
-#sandbox-network-card {
+/* The Network tab: the sandbox's egress policy, then the traffic its node
+   reported. */
+#sandbox-network-policy-card {
   & [data-part="egress-summary"] {
     display: flex;
     flex-wrap: wrap;
@@ -503,62 +503,13 @@
       font: var(--noora-font-weight-regular) var(--noora-font-code-small);
     }
   }
+}
 
+#sandbox-network-traffic-card {
   & [data-part="egress-hint"] {
-    margin: var(--noora-spacing-5) 0 0;
+    margin: 0;
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-small);
-  }
-
-  & [data-part="egress-form"] {
-    display: flex;
-    flex-direction: column;
-    gap: var(--noora-spacing-6);
-    margin-top: var(--noora-spacing-6);
-
-    & > .noora-checkbox {
-      align-self: flex-start;
-    }
-
-    & > [data-part="actions"] {
-      display: flex;
-      justify-content: flex-end;
-      gap: var(--noora-spacing-4);
-    }
-  }
-
-  & [data-part="egress-new"] {
-    margin-bottom: var(--noora-spacing-5);
-
-    & [data-part="description"] {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--noora-spacing-2);
-    }
-
-    & a {
-      color: var(--noora-surface-label-primary);
-      font-weight: var(--noora-font-weight-medium);
-    }
-  }
-
-  & #sandbox-egress-log [data-verdict] {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--noora-spacing-2);
-  }
-
-  & [data-part="egress-log-header"] {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--noora-spacing-4);
-    margin-bottom: var(--noora-spacing-5);
-
-    & > [data-part="title"] {
-      color: var(--noora-surface-label-primary);
-      font: var(--noora-font-weight-medium) var(--noora-font-body-large);
-    }
   }
 }
 

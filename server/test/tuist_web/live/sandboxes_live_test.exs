@@ -590,7 +590,8 @@ defmodule TuistWeb.SandboxesLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network")
       refute has_element?(lv, "#sandbox-network-table")
       assert has_element?(lv, "#sandbox-network-attempts-chart")
-      %{period: period} = TuistWeb.SandboxNetworkLive.date_range(%{})
+      assert has_element?(lv, "#sandbox-network-date-range-picker[data-selected-preset='last-30-days']")
+      %{period: period} = TuistWeb.SandboxNetworkLive.date_range(%{"traffic-date-range" => "last-24-hours"})
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/network?tab=destinations")
 
@@ -718,59 +719,50 @@ defmodule TuistWeb.SandboxesLiveTest do
   end
 
   describe "sandbox" do
-    test "a sandbox's Network card applies a policy and shows that it follows it", %{conn: conn, account: account} do
-      {:ok, policy} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}})
-      sandbox = sandbox_fixture(account: account, state: :archived, node_name: nil)
-
-      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
-      lv |> element("#sandbox-egress-edit") |> render_click()
-      render_hook(lv, "pick_egress_policy", %{"value" => [policy.id]})
-      refute has_element?(lv, "#sandbox-egress-entries")
-
-      lv |> form("#sandbox-egress-form", egress: %{policy: policy.id}) |> render_submit()
-      render_async(lv)
-
-      assert %Sandbox{egress: %{"domains" => ["github.com"]}, egress_policy_id: policy_id} = Repo.reload!(sandbox)
-      assert policy_id == policy.id
-      assert has_element?(lv, "#sandbox-network-card", "Policy: ci")
-    end
-
-    test "only those who may reach inside a sandbox change its network access or see its traffic", %{
+    test "a sandbox's Network tab shows the policy it follows, without a way to change it", %{
       conn: conn,
       account: account
     } do
+      {:ok, policy} = EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["github.com"]}})
+
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          state: :archived,
+          node_name: nil,
+          egress: policy.egress,
+          egress_policy_id: policy.id
+        )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}?tab=network")
+      assert has_element?(lv, "#sandbox-network-policy-card", "Policy: ci")
+      assert has_element?(lv, "#sandbox-network-policy-card", "github.com")
+      refute has_element?(lv, "#sandbox-network-policy-card button")
+      refute has_element?(lv, "#sandbox-network-policy-card form")
+    end
+
+    test "only those who may reach inside a sandbox see its traffic", %{conn: conn, account: account} do
       egress = %{"cidrs" => [], "domains" => ["github.com"], "mode" => "enforce"}
       creator_only = sandbox_fixture(account: account, state: :archived, node_name: nil, egress: egress)
       member = log_in_with_role(conn, account, :user)
 
-      {:ok, lv, _html} = live(member, ~p"/#{account.name}/sandboxes/#{creator_only.id}")
-      assert has_element?(lv, "#sandbox-egress-open")
+      {:ok, lv, _html} = live(member, ~p"/#{account.name}/sandboxes/#{creator_only.id}?tab=network")
       assert has_element?(lv, "#sandbox-egress-log")
 
       # The setting applies to pages already open.
-      render_click(lv, "edit_egress")
-      assert has_element?(lv, "#sandbox-egress-form")
       account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
-      render_click(lv, "open_egress")
-      render_async(lv, 5_000)
       send(lv.pid, :refresh)
-      refute has_element?(lv, "#sandbox-egress-form")
       refute has_element?(lv, "#sandbox-egress-log")
-      assert Repo.reload!(creator_only).egress == egress
       orb = sandbox_fixture(account: account, state: :archived, node_name: nil, egress: egress, amp_orb_id: "orb-1")
 
       for sandbox <- [creator_only, orb] do
-        {:ok, lv, _html} = live(member, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
-        for id <- ~w(edit open log), do: refute(has_element?(lv, "#sandbox-egress-#{id}"))
-        assert has_element?(lv, "#sandbox-network-card", "Only people who can run commands in this sandbox")
-        render_click(lv, "open_egress")
-        render_submit(lv, "save_egress", %{"egress" => %{"entries" => "evil.test"}})
-        render_async(lv, 5_000)
-        assert Repo.reload!(sandbox).egress == egress
+        {:ok, lv, _html} = live(member, ~p"/#{account.name}/sandboxes/#{sandbox.id}?tab=network")
+        refute has_element?(lv, "#sandbox-egress-log")
+        assert has_element?(lv, "#sandbox-network-traffic-card", "Only people who can run commands in this sandbox")
       end
     end
 
-    test "a sandbox's Network card names the destinations no sandbox in the account reached before", %{
+    test "a sandbox's Network tab marks the destinations no sandbox in the account reached before", %{
       conn: conn,
       account: account
     } do
@@ -809,11 +801,7 @@ defmodule TuistWeb.SandboxesLiveTest do
           ]
         })
 
-      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
-
-      assert has_element?(lv, "#sandbox-egress-new", "1 new destination")
-      assert has_element?(lv, "#sandbox-egress-new a[href$='/sandboxes/network/telemetry.example']")
-      refute has_element?(lv, "#sandbox-egress-new", "github.com")
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}?tab=network")
 
       # Only telemetry.example's row carries the New badge.
       new_rows =
@@ -827,6 +815,94 @@ defmodule TuistWeb.SandboxesLiveTest do
 
       assert [row] = new_rows
       assert row =~ "telemetry.example"
+    end
+
+    test "a sandbox's traffic is a log to page through, search, filter and sort", %{conn: conn, account: account} do
+      now = DateTime.utc_now()
+      egress = %{"cidrs" => [], "domains" => ["github.com"], "mode" => "enforce"}
+      sandbox = sandbox_fixture(account: account, node_name: "node-a", egress: egress)
+
+      record = fn minutes_ago, attrs ->
+        ms = now |> DateTime.add(-minutes_ago, :minute) |> DateTime.to_unix(:millisecond)
+        Map.merge(%{"kind" => "dns", "count" => 1, "first_seen_ms" => ms, "last_seen_ms" => ms}, attrs)
+      end
+
+      # 26 lookups of one name stay 26 rows, a minute apart. Each asked for A
+      # and AAAA at once, which is one attempt.
+      lookups = for i <- 1..26, do: record.(i, %{"host" => "github.com", "verdict" => "allowed", "count" => 2})
+      summed_since = now |> DateTime.add(-30 * 60 - 5, :second) |> DateTime.to_unix(:millisecond)
+
+      others = [
+        record.(30, %{"host" => "api.test", "verdict" => "denied", "count" => 2, "first_seen_ms" => summed_since}),
+        record.(60, %{"host" => "Tracker.test", "verdict" => "denied", "count" => 1500}),
+        record.(2 * 24 * 60, %{
+          "kind" => "connection",
+          "addr" => "198.51.100.7",
+          "port" => 443,
+          "protocol" => "tcp",
+          "verdict" => "denied",
+          "count" => 3
+        })
+      ]
+
+      :ok =
+        EgressLog.ingest("node-a", %{"sandboxes" => [%{"sandbox_id" => sandbox.id, "records" => lookups ++ others}]})
+
+      # Each row without its last column, the time.
+      rows = fn lv ->
+        lv
+        |> element("#sandbox-egress-log")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.find("tbody tr")
+        |> Enum.map(fn row ->
+          row
+          |> Floki.find("td")
+          |> Enum.map(&(&1 |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ")))
+          |> Enum.drop(-1)
+        end)
+      end
+
+      open = fn query ->
+        {:ok, lv, _html} = live(conn, "/#{account.name}/sandboxes/#{sandbox.id}?tab=network#{query}")
+        lv
+      end
+
+      lv = open.("")
+      assert rows.(lv) == List.duplicate(["github.com", "Lookup", "Allowed"], 25)
+
+      lv |> element("#sandbox-network-traffic-card a", "Next") |> render_click()
+
+      last_page = [
+        ["github.com", "Lookup", "Allowed"],
+        ["api.test ×2", "Lookup", "Blocked"],
+        ["Tracker.test ×1,500", "Lookup", "Blocked"],
+        ["198.51.100.7:443 ×3", "TCP", "Blocked"]
+      ]
+
+      assert rows.(lv) == last_page
+      send(lv.pid, :refresh)
+      assert rows.(lv) == last_page
+
+      # Searching goes back to the first page.
+      lv |> form("#sandbox-traffic-search-form", %{"search" => "tracker"}) |> render_change()
+      assert [["Tracker.test" <> _ | _]] = rows.(lv)
+
+      assert [["198.51.100.7:443" <> _ | _]] = rows.(open.("&filter_type_op=%3D%3D&filter_type_val=tcp"))
+
+      assert [["api.test" <> _ | _], ["Tracker.test" <> _ | _], ["198.51.100.7:443" <> _ | _]] =
+               rows.(open.("&filter_outcome_op=%21%3D&filter_outcome_val=allowed"))
+
+      assert ["198.51.100.7:443" <> _ | _] = "&sort_by=destination" |> open.() |> rows.() |> hd()
+      assert [_github, _api, ["Tracker.test" <> _ | _]] = rows.(open.("&traffic-date-range=last-24-hours&page=2"))
+
+      # Times are the viewer's, with UTC on hover.
+      conn = put_req_cookie(conn, "user_timezone", "Asia/Tokyo")
+      {:ok, lv, _html} = live(conn, "/#{account.name}/sandboxes/#{sandbox.id}?tab=network&search=tracker")
+      at = DateTime.add(now, -60, :minute)
+      table = lv |> element("#sandbox-egress-log") |> render()
+      assert table =~ at |> DateTime.add(9, :hour) |> Calendar.strftime("%a %-d %b %H:%M:%S")
+      assert table =~ Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
     end
 
     test "a macOS sandbox's Screen tab streams its screen as it opens", %{conn: conn, account: account} do
@@ -865,9 +941,21 @@ defmodule TuistWeb.SandboxesLiveTest do
       render_async(lv)
       assert_push_event(lv, "desktop-view", %{url: _})
 
+      # Network belongs to Linux sandboxes and Screen to macOS ones; the other's link opens Overview.
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{mac.id}?tab=network")
+      refute has_element?(lv, "[data-part='tabs'] a", "Network")
+      refute has_element?(lv, "#sandbox-network-policy-card")
+
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{linux.id}?tab=screen")
-      refute has_element?(lv, "[data-part='tabs']")
+      refute has_element?(lv, "[data-part='tabs'] a", "Screen")
       refute has_element?(lv, "#sandbox-screen-card")
+      refute has_element?(lv, "#sandbox-network-policy-card")
+
+      lv |> element("[data-part='tabs'] a", "Network") |> render_click()
+      assert_patch(lv, "/#{account.name}/sandboxes/#{linux.id}?tab=network")
+      assert has_element?(lv, "#sandbox-network-policy-card")
+      send(lv.pid, :refresh)
+      assert has_element?(lv, "#sandbox-network-policy-card")
     end
 
     test "shows the sandbox's details", %{conn: conn, account: account} do
