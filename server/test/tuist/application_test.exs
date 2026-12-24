@@ -13,6 +13,23 @@ defmodule Tuist.ApplicationTest do
     assert FunWithFlags.Notifications.PhoenixPubSub.subscribed?()
   end
 
+  test "work that enqueues jobs starts after Oban, so a shutdown stops it before Oban" do
+    # `which_children/1` lists the last started child first.
+    started = Tuist.Supervisor |> Supervisor.which_children() |> Enum.map(&elem(&1, 0)) |> Enum.reverse()
+    position = &Enum.find_index(started, fn id -> id == &1 end)
+
+    assert position.(TuistWeb.Endpoint) < position.(Oban)
+
+    for id <- [
+          Tuist.Tasks.Supervisor,
+          Tuist.Sandboxes.Tasks,
+          Tuist.RemoteExecution.Tasks,
+          Tuist.RemoteExecution.Schedulers
+        ] do
+      assert position.(Oban) < position.(id), "expected #{inspect(id)} to start after Oban"
+    end
+  end
+
   describe "redis_opts/0" do
     test "connects over TLS with the configured CA and credentials for a rediss URL" do
       Mimic.stub(Tuist.Environment, :redis_url, fn -> "rediss://default:s3cret@valkey:6380" end)

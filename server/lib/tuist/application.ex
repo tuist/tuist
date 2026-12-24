@@ -153,6 +153,8 @@ defmodule Tuist.Application do
   # `try/rescue` guarantees anything that goes wrong reaches Logger (and
   # Sentry via the Sentry logger handler).
   defp spawn_supervised_task(fun) do
+    # Runs once at boot, before the supervision tree exists.
+    # credo:disable-for-next-line Credo.Checks.DisallowUnsupervisedProcesses
     Task.start(fn ->
       try do
         fun.()
@@ -442,12 +444,16 @@ defmodule Tuist.Application do
           TuistWeb.LargeBodyLimiter,
           TuistWeb.BodyDiskLimiter,
           TuistWeb.Endpoint,
-          {Oban, Application.fetch_env!(:tuist, Oban)},
+          {Oban, Application.fetch_env!(:tuist, Oban)}
+        ] ++
+        if(Environment.test?(), do: [], else: RuntimeChildren.oban_met(Environment.mode())) ++
+        [
           # After Oban, so they stop before it: their work enqueues jobs.
           # prep_stop/1 has already drained requests, so a rollout still
           # waits for the work those requests left (`Sandboxes.Commands`).
           # Tasks start before the schedulers so they stop after them: a
           # scheduler stopping mid-rollout still starts and awaits its tasks.
+          {Task.Supervisor, name: Tuist.Tasks.Supervisor},
           {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
           {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
           {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one}

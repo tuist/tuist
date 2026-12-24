@@ -222,12 +222,12 @@ defmodule Tuist.Oban.RuntimeConfig do
   def peer_eligible?(_), do: false
 
   @doc """
-  Whether Oban Met may auto-start for a pod mode.
+  Whether a pod mode runs Oban Met.
 
   Met is useful on the web tier for Oban Web metrics, but processor-style
   pods do not need it and run with least-privilege database roles.
   """
-  def met_auto_start?(mode), do: peer_eligible?(mode)
+  def met_enabled?(mode), do: peer_eligible?(mode)
 
   # The archival sweep's cadence tracks the inactive window rather than being
   # fixed: a daily sweep against a one-day window would leave an instance

@@ -365,6 +365,8 @@ defmodule Tuist do
       ClickHouseTimeSeries,
       Telemetry.QueryErrorContext,
       Repo.PromExPlugin,
+      # Gates Oban Met among the application's children.
+      Oban.RuntimeConfig,
       Readiness,
       Readiness.Plug,
       ClickHouseRepo.PromExPlugin,

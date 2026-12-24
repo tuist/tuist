@@ -65,14 +65,14 @@ defmodule Tuist.Oban.RuntimeConfigTest do
     end
   end
 
-  describe "met_auto_start?/1" do
+  describe "met_enabled?/1" do
     test ":web starts Oban Met" do
-      assert RuntimeConfig.met_auto_start?(:web)
+      assert RuntimeConfig.met_enabled?(:web)
     end
 
     test "every non-web mode skips Oban Met" do
       for mode <- Environment.modes(), mode != :web do
-        refute RuntimeConfig.met_auto_start?(mode),
+        refute RuntimeConfig.met_enabled?(mode),
                "expected #{inspect(mode)} to skip Oban Met because non-web pods run with " <>
                  "least-privilege database roles and do not serve Oban Web metrics"
       end

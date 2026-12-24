@@ -28,6 +28,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.SandboxEvent
@@ -3572,8 +3573,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       # Who took, booted and deleted a snapshot is logged: no row stores it.
       # Sandboxes' level stays set: concurrent tests capture its log lines.
       Logger.put_module_level(Sandboxes, :info)
-      Logger.put_module_level(Tuist.Sandboxes.Query, :info)
-      on_exit(fn -> Logger.delete_module_level(Tuist.Sandboxes.Query) end)
+      Logger.put_module_level(Query, :info)
+      on_exit(fn -> Logger.delete_module_level(Query) end)
 
       log =
         capture_log([level: :info], fn ->

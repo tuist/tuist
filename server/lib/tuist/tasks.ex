@@ -7,8 +7,10 @@ defmodule Tuist.Tasks do
 
   @task_timeout 60_000
 
-  # Under a `supervisor`, a shutdown waits for the task instead of killing it.
-  def run_async(fun, supervisor \\ nil) do
+  # Tasks run under a supervisor started right after Oban, so a shutdown waits
+  # for them (up to 5 s) before Oban stops. Unsupervised, they outlived the
+  # whole tree, and the jobs they enqueued raised and were lost.
+  def run_async(fun, supervisor \\ Tuist.Tasks.Supervisor) do
     snapshot = Observability.snapshot()
 
     if sync?() do
@@ -24,7 +26,7 @@ defmodule Tuist.Tasks do
         end
       end
 
-      if supervisor, do: Task.Supervisor.start_child(supervisor, task), else: Task.start(task)
+      Task.Supervisor.start_child(supervisor, task)
     end
   end
 

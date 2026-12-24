@@ -10,6 +10,7 @@ defmodule Tuist.Application.RuntimeChildren do
   default and has to opt in.
   """
 
+  alias Tuist.Oban.RuntimeConfig
   alias Tuist.Processor.XCResultTempDirs
   alias Tuist.Tests.TestCaseRun
 
@@ -127,6 +128,23 @@ defmodule Tuist.Application.RuntimeChildren do
   end
 
   def readiness_server(_), do: []
+
+  @doc """
+  Oban Met, which feeds Oban Web, on the pod modes that run it.
+
+  Started in `Tuist.Supervisor` right after Oban instead of by oban_met's
+  auto-start, so it stops before Oban. Auto-started, it outlived Oban for a
+  moment on every shutdown, and a reporter check in that gap raised "No Oban
+  instance named `Oban` is running".
+  """
+  def oban_met(mode) do
+    if RuntimeConfig.met_enabled?(mode),
+      do: [%{id: Oban.Met, type: :supervisor, start: {__MODULE__, :start_oban_met, []}}],
+      else: []
+  end
+
+  # Reads the config once Oban is up; it doesn't exist when children are built.
+  def start_oban_met, do: Oban.Met.start_link(conf: Oban.config())
 
   @doc """
   Child spec for the sweeper of stale xcresult extraction directories.

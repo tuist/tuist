@@ -21,7 +21,9 @@ Use the standard [application shutdown callback](https://hexdocs.pm/elixir/Appli
 
 ## Replica-safety rollout
 
-Boot Kura reconciliation is enqueued through the existing unique Oban worker instead of running once in every boot task. Keep best-effort test-ingestion enrichments on the existing detached `Tuist.Tasks` path; they do not require an application-level task supervisor, drainer or extra pod grace. Required analytics buffer shutdown retains its existing lifecycle; it does not make acknowledged in-memory staging durable across hard replica loss.
+Boot Kura reconciliation is enqueued through the existing unique Oban worker instead of running once in every boot task. Required analytics buffer shutdown retains its existing lifecycle; it does not make acknowledged in-memory staging durable across hard replica loss.
+
+- Anything that can enqueue jobs starts after Oban so it stops before it: `Tuist.Tasks.Supervisor` (the default for `Tuist.Tasks.run_async/1`, so best-effort follow-ups are waited for up to 5 s and then killed), the sandbox and remote execution task supervisors, and Oban Met, which `RuntimeChildren.oban_met/1` starts here instead of oban_met's auto-start. Credo's `DisallowUnsupervisedProcesses` rejects bare `Task.start` and `spawn` in `lib/`, whose processes outlive the tree. `Tuist.ApplicationTest` pins the order.
 
 - The xcresult readiness children include `Tuist.XcresultDrain`. Its local
   virtio-fs handshake pauses `process_xcresult`, waits for no active jobs, stops

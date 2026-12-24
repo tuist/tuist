@@ -17,7 +17,7 @@ defmodule Tuist.Kura.Rollouts.Notifier do
     case Environment.ops_slack_webhook_url() do
       url when is_binary(url) and url != "" ->
         text = message(event, rollout, metadata)
-        Task.start(fn -> deliver(url, text) end)
+        Tuist.Tasks.run_async(fn -> deliver(url, text) end)
         :ok
 
       _ ->

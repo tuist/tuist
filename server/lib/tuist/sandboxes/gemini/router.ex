@@ -148,6 +148,8 @@ defmodule Tuist.Sandboxes.Gemini.Router do
     caller = self()
     stop_ref = make_ref()
 
+    # It monitors its caller and stops with it.
+    # credo:disable-for-lines:3 Credo.Checks.DisallowUnsupervisedProcesses
     {:ok, heartbeat_pid} =
       Task.start(fn ->
         caller_ref = Process.monitor(caller)

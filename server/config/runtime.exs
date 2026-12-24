@@ -1030,8 +1030,9 @@ crontab =
     artifact_retention_days: Tuist.Environment.artifact_retention_days()
   )
 
+# Tuist.Application starts Met after Oban (`RuntimeChildren.oban_met/1`).
 config :oban_met,
-  auto_start: RuntimeConfig.met_auto_start?(mode),
+  auto_start: false,
   reporter: [auto_migrate: false]
 
 config :tuist, Oban,

@@ -127,6 +127,8 @@ defmodule Tuist.Leases do
     # timeout, say), so the next holder doesn't wait out the TTL. Releasing
     # is safe then: the dead caller's transaction can no longer commit. Only
     # a lost node leaves the lease to expire.
+    # The guardian monitors its caller and stops with it.
+    # credo:disable-for-lines:3 Credo.Checks.DisallowUnsupervisedProcesses
     guardian =
       spawn(fn ->
         Process.put(:"$callers", callers)

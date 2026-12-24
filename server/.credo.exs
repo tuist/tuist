@@ -2,6 +2,7 @@ alias Credo.Checks.DisallowDirectivesInFunction
 alias Credo.Checks.DisallowGlobalStateMutation
 alias Credo.Checks.DisallowJason
 alias Credo.Checks.DisallowSpec
+alias Credo.Checks.DisallowUnsupervisedProcesses
 alias Credo.Checks.TimestampsType
 
 %{
@@ -31,6 +32,7 @@ alias Credo.Checks.TimestampsType
           {DisallowSpec, []},
           {DisallowDirectivesInFunction, files: %{included: ["lib/", "test/", "verification/"]}},
           {DisallowJason, []},
+          {DisallowUnsupervisedProcesses, files: %{included: ["lib/"]}},
           {ExcellentMigrations.CredoCheck.MigrationsSafety, files: %{included: ["priv/repo/migrations/"]}},
           {Credo.Checks.UnusedReturnValue, files: %{excluded: ["priv/repo/migrations/"]}},
           {DisallowGlobalStateMutation, files: %{included: ["test/"]}}

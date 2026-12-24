@@ -16,7 +16,7 @@ defmodule Tuist.Runners.ImageRollouts.Notifier do
     case Environment.ops_slack_webhook_url() do
       url when is_binary(url) and url != "" ->
         text = message(event, rollout, metadata)
-        Task.start(fn -> Req.post(url, json: %{text: text}, retry: false, receive_timeout: 5_000) end)
+        Tuist.Tasks.run_async(fn -> Req.post(url, json: %{text: text}, retry: false, receive_timeout: 5_000) end)
         :ok
 
       _ ->
