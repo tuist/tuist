@@ -1216,7 +1216,12 @@ func (r *AutoscalerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// the RunnerPoolReconciler — both watch the same For()
 		// type but maintain independent workqueues.
 		Named("autoscaler").
-		For(&tuistv1.RunnerPool{}).
+		// Only spec changes wake a pool early. The RunnerPool reconciler
+		// writes status.lastReconcile on every pass, up to 22 times a
+		// second in the 2026-12-23 burst, while all twelve workers were
+		// busy. The status this reconciler reads is picked up on the 5 s
+		// poll.
+		For(&tuistv1.RunnerPool{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: autoscalerWorkers}).
 		// A runner Pod the scheduler refuses for capacity may need its
 		// siblings' idle runners (preemption.go).

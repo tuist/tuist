@@ -52,6 +52,9 @@ cancellable and leaves the reserve intact. See
   `holdRecentPeak`) live in the `RunnerPool` spec, so a tuning change is
   helm-only.
 
+  A RunnerPool write wakes it between polls only when the spec changes, not
+  for status or annotations, so every path for an enabled pool must requeue.
+
   It runs `autoscalerWorkers` pools at once. Its work is cross-pool reads
   and per-pool writes from deterministic plans, so it does not need the
   RunnerPool reconciler's single worker. Keep each pool's tick near
