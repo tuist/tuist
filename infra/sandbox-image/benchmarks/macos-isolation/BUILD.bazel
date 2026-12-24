@@ -1,0 +1,23 @@
+platform(
+    name = "macos",
+    exec_properties = {
+        "OSFamily": "Darwin",
+        "Arch": "arm64",
+    },
+)
+
+# Leaves markers, processes and jobs wherever it can.
+genrule(
+    name = "plant",
+    srcs = ["probe.sh", "steal.c"],
+    outs = ["plant.txt"],
+    cmd = "/bin/bash $(location probe.sh) plant $(location steal.c) > $@; cat $@ >&2",
+)
+
+# Two waves, so some scans share the VM with each other and all follow plant.
+[genrule(
+    name = "scan%d" % i,
+    srcs = ["probe.sh", "steal.c", "plant.txt"],
+    outs = ["scan%d.txt" % i],
+    cmd = "/bin/bash $(location probe.sh) scan%d $(location steal.c) $(location plant.txt) > $@; cat $@ >&2" % i,
+) for i in range(6)]
