@@ -84,13 +84,13 @@ defmodule TuistWeb.UserConfirmationLive do
   end
 
   def handle_info(:redirect, socket) do
-    {:noreply, redirect(socket, to: socket.assigns.redirect_to || ~p"/organizations/new")}
+    {:noreply, redirect(socket, to: socket.assigns.redirect_to || ~p"/dashboard")}
   end
 
   defp post_confirmation_path(user) do
     case Accounts.get_pending_invitations_by_email(user.email) do
       [invitation | _] -> ~p"/auth/invitations/#{invitation.token}"
-      [] -> ~p"/organizations/new"
+      [] -> ~p"/dashboard"
     end
   end
 end

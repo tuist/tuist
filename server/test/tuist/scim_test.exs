@@ -731,8 +731,7 @@ defmodule Tuist.SCIMTest do
 
     test "are claimed once other people belong to their own organization", %{organization: organization, user: user} do
       user = Repo.preload(user, :account)
-      {:ok, account} = Accounts.convert_personal_account_to_organization(user.account)
-      {:ok, own} = Accounts.get_organization_by_id(account.organization_id)
+      {:ok, own} = Accounts.get_organization_by_id(user.account.organization_id)
       assert SCIM.managed_only_by?(user, organization)
 
       Accounts.add_user_to_organization(user_fixture(), own)
