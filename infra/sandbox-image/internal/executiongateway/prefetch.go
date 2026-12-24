@@ -359,7 +359,9 @@ func holdsTree(items []*re.BatchReadBlobsResponse_Response, root *re.Digest) boo
 // seedTree seeds the directories GetTree returned that the tree references by
 // digest and returns the files to read beside them. GetTree returns decoded
 // directories, so each is encoded again and kept only when that encoding
-// matches a referenced digest; the VM reads any other directory itself.
+// matches a referenced digest; the VM reads any other directory itself. All
+// directories come before any file, so files never push a directory out of the
+// budget: a missing one costs the VM a round trip per level.
 func seedTree(dirs []*re.Directory, root *re.Digest, seed *re.BatchUpdateBlobsRequest, take func([]*re.Digest, *re.Digest, int64) []*re.Digest) []*re.Digest {
 	referenced := map[string]int64{root.Hash: root.SizeBytes}
 	for _, dir := range dirs {
@@ -369,7 +371,7 @@ func seedTree(dirs []*re.Directory, root *re.Digest, seed *re.BatchUpdateBlobsRe
 			}
 		}
 	}
-	var files []*re.Digest
+	var kept []*re.Directory
 	for _, dir := range dirs {
 		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(dir)
 		if err != nil {
@@ -381,6 +383,10 @@ func seedTree(dirs []*re.Directory, root *re.Digest, seed *re.BatchUpdateBlobsRe
 			continue
 		}
 		seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: d, Data: b})
+		kept = append(kept, dir)
+	}
+	var files []*re.Digest
+	for _, dir := range kept {
 		for _, f := range dir.Files {
 			files = take(files, f.Digest, prefetchFile)
 		}
