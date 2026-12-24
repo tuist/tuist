@@ -83,6 +83,16 @@ expect warm hit "$APP"
 expect warm hit "$SCRIPT"
 expect "warm: the build-script run must be restored, not rerun" "$cold" "$STAMP"
 
+# Keep the restored target. If base inherits its blob's timestamp, Cargo sees a newer build-script run and
+# rebuilds base and app on every invocation, even though both compilations hit the cache (#15919).
+for scenario in unchanged-1 unchanged-2; do
+    (cd "$a" && "$BINARY" cargo build --offline --verbose) 2> "$ROOT/$scenario.log" || fail "$scenario: build failed"
+    expect "$scenario: no recompilations" "" "$(compiled "$scenario")"
+    for crate in macros base app; do
+        logged "$scenario" "Fresh $crate v" || fail "$scenario: Cargo did not report $crate as fresh"
+    done
+done
+
 printf '9\n' > "$a/value.txt"
 build_recorded "$a" macro-file
 expect macro-file "109 miss $cold" "$VALUE $BASE $STAMP"

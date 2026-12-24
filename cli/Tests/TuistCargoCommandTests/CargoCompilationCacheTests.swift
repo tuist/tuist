@@ -201,6 +201,29 @@ struct CargoCompilationCacheTests {
         #expect(used > old)
     }
 
+    @Test(.inTemporaryDirectory) func restoredOutputsAreAtLeastAsNewAsTheirDependencies() async throws {
+        let fixture = try await fixture()
+        let cache = try fixture.cache()
+        try await cache.store(stdout: Data(), stderr: Data())
+        // A recent blob keeps its retention timestamp even when Cargo just rebuilt a dependency.
+        let recent = Date().addingTimeInterval(-600)
+        for file in fixture.invocation.files where !file.hasSuffix(".d") {
+            let digest = try REAPI.digest(Data(contentsOf: fixture.output.appendingPathComponent(file)))
+            let blob = fixture.root.appendingPathComponent("cache/blobs/" + digest.hash)
+            try FileManager.default.setAttributes([.modificationDate: recent], ofItemAtPath: blob.path)
+        }
+        try fixture.removeOutputs()
+        let dependency = fixture.root.appendingPathComponent("dependency.rlib")
+        try Data().write(to: dependency)
+        let built = try #require(dependency.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        #expect(try await cache.restoreLocally())
+        for file in fixture.invocation.files {
+            let output = fixture.output.appendingPathComponent(file)
+            let restored = try #require(output.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            #expect(restored >= built)
+        }
+    }
+
     @Test(.inTemporaryDirectory) func cancelledRestorationDoesNotMaterializeOutputs() async throws {
         let fixture = try await fixture()
         let cache = try fixture.cache()
