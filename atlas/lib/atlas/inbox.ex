@@ -721,7 +721,7 @@ defmodule Atlas.Inbox do
   defp ingest_ignored_email(email, result) do
     reason = ignored_reason(result)
 
-    with {:ok, documents} <- store_pdf_attachments(email, {:unmatched, reason}) do
+    with {:ok, documents} <- store_pdf_attachments(email, reason) do
       case documents do
         [] ->
           Logger.info("Ignoring inbound inbox email: #{reason}")
@@ -771,21 +771,20 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp store_pdf_attachments(email, %Event{} = event) do
-    store_pdf_attachments(email, event, &find_or_create_attachment_document/3)
-  end
-
-  defp store_pdf_attachments(email, {:unmatched, reason}) do
-    store_pdf_attachments(email, {:unmatched, reason}, &find_or_create_attachment_document/3)
-  end
-
-  defp store_pdf_attachments(email, context, find_or_create) do
+  defp store_pdf_attachments(email, context) do
     email
     |> EmailParser.pdf_attachments()
     |> Enum.reduce_while({:ok, []}, fn attachment, {:ok, documents} ->
-      case find_or_create.(email, context, attachment) do
-        {:ok, %Document{} = document} -> {:cont, {:ok, [document | documents]}}
-        {:error, reason} -> {:halt, {:error, {:attachment_document_failed, attachment.filename, reason}}}
+      case store_pdf_attachment(email, context, attachment) do
+        {:ok, nil} ->
+          Logger.info("Skipped an inbox PDF another account owns: sha256=#{attachment.checksum_sha256}")
+          {:cont, {:ok, documents}}
+
+        {:ok, %Document{} = document} ->
+          {:cont, {:ok, [document | documents]}}
+
+        {:error, reason} ->
+          {:halt, {:error, {:attachment_document_failed, attachment.filename, reason}}}
       end
     end)
     |> case do
@@ -794,70 +793,44 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp find_or_create_attachment_document(email, %Event{} = event, attachment) do
-    case existing_attachment_document(event, attachment) do
-      %Document{} = document ->
-        {:ok, document}
+  # An earlier email or a person may already have saved this PDF. Reuse that
+  # document instead of storing the file twice. Returns nil when only other
+  # accounts have it: the email is then processed without the attachment.
+  defp store_pdf_attachment(email, context, attachment) do
+    attrs = attachment_document_attrs(email, context, attachment)
+    account_id = attrs["account_id"]
 
-      nil ->
-        Documents.create_from_binary(attachment.body, attachment_document_attrs(email, event, attachment))
-    end
-  end
-
-  defp find_or_create_attachment_document(email, {:unmatched, reason}, attachment) do
-    case existing_attachment_document(email, attachment) do
-      %Document{} = document ->
-        {:ok, document}
-
-      nil ->
-        Documents.create_from_binary(attachment.body, attachment_document_attrs(email, reason, attachment))
-    end
-  end
-
-  defp existing_attachment_document(%Event{} = event, attachment) do
-    Document
-    |> where([document], document.source == "email")
-    |> where([document], document.account_id == ^event.account_id)
-    |> where([document], fragment("?->'email'->>'event_id' = ?", document.attributes, ^event.id))
-    |> where(
-      [document],
-      fragment("?->'email'->>'attachment_checksum_sha256' = ?", document.attributes, ^attachment.checksum_sha256)
-    )
-    |> Repo.one()
-  end
-
-  defp existing_attachment_document(email, attachment) do
-    event_external_id = external_id(email)
-
-    match =
+    stored =
       Document
-      |> where([document], document.source == "email")
-      |> where([document], is_nil(document.account_id))
-      |> where([document], fragment("?->'email'->>'event_external_id' = ?", document.attributes, ^event_external_id))
-      |> where(
-        [document],
-        fragment("?->'email'->>'attachment_checksum_sha256' = ?", document.attributes, ^attachment.checksum_sha256)
-      )
-      |> Repo.one()
+      |> where([document], document.checksum_sha256 == ^attachment.checksum_sha256)
+      |> order_by([document], asc: document.inserted_at, asc: document.id)
+      |> Repo.all()
 
-    # Same email retrying — return the existing per-message row. Otherwise
-    # a different email is forwarding the same PDF (e.g. a reply on the
-    # same thread that also CCs inbox). Storage keys are checksum-derived,
-    # so inserting again would trip the unique constraint; reuse whatever
-    # row already holds those bytes.
-    match || existing_attachment_document_by_checksum(attachment)
+    if stored == [] do
+      with {:ok, document, _created_or_existing} <- Documents.find_or_create_from_binary(attachment.body, attrs) do
+        {:ok, linkable_document([document], email, account_id)}
+      end
+    else
+      {:ok, linkable_document(stored, email, account_id)}
+    end
   end
 
-  defp existing_attachment_document_by_checksum(attachment) do
-    Document
-    |> where([document], document.source == "email")
-    |> where(
-      [document],
-      fragment("?->'email'->>'attachment_checksum_sha256' = ?", document.attributes, ^attachment.checksum_sha256)
-    )
-    |> limit(1)
-    |> Repo.one()
+  defp linkable_document(documents, email, account_id) do
+    Enum.find(documents, &(&1.account_id == account_id)) ||
+      Enum.find(documents, &is_nil(&1.account_id)) ||
+      if(is_nil(account_id), do: Enum.find(documents, &stored_from?(&1, email)))
   end
+
+  # Processing can assign an account to a document this email stored without
+  # one. A retry of the email still finds its own document. Senders choose their
+  # Message-ID, so the sender must match too.
+  defp stored_from?(%Document{source: "email", attributes: attributes}, email) do
+    external_id = external_id(email)
+    from = EmailParser.participant_metadata(email.from)
+    match?(%{"email" => %{"event_external_id" => ^external_id, "from" => ^from}}, attributes)
+  end
+
+  defp stored_from?(_document, _email), do: false
 
   defp attachment_document_attrs(email, %Event{} = event, attachment) do
     filename = pdf_document_filename(attachment.filename)

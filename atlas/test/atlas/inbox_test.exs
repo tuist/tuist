@@ -8,6 +8,7 @@ defmodule Atlas.InboxTest do
   alias Atlas.Accounts.Contact
   alias Atlas.Accounts.Event
   alias Atlas.Agents.Sessions
+  alias Atlas.Documents
   alias Atlas.Documents.Document
   alias Atlas.Documents.Workers.ProcessDocument
   alias Atlas.Inbox
@@ -674,6 +675,122 @@ defmodule Atlas.InboxTest do
 
       assert second_id == first.id
       assert Repo.aggregate(Document, :count) == 1
+    end
+
+    test "a PDF Atlas already stores is reused, but never across accounts" do
+      n = System.unique_integer([:positive])
+      acme = insert_account!(%{primary_domain: "acme#{n}.example"})
+      beta = insert_account!(%{primary_domain: "beta#{n}.example"})
+      stub(Dkim, :verified_domains, fn _raw -> ["acme#{n}.example", "tuist.dev"] end)
+
+      stub(EmailEventAgent, :run, fn email ->
+        {:ok, event} =
+          Inbox.store_email_event(email, %{"account_id" => acme.id, "title" => "Mail", "summary" => "Mail."})
+
+        {:ok, %{status: "captured", event_id: event.id}}
+      end)
+
+      pdf = &"%PDF-1.4 #{&1} #{n}"
+
+      # Saved by a person, not by the inbox.
+      saved = fn name, account ->
+        attrs = %{"original_filename" => "#{name}.pdf", "content_type" => "application/pdf", "source" => "upload"}
+        {:ok, document} = Documents.create_from_binary(pdf.(name), Map.put(attrs, "account_id", account && account.id))
+        Repo.reload!(document)
+      end
+
+      # Uploaded through a signed URL, so stored under a random key.
+      upload = fn name, account ->
+        attrs = %{"original_filename" => "#{name}.pdf", "content_type" => "application/pdf"}
+        attrs = Map.put(attrs, "account_id", account && account.id)
+        {:ok, %{document: document}} = Documents.create_pending_upload(attrs)
+        {:ok, _object} = Documents.Storage.put_object(document.storage_key, pdf.(name))
+        {:ok, document} = Documents.finalize_pending_upload(document.id)
+        document
+      end
+
+      [ours, _theirs, unassigned, uploaded, _their_upload] =
+        documents = [
+          saved.("ours", acme),
+          saved.("theirs", beta),
+          saved.("nobodys", nil),
+          upload.("uploaded", acme),
+          upload.("their-upload", beta)
+        ]
+
+      ingest = fn from, id, names ->
+        parts =
+          for name <- names do
+            """
+            --mixed-boundary
+            Content-Type: application/pdf; name="#{name}.pdf"
+            Content-Disposition: attachment; filename="#{name}.pdf"
+            Content-Transfer-Encoding: base64
+
+            #{Base.encode64(pdf.(name))}
+            """
+          end
+
+        Inbox.ingest_email("""
+        Message-ID: <#{id}-#{n}@acme.example>
+        From: #{from}
+        To: inbox@atlas.tuist.dev
+        Subject: Documents
+        Content-Type: multipart/mixed; boundary="mixed-boundary"
+
+        #{parts}--mixed-boundary--
+        """)
+      end
+
+      customer = "maya@acme#{n}.example"
+      all = ["ours", "theirs", "nobodys", "uploaded", "their-upload", "new"]
+
+      assert {:ok, %Event{account_id: account_id} = event} = ingest.(customer, "first", all)
+      assert account_id == acme.id
+      assert [_, _, _, new_id] = ids = event.metadata["attachment_document_ids"]
+      assert Enum.take(ids, 3) == [ours.id, unassigned.id, uploaded.id]
+      assert Repo.get!(Document, new_id).account_id == acme.id
+
+      # A second mail with the same files links the same documents.
+      assert {:ok, %Event{} = second} = ingest.(customer, "second", all)
+      assert second.id != event.id
+      assert second.metadata["attachment_document_ids"] == ids
+
+      assert {:ok, %Event{} = third} = ingest.(customer, "third", ["theirs", "their-upload"])
+      refute Map.has_key?(third.metadata, "attachment_document_ids")
+
+      # Mail without an account links no account's document.
+      assert {:ok, %{status: :documents_captured, documents: [%{id: id}]}} = ingest.("staff@tuist.dev", "fourth", all)
+      assert id == unassigned.id
+      assert {:ignored, :internal_email} = ingest.("staff@tuist.dev", "fifth", ["theirs"])
+
+      # Processing can assign the account later. Only a retry of the same mail
+      # still finds the document it stored.
+      assert {:ok, %{documents: [%{id: own_id} = own]}} = ingest.("staff@tuist.dev", "sixth", ["later"])
+      own |> Ecto.Changeset.change(account_id: beta.id) |> Repo.update!()
+      assert {:ok, %{documents: [%{id: ^own_id}]}} = ingest.("staff@tuist.dev", "sixth", ["later"])
+      assert {:ignored, :internal_email} = ingest.("staff@tuist.dev", "seventh", ["later"])
+
+      # An account's own copy wins over older copies.
+      [_, _, copy] = copies = for account <- [beta, nil, acme], do: upload.("copies", account)
+      assert {:ok, %Event{} = event} = ingest.(customer, "eighth", ["copies"])
+      assert event.metadata["attachment_document_ids"] == [copy.id]
+
+      # Reusing the Message-ID of another account's mail does not reach its PDF.
+      theirs =
+        "shared-id"
+        |> saved.(beta)
+        |> Ecto.Changeset.change(
+          source: "email",
+          attributes: %{"email" => %{"event_external_id" => "message-id:ninth-#{n}@acme.example"}}
+        )
+        |> Repo.update!()
+
+      assert {:ignored, :internal_email} = ingest.("staff@tuist.dev", "ninth", ["shared-id"])
+
+      documents = documents ++ copies ++ [theirs]
+      assert Enum.map(documents, &Repo.reload!/1) == documents
+      assert Repo.aggregate(Document, :count) == 11
     end
 
     test "returns the stored event when the agent echoes a malformed event id" do
