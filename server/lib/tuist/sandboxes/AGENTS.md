@@ -1265,6 +1265,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   (Pedro's decision, 2026-12). The check runs
   first in `guest_denial/3`, `SandboxTools.guest_access/4` (judging the MCP
   user like the command tools) and `Ports.authorize/2`, which SSH uses too.
+- Zero to Bazel sandboxes (`bazel_migration_id`, set only through
+  `create_sandbox/3`'s option): the agent's holds the requester's ChatGPT
+  token when Codex runs and the validation's their cache token, beside a checkout only
+  they were authorized for. `get_sandbox/2` and the account listings leave
+  them out, `creator_access?/2` refuses everyone (administrators and the
+  requester included) and `member_sandbox?/1` is false. Keep every new guest
+  path behind those checks.
   Luft's capabilities reach only Luft workspaces (`Workspaces.fetch/2`,
   provider environment `workspaces/<key>`), never a member's sandbox or a
   legacy thread's, and log each guest action with its user. Settings changes

@@ -692,7 +692,8 @@ defmodule Tuist.Sandboxes do
   defp filtered_sandboxes(%Account{id: account_id}, opts) do
     from(s in Sandbox,
       as: :sandbox,
-      where: s.account_id == ^account_id and s.state != ^:deleted and s.purpose == :agent
+      where: s.account_id == ^account_id and s.state != ^:deleted and s.purpose == :agent,
+      where: is_nil(s.bazel_migration_id)
     )
     |> where(^not_thread())
     |> where_search(Keyword.get(opts, :search))
@@ -753,6 +754,7 @@ defmodule Tuist.Sandboxes do
         as: :sandbox,
         where: s.account_id == ^account_id and s.state != ^:deleted and s.purpose == :agent,
         where: ^not_thread(),
+        where: is_nil(s.bazel_migration_id),
         distinct: true,
         order_by: s.vcpus,
         select: s.vcpus
@@ -770,6 +772,7 @@ defmodule Tuist.Sandboxes do
           as: :sandbox,
           where: s.account_id == ^account_id and s.state != ^:deleted and s.purpose == :agent,
           where: ^not_thread(),
+          where: is_nil(s.bazel_migration_id),
           group_by: s.state,
           select: {s.state, count(s.id)}
       )
@@ -823,7 +826,7 @@ defmodule Tuist.Sandboxes do
 
   @doc """
   Whether the sandbox is a plain one that serves no agent environment, Amp
-  Orb, Devin session, provider environment or remote execution. Those run someone's session
+  Orb, Devin session, provider environment, Zero to Bazel run or remote execution. Those run someone's session
   with its own identity and credentials, so only account administrators run
   commands in them through the API (`TuistWeb.API.SandboxesController`), and
   only plain sandboxes get per-command Tuist credentials
@@ -833,7 +836,8 @@ defmodule Tuist.Sandboxes do
   def member_sandbox?(%Sandbox{} = sandbox),
     do:
       is_nil(sandbox.agent_environment_id) and is_nil(sandbox.amp_integration_id) and is_nil(sandbox.amp_orb_id) and
-        is_nil(sandbox.devin_integration_id) and is_nil(sandbox.provider_environment_id) and sandbox.purpose == :agent
+        is_nil(sandbox.devin_integration_id) and is_nil(sandbox.provider_environment_id) and
+        is_nil(sandbox.bazel_migration_id) and sandbox.purpose == :agent
 
   @doc """
   Whether `subject` may reach inside `sandbox` (commands, files, ports, SSH
@@ -849,7 +853,15 @@ defmodule Tuist.Sandboxes do
   Cloud simulators' Macs (`Tuist.Sandboxes.Simulators`) are exempt: the
   account shares them, no user creates them, and only `Simulators` can make
   a Mac one, so the setting would otherwise turn simulators off for everyone.
+
+  Nobody, administrators and the run's requester included, reaches inside a
+  Zero to Bazel run's sandbox (`bazel_migration_id`): it holds the requester's
+  ChatGPT token (a Codex run's), their cache credential and a checkout of a repository
+  only they were checked against. Only the run's executor uses it, and the
+  account's list, API, MCP and dashboard leave it out (`get_sandbox/2`).
   """
+  def creator_access?(_subject, %Sandbox{bazel_migration_id: id}) when not is_nil(id), do: false
+
   def creator_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
@@ -948,7 +960,8 @@ defmodule Tuist.Sandboxes do
          %Sandbox{} = sandbox <-
            from(s in Sandbox,
              as: :sandbox,
-             where: s.id == ^uuid and s.account_id == ^account_id and s.purpose == :agent
+             where: s.id == ^uuid and s.account_id == ^account_id and s.purpose == :agent,
+             where: is_nil(s.bazel_migration_id)
            )
            |> where(^not_thread())
            |> Repo.one() do
@@ -1045,12 +1058,13 @@ defmodule Tuist.Sandboxes do
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
     # One wait covers the account's limit and then room on a node.
     deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :capacity_wait_ms, 0)
-    attrs = Map.drop(attrs, [:purpose, "purpose"])
+    attrs = Map.drop(attrs, [:purpose, "purpose", :bazel_migration_id, "bazel_migration_id"])
 
     attrs =
       attrs
       |> platform_defaults()
       |> Map.put(:account_id, account_id)
+      |> Map.put(:bazel_migration_id, Keyword.get(opts, :bazel_migration_id))
 
     with {:ok, attrs} <- boot_template(account, attrs, Keyword.get(opts, :from_disk_snapshot)),
          # The id is set before admission so the request keeps one identity

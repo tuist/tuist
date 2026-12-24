@@ -74,6 +74,9 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     executor = BazelMigrations.executor()
 
     with {:ok, migration} <- agent_steps(executor, migration, deadline),
+         # The agent's sandbox held the user's ChatGPT token and nothing a
+         # later step reads: the accepted files are on the row.
+         :ok <- executor.release(migration, :agent),
          {:ok, migration} <- ensure_project(migration),
          {:ok, migration} <- validate(executor, migration, deadline),
          {:ok, migration} <- BazelMigrations.verify(migration) do
@@ -248,7 +251,11 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
           ~s(model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"),
           ~s(model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"),
           ~s(model_providers.openai_chatgpt_plan.wire_api="responses"),
-          "model_providers.openai_chatgpt_plan.requires_openai_auth=false"
+          "model_providers.openai_chatgpt_plan.requires_openai_auth=false",
+          # Codex keeps variables named like secrets in the commands it runs
+          # unless told otherwise, so the repository's own build scripts would
+          # inherit ACCESS_TOKEN.
+          "shell_environment_policy.ignore_default_excludes=false"
         ],
         &["-c", &1]
       )

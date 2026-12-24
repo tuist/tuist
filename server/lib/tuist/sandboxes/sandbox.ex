@@ -71,6 +71,10 @@ defmodule Tuist.Sandboxes.Sandbox do
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "sandboxes" do
     field :purpose, Ecto.Enum, values: [:agent, :remote_execution], default: :agent
+    # The Zero to Bazel run whose agent or validation this sandbox runs. Set
+    # only by `Sandboxes.create_sandbox/3`'s `bazel_migration_id:`; nobody
+    # sees or reaches inside such a sandbox (`Sandboxes.creator_access?/2`).
+    field :bazel_migration_id, :binary_id
     # Renewed by the owning remote-execution scheduler; lapsed rows are reaped.
     field :execution_lease_expires_at, :utc_datetime
     field :anthropic_session_id, :string
@@ -334,7 +338,8 @@ defmodule Tuist.Sandboxes.Sandbox do
       :egress_policy_id,
       :agent_hosts,
       :created_by_user_id,
-      :created_by_account_token_id
+      :created_by_account_token_id,
+      :bazel_migration_id
     ])
     |> validate_required(required_on_create(sandbox))
     |> validate_egress()

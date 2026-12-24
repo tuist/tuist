@@ -122,8 +122,12 @@ defmodule Tuist.BazelMigrations.Executor.Local do
   end
 
   @impl true
-  def cleanup(migration) do
-    root = Path.join(root(), migration.id)
+  def cleanup(migration), do: remove(Path.join(root(), migration.id))
+
+  @impl true
+  def release(migration, role), do: remove(Path.join([root(), migration.id, Atom.to_string(role)]))
+
+  defp remove(root) do
     MuonTrap.cmd("chmod", ["-R", "u+w", root])
     File.rm_rf(root)
     :ok

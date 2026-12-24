@@ -52,6 +52,9 @@ defmodule Tuist.BazelMigrations.Executor do
   @doc "Deletes both of the migration's workspaces."
   @callback cleanup(migration :: term()) :: :ok
 
+  @doc "Deletes one of the migration's workspaces, `:agent` or `:validation`."
+  @callback release(migration :: term(), role :: :agent | :validation) :: :ok
+
   def pipeline_source, do: Application.app_dir(:tuist, "priv/bazel_migrations/pipeline.py")
 
   def skill_repository, do: "https://github.com/EngFlow/any2bazel"

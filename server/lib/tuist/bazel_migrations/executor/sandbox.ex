@@ -12,6 +12,11 @@ defmodule Tuist.BazelMigrations.Executor.Sandbox do
   passed to that one command only. No write credential ever enters a
   sandbox.
 
+  The sandboxes record their run (`bazel_migration_id`), which keeps every
+  account member, administrators included, from listing them or reaching
+  inside them (`Tuist.Sandboxes.creator_access?/2`): the agent's holds the
+  requester's ChatGPT token and the validation's their cache credential.
+
   Not yet exercised end to end: it assumes the sandbox image provides git,
   CMake, Python 3 and Bazelisk.
   """
@@ -23,6 +28,8 @@ defmodule Tuist.BazelMigrations.Executor.Sandbox do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
   alias Tuist.VCS.RepositoryBroker
+
+  require Logger
 
   @root "/var/tmp/tuist-bazel"
 
@@ -47,7 +54,7 @@ defmodule Tuist.BazelMigrations.Executor.Sandbox do
   def prepare(migration, role, opts) do
     {:ok, account} = Accounts.get_account_by_id(migration.account_id)
 
-    with {:ok, sandbox} <- sandbox(account, sandbox_id(migration, role)) do
+    with {:ok, sandbox} <- sandbox(account, migration, role) do
       workspace = %{sandbox: sandbox, repo: "#{@root}/repo", work: "#{@root}/work", skill: "#{@root}/skill"}
 
       with :ok <- checkout(migration, workspace, opts),
@@ -70,10 +77,24 @@ defmodule Tuist.BazelMigrations.Executor.Sandbox do
     id
   end
 
-  defp sandbox(account, id) do
+  defp sandbox(account, migration, role) do
+    id = sandbox_id(migration, role)
+
     case Sandboxes.get_sandbox_by_id(id) do
-      nil -> Sandboxes.create_sandbox(account, %{platform: :linux}, id: id, capacity_wait_ms: to_timeout(minute: 5))
-      sandbox -> {:ok, sandbox}
+      nil ->
+        # The sandbox row says which run it serves; this line says whose.
+        Logger.info(
+          "bazel migrations: #{role} sandbox #{id} of account #{account.id} for migration #{migration.id} requested by user #{migration.user_id}"
+        )
+
+        Sandboxes.create_sandbox(account, %{platform: :linux},
+          id: id,
+          bazel_migration_id: migration.id,
+          capacity_wait_ms: to_timeout(minute: 5)
+        )
+
+      sandbox ->
+        {:ok, sandbox}
     end
   end
 
@@ -189,11 +210,16 @@ defmodule Tuist.BazelMigrations.Executor.Sandbox do
 
   @impl true
   def cleanup(migration) do
-    for role <- [:agent, :validation] do
-      case Sandboxes.get_sandbox_by_id(sandbox_id(migration, role)) do
-        nil -> :ok
-        sandbox -> Sandboxes.delete(sandbox)
-      end
+    Enum.each([:agent, :validation], &release(migration, &1))
+  end
+
+  # A delete that fails leaves the row `error`, which the 14-day retention
+  # removes; the log is what says a run's credentials outlived it.
+  @impl true
+  def release(migration, role) do
+    with %{} = sandbox <- Sandboxes.get_sandbox_by_id(sandbox_id(migration, role)),
+         {:error, reason} <- Sandboxes.delete(sandbox) do
+      Logger.warning("bazel migrations: couldn't delete #{role} sandbox #{sandbox.id}: #{inspect(reason)}")
     end
 
     :ok
