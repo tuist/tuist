@@ -65,3 +65,6 @@ jobs:
         run: swift test --replace-scm-with-registry
       - name: Verify isolated process hosts
         run: bash Tests/ProcessHost/test.sh
+      # Creates hidden accounts as root, which the runner's VM takes with it.
+      - name: Verify uploads stay isolated
+        run: bash Tests/IsolationHost/test.sh

@@ -3,7 +3,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
   use Mimic
 
   alias Tuist.ClickHouseRepo
-  alias Tuist.Processor.XCResultNIF
+  alias Tuist.Processor.XCResultParser
   alias Tuist.Processor.XCResultProcessor
   alias Tuist.Tests.TestCaseRun
   alias Tuist.Tests.Workers.BroadcastTestCreatedWorker
@@ -1498,7 +1498,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
         {:ok, :done}
       end)
 
-      expect(XCResultNIF, :parse, fn _xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn _xcresult_path, _root_dir ->
         {:ok,
          %{
            "test_plan_name" => "AppTests",

@@ -2,7 +2,7 @@ import Foundation
 import Path
 import Testing
 import XCResultParser
-@testable import XCResultNIF
+@testable import XCResultWorker
 
 struct ParseFailureTests {
     @Test(arguments: [
@@ -71,20 +71,10 @@ struct ParseFailureTests {
         ])
         #expect(!expected.succeeded)
 
-        var output: UnsafeMutablePointer<CChar>?
-        var length: Int32 = 0
-        defer { output?.deallocate() }
+        let result = parseResultBundle(path: missingPath, rootDirectory: "/tmp")
 
-        let status = missingPath.withCString { path in
-            "/tmp".withCString { rootDir in
-                parseXCResult(path, rootDir, &output, &length)
-            }
-        }
-
-        #expect(status == 1)
-        let buffer = try #require(output)
-        let data = Data(bytes: buffer, count: Int(length))
-        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(!result.succeeded)
+        let json = try #require(JSONSerialization.jsonObject(with: result.output) as? [String: Any])
         #expect(json["code"] as? String == "command_failed")
         #expect(json["command"] as? [String] == ["xcresulttool", "get", "test-results", "tests"])
         #expect(json["stderr"] as? String == expected.standardError)

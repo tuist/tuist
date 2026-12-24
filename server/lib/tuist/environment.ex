@@ -148,7 +148,7 @@ defmodule Tuist.Environment do
       processor-deployment.yaml.
     * `:xcresult_processor` — no Phoenix listener, Oban queue set
       narrowed to `:process_xcresult`. Runs inside a Tart VM on the
-      macOS Mac mini fleet (the only place the macOS-only xcresult NIF
+      macOS Mac mini fleet (the only place the macOS-only xcresult worker
       can load). Booted by xcresult-processor-deployment.yaml.
     * `:swift_registry_sync` — no Phoenix listener, Oban queue set
       narrowed to `:swift_registry_sync` + `:swift_registry_release`.
@@ -2048,7 +2048,7 @@ defmodule Tuist.Environment do
   The chart sets this whenever `xcresultProcessor.enabled: true`. Without
   it, the server's local Oban worker would race the dedicated processors
   on SKIP LOCKED — and crash on `xcresulttool` not being available since
-  Linux pods don't ship the macOS-only NIF.
+  Linux pods don't ship the macOS-only worker.
   """
   def delegate_process_xcresult? do
     truthy?(System.get_env("TUIST_DELEGATE_PROCESS_XCRESULT", "0"))

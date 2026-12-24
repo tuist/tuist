@@ -5,10 +5,9 @@ let package = Package(
     name: "XCResultNIF",
     platforms: [.macOS(.v14)],
     products: [
-        .library(
-            name: "XCResultNIF",
-            type: .dynamic,
-            targets: ["XCResultNIF"]
+        .executable(
+            name: "xcresult-worker",
+            targets: ["XCResultWorker"]
         ),
         .library(
             name: "XCResultParser",
@@ -32,8 +31,8 @@ let package = Package(
                 .define("MOCKING", .when(configuration: .debug)),
             ]
         ),
-        .target(
-            name: "XCResultNIF",
+        .executableTarget(
+            name: "XCResultWorker",
             dependencies: [
                 "XCResultParser",
                 .product(name: "Path", package: "tuist.Path"),
@@ -47,9 +46,9 @@ let package = Package(
             resources: [.copy("../Fixtures")]
         ),
         .testTarget(
-            name: "XCResultNIFTests",
+            name: "XCResultWorkerTests",
             dependencies: [
-                "XCResultNIF",
+                "XCResultWorker",
                 "XCResultParser",
             ]
         ),

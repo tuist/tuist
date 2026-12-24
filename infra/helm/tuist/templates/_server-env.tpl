@@ -263,9 +263,9 @@ environment.
             {{- if .Values.xcresultProcessor.enabled }}
             # Hand off the :process_xcresult queue to the macOS xcresult-
             # processor Pods scheduled onto Mac mini nodes via tart-cri.
-            # Linux pods don't ship the macOS-only xcresult NIF, so
+            # Linux pods don't ship the macOS-only xcresult worker, so
             # without this flag the server's local Oban worker would
-            # claim jobs and crash on `:nif_not_loaded` for every
+            # claim jobs and fail to find it for every
             # test-result archive.
             - name: TUIST_DELEGATE_PROCESS_XCRESULT
               value: "1"

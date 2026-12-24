@@ -56,18 +56,17 @@ defmodule Tuist.Processor.XCResultTempDirs do
       {:error, _reason, _file} = error ->
         # Arguments, never a shell string: the tree holds names from uploads.
         # A failure here must not raise, since callers run in `after` blocks.
-        with {_, 0} <- safe_chmod(path),
-             {:ok, _} <- File.rm_rf(path) do
-          :ok
-        else
-          {:error, reason, file} -> {:error, reason, file}
-          _ -> error
-        end
+        if :os.type() == {:unix, :darwin}, do: safe_cmd("/usr/bin/chflags", ["-RP", "0", path])
+        safe_cmd("/bin/chmod", ["-R", "u+rwX", path])
+        # Unlike `File.rm_rf/1`, this also deletes a tree deeper than the
+        # longest path the system accepts.
+        safe_cmd("/bin/rm", ["-rf", path])
+        if match?({:error, :enoent}, File.lstat(path)), do: :ok, else: error
     end
   end
 
-  defp safe_chmod(path) do
-    System.cmd("/bin/chmod", ["-R", "u+rwX", path], stderr_to_stdout: true)
+  defp safe_cmd(command, arguments) do
+    System.cmd(command, arguments, stderr_to_stdout: true)
   rescue
     error -> {Exception.message(error), 1}
   end

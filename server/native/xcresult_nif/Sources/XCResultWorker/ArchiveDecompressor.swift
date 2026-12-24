@@ -2,31 +2,18 @@ import AppleArchive
 import Foundation
 import System
 
-/// Decompresses an AppleArchive (.aar) file into `destinationDirectory`.
-///
-/// Exposed to the Erlang NIF layer via `@_cdecl("decompress_archive")`. The
-/// Elixir side is responsible for sniffing the magic bytes and only routing
-/// AppleArchive payloads here; ZIP payloads continue to use Erlang's `:zip`.
-@_cdecl("decompress_archive")
-public func decompressArchiveNIF(
-    _ sourcePathPtr: UnsafePointer<CChar>,
-    _ destinationDirPtr: UnsafePointer<CChar>,
-    _ maxBytes: UInt64,
-    _ maxEntries: UInt64,
-    _ errorPtr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>,
-    _ errorLen: UnsafeMutablePointer<Int32>
-) -> Int32 {
-    let sourcePath = String(cString: sourcePathPtr)
-    let destinationDir = String(cString: destinationDirPtr)
-
+/// Decompresses an AppleArchive (.aar) file into `destination`. Returns nil, or the failure as
+/// JSON for the Elixir side, which sniffs the magic bytes and sends only AppleArchive payloads
+/// here.
+func decompressArchive(_ archive: String, into destination: String, maxBytes: UInt64, maxEntries: UInt64) -> Data? {
     do {
         try ArchiveDecompressor.decompress(
-            archive: sourcePath,
-            into: destinationDir,
+            archive: archive,
+            into: destination,
             maxBytes: maxBytes,
             maxEntries: maxEntries
         )
-        return 0
+        return nil
     } catch {
         var failure = ["error": error.localizedDescription]
         switch error {
@@ -41,10 +28,8 @@ public func decompressArchiveNIF(
         default:
             break
         }
-        let json = (try? JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]))
-            .map { String(decoding: $0, as: UTF8.self) } ?? "{\"error\": \"archive decompression failed\"}"
-        writeCString(json, outputPtr: errorPtr, outputLen: errorLen)
-        return 1
+        return (try? JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]))
+            ?? Data(#"{"error": "archive decompression failed"}"#.utf8)
     }
 }
 
@@ -215,18 +200,4 @@ enum ArchiveDecompressor {
         }
         if let error = record.failure { throw error }
     }
-}
-
-private func writeCString(
-    _ string: String,
-    outputPtr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>,
-    outputLen: UnsafeMutablePointer<Int32>
-) {
-    let data = Array(string.utf8)
-    let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: data.count)
-    for (i, byte) in data.enumerated() {
-        buffer[i] = CChar(bitPattern: byte)
-    }
-    outputPtr.pointee = buffer
-    outputLen.pointee = Int32(data.count)
 }

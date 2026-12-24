@@ -80,6 +80,12 @@
   `System.cmd` in a timed task, collecting the parser's inherited stderr without
   MuonTrap's output acknowledgement protocol. This avoids `:epipe` on fast exits
   while retaining process cleanup when the task times out or its caller dies.
+- `Processor.XCResultParser` never opens an uploaded result bundle in the BEAM.
+  It runs `xcresult-worker isolate`, which reads the bundle under an account of
+  its own, without the server's environment or network, in a sandbox limited to
+  the job's directory (`native/xcresult_nif/Sources/XCResultWorker/Isolation.swift`).
+  Put new native work on uploads behind it, and treat what it returns, paths
+  included, as the uploader's. `Tests/IsolationHost/test.sh` proves the limits.
 - Build and xcresult zip uploads are extracted with `Processor.ZipExtractor`,
   never `:zip.unzip`, which does not stop an entry that inflates past its
   declared size. It rejects archives over the caller's declared byte and entry
@@ -92,7 +98,7 @@
   paths as arguments, never inside a shell string.
 - Extracted uploads never contain symbolic links, so later reads cannot leave
   the extraction directory. `ZipExtractor` writes every entry as a regular
-  file (a link entry holds its target as text); the NIF's AppleArchive
+  file (a link entry holds its target as text); the worker's AppleArchive
   extraction refuses any entry other than a directory or regular file and
   reports `unsupported_entry`, which `XCResultProcessor` fails once as
   `:bundle_invalid`. Xcode result bundles hold only those two entry types.
@@ -106,7 +112,7 @@
   so the bundle is the extraction directory itself. `XCResultProcessor`
   extracts into a subdirectory of the job's directory, so uploaded files never
   sit where the parser writes.
-- The processor must always be able to delete an extraction. The NIF drops the
+- The processor must always be able to delete an extraction. The worker drops the
   archive's flags, modes, ACLs and extended attributes (an immutable entry or a
   mode-000 directory would otherwise survive `File.rm_rf`). It refuses a path
   that appears twice, compared case-insensitively as APFS does, as

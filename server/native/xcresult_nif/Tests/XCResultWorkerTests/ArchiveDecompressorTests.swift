@@ -2,7 +2,7 @@ import AppleArchive
 import Foundation
 import System
 import Testing
-@testable import XCResultNIF
+@testable import XCResultWorker
 
 struct ArchiveDecompressorTests {
     enum Entry {
@@ -81,20 +81,10 @@ struct ArchiveDecompressorTests {
         archive archiveURL: URL, into destination: URL,
         maxBytes: UInt64 = maxBytes, maxEntries: UInt64 = maxEntries
     ) throws -> [String: String] {
-        var errorPointer: UnsafeMutablePointer<CChar>?
-        var errorLength: Int32 = 0
-        let status = archiveURL.path.withCString { source in
-            destination.path.withCString { target in
-                decompressArchiveNIF(source, target, maxBytes, maxEntries, &errorPointer, &errorLength)
-            }
-        }
-        defer { errorPointer?.deallocate() }
-
-        #expect(status == 1)
-        let bytes = try #require(errorPointer).withMemoryRebound(to: UInt8.self, capacity: Int(errorLength)) {
-            Data(UnsafeBufferPointer(start: $0, count: Int(errorLength)))
-        }
-        return try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: String])
+        let failure = try #require(
+            decompressArchive(archiveURL.path, into: destination.path, maxBytes: maxBytes, maxEntries: maxEntries)
+        )
+        return try #require(try JSONSerialization.jsonObject(with: failure) as? [String: String])
     }
 
     @Test
