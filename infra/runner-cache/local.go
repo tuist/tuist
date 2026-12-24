@@ -1087,7 +1087,7 @@ func removeMountpoint(path string) error {
 // Keep releases the private branch only after its sealed journal is durable and
 // the server has acknowledged publication. The immutable local master is evictable.
 func (b *LocalImages) Keep(slot Slot, path string) error {
-	suffixes := []string{"", ".verified", ".entries", ".base", ".cold", ".paths"}
+	suffixes := []string{"", ".zst", ".verified", ".entries", ".base", ".cold", ".paths"}
 	if guestMounted(slot) {
 		return b.releaseExposed(slot, path, suffixes)
 	}
