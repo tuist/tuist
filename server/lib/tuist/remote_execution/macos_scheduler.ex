@@ -41,7 +41,9 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   @ci_yield_ms 15_000
   @max_age_ms 3_600_000
   @max_actions 1_000
-  @max_preparing 2
+  # Enough to widen within a build: a VM boots in about 20 s, so two at a time
+  # took 90 s to reach eleven (2026-12-23). Each takes a host CI left free.
+  @max_preparing 6
   @tick_ms 5_000
   @renew_ms 20_000
   @queue_timeout_ms 900_000

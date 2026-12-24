@@ -60,7 +60,7 @@ like it keeps operations only in memory. Its VMs:
   `TUIST_REMOTE_EXECUTION_MACOS_SLOTS` actions at once (2 to 8, default 3);
   an action of more than 4 GB takes two slots, and one of more than 8 GB is
   refused. Queued actions take the busiest VM with room, and one VM is
-  prepared for every VM's worth of slots still waiting, at most two at a
+  prepared for every VM's worth of slots still waiting, at most six at a
   time.
 - Charge the account's remote execution limits once per VM, beside its Linux
   VMs (`VMs.reserve_macos/4`). A free account's limits (8 vCPUs, 16 GB) hold
