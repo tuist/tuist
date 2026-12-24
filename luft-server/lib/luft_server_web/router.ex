@@ -105,6 +105,11 @@ defmodule LuftServerWeb.Router do
     delete "/accounts/:account_handle/prompts/:name", PromptsController, :delete, log: false
 
     get "/accounts/:account_handle/plugins", PluginsController, :index, log: false
+    get "/accounts/:account_handle/plugins/:id", PluginsController, :show, log: false
+    post "/accounts/:account_handle/plugins/:id/query", PluginsController, :query, log: false
+
+    post "/accounts/:account_handle/plugins/:id/actions/:action", PluginsController, :act,
+      log: false
 
     get "/accounts/:account_handle/collections", CollectionsController, :index, log: false
 

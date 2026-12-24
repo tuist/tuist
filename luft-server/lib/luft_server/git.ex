@@ -21,6 +21,9 @@ defmodule LuftServer.Git do
 
   @limit 262_144
 
+  @doc "The largest file a commit may write: a larger one could never be read back."
+  def max_file_bytes, do: @limit
+
   @doc "Whether this server is connected to Git storage."
   def available?, do: is_binary(Application.get_env(:luft_server, :git_endpoint))
 
@@ -45,12 +48,6 @@ defmodule LuftServer.Git do
   Git reapplies it when another writer moves main, so other files are kept.
   """
   def commit(scope, message, path, change) when is_integer(scope.organization_id) do
-    change =
-      case change do
-        :delete -> {:delete, %API.DeleteFile{}}
-        content -> {:put, %API.PutFile{content: content}}
-      end
-
     with_channel(scope.organization_id, fn channel, opts ->
       with {:ok, repo} <- repository(channel, opts, scope.organization_id),
            {:ok, _} <-
@@ -61,7 +58,7 @@ defmodule LuftServer.Git do
                  branch: "refs/heads/main",
                  message: message,
                  author: identity(scope),
-                 changes: [%API.PathChange{path: path, change: change}]
+                 changes: [path_change(path, change)]
                },
                opts
              ) do
@@ -69,6 +66,90 @@ defmodule LuftServer.Git do
       end
     end)
   end
+
+  @doc """
+  Runs `fun` with one connection to the organization's repository, for work that
+  reads a branch and then commits against what it read.
+  """
+  def session(organization_id, fun) when is_integer(organization_id) do
+    with_channel(organization_id, fn channel, opts ->
+      with {:ok, repo} <- repository(channel, opts, organization_id),
+           do: fun.(%{channel: channel, opts: opts, repo: repo})
+    end)
+  end
+
+  @doc "A branch's commit and its files as `{commit, %{path => object}}`, or nil without the branch."
+  def branch(git, name) do
+    case tip(git.channel, git.opts, git.repo, name) do
+      {:ok, nil} ->
+        {:ok, nil}
+
+      {:ok, head} ->
+        with {:ok, entries} <- tree(git.channel, git.opts, git.repo, head) do
+          files =
+            for %{kind: :OBJECT_KIND_BLOB} = e <- entries, into: %{}, do: {e.path, e.object_id}
+
+          {:ok, {head, files}}
+        end
+
+      error ->
+        error
+    end
+  end
+
+  def object(git, id), do: read(git.channel, git.opts, git.repo, id)
+
+  @doc """
+  Commits `changes`, a map of path to bytes or `:delete`, only if the branch is
+  still at `head` (nil: does not exist yet). Another writer's commit in between
+  answers `{:error, :revision_conflict}` and changes nothing.
+  """
+  def commit_on(git, scope, name, head, message, changes) do
+    expected = if head, do: {:commit_id, head}, else: {:absent, %API.ExpectedOldCommit.Absent{}}
+
+    request = %API.CreateCommitRequest{
+      repo: git.repo,
+      branch: name,
+      expected_old_commit: %API.ExpectedOldCommit{expectation: expected},
+      message: message,
+      author: identity(scope),
+      changes: Enum.map(changes, fn {path, change} -> path_change(path, change) end)
+    }
+
+    case API.CommitService.Stub.create_commit(git.channel, request, git.opts) do
+      {:ok, _} -> :ok
+      {:error, %GRPC.RPCError{status: 9}} -> {:error, :revision_conflict}
+      error -> error
+    end
+  end
+
+  @doc "Moves a branch to another name, so its history stays reachable."
+  def rename(git, from, head, to) do
+    updates = [
+      %API.RefUpdate{refname: to, new_object_id: head},
+      %API.RefUpdate{refname: from, old_object_id: head}
+    ]
+
+    case API.RefService.Stub.update_refs(
+           git.channel,
+           %API.UpdateRefsRequest{repo: git.repo, atomic: true, updates: updates},
+           git.opts
+         ) do
+      {:ok, %{outcomes: outcomes}} ->
+        if Enum.all?(outcomes, &is_nil(&1.rejection)),
+          do: :ok,
+          else: {:error, :revision_conflict}
+
+      error ->
+        error
+    end
+  end
+
+  defp path_change(path, :delete),
+    do: %API.PathChange{path: path, change: {:delete, %API.DeleteFile{}}}
+
+  defp path_change(path, content),
+    do: %API.PathChange{path: path, change: {:put, %API.PutFile{content: content}}}
 
   # Creating is idempotent on the key, so a crash before the update below, or
   # two replicas arriving together, end with one recorded repository.
@@ -362,6 +443,9 @@ defmodule LuftServer.Git do
       when size <= @limit ->
         {:cont, {:ok, ""}}
 
+      {:ok, %{chunk: {:header, %{kind: :OBJECT_KIND_BLOB}}}}, _ ->
+        {:halt, {:error, :too_large}}
+
       {:ok, %{chunk: {:data, data}}}, {:ok, bytes}
       when byte_size(bytes) + byte_size(data) <= @limit ->
         {:cont, {:ok, bytes <> data}}
@@ -404,7 +488,14 @@ defmodule LuftServer.Git do
         {:error, :unavailable}
     end
   rescue
-    _ -> {:error, :unavailable}
+    exception ->
+      # The message can quote stored data, so log only what failed and where.
+      Logger.error(
+        "Git storage work failed with #{inspect(exception.__struct__)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      {:error, :unavailable}
   catch
     :exit, _ -> {:error, :unavailable}
   end

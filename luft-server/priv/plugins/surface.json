@@ -1,0 +1,76 @@
+{
+  "field_types": [
+    "string",
+    "text",
+    "integer",
+    "number",
+    "boolean",
+    "date",
+    "enum",
+    "reference"
+  ],
+  "app_limits": {
+    "actions": 40,
+    "collections": 20,
+    "enum_values": 50,
+    "fields": 40,
+    "record_bytes": 32768,
+    "records_per_collection": 1000,
+    "string_bytes": 1000,
+    "text_bytes": 16384
+  },
+  "lua_functions": [
+    "get",
+    "list",
+    "create",
+    "update",
+    "delete",
+    "supports",
+    "user_id",
+    "now",
+    "today"
+  ],
+  "lua_limits": {
+    "call_depth": 200,
+    "decoded_values": 50000,
+    "heap_words": 8388608,
+    "instructions": 5000000,
+    "milliseconds": 5000,
+    "result_bytes": 65536,
+    "source_bytes": 65536,
+    "string_bytes": 4000000,
+    "table_elements": 100000
+  },
+  "record_limits": {
+    "calls": 2000,
+    "page": 200,
+    "read_bytes": 33554432,
+    "written_bytes": 16777216
+  },
+  "screen_components": [
+    "ActionButton",
+    "ActionForm",
+    "Badge",
+    "Body",
+    "Caption",
+    "Divider",
+    "HStack",
+    "Meter",
+    "Page",
+    "RecordList",
+    "Row",
+    "Section",
+    "Spacer",
+    "Stat",
+    "Title",
+    "VStack",
+    "act",
+    "back",
+    "open",
+    "record",
+    "records",
+    "screens",
+    "signal",
+    "supports"
+  ]
+}

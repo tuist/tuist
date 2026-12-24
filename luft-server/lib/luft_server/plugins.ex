@@ -1,12 +1,18 @@
 defmodule LuftServer.Plugins do
   @moduledoc """
-  Organization plugins, for now a name and an icon that native clients list in
-  their sidebar. Each one is `plugins/<id>/plugin.json` on main of the
+  The catalog of an organization's plugins: the name and icon native clients
+  list in their sidebar. Each one is `plugins/<id>/plugin.json` on main of the
   organization's ops repository, so Git holds its history and who changed it.
   Callers pass a scope loaded for the acting person.
+
+  What a plugin does lives apart, on the branch `plugins/<id>`: its contract,
+  Lua, screens and records. Using one plugin then never moves main or another
+  plugin's branch. `LuftServer.Plugins.Release` publishes there and
+  `LuftServer.Plugins.Live` runs it.
   """
 
   alias LuftServer.Git
+  alias LuftServer.Plugins.Release
 
   # Shipped plugins and clients name these, so add icons but never remove or
   # rename one. The core's `plugins` module lists the same names.
@@ -52,21 +58,40 @@ defmodule LuftServer.Plugins do
       created = is_nil(saved)
 
       with {:ok, manifest} <- validate(manifest),
-           :ok <- if(created, do: room(files), else: :ok),
+           :ok <- if(created, do: fresh(scope, id, files), else: :ok),
            :ok <- write(scope, id, previous, manifest, created) do
         {:ok, Map.put(present(id, manifest), :created, created)}
       end
     end
   end
 
-  @doc "Deletes the plugin. Its history stays in Git."
+  @doc "Whether the plugin is in the catalog."
+  def exists(scope, id) do
+    with :ok <- authorize(scope),
+         :ok <- valid_id(id),
+         {:ok, files} <- Git.files(scope.organization_id, path(id)) do
+      if Map.has_key?(files, path(id)), do: :ok, else: {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Deletes the plugin. Its branch moves aside first, so a failure in between
+  leaves a plugin that can be deleted again, never old records that a new plugin
+  with the same id would find.
+  """
   def delete(scope, id) do
     with :ok <- authorize(scope),
          :ok <- valid_id(id),
          {:ok, files} <- Git.files(scope.organization_id, "plugins/") do
-      if Map.has_key?(files, path(id)),
-        do: Git.commit(scope, "Delete plugin #{id}", path(id), :delete),
-        else: {:error, :not_found}
+      if Map.has_key?(files, path(id)) do
+        # The second pass takes a version published during the first two steps.
+        # Later ones find the plugin gone and move their own branch aside.
+        with :ok <- archive(scope, id),
+             :ok <- Git.commit(scope, "Delete plugin #{id}", path(id), :delete),
+             do: archive(scope, id)
+      else
+        {:error, :not_found}
+      end
     end
   end
 
@@ -103,6 +128,15 @@ defmodule LuftServer.Plugins do
 
   defp validate(%{"icon" => _}), do: {:error, :invalid_name}
   defp validate(_), do: {:error, :invalid_icon}
+
+  # A publish that raced a delete can leave a branch behind. Its records must not
+  # show up in a new plugin with the same id.
+  defp fresh(scope, id, files) do
+    with :ok <- room(files), do: archive(scope, id)
+  end
+
+  defp archive(scope, id),
+    do: Git.session(scope.organization_id, &Release.archive(&1, id))
 
   defp room(files) do
     count = Enum.count(files, fn {path, _} -> String.ends_with?(path, "/plugin.json") end)

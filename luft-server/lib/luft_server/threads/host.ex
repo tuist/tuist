@@ -78,7 +78,7 @@ defmodule LuftServer.Threads.Host do
 
   @impl Condukt.Notifier
   def publish(_id, {:waiting, %{tool_calls: calls}}, opts) do
-    if Enum.any?(calls, &(&1.tool == "ask_user")),
+    if Enum.any?(calls, &(&1.tool in ["ask_user", "publish_plugin", "delete_plugin"])),
       do: send(opts[:host], {:question_waiting, opts[:run_id]})
 
     :ok

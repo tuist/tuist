@@ -21,6 +21,7 @@ defmodule LuftServer.Application do
         LuftServer.Tuist.ScopeCache,
         LuftServer.Lounges.Presence,
         LuftServer.Threads.Clients,
+        LuftServer.Plugins.Live,
         {Oban, Application.fetch_env!(:luft_server, Oban)},
         LuftServerWeb.Endpoint
       ] ++ behavior_runtime() ++ thread_runtime()

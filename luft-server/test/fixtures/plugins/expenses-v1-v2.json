@@ -1,0 +1,127 @@
+{
+  "versions": [
+    {
+      "app": {
+        "collections": [
+          {
+            "name": "expenses",
+            "title": "Expenses",
+            "fields": [
+              {
+                "name": "title",
+                "title": "Title",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "amount",
+                "title": "Amount",
+                "type": "number"
+              },
+              {
+                "name": "paid",
+                "title": "Paid",
+                "type": "boolean",
+                "default": false
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "add",
+            "title": "Add expense",
+            "input": [
+              {
+                "name": "title",
+                "title": "Title",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "amount",
+                "title": "Amount",
+                "type": "number"
+              }
+            ]
+          },
+          {
+            "name": "pay",
+            "title": "Mark as paid",
+            "record": "expenses"
+          }
+        ]
+      },
+      "logic": "function actions.add(input) return luft.create('expenses', input) end\nfunction actions.pay(input) return luft.update('expenses', input.id, { paid = true }) end\n",
+      "tests": "function tests.pays()\n  local e = actions.add({ title = 'Train', amount = 12.5 })\n  assert(actions.pay({ id = e.id }).paid)\nend\n"
+    },
+    {
+      "app": {
+        "collections": [
+          {
+            "name": "expenses",
+            "title": "Expenses",
+            "fields": [
+              {
+                "name": "what",
+                "title": "What",
+                "type": "string",
+                "required": true,
+                "was": "title"
+              },
+              {
+                "name": "amount",
+                "title": "Amount",
+                "type": "number"
+              },
+              {
+                "name": "state",
+                "title": "State",
+                "type": "enum",
+                "values": [
+                  "due",
+                  "paid"
+                ],
+                "required": true
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "add",
+            "title": "Add expense",
+            "input": [
+              {
+                "name": "what",
+                "title": "What",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "amount",
+                "title": "Amount",
+                "type": "number"
+              }
+            ]
+          },
+          {
+            "name": "pay",
+            "title": "Mark as paid",
+            "record": "expenses"
+          },
+          {
+            "name": "remove",
+            "title": "Delete",
+            "record": "expenses",
+            "destructive": true
+          }
+        ]
+      },
+      "logic": "function actions.add(input) return luft.create('expenses', { what = input.what, amount = input.amount, state = 'due' }) end\nfunction actions.pay(input) return luft.update('expenses', input.id, { state = 'paid' }) end\nfunction actions.remove(input) return luft.delete('expenses', input.id) end\n",
+      "tests": "function tests.pays()\n  local e = actions.add({ what = 'Train' })\n  assert(actions.pay({ id = e.id }).state == 'paid')\n  assert(actions.remove({ id = e.id }))\nend\n",
+      "migration": "function migrate.expenses(r) r.state = r.paid and 'paid' or 'due' return r end\n",
+      "screen": "import { screens, open, back, record, Page, Section, RecordList, ActionForm, ActionButton, Body } from \"./luft\";\n\nfunction Home() {\n  return (\n    <Page title=\"Expenses\">\n      <RecordList\n        collection=\"expenses\"\n        options={() => ({ where: { state: \"due\" }, sort: \"-amount\" })}\n        row={(e) => ({ title: e.what, trailing: e.amount })}\n        press={(e) => open(\"expense\", { id: e.id })}\n        empty=\"Nothing to pay.\"\n      />\n      <Section title=\"New expense\">\n        <ActionForm action=\"add\" />\n      </Section>\n    </Page>\n  );\n}\n\nfunction Expense(props: { id: string }) {\n  const expense = record(\"expenses\", props.id);\n  return (\n    <Page title=\"Expense\">\n      {expense() ? (\n        <Section title={expense()!.what}>\n          <ActionButton action=\"pay\" record={expense()!} prominent />\n          <ActionButton action=\"remove\" record={expense()!} then={back} />\n        </Section>\n      ) : (\n        <Body>This expense is gone.</Body>\n      )}\n    </Page>\n  );\n}\n\nscreens({ home: Home, expense: Expense });\n"
+    }
+  ]
+}

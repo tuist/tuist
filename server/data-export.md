@@ -49,6 +49,31 @@ the same account/user filters. Apply migrations
 `20261210000000_add_failure_reason_to_home_states` before new writers; export both tables
 before reversing it. No bucket or automatic legal-export endpoint is added.
 
+## Luft organization plugins
+
+Plugins and their records live in the organization's private Git repository in
+Enroute, not in PostgreSQL. `organization_ops_repositories` in the Luft database
+maps the Tuist organization ID to the repository key.
+
+- **Contents:** `plugins/<id>/plugin.json` on `main` (name and icon), and one
+  branch `plugins/<id>` per plugin with its contract, Lua, screens and tests,
+  each record as `data/<collection>/<id>.json`, and `requests.json` with the
+  user ID, action, a SHA-256 of the input and short result of its last 50 changes. Records hold whatever
+  the organization's members enter. Commit authors carry the numeric Tuist user
+  ID (`user-<id>@luft.invalid`), and `app.json` the IDs of a version's author and
+  approver. No names or email addresses are added.
+- **Export:** clone the repository by its key from the private Git endpoint. The
+  JSON files on each `plugins/<id>` branch are the current records; the branch's
+  history holds earlier values. Exclude `accounts/` unless exporting behavior
+  releases too.
+- **Retention and deletion:** nothing expires. Deleting a record or removing a
+  field takes it out of the current files, but earlier commits keep it. Deleting
+  a plugin moves its branch to `deleted-plugins/<id>/<commit>`. To erase, delete
+  the branch and its `deleted-plugins/` copies and let Enroute collect the
+  objects; for an organization, delete the whole repository and its
+  `organization_ops_repositories` row. Tuist organization deletion does not do
+  this yet. Backups, once enabled, keep copies for 30 days.
+
 ## Luft local workspace prototype
 
 The opt-in local workspace runner in `luft-server/` stores fictional development

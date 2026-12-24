@@ -42,7 +42,7 @@ defmodule LuftServer.Threads.HostTest do
     assert_receive {:DOWN, ^ref, :process, ^host, {:shutdown, :drain}}
   end
 
-  test "question notifier drains only ask_user waits" do
+  test "question notifier drains only waits for a person" do
     assert :ok =
              Host.publish("session", {:waiting, %{tool_calls: [%{tool: "Bash"}]}},
                host: self(),
@@ -51,13 +51,15 @@ defmodule LuftServer.Threads.HostTest do
 
     refute_received {:question_waiting, _}
 
-    assert :ok =
-             Host.publish("session", {:waiting, %{tool_calls: [%{tool: "ask_user"}]}},
-               host: self(),
-               run_id: "run"
-             )
+    for tool <- ["ask_user", "publish_plugin", "delete_plugin"] do
+      assert :ok =
+               Host.publish("session", {:waiting, %{tool_calls: [%{tool: tool}]}},
+                 host: self(),
+                 run_id: "run"
+               )
 
-    assert_received {:question_waiting, "run"}
+      assert_received {:question_waiting, "run"}
+    end
   end
 
   test "real host runs buffered inference and persists an encrypted durable reply" do

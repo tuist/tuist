@@ -12,7 +12,7 @@ defmodule LuftServer.Threads.Cards do
   @heights %{"compact" => 120, "medium" => 240, "tall" => 400}
   @registry __MODULE__.Slots
   @timeout 30_000
-  @foreign "A card may import only Luft's card kit, ./luft."
+  @foreign "Import only Luft's kit, ./luft."
 
   defmodule Output do
     @moduledoc false
@@ -67,6 +67,30 @@ defmodule LuftServer.Threads.Cards do
     build_card(source, "medium", ["answer"])
   end
 
+  @doc """
+  Builds a plugin's screens against the plugin kit. They fill the window and
+  scroll, so nothing limits their height; they must open at both widths with
+  lists that are still empty.
+  """
+  def build_screen(tsx, app) do
+    with :ok <- check_source(tsx) do
+      compile(tsx, %{
+        capabilities: ["query", "act"],
+        kit: %{"luft.tsx" => plugin_kit(), "card.tsx" => kit()},
+        test:
+          test_file(
+            700,
+            "{ query: { items: [], total: 0 }, act: { ok: true } }",
+            Map.put(app, "can_act", true)
+          ),
+        fits: fn _ -> :ok end,
+        # Publishing builds the screen again after a person agreed, and must not
+        # waste their answer because two cards are building.
+        wait: 20_000
+      })
+    end
+  end
+
   def check_source(tsx) do
     specifiers =
       Regex.scan(~r/\b(?:from|import)\s*["']([^"']*)["']/, tsx, capture: :all_but_first)
@@ -90,16 +114,26 @@ defmodule LuftServer.Threads.Cards do
   end
 
   defp build_card(tsx, size, capabilities) do
-    with {:ok, height} <- height(size),
-         true <-
+    with {:ok, height} <- height(size) do
+      compile(tsx, %{
+        capabilities: capabilities,
+        kit: %{"luft.tsx" => kit()},
+        test: test_file(height, "{ reply: () => null, answer: () => null }"),
+        fits: &fits(&1, height)
+      })
+    end
+  end
+
+  defp compile(tsx, spec) do
+    with true <-
            available?() || {:error, "Native card compilation is unavailable on this server."},
-         :ok <- take_slot() do
+         :ok <- take_slot(spec[:wait] || 0) do
       dir = Path.join(System.tmp_dir!(), "luft-card-" <> Ecto.UUID.generate())
 
       try do
         File.mkdir!(dir)
         File.write!(Path.join(dir, "App.tsx"), tsx)
-        File.cp!(kit(), Path.join(dir, "luft.tsx"))
+        Enum.each(spec.kit, fn {name, path} -> File.cp!(path, Path.join(dir, name)) end)
 
         File.write!(
           Path.join(dir, "nsh.json"),
@@ -108,19 +142,19 @@ defmodule LuftServer.Threads.Cards do
             id: "dev.tuist.thread-card",
             version: "1.0.0",
             build: 1,
-            capabilities: %{host: capabilities}
+            capabilities: %{host: spec.capabilities}
           })
         )
 
-        File.write!(Path.join(dir, "check.test.tsx"), test_file(height))
+        File.write!(Path.join(dir, "check.test.tsx"), spec.test)
 
         with {:ok, _} <-
                ["build", "App.tsx", "--release", "--out", "out"]
                |> run(dir)
                |> quoting_only_card(),
-             :ok <- only_card_bundled(dir),
+             :ok <- only_card_bundled(dir, spec.kit),
              {:ok, trace} <- run(["test", "check.test.tsx", "--trace"], dir),
-             :ok <- fits(trace, height),
+             :ok <- spec.fits.(trace),
              {:ok, %{size: bytes}} when bytes <= 256 * 1024 <-
                File.stat(Path.join(dir, "out/bundle.js")),
              {:ok, bundle} <- File.read(Path.join(dir, "out/bundle.js")) do
@@ -143,14 +177,21 @@ defmodule LuftServer.Threads.Cards do
     end
   end
 
-  defp take_slot do
+  defp take_slot(wait) do
     {:ok, _} = Registry.register(@registry, :build, nil)
 
     if length(Registry.lookup(@registry, :build)) <= 2 do
       :ok
     else
       Registry.unregister(@registry, :build)
-      {:error, "The server is checking other cards. Try again in a moment."}
+      pause = Enum.random(100..300)
+
+      if wait > pause do
+        Process.sleep(pause)
+        take_slot(wait - pause)
+      else
+        {:error, "The server is checking other cards. Try again in a moment."}
+      end
     end
   end
 
@@ -161,12 +202,14 @@ defmodule LuftServer.Threads.Cards do
   defp kit,
     do: config()[:kit_path] || Application.app_dir(:luft_server, "priv/threads/card_kit.tsx")
 
-  defp test_file(height) do
+  defp plugin_kit, do: Application.app_dir(:luft_server, "priv/plugins/kit.tsx")
+
+  defp test_file(height, handlers, params \\ %{}) do
     """
     import { open, test } from "nsh/test";
     for (const width of [320, 600]) {
       test(`at ${width} points wide`, async () => {
-        await open("./App.tsx", { width, height: #{height}, host: { handlers: { reply: () => null, answer: () => null } } });
+        await open("./App.tsx", { width, height: #{height}, host: { params: #{Jason.encode!(params)}, handlers: #{handlers} } });
       });
     }
     """
@@ -224,16 +267,16 @@ defmodule LuftServer.Threads.Cards do
 
   defp quoting_only_card({:error, feedback} = error) do
     places = Regex.scan(~r/([^\s\[\]()"'`]+):\d+:\d+/, feedback, capture: :all_but_first)
-    own = [["App.tsx"], ["./App.tsx"], ["luft.tsx"], ["./luft.tsx"]]
+    own = for name <- ~w(App.tsx luft.tsx card.tsx), prefix <- ["", "./"], do: [prefix <> name]
     if Enum.all?(places, &(&1 in own)), do: error, else: {:error, @foreign}
   end
 
   defp quoting_only_card(result), do: result
 
-  defp only_card_bundled(dir) do
+  defp only_card_bundled(dir, kit) do
     with {:ok, map} <- File.read(Path.join(dir, "out/bundle.js.map")),
          {:ok, %{"sources" => sources}} <- Jason.decode(map),
-         ["App.tsx", "luft.tsx"] <- Enum.sort(sources) do
+         true <- Enum.sort(sources) == Enum.sort(["App.tsx" | Map.keys(kit)]) do
       :ok
     else
       _ -> {:error, @foreign}
