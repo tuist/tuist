@@ -384,7 +384,7 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 // Only clean detach marks a branch eligible. A force-detach, failed job,
 // cancellation or abrupt VM shutdown leaves it disposable.
 func detachMac() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second) // 30 s of it may go to waiting for a hot-plugged volume's release
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second) // covers every unmount, then the shared wait for the host to release hot-plugged volumes
 	defer cancel()
 	return detachMacAt(macShare, macMountRoot, macDetachCommand(ctx, macShare, macRun, func(args ...string) error { return macCommandContext(ctx, args...) }), measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
 		select {
@@ -428,6 +428,10 @@ type macHolder struct {
 // installed onto a volume runs from it. Ending them never permits publication
 // by itself: only the clean detach that follows does.
 func releaseMac(ctx context.Context, base string, kill bool) {
+	if ctx.Err() != nil {
+		fmt.Fprintf(os.Stderr, "tuist-cache-volume: no time left to detach %s\n", filepath.Base(base))
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// Naming the mount point lists every open file on that filesystem.
@@ -480,6 +484,7 @@ func detachMacAt(share, mountRoot string, command func(...string) error, measure
 		return err
 	}
 	var failures []error
+	unreleased := map[string][]byte{}
 	for _, dir := range dirs {
 		if !directoryPattern.MatchString(dir.Name()) {
 			continue
@@ -500,7 +505,7 @@ func detachMacAt(share, mountRoot string, command func(...string) error, measure
 			}
 			changed = changed || changedSinceMount(base, baseline)
 			err = command("detach", base, "-quiet")
-			if err == nil {
+			if err == nil || errors.Is(err, context.DeadlineExceeded) {
 				break
 			}
 			if attempt < 4 {
@@ -530,26 +535,39 @@ func detachMacAt(share, mountRoot string, command func(...string) error, measure
 			failures = append(failures, err)
 			continue
 		}
-		// The host keeps a hot-plugged volume's writes only once Tart has let go
-		// of its disk, which needs this VM running: wait for its word. Without it
-		// the job's writes are dropped, which never fails the job.
-		if _, statErr := os.Stat(filepath.Join(share, dir.Name(), ".block")); statErr == nil && !waitForRelease(filepath.Join(share, dir.Name(), ".released"), id, pause, 30) {
-			fmt.Fprintln(os.Stderr, "warning: the host did not release the cache volume in time, so this job's writes are not saved")
+		if _, statErr := os.Stat(filepath.Join(share, dir.Name(), ".block")); statErr == nil {
+			unreleased[dir.Name()] = id
 		}
 		_ = os.Remove(baselinePath(mountRoot, dir.Name()))
+	}
+	// The host keeps a hot-plugged volume's writes only once Tart has let go of
+	// its disk, which needs this VM running: wait for its word. Every volume is
+	// unmounted first, so waiting never takes the time another needs to unmount.
+	// A missing word never fails the job.
+	waitForReleases(share, unreleased, pause, 30)
+	for scope := range unreleased {
+		fmt.Fprintf(os.Stderr, "warning: the host did not confirm in time that it released cache volume %s; this job's writes to it may not be saved\n", scope)
 	}
 	return errors.Join(failures...)
 }
 
-// waitForRelease waits up to attempts pauses for the host to write id to path.
-func waitForRelease(path string, id []byte, pause func(), attempts int) bool {
-	for attempt := 0; attempt < attempts; attempt++ {
-		if released, err := os.ReadFile(path); err == nil && string(released) == string(id) {
-			return true
+// waitForReleases waits for the host to confirm each unreleased volume by
+// writing its use to the share, and removes those it did. Tart detaches disks
+// one at a time, so it gives up after attempts pauses without a confirmation,
+// not after attempts pauses in all.
+func waitForReleases(share string, unreleased map[string][]byte, pause func(), attempts int) {
+	for attempt := 0; ; attempt++ {
+		for scope, id := range unreleased {
+			if released, err := os.ReadFile(filepath.Join(share, scope, ".released")); err == nil && string(released) == string(id) {
+				delete(unreleased, scope)
+				attempt = 0
+			}
+		}
+		if len(unreleased) == 0 || attempt == attempts {
+			return
 		}
 		pause()
 	}
-	return false
 }
 
 func attachMac(key string, targets []string, root string, size int64) error {

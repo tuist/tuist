@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -710,5 +711,75 @@ func TestMacBlockDetachUnmountsWithoutDiskArbitrationAndWaitsForTheHost(t *testi
 		if marker, _ := os.ReadFile(filepath.Join(share, scope, ".detached")); string(marker) != "lease-"+scope[:4] {
 			t.Fatal(scope, string(marker))
 		}
+	}
+}
+
+// The client has 60 s to detach every volume, so waiting for the host to
+// release some must not leave the others mounted, which drops their writes.
+func TestMacBlockDetachUnmountsEveryVolumeWhenTheHostNeverConfirmsSome(t *testing.T) {
+	share, mount := t.TempDir(), t.TempDir()
+	scopes := []string{digest("one"), digest("two"), digest("three")}
+	slices.Sort(scopes)
+	for _, scope := range scopes {
+		_ = os.Mkdir(filepath.Join(mount, scope), 0755)
+		_ = os.WriteFile(filepath.Join(mount, scope, ".tuist-volume"), []byte("lease-"+scope), 0600)
+		_ = os.MkdirAll(filepath.Join(share, scope), 0755)
+		_ = os.WriteFile(filepath.Join(share, scope, ".block"), nil, 0644)
+	}
+	seconds := 0
+	command := func(...string) error {
+		if seconds >= 60 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	err := detachMacAt(share, mount, command, fakeMacMeasure, func(string, bool) {}, func() {
+		seconds++
+		// The host confirms only the last volume.
+		last := filepath.Join(share, scopes[2])
+		if id, err := os.ReadFile(filepath.Join(last, ".detached")); err == nil {
+			_ = os.WriteFile(filepath.Join(last, ".released"), id, 0644)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range scopes {
+		if marker, _ := os.ReadFile(filepath.Join(share, scope, ".detached")); string(marker) != "lease-"+scope {
+			t.Fatalf("volume %s was not detached: %q", scope, marker)
+		}
+	}
+	if seconds > 31 {
+		t.Fatalf("waited %d s for the host", seconds)
+	}
+}
+
+// Halting the VM before Tart let go of a disk drops that volume's writes, and
+// Tart detaches the disks one at a time.
+func TestMacBlockDetachWaitsWhileTheHostReleasesVolumesOneByOne(t *testing.T) {
+	share, mount := t.TempDir(), t.TempDir()
+	scopes := []string{digest("one"), digest("two"), digest("three")}
+	for _, scope := range scopes {
+		_ = os.Mkdir(filepath.Join(mount, scope), 0755)
+		_ = os.WriteFile(filepath.Join(mount, scope, ".tuist-volume"), []byte("lease-"+scope), 0600)
+		_ = os.MkdirAll(filepath.Join(share, scope), 0755)
+		_ = os.WriteFile(filepath.Join(share, scope, ".block"), nil, 0644)
+		// Another use's release does not count.
+		_ = os.WriteFile(filepath.Join(share, scope, ".released"), []byte("another use"), 0644)
+	}
+	const detachSeconds = 12
+	seconds := 0
+	err := detachMacAt(share, mount, func(...string) error { return nil }, fakeMacMeasure, func(string, bool) {}, func() {
+		seconds++
+		if done := seconds / detachSeconds; seconds%detachSeconds == 0 && done <= len(scopes) {
+			scope := scopes[done-1]
+			_ = os.WriteFile(filepath.Join(share, scope, ".released"), []byte("lease-"+scope), 0644)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := detachSeconds * len(scopes); seconds != want {
+		t.Fatalf("returned after %d s, want %d s, when the host released the last volume", seconds, want)
 	}
 }

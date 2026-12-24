@@ -503,6 +503,9 @@ PID/mount namespaces. Roll out controller and runner image together on idle pods
   Launch hdiutil without RUNNER_TRACKING_ID so GitHub's orphan cleanup cannot
   kill the image helper before dispatch detaches it. Keep job process tracking
   intact for all other commands and preserve the clean-detach publication gate.
+  Unmount every volume before waiting for the host's `.released`, and keep the
+  VM running while confirmations arrive: the host drops the writes of a
+  hot-plugged volume whose disk Tart had not detached when the VM stopped.
 - Attach shared images without `-quiet` so a failure carries hdiutil's reason,
   and retry a failed attach (three attempts, freeing the mountpoint between
   them): it fails transiently with the image intact. A final failure is left in
