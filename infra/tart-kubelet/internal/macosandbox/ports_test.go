@@ -89,6 +89,27 @@ func TestPortTicketForwardsOneConnectionToTheGuestPort(t *testing.T) {
 	if out := forward("tuist-port-ticket ticket-1\n"); out != "" {
 		t.Fatalf("ticket honoured twice: %q", out)
 	}
+	waitForGuestWork(t, m, a.SandboxID)
+}
+
+// waitForGuestWork waits until a forward's guest work has ended. That happens
+// after the client sees the forward close, and persists the record under Root
+// while holding Gate, so returning earlier races TempDir's cleanup.
+func waitForGuestWork(t *testing.T, m *Manager, sandboxID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.Gate.Lock()
+		active := m.active[sandboxID]
+		m.Gate.Unlock()
+		if active == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the forward's guest work never ended")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // fakeGuestListener stands in for sbx-macos's listen op: the test announces
@@ -218,20 +239,5 @@ func TestReverseTicketsAnnounceAndCarryGuestConnections(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("listener outlived the forward")
 	}
-	// The forward's guest work ends after its listener closes and persists
-	// the record under Root while holding Gate; wait for it, or TempDir's
-	// cleanup races the write.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		m.Gate.Lock()
-		active := m.active[a.SandboxID]
-		m.Gate.Unlock()
-		if active == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the forward's guest work never ended")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForGuestWork(t, m, a.SandboxID)
 }
