@@ -396,7 +396,7 @@
           <span data-part="description">
             {dgettext(
               "dashboard_account",
-              "Users signing in with a Google account from this domain will be automatically added to this organization."
+              "Members sign in with Google accounts from this domain. New users need an invitation unless automatic enrollment is on."
             )}
           </span>
         </div>
@@ -598,26 +598,44 @@
             <%= if domain_verification_shown?(@organization, @form) do %>
               <%= cond do %>
                 <% @login_domain_trust == :instance -> %>
-                  <span data-part="domain-verification-status" data-status="instance">
-                    {dgettext("dashboard_account", "Trusted by instance configuration")}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="instance"
+                    label={dgettext("dashboard_account", "Trusted by instance configuration")}
+                    color="success"
+                    style="light-fill"
+                  />
                 <% Accounts.sso_login_domain_expiring?(@organization) -> %>
-                  <span data-part="domain-verification-status" data-status="expiring">
-                    {dngettext(
-                      "dashboard_account",
-                      "Expires in %{count} day",
-                      "Expires in %{count} days",
-                      Accounts.sso_login_domain_days_until_expiry(@organization)
-                    )}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="expiring"
+                    label={
+                      dngettext(
+                        "dashboard_account",
+                        "Expires in %{count} day",
+                        "Expires in %{count} days",
+                        Accounts.sso_login_domain_days_until_expiry(@organization)
+                      )
+                    }
+                    color="destructive"
+                    style="light-fill"
+                  />
                 <% @organization.sso_login_domain_verified_at -> %>
-                  <span data-part="domain-verification-status" data-status="verified">
-                    {dgettext("dashboard_account", "Verified")}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="verified"
+                    label={dgettext("dashboard_account", "Verified")}
+                    color="success"
+                    style="light-fill"
+                  />
                 <% true -> %>
-                  <span data-part="domain-verification-status" data-status="pending">
-                    {dgettext("dashboard_account", "Pending verification")}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="pending"
+                    label={dgettext("dashboard_account", "Pending verification")}
+                    color="warning"
+                    style="light-fill"
+                  />
               <% end %>
             <% end %>
           </div>
