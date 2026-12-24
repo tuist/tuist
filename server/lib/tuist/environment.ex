@@ -1548,6 +1548,25 @@ defmodule Tuist.Environment do
       get([:github, :token, :update_package_releases], secrets)
   end
 
+  @doc """
+  The read-only GitHub App whose installation tokens authenticate Tuist's own
+  reads of public repositories (`TUIST_GITHUB_PUBLIC_READ_APP_ID`,
+  `_INSTALLATION_ID` and `_PRIVATE_KEY`), or `nil` unless all three are set.
+  It is separate from the App customers install, so its key reaches no customer
+  repository.
+  """
+  def github_public_read_app(secrets \\ secrets()) do
+    with id when is_binary(id) <- blank_to_nil(get([:github, :public_read_app, :id], secrets)),
+         installation_id when is_binary(installation_id) <-
+           blank_to_nil(get([:github, :public_read_app, :installation_id], secrets)),
+         private_key when is_binary(private_key) <-
+           blank_to_nil(get([:github, :public_read_app, :private_key], secrets)) do
+      %{app_id: id, installation_id: installation_id, private_key: private_key}
+    else
+      _ -> nil
+    end
+  end
+
   def github_app_name(secrets \\ secrets()) do
     System.get_env("TUIST_GITHUB_APP_NAME") || get([:github, :app_name], secrets)
   end

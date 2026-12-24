@@ -16,6 +16,7 @@ defmodule Tuist.Docs.ReleaseStatusTest do
   setup do
     cache = String.to_atom("release-status-#{UUIDv7.generate()}")
     start_supervised!({Cachex, name: cache})
+    stub(Environment, :github_public_read_app, fn -> nil end)
     stub(Environment, :github_token_update_package_releases, fn -> nil end)
     %{opts: [cache: cache, now: @now]}
   end

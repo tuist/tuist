@@ -25,6 +25,19 @@ defmodule Tuist.EnvironmentTest do
     assert Environment.github_app_webhook_secrets(now) == ["primary"]
   end
 
+  test "the public read App needs its ID, installation and key" do
+    app = %{"id" => "123", "installation_id" => "456", "private_key" => "pem"}
+    secrets = fn app -> %{"github" => %{"public_read_app" => app}} end
+
+    assert Environment.github_public_read_app(secrets.(app)) ==
+             %{app_id: "123", installation_id: "456", private_key: "pem"}
+
+    for field <- Map.keys(app) do
+      assert Environment.github_public_read_app(secrets.(Map.delete(app, field))) == nil
+      assert Environment.github_public_read_app(secrets.(Map.put(app, field, " "))) == nil
+    end
+  end
+
   test "handle policies exempt app only for projects and preserve migration reservations" do
     account_handles = Environment.blocked_account_handles()
 

@@ -61,6 +61,10 @@ defmodule Tuist.GitHub.App do
     end
   end
 
+  @doc """
+  Returns a cached installation token. `:request_options` override the retry and
+  timeout options of the request that mints it.
+  """
   def get_installation_token(installation, opts \\ [])
 
   def get_installation_token(%{installation_id: installation_id} = installation, opts) when is_binary(installation_id) do
@@ -98,7 +102,14 @@ defmodule Tuist.GitHub.App do
              cache: get_cache(opts),
              ttl: Keyword.get(opts, :ttl, ttl)
            ],
-           fn -> refresh_installation_token(installation_id, api_url, creds, expires_in: ttl) end
+           fn ->
+             refresh_installation_token(
+               installation_id,
+               api_url,
+               creds,
+               Keyword.put(Keyword.take(opts, [:request_options]), :expires_in, ttl)
+             )
+           end
          ) do
       {:ok, token} -> {:ok, token}
       {:error, error} -> {:error, error}
@@ -264,7 +275,9 @@ defmodule Tuist.GitHub.App do
         [
           url: pinned_url,
           headers: headers
-        ] ++ request_body(opts) ++ ssrf_opts ++ Retry.retry_options()
+        ] ++
+          request_body(opts) ++
+          ssrf_opts ++ Keyword.merge(Retry.retry_options(), Keyword.get(opts, :request_options, []))
 
       case Req.post(req_opts) do
         {:ok, %Req.Response{status: 201, body: %{"token" => token, "expires_at" => expires_at}}} ->

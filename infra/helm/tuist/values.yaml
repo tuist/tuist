@@ -1104,6 +1104,15 @@ server:
     zeroToBazelGithubApp:
       enabled: false
       item: ZERO_TO_BAZEL_GITHUB_APP
+    # Read-only GitHub App for the server's own reads of public repositories
+    # (Tuist.GitHub.PublicAPI): the `app_id` and `installation_id` fields and
+    # the `private-key.pem` attachment. Without it those reads use
+    # GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES, or no credential. Enable per
+    # environment only after the item exists in its vault; a missing item
+    # blocks the deploy.
+    githubPublicReadApp:
+      enabled: false
+      item: GITHUB_PUBLIC_READ_APP
     # Origin app identity. Enable only after the registered App ID and its
     # signing key exist together in the environment's vault.
     originAppKey:
