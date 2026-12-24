@@ -76,7 +76,7 @@ defmodule Atlas.MCP.Tools.FinanceCreateWiseTransfer do
 
   @impl EMCP.Tool
   def description do
-    "Draft a transfer from a Wise balance to one of Tuist's own Qonto accounts, for example to move a customer payment that arrived in Wise. Wise converts the currency if needed and takes its fee from the amount. The destination must be a synced Qonto account that is already a saved recipient in Wise. Nothing moves until someone pays the transfer in Wise with strong customer authentication. Retrying the same request does not create a duplicate. Requires the finance:write scope."
+    "Draft a transfer from a Wise balance to one of Tuist's own Qonto accounts, for example to move a customer payment that arrived in Wise. Wise converts the currency if needed and takes its fee from the amount. The destination must be a synced Qonto account that is already a saved recipient in Wise. Nothing moves until someone pays the transfer in Wise with strong customer authentication. Retrying the same request does not create a duplicate. Requires the finance:write scope, and only the configured payment initiators may call it, over their own MCP connection."
   end
 
   def execute(conn, %{"source_key" => source_key, "currency" => currency, "amount" => amount, "iban" => iban} = args) do
@@ -86,6 +86,7 @@ defmodule Atlas.MCP.Tools.FinanceCreateWiseTransfer do
     reference = String.trim(args["reference"] || "")
 
     with :ok <- Tool.authorize_scope(conn, "finance:write", "Finance tools"),
+         :ok <- Tool.authorize_named_caller(conn, Config.payment_initiator_emails(), "Wise transfers"),
          {:ok, source} <- fetch_wise_source(source_key),
          :ok <- validate(currency, amount, reference),
          {:ok, account} <- fetch_qonto_account(iban),

@@ -31,6 +31,36 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachmentTest do
     assert result.filename == "receipt.pdf"
   end
 
+  test "uploads to a Mercury transaction with the write token" do
+    source = %{key: "mercury", provider: :mercury, name: "Mercury", api_token: "read", write_api_token: "write"}
+    document = insert_document!()
+    assert {:ok, _result} = Storage.put_object(document.storage_key, "resolution contents")
+
+    expect(Config, :fetch_source, fn "mercury" -> {:ok, source} end)
+
+    expect(Req, :request, fn %Req.Request{} = request ->
+      assert request.method == :post
+      assert URI.to_string(request.url) == "https://api.mercury.com/api/v1/transaction/txn-1/attachments"
+      assert request.options.auth == {:bearer, "write"}
+
+      assert request.options.form_multipart == [
+               attachmentType: "other",
+               file: {"resolution contents", filename: "receipt.pdf", content_type: "application/pdf"}
+             ]
+
+      {:ok, %Req.Response{status: 200, body: %{"attachmentId" => "att-1", "downloadUrl" => "https://example.com"}}}
+    end)
+
+    assert {:ok, result} =
+             execute_tool(FinanceAddTransactionAttachment, executive_mcp_conn(), %{
+               "source_key" => "mercury",
+               "transaction_external_id" => "txn-1",
+               "document_id" => document.id
+             })
+
+    assert result.attachment_id == "att-1"
+  end
+
   defp insert_document! do
     storage_key = "documents/#{System.unique_integer([:positive])}/receipt.pdf"
 

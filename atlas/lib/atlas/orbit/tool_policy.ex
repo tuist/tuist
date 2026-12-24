@@ -190,6 +190,7 @@ defmodule Atlas.Orbit.ToolPolicy do
     "ovh_close_support_ticket",
     "finance_create_transfer_request",
     "finance_create_wise_transfer",
+    "finance_request_mercury_payment",
     "send_account_email",
     "send_email_broadcast",
     "send_nudge",

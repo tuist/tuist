@@ -82,6 +82,63 @@ defmodule Atlas.Finance.Providers.Mercury do
     end
   end
 
+  @doc """
+  The organization's active payment recipients.
+  """
+  def list_recipients(config), do: fetch_pages(config, "/recipients", "recipients", nil, [])
+
+  @doc """
+  The organization's custom transaction categories.
+  """
+  def list_categories(config), do: fetch_pages(config, "/categories", "categories", nil, [])
+
+  @doc """
+  Queues a payment from `account_id` that moves nothing until a member with
+  send-money permission, other than the person who created the write token,
+  approves it in Mercury. Mercury treats a repeated `idempotencyKey` as the
+  same request.
+  """
+  def request_send_money(config, account_id, %{} = body) do
+    write(config, :post, "/account/#{URI.encode(account_id)}/request-send-money", json: body)
+  end
+
+  @doc """
+  Sets the note and/or custom category of a transaction. A `nil` value clears it.
+  """
+  def update_transaction(config, transaction_id, %{} = body) do
+    write(config, :patch, "/transaction/#{URI.encode(transaction_id)}", json: body)
+  end
+
+  @doc """
+  Uploads a file to a transaction as a `receipt`, `bill` or `other` attachment.
+  """
+  def add_attachment(config, transaction_id, file_body, filename, content_type, attachment_type) do
+    write(config, :post, "/transaction/#{URI.encode(transaction_id)}/attachments",
+      form_multipart: [
+        attachmentType: attachment_type,
+        file: {file_body, filename: filename, content_type: content_type}
+      ]
+    )
+  end
+
+  defp fetch_pages(config, path, key, cursor, items) do
+    params = maybe_add_param([limit: @page_size, order: "asc"], :start_after, cursor)
+
+    case get(config, path, params) do
+      {:ok, %{^key => page} = body} when is_list(page) ->
+        case Helpers.presence(get_in(body, ["page", "nextPage"])) do
+          nil -> {:ok, items ++ page}
+          next_cursor -> fetch_pages(config, path, key, next_cursor, items ++ page)
+        end
+
+      {:ok, other} ->
+        {:error, {:invalid_response, other}}
+
+      error ->
+        error
+    end
+  end
+
   defp describe_source_from_accounts(config) do
     case list_accounts(config) do
       {:ok, [first_account | _rest]} ->
@@ -375,6 +432,41 @@ defmodule Atlas.Finance.Providers.Mercury do
       {:error, reason} ->
         Logger.warning("Mercury transport error: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Writes use a separate token so the sync token stays read-only. Mercury's
+  # write endpoints other than request-send-money are not idempotent, so Req
+  # must not retry them.
+  defp write(config, method, path, body_opts) do
+    case Helpers.presence(config[:write_api_token]) do
+      nil ->
+        {:error, :write_token_missing}
+
+      token ->
+        [
+          method: method,
+          url: url(config, path),
+          auth: {:bearer, token},
+          receive_timeout: receive_timeout(config),
+          headers: [{"accept", "application/json"}],
+          retry: false
+        ]
+        |> Kernel.++(body_opts)
+        |> Req.new()
+        |> Req.request()
+        |> case do
+          {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
+            {:ok, body}
+
+          {:ok, %Req.Response{status: status, body: body}} ->
+            Logger.warning("Mercury write failed: path=#{path} status=#{status}")
+            {:error, {:http, status, body}}
+
+          {:error, reason} ->
+            Logger.warning("Mercury write transport error: path=#{path} reason=#{inspect(reason)}")
+            {:error, reason}
+        end
     end
   end
 

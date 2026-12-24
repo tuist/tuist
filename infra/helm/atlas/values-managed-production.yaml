@@ -309,6 +309,10 @@ externalSecrets:
       remoteRef: "atlas-linkedin-oauth/credential"
     MERCURY_API_TOKEN:
       remoteRef: "atlas-mercury/credential"
+    # Custom token with Send Money with Approval and Update Transactions,
+    # used only by the Mercury payment request and transaction update tools.
+    MERCURY_WRITE_API_TOKEN:
+      remoteRef: "atlas-mercury-write/credential"
     ATLAS_GTM_INGEST_TOKEN:
       remoteRef: "atlas-gtm-ingest-token/password"
     MAILGUN_API_KEY:

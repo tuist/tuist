@@ -138,6 +138,8 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.FinanceDeleteTransactionAttachment
   alias Atlas.MCP.Tools.FinanceGetTransaction
   alias Atlas.MCP.Tools.FinanceListTransactionAttachments
+  alias Atlas.MCP.Tools.FinanceRequestMercuryPayment
+  alias Atlas.MCP.Tools.FinanceUpdateMercuryTransaction
   alias Atlas.MCP.Tools.GenerateEnterpriseContract
   alias Atlas.MCP.Tools.GenerateLeadershipBrief
   alias Atlas.MCP.Tools.GenerateOutreachNextStep
@@ -459,6 +461,20 @@ defmodule Atlas.MCP.Server do
   the invoice number. It drafts the transfer in Wise and moves nothing until
   someone pays it in Wise. It only sends to Tuist's own Qonto accounts.
 
+  To pay from Mercury, for example from Tuist Inc. to Tuist GmbH, use
+  `finance_request_mercury_payment` with a recipient already saved in Mercury,
+  the USD amount, and the reference as `external_memo`. Mercury holds it until
+  a teammate other than the creator of Atlas's Mercury write token approves it;
+  tell the user who has to approve. It never creates recipients: new bank
+  details are added in Mercury directly.
+
+  To set a Mercury transaction's note or custom category, use
+  `finance_update_mercury_transaction`. Mercury's API cannot change the
+  accounting (Xero) GL code; tell the user to change it in Mercury. Attach
+  files to Mercury and Qonto transactions with
+  `finance_add_transaction_attachment`; Wise has no API for attachments, so
+  tell the user to add one in Wise.
+
   For any request to create, draft, prepare, generate, or fill an order form, enterprise contract, Master Services Agreement, or contract package:
   1. Call `generate_enterprise_contract` with `document_scope` set to `order_form` or `contract_package`. Follow the workflow it returns.
   2. Call `get_account` to retrieve the customer identity, legal, billing, signatory, and commercial term fields. Prefer explicit values in the user's current request over pasted conversation context, and prefer both over older values stored on the account.
@@ -515,6 +531,8 @@ defmodule Atlas.MCP.Server do
     CategorizeFinanceTransaction,
     FinanceCreateTransferRequest,
     FinanceCreateWiseTransfer,
+    FinanceRequestMercuryPayment,
+    FinanceUpdateMercuryTransaction,
     FinanceAddTransactionAttachment,
     FinanceDeleteTransactionAttachment
   ]
@@ -813,6 +831,8 @@ defmodule Atlas.MCP.Server do
     CategorizeFinanceTransaction,
     FinanceCreateTransferRequest,
     FinanceCreateWiseTransfer,
+    FinanceRequestMercuryPayment,
+    FinanceUpdateMercuryTransaction,
     FinanceAddTransactionAttachment,
     FinanceDeleteTransactionAttachment,
     FinanceGetTransaction,

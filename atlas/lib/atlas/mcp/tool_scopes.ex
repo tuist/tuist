@@ -174,7 +174,8 @@ defmodule Atlas.MCP.ToolScopes do
       categorize_finance_transaction create_manual_finance_invoice create_stripe_draft_invoice
       delete_account_invoice delete_manual_finance_invoice edit_stripe_draft_invoice
       finance_add_transaction_attachment finance_create_transfer_request finance_create_wise_transfer
-      finance_delete_transaction_attachment mark_stripe_invoice_paid update_account_invoice
+      finance_delete_transaction_attachment finance_request_mercury_payment
+      finance_update_mercury_transaction mark_stripe_invoice_paid update_account_invoice
       update_manual_finance_invoice
     )},
     {["gtm:read"], ~w(

@@ -56,6 +56,13 @@ defmodule Atlas.Finance.Config do
   end
 
   @doc """
+  Emails of the people who may draft or request payments with the shared
+  Mercury and Wise tokens. Empty means nobody.
+  """
+  def payment_initiator_emails(config \\ finance_config()),
+    do: config |> Keyword.get(:payment_initiator_emails, []) |> List.wrap()
+
+  @doc """
   Names of our own legal entities. Transfers whose counterparty matches one of
   these are intercompany movements, not operating revenue/expense.
   """

@@ -20,6 +20,9 @@ defmodule Atlas.MCP.Tools.FinanceCreateWiseTransferTest do
   }
 
   setup do
+    conn = executive_mcp_conn()
+    stub(Config, :payment_initiator_emails, fn -> ["someone-else@tuist.dev", conn.assigns.current_user.email] end)
+
     stub(Config, :fetch_source, fn
       "wise" -> {:ok, @source}
       _other -> {:error, :source_not_configured}
@@ -72,11 +75,11 @@ defmodule Atlas.MCP.Tools.FinanceCreateWiseTransferTest do
 
     source = insert_finance_source!(%{provider: "qonto", config_key: "qonto"})
     insert_finance_account!(source, %{iban: "DE89 3704 0044 0532 0130 00", currency: "EUR"})
-    :ok
+    %{conn: conn}
   end
 
-  test "drafts a Wise transfer to the matching saved Qonto recipient" do
-    assert {:ok, result} = execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), @args)
+  test "drafts a Wise transfer to the matching saved Qonto recipient", %{conn: conn} do
+    assert {:ok, result} = execute_tool(FinanceCreateWiseTransfer, conn, @args)
     assert result.id == "1000002"
     assert result.status == "incoming_payment_waiting"
     assert result.target_amount == 1150.0
@@ -107,50 +110,53 @@ defmodule Atlas.MCP.Tools.FinanceCreateWiseTransferTest do
 
     # A retry reuses the customer transaction ID, so Wise returns the same
     # transfer; a different amount is a different transfer.
-    assert {:ok, _result} = execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), @args)
+    assert {:ok, _result} = execute_tool(FinanceCreateWiseTransfer, conn, @args)
     assert_received {:wise, :post, "/v1/transfers", retry}
     assert retry["customerTransactionId"] == transfer["customerTransactionId"]
 
     assert {:ok, _result} =
-             execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), %{@args | "amount" => "5000"})
+             execute_tool(FinanceCreateWiseTransfer, conn, %{@args | "amount" => "5000"})
 
     assert_received {:wise, :post, "/v1/transfers", other}
     refute other["customerTransactionId"] == transfer["customerTransactionId"]
   end
 
-  test "refuses an IBAN that is not one of Tuist's Qonto accounts before calling Wise" do
+  test "refuses an IBAN that is not one of Tuist's Qonto accounts before calling Wise", %{conn: conn} do
     # Money we received from an account does not make it ours.
     source = insert_finance_source!(%{provider: "mercury", config_key: "mercury"})
     insert_finance_account!(source, %{iban: "LT121000011101001000"})
 
     args = %{@args | "iban" => "LT12 1000 0111 0100 1000"}
 
-    assert {:error, message} = execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), args)
+    assert {:error, message} = execute_tool(FinanceCreateWiseTransfer, conn, args)
     assert message =~ "not one of Tuist's synced Qonto accounts"
     refute_received {:wise, _method, _path, _body}
   end
 
-  test "asks for the recipient to be added in Wise when it is not saved there" do
+  test "asks for the recipient to be added in Wise when it is not saved there", %{conn: conn} do
     args = %{@args | "currency" => "USD"}
     stub(Req, :get, fn _request -> {:ok, %Req.Response{status: 200, body: %{"content" => []}}} end)
 
-    assert {:error, message} = execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), args)
+    assert {:error, message} = execute_tool(FinanceCreateWiseTransfer, conn, args)
     assert message =~ "is not a saved EUR recipient in Wise"
     refute_received {:wise, :post, _path, _body}
   end
 
-  test "rejects malformed amounts and unknown sources" do
+  test "rejects malformed amounts and unknown sources", %{conn: conn} do
     for amount <- ["1,234.56", "1234.561", "0"] do
       assert {:error, message} =
-               execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), %{@args | "amount" => amount})
+               execute_tool(FinanceCreateWiseTransfer, conn, %{@args | "amount" => amount})
 
       assert message =~ "amount must be"
     end
 
     assert {:error, message} =
-             execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), %{@args | "source_key" => "qonto"})
+             execute_tool(FinanceCreateWiseTransfer, conn, %{@args | "source_key" => "qonto"})
 
     assert message =~ "Wise source keys: wise"
+
+    assert {:error, message} = execute_tool(FinanceCreateWiseTransfer, executive_mcp_conn(), @args)
+    assert message =~ "Wise transfers can only be used by"
     refute_received {:wise, _method, _path, _body}
   end
 end

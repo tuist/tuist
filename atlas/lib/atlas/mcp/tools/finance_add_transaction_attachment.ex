@@ -25,6 +25,12 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachment do
         "document_id" => %{
           "type" => "string",
           "description" => "The Atlas document ID to upload as an attachment."
+        },
+        "attachment_type" => %{
+          "type" => "string",
+          "enum" => ["receipt", "bill", "other"],
+          "description" =>
+            "Mercury only: how Mercury files the attachment. Defaults to other, for example for a shareholders' resolution or contract."
         }
       },
       "required" => ["source_key", "transaction_external_id", "document_id"]
@@ -48,18 +54,22 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachment do
   alias Atlas.Documents.Document
   alias Atlas.Documents.Storage
   alias Atlas.Finance.Config
+  alias Atlas.Finance.Providers.Mercury
   alias Atlas.Finance.Providers.Qonto
   alias Atlas.MCP.Tool
 
   def description do
-    "Upload a document from the Atlas document library as an attachment to a finance transaction. Use this when a transaction is missing a receipt or supporting document that already exists in Atlas."
+    "Upload a document from the Atlas document library as an attachment to a Qonto or Mercury transaction, for example a missing receipt or a signed resolution the tax adviser needs. Upload the file first with create_document_upload and finalize_document_upload if it is not in Atlas yet. Wise has no API for transaction attachments. Mercury needs the source's write token (MERCURY_WRITE_API_TOKEN)."
   end
 
-  def execute(conn, %{
-        "source_key" => source_key,
-        "transaction_external_id" => transaction_external_id,
-        "document_id" => document_id
-      }) do
+  def execute(
+        conn,
+        %{
+          "source_key" => source_key,
+          "transaction_external_id" => transaction_external_id,
+          "document_id" => document_id
+        } = args
+      ) do
     with :ok <- Tool.authorize_scope(conn, "finance:write", "Finance tools"),
          {:ok, source} <- Config.fetch_source(source_key),
          %Document{} = document <- Documents.get_document(document_id),
@@ -67,7 +77,7 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachment do
       filename = document.original_filename || "document-#{document_id}"
       content_type = document.content_type || "application/octet-stream"
 
-      case Qonto.add_attachment(source, transaction_external_id, document_content, filename, content_type) do
+      case upload(source, transaction_external_id, document_content, filename, content_type, args) do
         {:ok, created_attachment} ->
           Audit.record("finance_transaction_attachment.added", %{
             target_type: "finance_transaction",
@@ -76,19 +86,27 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachment do
             metadata: %{
               "source_key" => source_key,
               "document_id" => document_id,
-              "attachment_id" => created_attachment["id"]
+              "attachment_id" => attachment_id(created_attachment)
             }
           })
 
           {:ok,
            %{
              success: true,
-             attachment_id: created_attachment["id"],
+             attachment_id: attachment_id(created_attachment),
              document_id: document_id,
              transaction_external_id: transaction_external_id,
              filename: filename,
              message: "Attachment uploaded successfully."
            }}
+
+        {:error, :unsupported_provider} ->
+          {:error,
+           "#{source.name} is a #{source.provider} source; only Qonto and Mercury transactions take attachments."}
+
+        {:error, :write_token_missing} ->
+          {:error,
+           "The #{source_key} Mercury source has no write token. Set MERCURY_WRITE_API_TOKEN to a Custom token with the Update Transactions scope."}
 
         {:error, reason} ->
           {:error, "Failed to upload attachment: #{inspect(reason)}"}
@@ -108,6 +126,25 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachment do
   def execute(_conn, _args) do
     {:error, "source_key, transaction_external_id, and document_id are required."}
   end
+
+  defp upload(%{provider: :qonto} = source, transaction_id, content, filename, content_type, _args),
+    do: Qonto.add_attachment(source, transaction_id, content, filename, content_type)
+
+  defp upload(%{provider: :mercury} = source, transaction_id, content, filename, content_type, args),
+    do:
+      Mercury.add_attachment(
+        source,
+        transaction_id,
+        content,
+        filename,
+        content_type,
+        args["attachment_type"] || "other"
+      )
+
+  defp upload(_source, _transaction_id, _content, _filename, _content_type, _args), do: {:error, :unsupported_provider}
+
+  defp attachment_id(%{"attachmentId" => id}), do: id
+  defp attachment_id(attachment), do: attachment["id"]
 
   defp download_document_content(%Document{storage_key: storage_key, original_filename: filename})
        when is_binary(storage_key) and storage_key != "" do

@@ -199,6 +199,42 @@ The same Wise source syncs each currency balance and Wise's activity feed into
 `list_finance_accounts` and `list_finance_transactions`. It needs the
 `finance:write` scope and is never mounted in Pip threads or workflows.
 
+Because it acts with Tuist's shared Wise token, only the people listed in the
+finance config's `payment_initiator_emails` (Marek and Pedro) may call it, and
+only over their own MCP connection. The Slack agent and workers are refused, and
+so is anyone else with `finance:write`. `finance_request_mercury_payment`
+follows the same rule.
+
+## Pay from Mercury
+
+`finance_request_mercury_payment` queues a USD payment from a Mercury account to
+a recipient already saved in Mercury, for example a capital contribution from
+Tuist Inc. to Tuist GmbH. It takes the recipient's name or ID, the amount, the
+payment method (ACH by default, or a domestic or international wire with a
+purpose) and the reference the recipient sees.
+
+Nothing moves until a teammate approves the payment in Mercury. Mercury never
+lets the person who created the API token approve its own requests, so the
+approver is always someone else. The tool never creates recipients: add a new
+recipient or changed bank details in Mercury after checking them through a
+channel you trust. Retrying the same request returns the same payment request.
+It needs the `finance:write` scope and is never mounted in Pip threads or
+workflows.
+
+## Annotate Mercury transactions
+
+`finance_update_mercury_transaction` sets a Mercury transaction's note and its
+custom category, for example to recategorize a SAFE wire filed as revenue. An
+unknown category name returns the organization's categories. Mercury's API
+cannot change the GL code its accounting integration syncs to Xero, so change
+that in Mercury. `finance_add_transaction_attachment` attaches a document from
+the library to a Mercury transaction as well as a Qonto one. Wise has no API
+for transaction attachments.
+
+Both write with a separate Mercury token, `MERCURY_WRITE_API_TOKEN`: a Custom
+token with the Send Money with Approval and Update Transactions scopes. The
+sync keeps its read-only token.
+
 ## Prepare and send Gmail drafts
 
 Choose **Allow Gmail drafts** in Settings → Connections to grant the separate

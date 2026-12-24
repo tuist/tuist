@@ -418,6 +418,9 @@ mercury_source =
         key: System.get_env("MERCURY_SOURCE_KEY") || "mercury",
         name: System.get_env("MERCURY_SOURCE_NAME") || "Mercury",
         api_token: api_token,
+        # A Custom token with the Send Money with Approval and Update Transactions
+        # scopes. The sync keeps using the read-only MERCURY_API_TOKEN.
+        write_api_token: System.get_env("MERCURY_WRITE_API_TOKEN"),
         base_url: System.get_env("MERCURY_API_BASE_URL")
       }
   end
@@ -525,6 +528,9 @@ config :atlas, :finance,
   sync_overlap_minutes: positive_integer_env.("ATLAS_FINANCE_SYNC_OVERLAP_MINUTES", 5),
   sales_slack_channel_id: System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID", "C072A0Z53B7"),
   internal_entity_names: finance_internal_entity_names,
+  # Only these people may draft Wise transfers or request Mercury payments,
+  # which act with shared bank tokens rather than the caller's own login.
+  payment_initiator_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
   sources: Enum.reject([qonto_source, mercury_source, wise_source], &is_nil/1)
 
 config :atlas, :granola,

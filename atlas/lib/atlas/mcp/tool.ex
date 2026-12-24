@@ -140,6 +140,25 @@ defmodule Atlas.MCP.Tool do
   defp requester_has_scope?(_conn, _scope), do: true
 
   @doc """
+  Ensure the caller is one of `emails`, calling over their own MCP connection.
+  For tools that act with a shared credential, such as a bank token, where a
+  role that an administrator can grant to anyone is too broad. The Slack agent
+  and workers act as a fixed operator rather than the person asking, so they
+  are refused whatever that account's email.
+  """
+  def authorize_named_caller(conn, emails, label) when is_list(emails) and is_binary(label) do
+    allowed = Enum.map(emails, &String.downcase/1)
+
+    with %User{email: email} when is_binary(email) <- current_user(conn),
+         true <- audit_interface(conn) == "mcp" and not shared_slack_session?(conn),
+         true <- String.downcase(email) in allowed do
+      :ok
+    else
+      _other -> {:error, "#{label} can only be used by #{Enum.join(emails, " and ")} over their own MCP connection."}
+    end
+  end
+
+  @doc """
   Ensure the caller holds the required scope. `scope` is a string like
   `"finance:write"`. `label` is used in error messages so a client sees which
   family of tools requested the permission.
