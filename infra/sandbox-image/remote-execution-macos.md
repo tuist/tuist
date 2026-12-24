@@ -38,7 +38,8 @@ apple_support's `wrapped_clang` refuses to run without them, so the executor
 does the same (`appleEnv`): `XCODE_VERSION_OVERRIDE` selects the installed
 `Xcode_<major>.<minor>[.<patch>].app` (`FAILED_PRECONDITION` when there is
 none), and `SDKROOT` is that Xcode's `<platform><version>.sdk`, or its
-unversioned `<platform>.sdk` when the version differs. `tuist-xcode-version`
+unversioned `<platform>.sdk` when the version differs, with symlinks resolved:
+`xcrun` and the compilers cache by the path they get. `tuist-xcode-version`
 wins over `XCODE_VERSION_OVERRIDE`, and so does a `DEVELOPER_DIR` or `SDKROOT`
 the action sets. The VM is chosen from `tuist-xcode-version` alone, so a build
 whose Xcode is not the VM's default sets both.
@@ -97,17 +98,21 @@ then, for every action:
    lock, from 700000. No UID is used twice in a VM's life, so nothing an
    earlier action left can belong to a later one. The UID has no user record,
    no supplementary groups and no sudo rights.
-3. Creates `/private/var/tuist-rbe/actions/<uid>` (mode 0700, owned by the
-   UID) for the input root and `TMPDIR`, and the UID's
+3. Creates `/private/var/tuist-rbe/actions/<n>` (mode 0700, owned by the
+   UID) for the input root and `TMPDIR`, where `n` is the lowest number no
+   running action holds (`takeSlot`, under a lock), and the UID's
    `/private/var/folders/<x>/<y>` directory (`DARWIN_USER_TEMP_DIR`'s parent),
    which compilers use for module caches. It copies `xcrun`'s lookup cache
    (`xcrun_db`) into that temp folder: a user without one makes `xcrun` run
    `xcodebuild -sdk macosx -version Path` before every tool, 1.4 to 1.8 s
    per action, and for a UID with no user record it sometimes never
-   returned. Root builds the cache once per VM and Xcode under
+   returned. Root builds the cache once per VM, Xcode and SDK under
    `/private/var/tuist-rbe/xcrun`, and only for an installed
    `/Applications/Xcode_*.app`: building it runs the Xcode's tools as root, so
    a `DEVELOPER_DIR` the action chose is never used for it.
+   A numbered directory is reused only after step 6 removed it. One that still
+   exists belonged to an executor that died, so the VM drains instead. For a
+   Swift compile it also fills the module cache (see "Swift module caches").
 4. Runs the command as the UID under `sandbox-exec` with a deny-by-default
    profile: it may execute from `/usr/bin`, `/bin`, `/usr/libexec`, the Xcode
    apps and its own directory; read the system, Xcode and its own
@@ -141,17 +146,43 @@ content is what their names say. Later actions of the VM, which are the same
 project's, hard-link their inputs from the store instead of reading the
 cache (`linkInputs`): the links are root's, mode 0644 or 0755, so an action
 can read but not change them, and it cannot list or open the store itself.
-An input whose stored blob has the other executable mode is downloaded
-rather than changing the mode under another action. The store stops growing
+An input whose stored blob has the other executable mode is copied, as the
+action's own file, rather than changing the mode under another action: Bazel
+asks for every generated file as executable, so most outputs of earlier
+actions take this path. The store stops growing
 16 GB short of a full disk and goes with the VM.
+
+### Swift module caches
+
+A Swift compile that imports Foundation builds about 50 SDK modules into its
+`-module-cache-path` first, 1 to 1.5 s, and takes 0.2 s when they are there.
+Bazel keeps that cache between local actions. Here an action must not get a
+cache another action wrote, because the compiler trusts the modules it finds.
+So before anything of the action runs, `seedSwiftModules` builds the modules
+itself and keeps a root-only copy in `/private/var/tuist-rbe/modules`, from
+which later actions start with a clone of their own.
+
+- The build runs as the action's UID under its profile, with a source file of
+  only `import` lines, for modules the installed Xcode's SDK provides and the
+  action's sources import. The action's command decides nothing else but the
+  flags on `swiftmodules.go`'s lists, which select a variant of a module.
+  None names a file, loads code or adds a search path. Keep it that way.
+- A flag that changes a module's key and is not on the lists only makes the
+  action build its own modules, as it would without a seed.
+- Clang records the cache's absolute path in every module and refuses it
+  elsewhere. That is why actions run in numbered directories and why copies
+  are kept per directory. The first compile of a kind in each directory builds
+  the modules, instead of the compiler doing it, so it costs about the same.
+- A cache that is already among the inputs, or behind a symlink, is left
+  alone.
 
 The executor process holds the CAS credential; the action cannot read it
 because it runs as another UID and its profile denies reading other
 processes. Its result names the action's UID, which the server logs with the
 VM, the action digest and the Bazel invocation
 (`remote execution: macOS action usage`), so that a file or process found in
-a VM can be traced to its action. `darwin_test.go` and
-`darwin_regression_test.go` are the acceptance tests for this list: run them
+a VM can be traced to its action. `darwin_test.go`,
+`darwin_regression_test.go` and `modules_darwin_test.go` are the acceptance tests for this list: run them
 as root in a disposable macOS VM with Xcode
 (`sudo TUIST_RBE_DARWIN_ACCEPTANCE=1 ./executor.test`). Run the same probes as
 a bare UID without the profile when changing it, to confirm each probe can
