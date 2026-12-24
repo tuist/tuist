@@ -80,13 +80,15 @@ defmodule Tuist.Sandboxes.Archives do
   objects and delayed reclamation, but concurrent writers can still consume
   space after admission.
 
-  Upload pressure and the periodic pass queue `offload_oldest/2`: completed
+  Upload pressure and the periodic pass queue `offload_oldest/3`: completed
   Orb and snapshot archives move to account storage oldest `archived_at`
   first, across accounts, until enough bytes have been selected to relieve
   budget or measured-space pressure. Each pass copies at most ten objects,
   streaming to a fresh key under the same prefix and rereading the destination
   to verify its size and SHA-256 before atomically changing `archive_key` and
   `archive_store`. Failed or interrupted copies never replace the source.
+  A pass starts no copy after its first once twelve minutes have passed and
+  snoozes to continue, so it ends inside the worker's timeout.
   Durable cleanup jobs are scheduled before copying and with publication;
   unreferenced copies are deleted after two hours, longer than existing
   signed restore URLs and restore timeouts. Retiring rack copies still count
@@ -95,11 +97,13 @@ defmodule Tuist.Sandboxes.Archives do
   unknown capacity alone never triggers offloading. This moves data, not its
   retention deadline: no Orb archive expiry or account-storage cap is added.
 
-  The same pass moves a persistent sandbox's archive to account storage once
-  it has slept untouched for seven days, whatever the store's pressure:
-  persistent archives are never deleted, so the rack keeps only the ones in
-  use, and the ones nobody wakes go where copies are redundant. A wake and
-  the next sleep write a new archive to the rack again.
+  The same pass moves any sandbox's archive to account storage once it has
+  slept untouched for seven days, whatever the store's pressure: the rack is
+  a fast path for recently archived sandboxes, so it keeps only those, and
+  the ones nobody wakes go where copies are redundant (Marek's decision,
+  2026-12-24: 11 archives of November stayed in the rack while the store sat
+  under its budget). A wake and the next sleep write a new archive to the
+  rack again.
   """
   import Ecto.Query
 
@@ -157,9 +161,15 @@ defmodule Tuist.Sandboxes.Archives do
   @min_part_size 32 * @mib
   @max_parts 2000
   @per_run 10
-  # How long a persistent sandbox's archive sleeps untouched in an in-rack
-  # store before it moves to account storage (`offload_oldest/2`).
-  @persistent_cold_after_days 7
+  # How long a sandbox's archive sleeps untouched in an in-rack store before
+  # it moves to account storage (`offload_oldest/3`).
+  @cold_after_days 7
+  # An offload job starts no copy after this, except its first. A copy and
+  # its verification took about 5.5 minutes for a 6 GiB archive (production,
+  # 2026-12-23), so the largest rack archive (15.4 GiB) needs about 14: the
+  # job ends inside Lifeline's 30-minute rescue and the worker's 31-minute
+  # timeout, which killed batches of ten copies mid-transfer.
+  @offload_window_ms to_timeout(minute: 12)
   # Fixed and bounded: retry real failures within minutes without a tight loop.
   @retry_after_minutes 5
   @interrupted_reasons [:not_connected, :node_disconnected, :timeout]
@@ -2213,15 +2223,19 @@ defmodule Tuist.Sandboxes.Archives do
   to their accounts' storage. Runs outside upload/placement locks. Each copy is
   streamed and verified against the recorded size and SHA-256 before switching
   the row. Old signed URLs remain usable during the deferred source cleanup.
+
+  No copy starts once a copy has finished past `deadline` (monotonic
+  milliseconds, twelve minutes from the call by default); the pass then
+  snoozes so the job continues in a fresh attempt.
   """
-  def offload_oldest(store, max_bytes) do
+  def offload_oldest(store, max_bytes, deadline \\ System.monotonic_time(:millisecond) + @offload_window_ms) do
     result =
       :global.trans(
         {{__MODULE__, :offload, store}, self()},
         fn ->
           case Map.fetch(stores(), store) do
             {:ok, {config, _target}} ->
-              if accepting?(config), do: offload_needed(store, config, max_bytes), else: :ok
+              if accepting?(config), do: offload_needed(store, config, max_bytes, deadline), else: :ok
 
             :error ->
               :ok
@@ -2236,9 +2250,9 @@ defmodule Tuist.Sandboxes.Archives do
 
   @doc """
   Moves one archived sandbox's in-rack archive to its account's storage the
-  way `offload_oldest/2` does, for an operator moving archives one at a time.
+  way `offload_oldest/3` does, for an operator moving archives one at a time.
   It also takes archives under a retired store's ID (a RustFS alias), which
-  `offload_oldest/2` never selects because that ID takes no placements. The
+  `offload_oldest/3` never selects because that ID takes no placements. The
   copy is verified against the recorded size and SHA-256 before the row
   switches, and the rack copy is deleted only after the grace period.
   """
@@ -2256,37 +2270,40 @@ defmodule Tuist.Sandboxes.Archives do
     end
   end
 
-  defp offload_needed(store, config, max_bytes) do
-    with :ok <- offload_cold(store), do: offload_pressured(store, config, max_bytes)
+  defp offload_needed(store, config, max_bytes, deadline) do
+    with :ok <- offload_cold(store, deadline), do: offload_pressured(store, config, max_bytes, deadline)
   end
 
-  # A persistent sandbox's archive stays in the rack while it is in use,
-  # since every sleep after a wake writes a new archive there. Once one has
-  # slept untouched for `@persistent_cold_after_days`, it moves to account
-  # storage, whatever the store's pressure: kept forever, it would otherwise
-  # hold the rack's budget, and account storage keeps redundant copies.
-  defp offload_cold(store) do
-    candidates = cold_persistent_archives(store)
+  # A sandbox's archive stays in the rack while it is recent, since a wake
+  # and the next sleep write a new archive there. Once one has slept
+  # untouched for `@cold_after_days`, it moves to account storage, whatever
+  # the store's pressure: the rack only speeds up recently archived
+  # sandboxes, and account storage keeps redundant copies.
+  defp offload_cold(store, deadline) do
+    candidates = cold_archives(store)
 
     candidates
     |> Enum.reduce_while(:ok, fn subject, :ok ->
       case offload(subject) do
         {:error, _reason} = error -> {:halt, error}
-        _offloaded_or_skipped -> {:cont, :ok}
+        _offloaded_or_skipped -> if past?(deadline), do: {:halt, :deadline}, else: {:cont, :ok}
       end
     end)
     |> case do
+      :deadline -> {:snooze, 1}
       :ok when length(candidates) == @per_run -> {:snooze, 60}
       result -> result
     end
   end
 
-  defp cold_persistent_archives(store) do
-    cold_before = DateTime.add(DateTime.utc_now(), -@persistent_cold_after_days, :day)
+  defp past?(deadline), do: System.monotonic_time(:millisecond) >= deadline
+
+  defp cold_archives(store) do
+    cold_before = DateTime.add(DateTime.utc_now(), -@cold_after_days, :day)
 
     Repo.all(
       from s in Sandbox,
-        where: s.persistent and s.state == :archived and s.archive_store in ^store_ids(store),
+        where: s.state == :archived and s.archive_store in ^store_ids(store),
         where: s.archived_at < ^cold_before and is_nil(s.archive_upload_id),
         where: not is_nil(s.archive_key) and s.archive_bytes > 0 and not is_nil(s.archive_sha256),
         order_by: [asc: s.archived_at, asc: s.id],
@@ -2294,7 +2311,7 @@ defmodule Tuist.Sandboxes.Archives do
     )
   end
 
-  defp offload_pressured(store, config, max_bytes) do
+  defp offload_pressured(store, config, max_bytes, deadline) do
     budget = Map.get(config, "archive_budget_bytes", @default_archive_budget_bytes)
     budget_deficit = max(0, routed_bytes(store) - budget + 1)
 
@@ -2306,31 +2323,33 @@ defmodule Tuist.Sandboxes.Archives do
 
     needed = max(budget_deficit, space_deficit)
 
-    if needed > 0, do: offload_batch(store, needed), else: :ok
+    if needed > 0, do: offload_batch(store, needed, deadline), else: :ok
   end
 
-  defp offload_batch(store, needed) do
+  defp offload_batch(store, needed, deadline) do
     candidates = offload_candidates(store)
 
     candidates
     |> Enum.reduce_while(needed, fn subject, remaining ->
       case offload(subject) do
-        :ok ->
-          remaining = remaining - subject.archive_bytes
-          if remaining <= 0, do: {:halt, :ok}, else: {:cont, remaining}
-
-        {:ok, :skipped} ->
-          {:cont, remaining}
-
-        {:error, _reason} = error ->
-          {:halt, error}
+        :ok -> next_offload(remaining - subject.archive_bytes, deadline)
+        # A skip can follow a whole copy whose publication lost a race.
+        {:ok, :skipped} -> next_offload(remaining, deadline)
+        {:error, _reason} = error -> {:halt, error}
       end
     end)
     |> case do
+      :deadline -> {:snooze, 1}
       remaining when is_integer(remaining) and length(candidates) == @per_run -> {:snooze, 60}
       remaining when is_integer(remaining) -> :ok
       result -> result
     end
+  end
+
+  defp next_offload(remaining, _deadline) when remaining <= 0, do: {:halt, :ok}
+
+  defp next_offload(remaining, deadline) do
+    if past?(deadline), do: {:halt, :deadline}, else: {:cont, remaining}
   end
 
   defp offload_candidates(store) do

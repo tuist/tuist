@@ -1093,7 +1093,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   and disk snapshot archives across all accounts, including restored objects
   awaiting deletion, leaving room for shard artifacts; uploads can cross it.
   There is no per-account archive limit. Account-storage archives have no cap.
-  Budget or measured physical-space pressure offloads completed Orb and snapshot archives oldest `archived_at` first to account storage. Verify the destination size and SHA-256 before switching the recorded key/store; retain the old copy for two hours for signed restores, with durable cleanup jobs. Preserve direct-to-account fallback until rack capacity is actually available. No Orb archive expiry is added. There is no count of paused Orbs per account.
+  Budget or measured physical-space pressure offloads completed Orb and snapshot archives oldest `archived_at` first to account storage, and any sandbox's archive leaves the rack once it has slept seven days, whatever the pressure: the rack only speeds up recently archived sandboxes (Marek, 2026-12-24). An offload job starts no copy after its first once 12 minutes have passed and snoozes, so it ends inside Lifeline's 30-minute rescue and its own 31-minute timeout (a copy of the largest rack archive takes about 14 minutes). Verify the destination size and SHA-256 before switching the recorded key/store; retain the old copy for two hours for signed restores, with durable cleanup jobs. Preserve direct-to-account fallback until rack capacity is actually available. No Orb archive expiry is added. There is no count of paused Orbs per account.
   `Tuist.Sandboxes.Workers.ArchiveSandboxesWorker` (every minute) runs
   `Archives.run/0`, which also queues the oldest idle Orb on each node above
   `Environment.sandbox_archive_disk_high_water_percent/0` (default 85% of
@@ -1313,9 +1313,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   jail, and under disk pressure or `make_node_room/1`. That is the disk
   answer: a sleeping one holds no node's budget beyond its pause window, and
   the pressure sweep moves it sooner on a tight node. Its archive goes to the
-  in-rack store like any other, and `Archives.offload_oldest/2` moves one
+  in-rack store like any other, and `Archives.offload_oldest/3` moves one
   that slept seven days without waking to account storage (Tigris) whatever
-  the pressure, so the rack holds only persistent archives in use.
+  the pressure, as it does every sandbox's archive.
   Retention skips it while paused or archived, never while errored, unless
   its creator set `retention_days` (`list_persistent_past_retention/1`).
   `pause_long_running/0` caps it at 24 hours of continuous running like an

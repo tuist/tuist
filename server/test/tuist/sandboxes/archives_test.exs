@@ -2891,30 +2891,53 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert length(all_enqueued(worker: DeleteArchiveCopyWorker)) == 4
     end
 
-    test "moves a persistent sandbox's archive untouched for a week to account storage without pressure", %{
+    test "moves any sandbox's archive untouched for a week to account storage without pressure", %{
       account: account
     } do
-      cold =
+      cold_orb = archived_orb(account, copy_metadata(account, "cold") ++ [archived_at: hours_ago(13 * 24)])
+
+      cold_persistent =
         archived_orb(
           account,
           copy_metadata(account, "cold") ++ [amp_orb_id: nil, persistent: true, archived_at: hours_ago(8 * 24)]
         )
 
-      # A persistent archive asleep under a week and a task sandbox's of any
-      # age stay in the rack while the store has room.
+      # Archives asleep under a week stay in the rack while the store has room.
       warm =
-        archived_orb(
-          account,
-          copy_metadata(account, "warm") ++ [amp_orb_id: nil, persistent: true, archived_at: hours_ago(6 * 24)]
-        )
+        for {orb_id, persistent} <- [{"warm", false}, {nil, true}] do
+          archived_orb(
+            account,
+            copy_metadata(account, "warm") ++
+              [amp_orb_id: orb_id, persistent: persistent, archived_at: hours_ago(6 * 24)]
+          )
+        end
 
-      task = archived_orb(account, copy_metadata(account, "task") ++ [archived_at: hours_ago(13 * 24)])
       copy_storage(["cold"])
 
+      # Past its deadline a job finishes the copy it started, oldest first,
+      # and snoozes instead of starting the next.
+      assert {:snooze, 1} = Archives.offload_oldest("gra-v1", 0, System.monotonic_time(:millisecond) - 1)
+      assert Repo.reload!(cold_orb).archive_store == nil
+      assert Repo.reload!(cold_persistent).archive_store == "gra-v1"
+
       assert :ok = perform_job(OffloadArchivesWorker, %{store: "gra-v1", max_bytes: 0})
-      assert Repo.reload!(cold).archive_store == nil
-      assert Repo.reload!(warm).archive_store == "gra-v1"
-      assert Repo.reload!(task).archive_store == "gra-v1"
+      assert Repo.reload!(cold_persistent).archive_store == nil
+      for sandbox <- warm, do: assert(Repo.reload!(sandbox).archive_store == "gra-v1")
+    end
+
+    test "a pressured job past its deadline snoozes after the copy it started", %{account: account} do
+      store = Map.put(@store, "archive_budget_bytes", 1)
+      stub(Environment, :shard_storage_targets, fn -> %{"gra-v1" => store} end)
+      oldest = archived_orb(account, copy_metadata(account, "data") ++ [archived_at: hours_ago(9)])
+      newer = archived_orb(account, copy_metadata(account, "data") ++ [amp_orb_id: "newer", archived_at: hours_ago(8)])
+      copy_storage(["data"])
+
+      assert {:snooze, 1} = Archives.offload_oldest("gra-v1", 0, System.monotonic_time(:millisecond) - 1)
+      assert Repo.reload!(oldest).archive_store == nil
+      assert Repo.reload!(newer).archive_store == "gra-v1"
+
+      assert :ok = perform_job(OffloadArchivesWorker, %{store: "gra-v1", max_bytes: 0})
+      assert Repo.reload!(newer).archive_store == nil
     end
 
     test "physical pressure offloads only enough old data, counting pending reclamation", %{account: account} do
