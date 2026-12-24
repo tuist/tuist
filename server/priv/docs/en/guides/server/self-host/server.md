@@ -42,6 +42,17 @@ Email is not required for enrollment, sign-in, recovery-code use, or disabling M
 
 Run the separate additive `user_mfa`/`users_tokens.mfa_verified_at` migration before the new binary. The TOTP secret uses the existing Vault encryption key; preserve that key and its backups. Complete the upgrade of **all authentication-serving replicas before allowing MFA enrollment**. Older binaries can bypass native MFA, so they are not a policy-compatible rollback target after enrollment. Dropping the MFA schema destroys enrollment and recovery state; stop readers first and retain an encrypted backup. Mixed-version schema compatibility is not evidence that either MFA or browser-session controls are enforced.
 
+## Personal accounts become organizations {#personal-accounts-become-organizations}
+
+The `ConvertPersonalAccountsToOrganizations` migration turns every personal account into an organization that its person administers. Account handles, projects, tokens and storage stay the same. The migration saves its progress after every 100 accounts, so if it stops, running it again continues from there.
+
+Servers from before this change don't protect the person behind a converted account: deleting the organization can delete the person's account with it. Migrations run before the new servers start, so an ordinary rolling upgrade would leave old servers running against converted accounts. If your current version still creates personal accounts at sign-up, stop every server replica and background worker before you run the migration, and start only the new version afterwards.
+
+> [!WARNING]
+> **There is no way back to an older version**
+>
+> The migration can't be undone. Back up the database first, and don't roll back to a version from before this change.
+
 ## OAuth upgrade and rollback boundary {#oauth-upgrade-and-rollback-boundary}
 
 The OAuth entity-cache removal requires a staged upgrade for existing installations. Before deploying a version that stops OAuth cache invalidations, first deploy the authoritative-reading compatibility release from [#14040](https://github.com/tuist/tuist/pull/14040) to **every OAuth reader and writer**. This compatibility stage first appears in the **1.355** release line: `ghcr.io/tuist/tuist:1.355.0-rc.1` contains it; production deployments should use a stable `1.355.x` release once promoted. Installations on 1.354 or earlier must complete this stage before upgrading to a later release containing the removal. Keep the 1.355 line compatibility-only: do not backport the invalidation removal into it.
