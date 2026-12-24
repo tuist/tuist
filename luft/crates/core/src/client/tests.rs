@@ -4628,6 +4628,53 @@ fn palette_searches_the_stored_inbox_plugins_and_lounges_of_the_selected_account
         assert_eq!(personal["data"]["items"], json!([]));
     }
 }
+/// A plugin's logic may take seconds, and its screen may ask for a lot.
+#[test]
+fn a_slow_plugin_does_not_hold_up_the_app_and_its_answer_stays_with_its_account() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
+    struct Slow(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl Host for Slow {
+        fn perform(&mut self, _: Value) -> std::result::Result<Value, String> {
+            self.0.send(()).unwrap();
+            self.1.recv().unwrap();
+            Ok(json!({"status":200,"body":json!({"result":"private"}).to_string()}))
+        }
+    }
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let first = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let client = Arc::new(Mutex::new(c));
+    let ((entered, waiting), (release, released)) = (mpsc::channel(), mpsc::channel());
+    let running = client.clone();
+    let act = std::thread::spawn(move || {
+        let args = json!({"id":"crm","action":"slow","input":{},"if_generation":generation});
+        crate::bridge::dispatch(
+            &running,
+            &json!({"operation":"plugin_act","args":args}).to_string(),
+            &mut Slow(entered, released),
+        )
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    let free = client
+        .try_lock()
+        .map(|mut client| call(&mut client, &mut h, "switch_profile", json!({"id":first})));
+    release.send(()).unwrap();
+    let answer: Value = serde_json::from_str(&act.join().unwrap()).unwrap();
+    assert!(
+        free.expect("the plugin held the client")
+            .get("error")
+            .is_none()
+    );
+    assert_eq!(
+        answer["error"],
+        "The account changed. Open the plugin again."
+    );
+    assert!(answer["data"].is_null());
+}
 #[test]
 fn a_refreshed_first_page_keeps_the_pages_loaded_after_it() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());

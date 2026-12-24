@@ -50,6 +50,15 @@ pub(crate) fn dispatch(client: &Mutex<MobileClient>, input: &str, host: &mut dyn
         });
         return locked(client).prefetch_response(warmed);
     }
+    let plugin = locked(client).prepare_plugin(input, host);
+    if let Some(call) = plugin {
+        let call = match call {
+            Ok(call) => call,
+            Err(error) => return locked(client).read_error(error),
+        };
+        let result = call.execute(host);
+        return locked(client).finish_plugin(call, result, host);
+    }
     let read = {
         let mut client = locked(client);
         match client.prepare_read(input, host) {
@@ -58,7 +67,7 @@ pub(crate) fn dispatch(client: &Mutex<MobileClient>, input: &str, host: &mut dyn
             None => return client.call(input, host),
         }
     };
-    // Only immutable, authenticated GETs leave the lock. Session changes and
+    // Only immutable, authenticated GETs and plugin calls leave the lock. Session changes and
     // store writes are checked/serialized again when their responses arrive.
     let result = read.execute(host);
     locked(client).finish_read(read, result, host)
