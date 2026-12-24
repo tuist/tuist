@@ -1,5 +1,11 @@
 defmodule Tuist.Sandboxes.CapacityTest do
-  use TuistTestSupport.Cases.DataCase, async: true
+  # Synchronous because admissions here are bounded by wall time (the
+  # 300 ms growth wait in config/test.exs and the elapsed-time assertions).
+  # Mimic copies a module inside its one server the first time a test stubs
+  # it, and every stubbed call in the VM waits meanwhile: an async
+  # `SimulatorLiveTest` first stubbing `Tuist.Sandboxes` and
+  # `Tuist.Environment` stalled these resumes by 0.8 to 1.5 s.
+  use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
   import TuistTestSupport.Fixtures.SandboxesFixtures
