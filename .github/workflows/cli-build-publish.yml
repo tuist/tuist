@@ -179,6 +179,9 @@ jobs:
       - name: Resolve dependencies
         run: |
           log="$RUNNER_TEMP/swiftpm-resolve.log"
+          # The job container does not own the checkout, so git refuses to run
+          # in it; keep a copy of the committed pins to restore on retry.
+          cp Package.resolved "$RUNNER_TEMP/Package.resolved"
           for attempt in 1 2 3; do
             { status=0; swift package resolve --replace-scm-with-registry 2>&1 || status=$?; echo "$status" > "$log.status"; } | tee "$log"
             if [ "$(cat "$log.status")" -eq 0 ] && ! grep -q "failed querying registry identity" "$log"; then
@@ -194,7 +197,7 @@ jobs:
             # The failed attempt rewrote the timed-out pins to source control.
             # Without the committed pins, the next attempt reuses them, never
             # queries the registry, and passes the check above.
-            git checkout -- Package.resolved
+            cp "$RUNNER_TEMP/Package.resolved" Package.resolved
             ACCOUNT_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
             for dir in \
               "${BUILD_PATH:-.build}" \
