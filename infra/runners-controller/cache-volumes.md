@@ -187,8 +187,8 @@ run; an elevation cannot do this once the write-tier fence denies:
 gh workflow run cluster-maintenance.yml -f environment=<env> -f action=runner-cache-grow -f node=<node>
 ```
 
-It takes the size from the live DaemonSet and the provisioning script's lock,
-checks that the mount is this backing file, and refuses a grow that would leave
+It takes the size from the chart values on `main`, refuses to run while the live
+DaemonSet has another path or size, takes the provisioning script's lock, checks that the mount is this backing file, and refuses a grow that would leave
 less than 22.5% of `/data` free (the host's peak use outside the cache plus
 kubelet's 15% margin; 200 GB on the 889 GB production hosts). The run prints
 `data blocks changed from … to …` followed by the cache's and `/data`'s size
