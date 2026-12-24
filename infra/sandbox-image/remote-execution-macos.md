@@ -71,11 +71,12 @@ like it keeps operations only in memory. Its VMs:
 - Stay warm between builds: retire after `TUIST_REMOTE_EXECUTION_MACOS_IDLE_SECONDS`
   idle with nothing queued for them (30 to 3600, default 600), or after 15
   seconds idle once CI has reserved their Mac (`MacosCapacity.ci_reserved?/1`),
-  so CI gets its host back. They also retire after an hour, after 1,000
-  actions, or once an executor fails or asks to drain. A warm VM keeps its
-  share of the account's limits while it waits. A retired
-  VM is deleted and its row removed, which frees the account's limits and
-  the Mac's slot.
+  so CI gets its host back, or once another project or Xcode of the account
+  cannot get a VM (`yield_idle/1`; the one idle longest goes). They also
+  retire after an hour, after 1,000 actions, or once an executor fails or
+  asks to drain. A warm VM keeps its share of the account's limits while it
+  waits. A retired VM is deleted and its row removed, which frees the
+  account's limits and the Mac's slot.
 - Can wait minutes for a slot another execution VM just freed. If CI keeps a
   warm runner there, one boots into the slot, and the grant hides it until it
   has polled for `preemptionGrace` (2 minutes, `nativeSandboxRoom` in the

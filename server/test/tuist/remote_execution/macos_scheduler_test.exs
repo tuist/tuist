@@ -219,6 +219,22 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     assert message =~ "Xcode 26.4 is not available"
   end
 
+  test "a project at the account's limits gets the room of the VM idle longest", %{project: project} do
+    stub_node()
+    stub(Tuist.Environment, :remote_execution_macos_idle_seconds, fn -> 1 end)
+    other = project_fixture(account: project.account)
+
+    assert {:ok, %{done: true, sandbox_id: first}} = submit(project, %{})
+    assert {:ok, %{done: true, sandbox_id: second}} = submit(project, %{"xcode_version" => "27.3"})
+    Process.sleep(1_100)
+
+    # Well before the 15 s after which a preparation would be tried again.
+    assert {:ok, %{done: true, code: 0, sandbox_id: third}} = submit(other, %{}, wait: 3_000)
+    refute third in [first, second]
+    assert_received {:node, "delete", %{sandbox_id: ^first}}
+    refute_received {:node, "delete", %{sandbox_id: ^second}}
+  end
+
   test "macOS actions need the account's flag", %{project: project} do
     stub(FeatureFlags, :macos_remote_execution_enabled?, fn _ -> false end)
     reject(&Nodes.call/4)

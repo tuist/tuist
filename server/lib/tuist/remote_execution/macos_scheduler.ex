@@ -38,7 +38,9 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   @tasks Tuist.RemoteExecution.Tasks
   @slot_memory_gb 4
   # An idle VM gives its Mac back this soon once CI has reserved the host.
-  @ci_yield_ms 15_000
+  # How long a VM must be idle before CI or another of the account's projects
+  # gets its room.
+  @yield_ms 15_000
   @max_age_ms 3_600_000
   @max_actions 1_000
   # Enough to widen within a build: a VM boots in about 20 s, so two at a time
@@ -469,14 +471,21 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
         %{state | prepare_after: now_ms() + @prepare_backoff_ms}
         |> put_vm(%{id: sandbox.id, key: key, sandbox: sandbox, state: :retiring, busy: 0, actions: 0, slot_ms: 0})
         |> destroy(sandbox.id)
+        |> yield_idle()
 
       # At the account's limits: the queue waits for one of its VMs to retire.
       _busy_or_crashed ->
-        %{state | prepare_after: now_ms() + @prepare_backoff_ms}
+        yield_idle(%{state | prepare_after: now_ms() + @prepare_backoff_ms})
     end
   end
 
-  defp handle_task({:destroy, vm_id}, :ok, state), do: dispatch(%{state | vms: Map.delete(state.vms, vm_id)})
+  # A VM that ran leaves room for the next one, so nothing waits out the
+  # backoff. The row of a failed preparation leaves none.
+  defp handle_task({:destroy, vm_id}, :ok, state) do
+    {vm, vms} = Map.pop(state.vms, vm_id)
+    state = %{state | vms: vms}
+    dispatch(if is_map_key(vm || %{}, :started_mono), do: %{state | prepare_after: now_ms()}, else: state)
+  end
 
   defp handle_task({:destroy, vm_id}, _error, state) do
     Process.send_after(self(), {:destroy, vm_id}, @destroy_retry_ms)
@@ -529,7 +538,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   # rarely waits for a boot or for a retired VM's room on the Mac; CI, which
   # shares the Macs, gets an idle VM's host back within seconds.
   defp retire_idle(state, now) do
-    waiting = MapSet.new(state.queue, &vm_key(Map.fetch!(state.ops, &1)))
+    waiting = waiting_keys(state)
     retention_ms = Environment.remote_execution_macos_idle_seconds() * 1000
 
     Enum.reduce(Map.values(state.vms), state, fn vm, state ->
@@ -546,8 +555,32 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
 
     not MapSet.member?(waiting, vm.key) and
       (idle_ms >= retention_ms or
-         (idle_ms >= min(retention_ms, @ci_yield_ms) and MacosCapacity.ci_reserved?(vm.sandbox.node_name)))
+         (idle_ms >= min(retention_ms, @yield_ms) and MacosCapacity.ci_reserved?(vm.sandbox.node_name)))
   end
+
+  # No VM could be prepared, at the account's limits or on a full fleet, so
+  # the VM nothing waits for that has been idle longest gives up its room.
+  # Without this a project waits out the retention of another one's VMs.
+  defp yield_idle(%{queue: []} = state), do: state
+
+  defp yield_idle(state) do
+    waiting = waiting_keys(state)
+    idle_ms = min(Environment.remote_execution_macos_idle_seconds() * 1000, @yield_ms)
+    now = now_ms()
+
+    state.vms
+    |> Map.values()
+    |> Enum.filter(
+      &(&1.state == :ready and &1.busy == 0 and now - &1.idle_since >= idle_ms and not MapSet.member?(waiting, &1.key))
+    )
+    |> Enum.min_by(& &1.idle_since, fn -> nil end)
+    |> case do
+      nil -> state
+      vm -> retire(state, vm)
+    end
+  end
+
+  defp waiting_keys(state), do: MapSet.new(state.queue, &vm_key(Map.fetch!(state.ops, &1)))
 
   # The VM's time, for pricing: how long it lived and how many slot-seconds
   # its actions held.
