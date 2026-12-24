@@ -10,6 +10,8 @@ defmodule Tuist.Authorization.Checks do
   alias Tuist.Authorization.Access
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.VCS
 
   @doc """
   Whether the subject is a user whose access to the object's account holds the
@@ -110,6 +112,48 @@ defmodule Tuist.Authorization.Checks do
   def scopes_permit(_, _, _) do
     false
   end
+
+  @doc """
+  Like `scopes_permit/3`, for a scope someone must have granted on purpose. The
+  token must name it, not hold a group such as `ci` that expands to it, and must
+  be a stored account token or one a user authorized. A token issued by an
+  exchange (CI, agents, sandbox commands) never qualifies, whatever it names:
+  narrowing one can replace `ci` with the scopes it expands to. Nor does the
+  token Tuist stores for a remote build, which runs code nobody has reviewed.
+  """
+  def scopes_granted(%AuthenticatedAccount{token_id: nil, issued_by: nil}, _object, _scope), do: false
+
+  def scopes_granted(%AuthenticatedAccount{scopes: scopes} = subject, object, scope) do
+    scope in scopes and scopes_permit(subject, object, scope) and
+      is_nil(RemoteBuilds.preview_upload(subject))
+  end
+
+  def scopes_granted(_, _, _), do: false
+
+  @doc """
+  Whether the token was exchanged for a GitHub Actions run of the default
+  branch of the project's connected repository, so its workflow is the one on
+  that branch.
+
+  The ref alone doesn't tell: `pull_request_target`, `workflow_run`, comment and
+  merged pull request events also run with the default branch as their ref, and
+  can act on what a pull request supplies. The default branch is GitHub's
+  answer, not `project.default_branch`, which can name a branch the repository
+  lacks and anyone who can push could create. Refused when GitHub can't answer.
+  """
+  def default_branch_run(
+        %AuthenticatedAccount{
+          token_id: nil,
+          issued_by: nil,
+          github_run: %{"event_name" => event, "ref" => "refs/heads/" <> branch, "repository_id" => repository_id}
+        },
+        %Project{} = project
+      )
+      when event in ["push", "schedule", "workflow_dispatch"] do
+    VCS.github_default_branch(project, repository_id) == {:ok, branch}
+  end
+
+  def default_branch_run(_, _), do: false
 
   def cache_write_policy_permits_subject(%User{}, resource) do
     cache_write_policy_permits_members?(resource)

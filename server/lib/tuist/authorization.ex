@@ -835,6 +835,24 @@ defmodule Tuist.Authorization do
       desc("Allows an account token with project:tests:write scope to update tests data.")
       allow([:authenticated_as_account, scopes_permit: "project:tests:write"])
     end
+
+    # Muting, skipping or flagging a test case can take it out of every CI gate.
+    action :quarantine do
+      desc("Allows members of a project to quarantine its test cases.")
+      allow([:authenticated_as_user, permits: "project:tests:write"])
+
+      desc(
+        "Allows an account token granted project:tests:write by name to quarantine test cases. The ci preset is not enough: any branch's workflow can hold it."
+      )
+
+      allow([:authenticated_as_account, scopes_granted: "project:tests:write"])
+
+      desc(
+        "Allows a token exchanged for a GitHub Actions run of the project's repository on its default branch to quarantine test cases."
+      )
+
+      allow([:authenticated_as_account, {:scopes_permit, "project:tests:write"}, :default_branch_run])
+    end
   end
 
   object :build do

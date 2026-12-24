@@ -6,6 +6,7 @@ defmodule TuistWeb.API.TestCasesController do
   alias Tuist.Tests
   alias Tuist.Tests.Analytics
   alias Tuist.Tests.LegacySuiteIdentity
+  alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.PaginationMetadata
@@ -19,7 +20,7 @@ defmodule TuistWeb.API.TestCasesController do
   )
 
   plug(TuistWeb.Plugs.LoaderPlug)
-  plug(TuistWeb.API.Authorization.AuthorizationPlug, :test)
+  plug(AuthorizationPlug, :test)
 
   @valid_states ["enabled", "muted", "skipped"]
 
@@ -438,9 +439,13 @@ defmodule TuistWeb.API.TestCasesController do
     case Tests.get_test_case_by_id(test_case_id) do
       {:ok, test_case} ->
         if test_case.project_id == selected_project.id do
+          subject = Authentication.authenticated_subject(conn)
           actor_id = Authentication.authenticated_subject_account(conn).id
+          credential = Tuist.Authentication.credential_label(subject)
 
-          credential = conn |> Authentication.authenticated_subject() |> Tuist.Authentication.credential_label()
+          Tests.log_quarantine_refusal(subject, selected_project, attrs, fn ->
+            AuthorizationPlug.authorize(subject, :quarantine, selected_project, :test)
+          end)
 
           case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id, credential: credential) do
             {:ok, updated_test_case} ->

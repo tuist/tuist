@@ -89,7 +89,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
            @authorization_category,
            "Test case not found: #{test_case_id}"
          ) do
-      {:ok, _test_case, _project} -> apply_update(conn, test_case_id, attrs)
+      {:ok, _test_case, project} -> apply_update(conn, project, test_case_id, attrs)
       {:error, message} -> EMCP.Tool.error(message)
     end
   end
@@ -104,7 +104,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
              @authorization_category
            ),
          {:ok, test_case} <- find_test_case_by_name(project.id, module_name, suite_name, name) do
-      apply_update(conn, test_case.id, attrs)
+      apply_update(conn, project, test_case.id, attrs)
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
@@ -114,9 +114,13 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
     EMCP.Tool.error("Provide either test_case_id, or identifier with account_handle and project_handle.")
   end
 
-  defp apply_update(conn, test_case_id, attrs) do
+  defp apply_update(conn, project, test_case_id, attrs) do
     subject = Authorization.authenticated_subject(conn.assigns)
     credential = Tuist.Authentication.credential_label(subject)
+
+    Tests.log_quarantine_refusal(subject, project, attrs, fn ->
+      Authorization.authorize_request(conn.assigns, :quarantine, project, @authorization_category)
+    end)
 
     case Tests.update_test_case(test_case_id, attrs, actor_id: subject_account_id(subject), credential: credential) do
       {:ok, updated} -> MCPTool.json_response(reply_payload(updated), __MODULE__)

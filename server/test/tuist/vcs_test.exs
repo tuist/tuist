@@ -5197,6 +5197,41 @@ defmodule Tuist.VCSTest do
     end
   end
 
+  describe "github_default_branch/2" do
+    test "caches GitHub's answer per repository ID, and never a failure" do
+      project = ProjectsFixtures.project_fixture(vcs_connection: [repository_full_handle: "acme/app"])
+
+      expect(Client, :get_repository, fn _installation, "acme/app" -> {:error, :unavailable} end)
+      assert VCS.github_default_branch(project, "42") == {:error, :unavailable}
+
+      expect(Client, :get_repository, 2, fn _installation, "acme/app" ->
+        {:ok, %{"id" => 42, "default_branch" => "trunk"}}
+      end)
+
+      assert VCS.github_default_branch(project, "42") == {:ok, "trunk"}
+      assert VCS.github_default_branch(project, "42") == {:ok, "trunk"}
+      assert VCS.github_default_branch(project, "43") == {:error, :unavailable}
+    end
+
+    test "answers only for a github.com connection" do
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      {:ok, _installation} =
+        VCS.create_github_app_installation(%{
+          account_id: account.id,
+          installation_id: "#{account.id}54321",
+          client_url: "https://ghes.example.test"
+        })
+
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/app"])
+
+      reject(&Client.get_repository/2)
+      assert VCS.github_default_branch(project, "42") == {:error, :not_connected}
+      assert VCS.github_default_branch(ProjectsFixtures.project_fixture(), "42") == {:error, :not_connected}
+    end
+  end
+
   describe "default_client_url/1" do
     test "returns github.com for the github provider" do
       assert VCS.default_client_url(:github) == "https://github.com"

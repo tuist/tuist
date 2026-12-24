@@ -343,6 +343,24 @@ defmodule Tuist.Authorization.ChecksTest do
     end
   end
 
+  describe "scopes_granted/3" do
+    test "needs the scope itself, on a token a person created or authorized", %{user: user} do
+      stored = %AuthenticatedAccount{
+        account: user.account,
+        scopes: ["project:tests:write"],
+        token_id: Ecto.UUID.generate()
+      }
+
+      granted? = &Checks.scopes_granted(&1, user.account, "project:tests:write")
+
+      assert granted?.(stored)
+      assert granted?.(%{stored | token_id: nil, issued_by: user})
+      refute granted?.(%{stored | scopes: ["ci"]})
+      refute granted?.(%{stored | token_id: nil})
+      refute granted?.(user)
+    end
+  end
+
   describe "scopes_permit/3" do
     test "returns true when the scopes contain the required scope", %{user: user} do
       # When/Then

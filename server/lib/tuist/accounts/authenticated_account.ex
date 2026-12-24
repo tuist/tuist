@@ -22,7 +22,8 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     workflow's token, which no record revokes.
   - `github_run` - The GitHub Actions run a token was exchanged for, as GitHub
     signed it (`repository`, `repository_id`, `workflow_ref`, `ref`,
-    `event_name` and `run_id`). It attributes what the token changes.
+    `event_name` and `run_id`). It attributes what the token changes, and lets
+    a default branch run quarantine test cases (`Checks.default_branch_run/2`).
   """
   @enforce_keys [:account, :scopes]
   defstruct [

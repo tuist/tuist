@@ -40,6 +40,8 @@ defmodule Tuist.VCS do
   alias Tuist.VCS.RunReportArtifact
   alias Tuist.VCS.Workers.CommentWorker
 
+  require Logger
+
   @tuist_run_report_prefix "### 🛠️ Tuist Run Report 🛠️"
   @tuist_run_report_footer "\n<sub>Reported by [Tuist](https://tuist.dev), faster builds and reliable tests for Xcode, Gradle, Bazel, and more.</sub>\n"
   @max_flaky_tests_in_comment 5
@@ -2125,6 +2127,44 @@ defmodule Tuist.VCS do
     case Repo.get_by(GitHubAppInstallation, account_id: account_id) do
       nil -> {:error, :not_found}
       github_app_installation -> {:ok, github_app_installation}
+    end
+  end
+
+  @doc """
+  The default branch of the github.com repository the project is connected to,
+  as GitHub reports it, cached for five minutes. `repository_id` is the ID the
+  caller expects the repository to have.
+  """
+  def github_default_branch(%Project{} = project, repository_id) do
+    case Repo.preload(project, vcs_connection: :github_app_installation).vcs_connection do
+      %VCSConnection{
+        provider: :github,
+        repository_full_handle: handle,
+        github_app_installation: %GitHubAppInstallation{client_url: "https://github.com"} = installation
+      } ->
+        KeyValueStore.get_or_update(
+          ["vcs", "github_default_branch", installation.id, handle, repository_id],
+          [ttl: to_timeout(minute: 5), cache_errors: false],
+          fn -> fetch_github_default_branch(installation, handle, to_string(repository_id)) end
+        )
+
+      _ ->
+        {:error, :not_connected}
+    end
+  end
+
+  defp fetch_github_default_branch(installation, handle, repository_id) do
+    with {:ok, %{"id" => id, "default_branch" => branch}} when is_integer(id) and is_binary(branch) <-
+           Client.get_repository(installation, handle),
+         true <- to_string(id) == repository_id do
+      {:ok, branch}
+    else
+      {:error, reason} ->
+        Logger.warning("github_default_branch lookup failed: repository_id=#{repository_id} reason=#{inspect(reason)}")
+        {:error, :unavailable}
+
+      _ ->
+        {:error, :unavailable}
     end
   end
 

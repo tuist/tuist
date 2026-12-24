@@ -2,6 +2,8 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.CommandEvents
@@ -19,6 +21,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
   alias Tuist.MCP.Components.Tools.UpdateTestCase
   alias Tuist.MCP.Tool
   alias Tuist.Projects
+  alias Tuist.Projects.Project
   alias Tuist.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Analytics
@@ -26,6 +29,9 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
   alias Tuist.Tests.Selections.Query, as: SelectionQuery
   alias Tuist.Tests.TestRunQuery
   alias Tuist.Xcode
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.Fixtures.RunsFixtures
 
   describe "list_test_runs" do
     test "query description lists supported fields and a complete negation example" do
@@ -702,11 +708,15 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       assert text =~ "You do not have access to this resource."
     end
 
-    test "records the credential that made the change" do
-      project = %{id: "project-id", name: "project-name"}
+    test "records the credential that made the change, and that the quarantine rule would refuse it" do
+      project = %Project{id: 9, name: "project-name", account_id: 7}
       stub(Tests, :get_test_case_by_id, fn "test-case-id" -> {:ok, %{project_id: project.id}} end)
       stub(Projects, :get_project_by_id, fn _id -> project end)
-      stub(Tuist.Authorization, :authorize, fn :test_update, _subject, ^project -> :ok end)
+
+      stub(Tuist.Authorization, :authorize, fn
+        :test_update, _subject, ^project -> :ok
+        :test_quarantine, _subject, ^project -> {:error, :forbidden}
+      end)
 
       subject = %AuthenticatedAccount{
         account: %Account{id: 7},
@@ -721,7 +731,28 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
       end)
 
       conn = %Plug.Conn{assigns: %{current_subject: subject}}
-      UpdateTestCase.call(conn, %{"test_case_id" => "test-case-id", "state" => "muted"})
+
+      # The change went ahead, though the rule would refuse it.
+      assert capture_log(fn ->
+               UpdateTestCase.call(conn, %{"test_case_id" => "test-case-id", "state" => "muted"})
+             end) =~ "test_quarantine would be refused: account_id=7 project_id=9 job_type=github_actions"
+    end
+
+    test "doesn't log a credential whose user may quarantine" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id, preload: [:account])
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id)
+      stub(Tests, :get_test_case_by_id, fn _id -> {:ok, test_case} end)
+      stub(Tests, :update_test_case, fn _id, attrs, _opts -> {:ok, Map.merge(test_case, attrs)} end)
+      subject = %AuthenticatedAccount{account: user.account, scopes: ["mcp"], issued_by: user, all_projects: true}
+      conn = %Plug.Conn{assigns: %{current_subject: subject, current_user: user}}
+
+      log =
+        capture_log(fn ->
+          refute UpdateTestCase.call(conn, %{"test_case_id" => test_case.id, "state" => "muted"})["isError"]
+        end)
+
+      refute log =~ "test_quarantine would be refused: account_id=#{user.account.id} "
     end
 
     test "returns error without state or is_flaky" do

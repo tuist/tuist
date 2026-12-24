@@ -5,6 +5,7 @@ defmodule TuistWeb.API.OIDCControllerTest do
   import ExUnit.CaptureLog
 
   alias Tuist.Accounts
+  alias Tuist.GitHub.Client
   alias Tuist.IngestRepo
   alias Tuist.OAuth.Introspection
   alias Tuist.OAuth2.SSRFGuard
@@ -331,6 +332,86 @@ defmodule TuistWeb.API.OIDCControllerTest do
 
       assert credential ==
                "GitHub Actions run 4242 of acme/app on refs/pull/7/merge (acme/app/.github/workflows/ci.yml@refs/pull/7/merge)"
+    end
+  end
+
+  describe "quarantining with an exchanged GitHub Actions token" do
+    setup do
+      stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
+
+      project =
+        ProjectsFixtures.project_fixture(vcs_connection: [repository_full_handle: "acme/app"], preload: [:account])
+
+      # GitHub's default branch is `trunk`; the project still says `main`.
+      assert project.default_branch == "main"
+
+      stub(Client, :get_repository, fn _installation, "acme/app" ->
+        {:ok, %{"id" => 4242, "default_branch" => "trunk"}}
+      end)
+
+      %{project: project}
+    end
+
+    @run %{"ref" => "refs/heads/trunk", "event_name" => "push", "repository_id" => "4242", "run_id" => "1"}
+
+    test "logs, without refusing, all but runs of the default branch itself", %{conn: conn, project: project} do
+      for event <- ["push", "schedule", "workflow_dispatch"] do
+        assert {event, quarantine_log(conn, project, %{@run | "event_name" => event})} == {event, nil}
+      end
+
+      for claims <- [
+            %{"ref" => "refs/pull/7/merge", "event_name" => "pull_request"},
+            %{"ref" => "refs/heads/feature"},
+            # The branch Tuist's own setting names isn't the repository's default.
+            %{"ref" => "refs/heads/main"},
+            %{"ref" => "refs/tags/trunk"},
+            %{"ref" => "refs/heads/refs/heads/trunk"},
+            %{"ref" => "refs/heads/feature/trunk"},
+            %{"ref" => "trunk"},
+            %{"event_name" => "pull_request_target"},
+            %{"event_name" => "pull_request"},
+            %{"event_name" => "workflow_run"},
+            %{"event_name" => "issue_comment"},
+            %{"event_name" => nil},
+            %{"repository_id" => "4243"},
+            %{"repository_id" => nil}
+          ] do
+        assert quarantine_log(conn, project, Map.merge(@run, claims)) =~ "job_type=github_actions"
+      end
+
+      assert quarantine_log(conn, project, %{@run | "ref" => "refs/pull/7/merge", "event_name" => "pull_request"}) =~
+               ~s(event="pull_request" ref="refs/pull/7/merge" )
+
+      # Undoing a quarantine is never refused.
+      assert quarantine_log(conn, project, %{@run | "ref" => "refs/heads/feature"}, "enabled") == nil
+    end
+
+    test "logs a run it can't check because GitHub doesn't answer", %{conn: conn, project: project} do
+      stub(Client, :get_repository, fn _installation, _handle -> {:error, :unavailable} end)
+
+      assert quarantine_log(conn, project, @run) =~ "job_type=github_actions"
+    end
+
+    defp quarantine_log(conn, project, claims, state \\ "muted") do
+      %{"access_token" => token} = conn |> exchange("acme/app", claims) |> json_response(:ok)
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id)
+      stub(Tests, :get_test_case_by_id, fn _id -> {:ok, test_case} end)
+      stub(Tests, :update_test_case, fn _id, attrs, _opts -> {:ok, Map.merge(test_case, attrs)} end)
+
+      log =
+        capture_log(fn ->
+          assert build_conn()
+                 |> put_req_header("authorization", "Bearer #{token}")
+                 |> put_req_header("content-type", "application/json")
+                 |> patch("/api/projects/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case.id}", %{
+                   state: state
+                 })
+                 |> json_response(:ok)
+        end)
+
+      # Other tests log at the same time, so look only at this project's line.
+      refused = "test_quarantine would be refused: account_id=#{project.account_id} project_id=#{project.id} "
+      log |> String.split("\n") |> Enum.find(&(&1 =~ refused))
     end
   end
 

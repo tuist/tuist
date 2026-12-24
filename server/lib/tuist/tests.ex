@@ -22,6 +22,8 @@ defmodule Tuist.Tests do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Authentication
   alias Tuist.Automations
   alias Tuist.Automations.ProjectSignals
   alias Tuist.ClickHouseCapabilities
@@ -1760,6 +1762,46 @@ defmodule Tuist.Tests do
       {state.test_case_id, normalize_test_case_state(state)}
     end)
   end
+
+  @doc """
+  Whether updating a test case with `attrs` can take it out of CI gates: muting
+  or skipping it, or flagging it as flaky, which automations can react to by
+  muting it. Undoing any of these is not a quarantine.
+  """
+  def quarantines?(attrs), do: attrs[:state] in ["muted", "skipped"] or attrs[:is_flaky] == true
+
+  @doc """
+  Logs a test case change that the `test_quarantine` rule would refuse. The rule
+  isn't enforced yet: the change goes ahead, and the log tells which accounts and
+  jobs enforcing it would stop. `allowed?` asks the rule the way the caller would
+  enforce it. It runs outside the request, because the rule can wait on GitHub.
+  """
+  def log_quarantine_refusal(%AuthenticatedAccount{} = subject, %Project{} = project, attrs, allowed?) do
+    if quarantines?(attrs) do
+      Tuist.Tasks.run_async(fn ->
+        if !allowed?.() do
+          run = subject.github_run || %{}
+
+          Logger.warning(
+            "test_quarantine would be refused: account_id=#{project.account_id} project_id=#{project.id} " <>
+              "job_type=#{quarantine_job_type(subject)} event=#{inspect(run["event_name"])} ref=#{inspect(run["ref"])} " <>
+              "credential=#{inspect(Authentication.credential_label(subject))} change=#{inspect(Map.take(attrs, [:state, :is_flaky]))}"
+          )
+        end
+      end)
+    end
+
+    :ok
+  end
+
+  # A user who may update test cases may always quarantine them.
+  def log_quarantine_refusal(_subject, _project, _attrs, _allowed?), do: :ok
+
+  defp quarantine_job_type(%AuthenticatedAccount{github_run: %{}}), do: :github_actions
+  defp quarantine_job_type(%AuthenticatedAccount{connection: {kind, _id}}), do: kind
+  defp quarantine_job_type(%AuthenticatedAccount{token_id: id}) when is_binary(id), do: :account_token
+  defp quarantine_job_type(%AuthenticatedAccount{issued_by: nil}), do: :other_exchange
+  defp quarantine_job_type(%AuthenticatedAccount{}), do: :user_authorized
 
   @doc """
   Updates a test case by inserting a new row with the given attributes.

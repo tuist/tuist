@@ -3,6 +3,7 @@ defmodule Tuist.Runners.RemoteBuildsTest do
 
   import Mimic
 
+  alias Tuist.Authorization
   alias Tuist.GitHub
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
@@ -307,6 +308,10 @@ defmodule Tuist.Runners.RemoteBuildsTest do
              ]
 
     assert Enum.map(token.account_token_projects, & &1.project_id) == [project.id]
+
+    subject = Tuist.Authentication.authenticated_subject(first["secrets"]["TUIST_TOKEN"])
+    assert Authorization.authorize(:test_update, subject, project) == :ok
+    assert Authorization.authorize(:test_quarantine, subject, project) == {:error, :forbidden}
 
     assert {:ok, second} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
     assert second["secrets"]["TUIST_TOKEN"] != first["secrets"]["TUIST_TOKEN"]
