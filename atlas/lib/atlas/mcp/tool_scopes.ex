@@ -74,6 +74,9 @@ defmodule Atlas.MCP.ToolScopes do
     {["admin:read", "audit:read"], ~w(
       get_audit_activity list_audit_activities
     )},
+    {["admin:read", "accounts:read", "support:read"], ~w(
+      preview_unfinished_inbox_emails
+    )},
     {["admin:read", "briefs:read"], ~w(
       get_brief list_briefs
     )},

@@ -172,6 +172,23 @@ defmodule Atlas.Support do
   end
 
   @doc """
+  Says which account `ingest_inbound/2` would file an email on and whether the
+  email is already in a conversation, without writing anything.
+  """
+  def preview_inbound(email, inbox_email_id) do
+    inbound = inbound_sender(email)
+    message = existing_inbound_message(email, inbox_email_id)
+    thread = if message, do: get_thread!(message.thread_id), else: find_thread(email, inbound.email)
+
+    account =
+      if thread,
+        do: Repo.preload(thread, :account).account,
+        else: get_in(EventRouting.find_account([inbound.email]), [:account])
+
+    %{already_captured: not is_nil(message), account: account}
+  end
+
+  @doc """
   Records a new customer conversation initiated through the embedded chat.
 
   A browser starts a fresh conversation rather than looking one up by email.

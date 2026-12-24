@@ -326,6 +326,128 @@ defmodule Atlas.Inbox do
     {Enum.map(rows, &unverified_summary/1), meta}
   end
 
+  @doc """
+  Shows what processing would do to each email that never finished, without
+  running the email agent or writing anything.
+
+  `status` is `"pending"` or `"failed"`. Either may still have a live job: mail
+  that just arrived is pending, and a failed attempt is retried for a while.
+  For mail that reaches the agent, the preview assumes the agent passes every
+  trusted address to `find_account`, as its prompt says, and files the email.
+  Oldest first, ten per page.
+  """
+  def preview_unfinished_emails(status, page) when status in ["pending", "failed"] do
+    {rows, meta} =
+      InboxEmail
+      |> where([e], e.status == ^status)
+      |> order_by([e], asc: e.received_at, asc: e.id)
+      |> Flop.run(%Flop{page: page, page_size: 10})
+
+    {Enum.map(rows, &preview/1), meta}
+  end
+
+  defp preview(%InboxEmail{} = inbox_email) do
+    base = %{
+      id: inbox_email.id,
+      received_at: inbox_email.received_at,
+      last_error: inbox_email.last_error && String.slice(inbox_email.last_error, 0, 500),
+      from: [],
+      subject: nil,
+      pdf_attachments: 0,
+      result: "crash",
+      reason: nil,
+      already_captured: false,
+      account: nil,
+      new_contacts: [],
+      existing_contacts: []
+    }
+
+    # The emails may be stuck because reading or routing them raises.
+    with {:ok, email} <- preview_step(base, fn -> EmailParser.parse(inbox_email.raw_email, envelope(inbox_email)) end),
+         base = Map.merge(base, preview_headers(email)),
+         {:ok, result} <- preview_step(base, fn -> preview_result(inbox_email, email) end) do
+      Map.merge(base, result)
+    end
+  end
+
+  defp preview_step(base, fun) do
+    {:ok, fun.()}
+  rescue
+    error in DBConnection.ConnectionError -> reraise error, __STACKTRACE__
+    error -> %{base | reason: inspect(error.__struct__)}
+  end
+
+  defp preview_headers(email) do
+    %{
+      from: email.from |> List.wrap() |> Enum.map(& &1.email),
+      subject: email.subject,
+      pdf_attachments: email |> EmailParser.pdf_attachments() |> length()
+    }
+  end
+
+  defp preview_result(inbox_email, email) do
+    if Support.support_address?(email) do
+      Map.put(Support.preview_inbound(email, inbox_email.id), :result, "support_conversation")
+    else
+      check = inbox_check(inbox_email, email)
+
+      cond do
+        match?({:error, _reason}, check) -> %{result: "unverified", reason: elem(check, 1)}
+        internal_only?(email) -> %{result: "internal"}
+        true -> preview_agent(email, check)
+      end
+    end
+  end
+
+  defp preview_agent(email, check) do
+    accepted? = check == :accepted
+    trusted = if accepted?, do: participant_addresses(email), else: trusted_addresses(email)
+    routing = routing_addresses(email, trusted)
+
+    cond do
+      EventRouting.find_non_account(trusted ++ routing) ->
+        %{result: "not_filed", reason: "not_account"}
+
+      match = EventRouting.find_account(routing) ->
+        email
+        |> Map.put(:sender_accepted, accepted?)
+        |> preview_contacts(match.account, trusted)
+        |> Map.merge(preview_event(email, match.account))
+
+      true ->
+        %{result: "not_filed", reason: "no_matching_account"}
+    end
+  end
+
+  defp preview_contacts(email, account, trusted) do
+    {existing, new} =
+      trusted
+      |> Enum.reject(&EventRouting.internal_email?/1)
+      |> Enum.filter(&contact_allowed?(email, account.id, &1))
+      |> Enum.split_with(&contact_of?(account.id, &1))
+
+    %{account: account, new_contacts: new, existing_contacts: existing}
+  end
+
+  # A Message-ID can be on one timeline only. When another account has it, the
+  # agent may still save the contacts, but storing the event fails. As in
+  # `fetch_captured_event/3`, the same sender's event counts as this email's.
+  defp preview_event(email, account) do
+    event = Event |> Repo.get_by(source: "email", external_id: external_id(email)) |> Repo.preload(:account)
+
+    cond do
+      is_nil(event) ->
+        %{result: "timeline"}
+
+      event.account_id == account.id or
+          (event.metadata || %{})["from"] == EmailParser.participant_metadata(email.from) ->
+        %{result: "timeline", already_captured: true, account: event.account}
+
+      true ->
+        %{result: "not_filed", reason: "message_id_taken"}
+    end
+  end
+
   defp unverified_query do
     where(
       InboxEmail,
@@ -429,15 +551,18 @@ defmodule Atlas.Inbox do
       if Support.support_address?(email) do
         {Support.ingest_inbound(email, inbox_email.id), :ok}
       else
-        # A staff member accepted this sender on the Unverified inbox mail
-        # page; that decision stands in for the DKIM check.
-        check = if inbox_email.sender_accepted_at, do: :accepted, else: sender_check(email)
+        check = inbox_check(inbox_email, email)
         {ingest_parsed_email(email, check), check}
       end
 
     record_outcome(inbox_email, result, check)
     result
   end
+
+  # A staff member accepted this sender on the Unverified inbox mail page; that
+  # decision stands in for the DKIM check.
+  defp inbox_check(%InboxEmail{sender_accepted_at: nil}, email), do: sender_check(email)
+  defp inbox_check(%InboxEmail{}, _email), do: :accepted
 
   def ingest_email(raw_email, opts \\ []) when is_binary(raw_email) do
     envelope = Keyword.get(opts, :envelope, %{})

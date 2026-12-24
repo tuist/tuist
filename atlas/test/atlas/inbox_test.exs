@@ -989,6 +989,141 @@ defmodule Atlas.InboxTest do
       assert contact_emails(ctx.acme) == [colleague, sender]
     end
 
+    test "the preview of unfinished mail writes nothing and matches what processing does", ctx do
+      %{sender: sender, colleague: colleague, outsider: outsider} = ctx
+      insert_contact!(ctx.acme, %{email: sender})
+      inbox = "inbox@atlas.tuist.dev"
+
+      queue = fn headers, attrs ->
+        insert_inbox_email!(Map.put(attrs, :raw_email, sign_email(ctx, headers)))
+      end
+
+      filed = queue.([{"From", sender}, {"To", inbox}, {"Cc", "#{colleague}, #{outsider}"}], %{})
+      refused = queue.([{"From", outsider}, {"To", inbox}], %{})
+      internal = queue.([{"From", "staff@tuist.dev"}, {"To", inbox}], %{})
+      unmatched = queue.([{"From", "staff@tuist.dev"}, {"To", outsider}], %{})
+      support = queue.([{"From", sender}, {"To", Atlas.Support.support_address()}], %{})
+      failed = queue.([{"From", sender}, {"To", inbox}], %{status: "failed", last_error: ":timeout"})
+
+      test = self()
+      handler = "preview-writes-#{sender}"
+
+      :telemetry.attach(
+        handler,
+        [:atlas, :repo, :query],
+        fn _event, _measurements, %{query: query}, _config ->
+          if self() == test and not String.starts_with?(query, "SELECT"), do: send(test, {:wrote, query})
+        end,
+        nil
+      )
+
+      {previews, _meta} = Inbox.preview_unfinished_emails("pending", 1)
+      {failures, _meta} = Inbox.preview_unfinished_emails("failed", 1)
+      :telemetry.detach(handler)
+      refute_received {:wrote, _query}
+
+      previews = Map.new(previews ++ failures, &{&1.id, &1})
+      assert %{result: "timeline", new_contacts: [^colleague], existing_contacts: [^sender]} = previews[filed.id]
+      assert previews[filed.id].account.id == ctx.acme.id
+      refute previews[filed.id].already_captured
+      assert %{result: "unverified", reason: "unknown_sender"} = previews[refused.id]
+      assert %{result: "internal"} = previews[internal.id]
+      assert %{result: "not_filed", reason: "no_matching_account", account: nil} = previews[unmatched.id]
+      assert %{result: "support_conversation", already_captured: false} = previews[support.id]
+      assert previews[support.id].account.id == ctx.acme.id
+      assert %{result: "timeline", last_error: ":timeout"} = previews[failed.id]
+
+      stub_permissive_agent(filed.raw_email)
+      assert {:ok, %Event{} = event} = Inbox.process_inbound(filed.id)
+      assert event.account_id == ctx.acme.id
+      assert contact_emails(ctx.acme) == Enum.sort([sender, colleague])
+      assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(refused.id)
+      assert {:ignored, :internal_email} = Inbox.process_inbound(internal.id)
+      stub_permissive_agent(unmatched.raw_email)
+      assert {:ignored, :no_matching_account} = Inbox.process_inbound(unmatched.id)
+      assert {:ok, %{thread: thread}} = Inbox.process_inbound(support.id)
+      assert thread.account_id == ctx.acme.id
+
+      # The same mail queued again is reported as already filed.
+      again = insert_inbox_email!(%{raw_email: filed.raw_email})
+      assert previews_by_id()[again.id].already_captured
+    end
+
+    test "the preview predicts the account and contacts of harder mail", ctx do
+      %{sender: sender, colleague: colleague, outsider: outsider} = ctx
+      insert_contact!(ctx.beta, %{email: "ceo@#{ctx.beta_domain}"})
+      blocked = insert_account!(%{primary_domain: "blocked-#{ctx.beta_domain}"})
+      blocked |> Ecto.Changeset.change(not_an_account_at: DateTime.utc_now(:second)) |> Repo.update!()
+      inbox = {"To", "inbox@atlas.tuist.dev"}
+
+      # `added` is the contacts the email adds to the account.
+      for {headers, unsigned, accepted?, result, reason, account, added} <- [
+            {[{"From", sender}, inbox, {"Cc", "ceo@#{ctx.beta_domain}"}], "", false, "timeline", nil, ctx.acme,
+             [sender]},
+            {[{"From", sender}, inbox, {"Cc", "x@#{blocked.primary_domain}"}], "", false, "not_filed", "not_account",
+             nil, []},
+            {[{"From", sender}, inbox], "Cc: #{colleague}\r\n", false, "timeline", nil, ctx.acme, []},
+            {[{"From", outsider}, inbox, {"Cc", colleague}], "", true, "timeline", nil, ctx.acme, [outsider, colleague]}
+          ] do
+        raw = unsigned <> sign_email(ctx, headers)
+        row = insert_inbox_email!(%{raw_email: raw})
+        if accepted?, do: row |> InboxEmail.accept_sender_changeset(insert_user!([]).id) |> Repo.update!()
+
+        before = contact_emails(ctx.acme)
+        preview = previews_by_id()[row.id]
+        assert %{result: ^result, reason: ^reason} = preview
+        assert (preview.account && preview.account.id) == (account && account.id)
+        assert Enum.sort(preview.new_contacts) == Enum.sort(added)
+
+        stub_permissive_agent(raw)
+        processed = Inbox.process_inbound(row.id)
+        if account, do: assert(elem(processed, 1).account_id == account.id)
+        assert contact_emails(ctx.acme) -- before == Enum.sort(added)
+      end
+    end
+
+    test "the preview sees mail that was already filed or whose Message-ID is taken", ctx do
+      id = {"Message-ID", "<taken-#{ctx.beta_domain}>"}
+      inbox = {"To", "inbox@atlas.tuist.dev"}
+      assert {:ok, %Event{}} = ingest_signed(ctx, [id, {"From", "ceo@#{ctx.beta_domain}"}, inbox])
+      taken = insert_inbox_email!(%{raw_email: sign_email(ctx, [id, {"From", ctx.sender}, inbox])})
+
+      raw = sign_email(ctx, [{"Message-ID", "<s-#{ctx.beta_domain}>"}, {"From", ctx.sender}, support_recipient()])
+      first = insert_inbox_email!(%{raw_email: raw})
+      assert {:ok, %{thread: thread}} = Inbox.process_inbound(first.id)
+      thread |> Ecto.Changeset.change(account_id: ctx.beta.id) |> Repo.update!()
+      copy = insert_inbox_email!(%{raw_email: raw})
+
+      # Filed on Beta by an earlier attempt, before the sender moved to Acme.
+      moved = [{"Message-ID", "<moved-#{ctx.beta_domain}>"}, {"From", ctx.sender}, inbox]
+      assert {:ok, %Event{} = event} = ingest_signed(ctx, moved)
+      event |> Ecto.Changeset.change(account_id: ctx.beta.id) |> Repo.update!()
+      moved = insert_inbox_email!(%{raw_email: sign_email(ctx, moved)})
+
+      reply = [{"In-Reply-To", "<s-#{ctx.beta_domain}>"}, {"From", ctx.sender}, support_recipient()]
+      reply = insert_inbox_email!(%{raw_email: sign_email(ctx, reply)})
+
+      previews = previews_by_id()
+      assert %{result: "not_filed", reason: "message_id_taken"} = previews[taken.id]
+      assert %{already_captured: true} = previews[copy.id]
+      assert %{result: "timeline", already_captured: true} = previews[moved.id]
+      assert previews[moved.id].account.id == ctx.beta.id
+      assert %{already_captured: false} = previews[reply.id]
+      assert previews[reply.id].account.id == ctx.beta.id
+
+      stub(EmailEventAgent, :run, fn _email -> {:ok, %{status: "captured"}} end)
+      assert {:ignored, :no_matching_account} = Inbox.process_inbound(taken.id)
+      assert {:ok, %{thread: %{id: id}}} = Inbox.process_inbound(reply.id)
+      assert id == thread.id
+    end
+
+    test "the preview reports mail that cannot be read instead of failing", ctx do
+      row = insert_inbox_email!(%{raw_email: sign_email(ctx, [{"From", ctx.sender}])})
+      stub(Dkim, :verified_domains, fn _raw -> raise ArgumentError, "private text" end)
+
+      assert %{result: "crash", reason: "ArgumentError", subject: "Hi"} = previews_by_id()[row.id]
+    end
+
     test "an outsider's first mail waits for a person, and accepting it lets later mail through", ctx do
       headers = [{"From", ctx.outsider}, {"To", "inbox@atlas.tuist.dev"}, {"Cc", ctx.sender}]
       raw = sign_email(ctx, headers)
@@ -1208,6 +1343,13 @@ defmodule Atlas.InboxTest do
     end
   end
 
+  defp previews_by_id do
+    {previews, _meta} = Inbox.preview_unfinished_emails("pending", 1)
+    Map.new(previews, &{&1.id, &1})
+  end
+
+  defp support_recipient, do: {"To", Atlas.Support.support_address()}
+
   defp contact_emails(account), do: account.id |> Inbox.list_account_contacts() |> Enum.map(& &1.email) |> Enum.sort()
 
   defp ingest_signed(ctx, headers) do
@@ -1240,6 +1382,9 @@ defmodule Atlas.InboxTest do
       emails = raw |> EmailParser.parse(%{}) |> EmailParser.participant_emails()
 
       case tools["find_account"].(%{"emails" => routing_emails || emails}, %{assigns: %{}}) do
+        {:ok, %{blocked: true}, _assigns} ->
+          {:ok, %{status: "ignored", reason: "not_account"}}
+
         {:ok, %{account: %{id: id}}, assigns} ->
           for email <- emails do
             params = %{"account_id" => id, "email" => email, "full_name" => "Someone"}

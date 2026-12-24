@@ -296,6 +296,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.PostMySlackMessage
   alias Atlas.MCP.Tools.PrepareGTMOpportunityOutreach
   alias Atlas.MCP.Tools.PreviewErrorAlertRule
+  alias Atlas.MCP.Tools.PreviewUnfinishedInboxEmails
   alias Atlas.MCP.Tools.PublishPOC
   alias Atlas.MCP.Tools.QueryTuistClickhouse
   alias Atlas.MCP.Tools.QueryTuistPostgres
@@ -613,6 +614,7 @@ defmodule Atlas.MCP.Server do
     CheckOutAirGappedLicense,
     ListAuditActivities,
     GetAuditActivity,
+    PreviewUnfinishedInboxEmails,
     ListBriefs,
     GetBrief,
     ActOnBriefItem,
@@ -805,6 +807,7 @@ defmodule Atlas.MCP.Server do
     SendEmailBroadcast,
     SendAccountEmail,
     ListEmailInbox,
+    PreviewUnfinishedInboxEmails,
     ListEmailOutbox,
     GetSentEmail,
     CategorizeFinanceTransaction,

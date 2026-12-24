@@ -41,6 +41,43 @@ defmodule Atlas.MCP.Serializers.Mailbox do
     }
   end
 
+  def unfinished_email(preview) do
+    {account, preview} = Map.pop!(preview, :account)
+
+    Map.merge(preview, %{
+      received_at: Tool.iso8601(preview.received_at),
+      account_id: account && account.id,
+      account_name: account && account.name
+    })
+  end
+
+  def unfinished_email_schema do
+    %{
+      "type" => "object",
+      "properties" => %{
+        "id" => %{"type" => "string"},
+        "received_at" => nullable_string(),
+        "from" => string_array(),
+        "subject" => nullable_string(),
+        "pdf_attachments" => %{"type" => "integer"},
+        "last_error" => nullable_string(),
+        "result" => %{
+          "type" => "string",
+          "enum" => ~w(timeline support_conversation not_filed internal unverified crash)
+        },
+        "reason" => nullable_string(),
+        "already_captured" => %{"type" => "boolean"},
+        "account_id" => nullable_string(),
+        "account_name" => nullable_string(),
+        "new_contacts" => string_array(),
+        "existing_contacts" => string_array()
+      },
+      "required" =>
+        ~w(id received_at from subject pdf_attachments last_error result reason already_captured account_id account_name new_contacts existing_contacts),
+      "additionalProperties" => false
+    }
+  end
+
   def sent_email(entry) do
     %{
       id: entry.id,
