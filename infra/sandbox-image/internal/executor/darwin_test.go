@@ -104,12 +104,12 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 			if exec.Command("/usr/bin/pgrep", "-U", u).Run() == nil {
 				t.Errorf("%s: processes of UID %d outlived the action", name, uid)
 			}
-			if _, err := os.Lstat(filepath.Join(darwinActions, u)); !os.IsNotExist(err) {
-				t.Errorf("%s: the action's directory outlived it", name)
-			}
 		}()
 	}
 	wg.Wait()
+	if left, _ := filepath.Glob(filepath.Join(darwinActions, "*")); !slices.Equal(left, []string{sibling}) {
+		t.Errorf("directories outlived their actions: %v", left)
+	}
 	if _, err := os.Stat(darwinDrain); err == nil {
 		t.Fatal("a clean run drained the VM")
 	}
@@ -192,9 +192,9 @@ func TestDarwinConfinementAcceptance(t *testing.T) {
 			t.Fatalf("kept blob is UID %d, mode %v; want root's 0644", st.Uid, info.Mode().Perm())
 		}
 		// This action's cache lacks the blob, so only the VM's copy can
-		// provide its input.
-		inputs := &re.Directory{Files: []*re.FileNode{{Name: "in", Digest: d}}}
-		script := `test "$(cat in)" = "` + strings.TrimSuffix(content, "\n") + `" && ! sh -c 'echo x >> in' 2>/dev/null && ! ls ` + darwinBlobs + ` 2>/dev/null && ! cat ` + blob + ` 2>/dev/null`
+		// provide its inputs. Bazel asks for generated files as executable.
+		inputs := &re.Directory{Files: []*re.FileNode{{Name: "in", Digest: d}, {Name: "generated", Digest: d, IsExecutable: true}, {Name: "twin", Digest: d, IsExecutable: true}}}
+		script := `test "$(cat in)" = "` + strings.TrimSuffix(content, "\n") + `" && cmp in generated && cmp in twin && test -x twin && test ! -x in && echo own >> generated && ! sh -c 'echo x >> in' 2>/dev/null && ! ls ` + darwinBlobs + ` 2>/dev/null && ! cat ` + blob + ` 2>/dev/null`
 		_, code, finished, err := runConfinedIn(request{}, script, inputs, nil)
 		if err != nil || code != 0 || finished != nil {
 			t.Fatalf("reading the kept input: exit %d, %v, cleanup %v", code, err, finished)

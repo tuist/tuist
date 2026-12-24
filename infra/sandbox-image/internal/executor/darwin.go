@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,6 +38,11 @@ const (
 	maxActionsPerVM = 10000
 )
 
+var (
+	errAbandoned = errors.New("an earlier action's directory outlived its executor")
+	errNoSlot    = errors.New("execution VM has no free action directory")
+)
+
 func confine(w *worker.Worker, r request) (func() error, error) {
 	if _, err := os.Stat(darwinDrain); err == nil {
 		return nil, errors.New("execution VM is draining")
@@ -56,13 +62,20 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 		return nil, err
 	}
 	credential := &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid)}
-	home := filepath.Join(darwinActions, strconv.Itoa(uid))
+	home, release, err := takeSlot()
+	if err != nil {
+		return nil, err
+	}
 	folders := ""
 	var kept keptFiles
 	root := filepath.Join(home, "root")
-	finish := func() error { return cleanup(uid, home, folders, func() { keepBlobs(root, kept.take()) }) }
+	finish := func() error {
+		defer release()
+		return cleanup(uid, home, folders, func() { keepBlobs(root, kept.take()) })
+	}
 	if err = os.Mkdir(home, 0o700); err != nil {
 		drain()
+		release()
 		return nil, err
 	}
 	if err = os.Chown(home, uid, uid); err != nil {
@@ -82,15 +95,16 @@ func confine(w *worker.Worker, r request) (func() error, error) {
 	w.Xcode = r.Xcode
 	w.Credential = credential
 	w.Start = func(cmd *exec.Cmd) error {
-		cmd.Args = append([]string{"/usr/bin/sandbox-exec", "-p", profile, cmd.Path}, cmd.Args[1:]...)
-		cmd.Path = "/usr/bin/sandbox-exec"
 		cmd.Env = withDefault(cmd.Env, "HOME", home)
 		env, actionDeveloper, err := appleEnv(cmd.Env, developer)
 		if err != nil {
 			return err
 		}
 		cmd.Env = env
-		seedXcrun(actionDeveloper, folders, uid)
+		seedXcrun(actionDeveloper, installedSDK(actionDeveloper, cmd.Env), folders, uid)
+		seedSwiftModules(cmd, root, home, folders, profile, credential)
+		cmd.Args = append([]string{"/usr/bin/sandbox-exec", "-p", profile, cmd.Path}, cmd.Args[1:]...)
+		cmd.Path = "/usr/bin/sandbox-exec"
 		return cmd.Start()
 	}
 	return finish, nil
@@ -215,6 +229,13 @@ func appleEnv(env []string, developer string) ([]string, string, error) {
 			// unversioned link is the SDK the Xcode ships.
 			sdk = filepath.Join(sdks, platform+".sdk")
 		}
+		// Xcode links the versioned name to the unversioned one, and some
+		// tools resolve it themselves (rules_swift 4.5's worker). xcrun and
+		// the compilers cache by the path they are given, so all get the
+		// resolved one and find what seedXcrun and seedSwiftModules built.
+		if resolved, err := filepath.EvalSymlinks(sdk); err == nil {
+			sdk = resolved
+		}
 		env = withDefault(env, "SDKROOT", sdk)
 	}
 	if !trusted {
@@ -255,10 +276,11 @@ func installedXcode(version string) string {
 // temp folder), built once per VM and Xcode by root. Without it, xcrun in a
 // new user runs `xcodebuild -sdk macosx -version Path` before every tool,
 // which took 1.4 to 1.8 s per action and sometimes never returned for a UID
-// with no user record. The cache holds only toolchain paths. An action whose
-// seed failed still runs, on the slow path.
-func seedXcrun(developer, folders string, uid int) {
-	seed, err := xcrunSeed(developer)
+// with no user record. The cache holds only toolchain paths, per SDKROOT, so
+// one is built for each SDK actions set. An action whose seed failed still
+// runs, on the slow path.
+func seedXcrun(developer, sdk, folders string, uid int) {
+	seed, err := xcrunSeed(developer, sdk)
 	if err != nil {
 		return
 	}
@@ -277,10 +299,26 @@ func seedXcrun(developer, folders string, uid int) {
 	}
 }
 
+var sdkName = regexp.MustCompile(`^/Platforms/[A-Za-z]+\.platform/Developer/SDKs/[A-Za-z0-9.]+\.sdk$`)
+
+// installedSDK returns the SDKROOT in env when it is one of developer's SDKs,
+// or "".
+func installedSDK(developer string, env []string) string {
+	for _, v := range env {
+		if sdk, ok := strings.CutPrefix(v, "SDKROOT="); ok {
+			if name, ok := strings.CutPrefix(sdk, developer); ok && developer != "" && sdkName.MatchString(name) && exists(sdk) {
+				return sdk
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 // xcrunSeed returns the VM's xcrun cache for developer ("" is the selected
-// Xcode), building it under a lock the first time: the executor is one
-// process per action.
-func xcrunSeed(developer string) (string, error) {
+// Xcode) and sdk ("" for none), building it under a lock the first time: the
+// executor is one process per action.
+func xcrunSeed(developer, sdk string) (string, error) {
 	dir := filepath.Join(darwinState, "xcrun")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -288,6 +326,9 @@ func xcrunSeed(developer string) (string, error) {
 	name := "default"
 	if developer != "" {
 		name = strings.TrimSuffix(strings.TrimPrefix(developer, "/Applications/"), ".app/Contents/Developer")
+	}
+	if sdk != "" {
+		name += "-" + filepath.Base(sdk)
 	}
 	seed := filepath.Join(dir, name)
 	if _, err := os.Stat(seed); err == nil {
@@ -307,6 +348,9 @@ func xcrunSeed(developer string) (string, error) {
 	env := []string{"PATH=/usr/bin:/bin"}
 	if developer != "" {
 		env = append(env, "DEVELOPER_DIR="+developer)
+	}
+	if sdk != "" {
+		env = append(env, "SDKROOT="+sdk)
 	}
 	for _, args := range [][]string{{"--find", "swiftc"}, {"--find", "clang"}, {"--find", "ld"}, {"--show-sdk-path"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
