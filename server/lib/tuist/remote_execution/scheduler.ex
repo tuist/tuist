@@ -203,6 +203,8 @@ defmodule Tuist.RemoteExecution.Scheduler do
            %{
              account_id: account_id,
              settings: settings,
+             # Template tag => the rootfs identity workers accept as its pin.
+             rootfs_images: rootfs_images(%{}, settings),
              ops: %{},
              queue: :queue.new(),
              lease_waiters: :queue.new(),
@@ -426,7 +428,8 @@ defmodule Tuist.RemoteExecution.Scheduler do
     case RemoteExecution.available_settings(state.account_id) do
       {:ok, settings} ->
         Process.send_after(self(), :refresh, @refresh_ms)
-        {:noreply, reconcile(%{state | settings: settings})}
+        rootfs_images = rootfs_images(state.rootfs_images, settings)
+        {:noreply, reconcile(%{state | settings: settings, rootfs_images: rootfs_images})}
 
       # A worker restart, in place or replaced, leaves no daemon connected
       # for a moment where it is the only one. Queued actions wait for it
@@ -675,12 +678,21 @@ defmodule Tuist.RemoteExecution.Scheduler do
   end
 
   # The executor also accepts actions pinned to the rootfs identity of its
-  # VM's template. Known only for the current tag; a VM of an older tag
-  # accepts its own tag alone.
-  defp with_rootfs_image(request, %{settings: %{image_tag: tag, rootfs_image: rootfs}}, %{sandbox: %{template_tag: tag}})
-       when is_binary(rootfs), do: Map.put(request, :rootfs_image, rootfs)
+  # VM's template. A VM still preparing when the settings move to a new tag
+  # runs its action on the old one, so the identity is the VM's, not the
+  # settings'.
+  defp with_rootfs_image(request, state, vm) do
+    case Map.fetch(state.rootfs_images, vm.sandbox.template_tag) do
+      {:ok, rootfs} -> Map.put(request, :rootfs_image, rootfs)
+      :error -> request
+    end
+  end
 
-  defp with_rootfs_image(request, _state, _vm), do: request
+  # A tag's identity never changes, so one the workers stop reporting still holds.
+  defp rootfs_images(known, %{image_tag: tag, rootfs_image: rootfs}) when is_binary(rootfs),
+    do: Map.put(known, tag, rootfs)
+
+  defp rootfs_images(known, _settings), do: known
 
   defp direct_endpoint(node) do
     case Nodes.lookup(node) do

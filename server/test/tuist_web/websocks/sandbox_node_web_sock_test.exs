@@ -372,6 +372,28 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
     assert {:error, :node_disconnected} = Task.await(running)
   end
 
+  # A remote execution worker reports its templates only when it connects, and
+  # announces every shape it builds afterwards.
+  test "a template_ready event keeps what the node reported about its templates", %{node_name: node_name, state: state} do
+    tag = "sha-#{node_name}"
+
+    templates = [
+      %{"name" => "bazel", "tag" => "sha-older", "ready" => true, "rootfs_source" => "sha-111111111111"},
+      %{"name" => "bazel", "tag" => tag, "ready" => true, "rootfs_source" => "sha-222222222222"}
+    ]
+
+    frame = hello(node_name, %{"execution_slots" => 6, "templates" => templates})
+    {:ok, state} = SandboxNodeWebSock.handle_in(text(frame), state)
+
+    for ready <- [tag, "sha-older"], reduce: state do
+      state ->
+        event = %{"type" => "event", "event" => "template_ready", "name" => "bazel", "tag" => ready}
+        {:ok, state} = SandboxNodeWebSock.handle_in(text(event), state)
+        assert Capacity.execution_rootfs_source(tag) == "sha-222222222222"
+        state
+    end
+  end
+
   test "events and reports are handed to the context", %{node_name: node_name, state: state} do
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name)), state)
     test_pid = self()

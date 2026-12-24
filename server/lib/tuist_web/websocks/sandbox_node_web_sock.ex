@@ -167,8 +167,13 @@ defmodule TuistWeb.SandboxNodeWebSock do
   end
 
   defp handle_frame("event", %{"event" => "template_ready", "name" => name} = frame, state) when is_binary(name) do
-    template = %{name: name, tag: frame["tag"], ready: true}
-    templates = [template | Enum.reject(state.info.templates, &(&1.name == name))]
+    # The event names only the template and its tag, once per shape built. A
+    # remote execution worker lists its templates only in its hello, so what it
+    # said there about this tag (`rootfs_source`) and about the template's
+    # other tags has to survive the event.
+    {known, others} = Enum.split_with(state.info.templates, &(&1.name == name and &1.tag == frame["tag"]))
+    template = Map.merge(List.first(known, %{}), %{name: name, tag: frame["tag"], ready: true})
+    templates = [template | others]
     state = put_info(state, %{state.info | templates: templates})
     :ok = Sandboxes.handle_node_event(state.node_name, frame)
     {:ok, state}

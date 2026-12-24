@@ -571,6 +571,38 @@ defmodule Tuist.RemoteExecutionTest do
     assert {:ok, %{id: ^id, done: true, code: 0}} = RemoteExecution.await(project, id, "executing", wait: 3_000)
   end
 
+  test "an action keeps its VM's rootfs identity when the image moves while the VM is prepared", %{project: project} do
+    [node] = Nodes.connected_nodes()
+
+    report = fn tag, rootfs ->
+      template = %{name: "bazel", tag: tag, ready: true, rootfs_source: rootfs}
+      stub(Nodes, :connected_nodes, fn -> [%{node | templates: [template]}] end)
+    end
+
+    report.(@image, "sha-111111111111")
+    test = self()
+
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      send(test, {:placing, self()})
+      receive do: (:release -> {:ok, "reserved-linux"})
+    end)
+
+    stub_node()
+    assert {:ok, %{done: false, id: id}} = submit(project, %{}, wait: 50)
+    assert_receive {:placing, placement}
+
+    report.("sha-" <> String.duplicate("b", 40), "sha-222222222222")
+    pid = Scheduler.whereis(project.account_id)
+    send(pid, :refresh)
+    :sys.get_state(pid)
+    send(placement, :release)
+
+    assert_receive {:node, "exec", %{env: %{"SBX_EXECUTION_REQUEST" => request}}}, 3_000
+    assert %{"image" => @image, "rootfs_image" => "sha-111111111111"} = JSON.decode!(request)
+    assert {:ok, _op} = RemoteExecution.await(project, id, "queued", wait: 3_000)
+    release_held()
+  end
+
   test "an unavailable account cannot submit", %{project: project} do
     stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> false end)
     assert {:error, :unavailable} = submit(project)
