@@ -1611,7 +1611,8 @@ defmodule Tuist.Accounts do
   end
 
   @doc """
-  Creates a user with the given attributes and its associated account.
+  Creates a user with the given attributes and their account, an organization
+  they administer (`convert_personal_account_to_organization/1`).
   """
   # New users get no legacy CLI token: CLI sign-ins, account tokens and OIDC
   # replace it, and it was never shown to anyone. `token:` sets one, for tests
@@ -1660,6 +1661,9 @@ defmodule Tuist.Accounts do
       end)
       |> Multi.run(:default_macos_runner_profile, fn _repo, %{account: account} ->
         RunnerProfiles.create_default_macos_for_account(account)
+      end)
+      |> Multi.run(:organization, fn _repo, %{account: account} ->
+        convert_personal_account_to_organization(account)
       end)
       |> insert_signup_attribution(Keyword.get(opts, :attribution))
 

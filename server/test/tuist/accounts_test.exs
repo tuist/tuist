@@ -2466,6 +2466,16 @@ defmodule Tuist.AccountsTest do
       assert Tuist.Authorization.authorize(:run_read, subject, Repo.preload(project, :account)) == :ok
     end
 
+    test "gives the same result as signing up", %{account: account, organization: organization} do
+      signed_up = AccountsFixtures.user_fixture()
+      {:ok, signed_up_organization} = Accounts.get_organization_by_id(signed_up.account.organization_id)
+
+      assert signed_up.account.user_id == signed_up.id
+      assert Accounts.organization_admin?(signed_up, signed_up_organization)
+      assert organization_role_presets(signed_up_organization) == organization_role_presets(organization)
+      assert Accounts.organization?(account)
+    end
+
     test "refuses an account that is already an organization", %{account: account} do
       assert Accounts.convert_personal_account_to_organization(account) == {:error, :not_personal_account}
     end
@@ -2594,6 +2604,16 @@ defmodule Tuist.AccountsTest do
       assert {:error, _} =
                Accounts.create_organization(%{name: account.name, creator: AccountsFixtures.user_fixture()})
     end
+  end
+
+  defp organization_role_presets(organization) do
+    Repo.all(
+      from(r in OrganizationRole,
+        where: r.organization_id == ^organization.id,
+        order_by: r.preset,
+        select: {r.preset, r.permissions, r.agent_permissions}
+      )
+    )
   end
 
   describe "delete_user/1" do
@@ -3666,8 +3686,7 @@ defmodule Tuist.AccountsTest do
         Tuist.SCIM.provision_user(organization_fixture(), %{user_name: "taken-#{unique_integer()}@corp.example"})
 
       user = Repo.preload(user, :account)
-      {:ok, account} = Accounts.convert_personal_account_to_organization(user.account)
-      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+      {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
       intruder = user_fixture()
       Accounts.add_user_to_organization(intruder, organization, role: :admin)
 

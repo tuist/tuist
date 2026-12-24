@@ -46,7 +46,7 @@ defmodule TuistWeb.UserConfirmationLiveTest do
       refute Accounts.get_user!(user.id).confirmed_at
     end
 
-    test "redirects to /organizations/new after confirming when no pending invitation exists", %{
+    test "redirects to the dashboard after confirming when no pending invitation exists", %{
       conn: conn,
       user: user
     } do
@@ -58,7 +58,7 @@ defmodule TuistWeb.UserConfirmationLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/users/confirm/#{token}")
       send(lv.pid, :redirect)
 
-      assert_redirect(lv, ~p"/organizations/new")
+      assert_redirect(lv, ~p"/dashboard")
     end
 
     test "redirects to the pending invitation when one exists for the user's email", %{conn: conn} do

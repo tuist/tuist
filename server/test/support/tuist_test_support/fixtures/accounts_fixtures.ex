@@ -38,17 +38,13 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
     {:ok, user} =
       Accounts.create_user(email, create_opts)
 
-    {:ok, account} = Accounts.convert_personal_account_to_organization(user.account)
-    user = %{user | account: account}
-
     put_cache_usage(from(a in Account, where: a.user_id == ^user.id), opts)
 
     Tuist.Repo.preload(user, Keyword.get(opts, :preload, [:account]))
   end
 
   @doc """
-  A user whose account is not an organization, as sign-up creates them. The other
-  fixtures convert it with
+  A user whose account is not an organization, as sign-up created them before
   `Tuist.Accounts.convert_personal_account_to_organization/1`.
   """
   def personal_user_fixture(opts \\ []) do

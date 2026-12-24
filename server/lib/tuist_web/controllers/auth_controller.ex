@@ -832,10 +832,7 @@ defmodule TuistWeb.AuthController do
     invitation_return_to = pending_invitation_return_to(pending)
     prior_return_to = oauth_return_url || get_session(conn, :user_return_to)
 
-    return_to =
-      invitation_return_to ||
-        prior_return_to ||
-        if user |> Accounts.get_user_organization_accounts() |> Enum.empty?(), do: ~p"/organizations/new"
+    return_to = invitation_return_to || prior_return_to
 
     conn
     |> delete_session(:pending_oauth_signup)
