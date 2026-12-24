@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -837,12 +838,18 @@ func TestPrefetchSeedsAMacOSActionsDirectoriesBeforeItsFiles(t *testing.T) {
 	}{{"Darwin", true}, {"Linux", false}} {
 		t.Run(tc.os, func(t *testing.T) {
 			store := &blobStore{blobs: map[string][]byte{}, tree: true, inputs: true}
-			leaf := store.message(&re.Directory{Files: []*re.FileNode{{Name: "input", Digest: store.put([]byte("input"))}}})
+			wide := &re.Directory{}
+			for i := range 40 {
+				name := strconv.Itoa(i)
+				wide.Files = append(wide.Files, &re.FileNode{Name: name, Digest: store.put([]byte(name))})
+			}
+			leaf := store.message(wide)
 			root := &re.Directory{Directories: []*re.DirectoryNode{{Name: "leaf", Digest: leaf}}}
-			// Five of these 60 KiB files exceed the budget at the root's level.
-			for i := range 5 {
-				data := bytes.Repeat([]byte{byte('a' + i)}, 60<<10)
-				root.Files = append(root.Files, &re.FileNode{Name: string(data[:1]), Digest: store.put(data)})
+			// The root's 300 files of 1 KiB leave the leaf no room in the budget
+			// unless it goes first.
+			for i := range 300 {
+				data := bytes.Repeat([]byte(strconv.Itoa(1000+i)), 256)
+				root.Files = append(root.Files, &re.FileNode{Name: strconv.Itoa(i), Digest: store.put(data)})
 			}
 			_, _, g := prefetchLab(t, store)
 			action := store.message(&re.Action{
