@@ -320,6 +320,37 @@ Both field labels are load-bearing: the ExternalSecret reads `TAILSCALE_DEVICE_R
 
 Each env ships with `dryRun: true`. Read one run's logs in Pulse (the `pulse-sql` source in Grafana), confirm the list is what you expect, then set `tailscaleDeviceReaper.dryRun: false` in that env's values file to arm it. A run that reports `0 of 0 in-scope device(s)` is the signature of a mistyped tag, not of a clean tailnet — the log line reports in-scope and tailnet-wide counts separately so the two are distinguishable.
 
+### Luft production vault
+
+Luft Server and Luft Git share the `luft` namespace and its `onepassword`
+SecretStore. Bootstrap it after ESO and the namespace exist, **before**
+deploying either chart. The application deployers cannot create stores.
+
+1. In `tuist-k8s-production-luft`, save a read-only service account token for
+   that vault alone as `ESO_SERVICE_ACCOUNT_TOKEN/credential`. If the token
+   is in `Founders/LUFT_PRODUCTION_ESO`, move and rename that item in
+   1Password. Never put the token in the shared production vault.
+2. Copy `LUFT_SERVER`, `LUFT_SERVER_CLUSTER_COOKIE`, `CHATGPT_OAUTH` and
+   `LUFT_GIT_S3` unchanged. Preserve the encryption keys and cookie. Keep
+   `LUFT_SERVER` in the Tuist vault too: Tuist reads its two OAuth fields.
+   Provision `LUFT_GIT_BACKUP_S3` only in the Luft vault before enabling backups.
+3. With the authorized production operator context selected, a person runs
+   `mise -C infra run k8s:bootstrap-luft-vault` from the repo root. It seeds
+   the token once and waits for the [store and token sync](mgmt/bootstrap/luft-onepassword.yaml).
+4. Deploy Luft Server and dispatch Luft Git Deployment. Check the store and refresh time:
+
+   ```bash
+   kubectl -n luft get externalsecrets -o 'custom-columns=NAME:.metadata.name,STORE:.spec.secretStoreRef.kind,REFRESH:.status.refreshTime,STATUS:.status.conditions[0].reason'
+   ```
+
+   Require `SecretStore`, a fresh sync and `SecretSynced` for every item.
+   Verify sign-in and Git access. Until then keep the original items and
+   shared store access so both charts can roll back.
+5. Only after both releases pass, reapply the [shared store](mgmt/bootstrap/onepassword-secretstore.yaml)
+   without `luft`. Check the other namespaces against live consumers first:
+   applying conditions to an unrestricted store affects the whole cluster.
+   Before deploying backups apply the updated [CI item policy](mgmt/ci-deployers.yaml).
+
 ## 5e. Durable server distribution cookies
 
 Staging, canary and production each use the `SERVER_CLUSTER_COOKIE` Password item (`password` field) in their own `tuist-k8s-<env>` vault. Each value is an independently generated 64-character alphanumeric secret. Possession grants remote execution on participating Erlang nodes: restrict access like other server credentials and never print or commit the value. Do not reuse cookies between environments.

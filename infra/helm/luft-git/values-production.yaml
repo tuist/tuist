@@ -5,6 +5,8 @@ bucket:
 
 externalSecret:
   enabled: true
+  storeRef:
+    kind: SecretStore
 
 storage:
   className: hcloud-volumes

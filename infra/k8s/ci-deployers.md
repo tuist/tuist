@@ -11,7 +11,7 @@ cluster-admin.
 | --- | --- |
 | Each deploy job read `kubeconfig: tuist-<env>`, an x509 cluster-admin certificate that cannot be revoked without rotating the cluster CA, from the `tuist-k8s-<env>` vault. | Deploy jobs present the job's GitHub OIDC token (valid for minutes). The admin kubeconfig moves to `tuist-k8s-<env>-admin`, which only people read. |
 | The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and its own vault, which it syncs itself from ([Rotate an ESO token](../credential-rotation.md#rotate-an-eso-token)). GitHub holds no copy. |
-| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Until commit 4 that list still includes the namespaces the scoped deployers write to (`observability`, `slack`, `typesense`, `mdm`, `tuist-ops`, `luft`), so the `tuist-ci-externalsecret-items` admission policy holds each of those deployers to the 1Password items its own chart names. Commit 4 moves those namespaces to their own vaults through a namespaced `SecretStore` (`mgmt/app-secret-stores*.yaml`) and drops them from the list. |
+| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Luft uses its own [namespaced store](onboarding.md#luft-production-vault). Until commit 4 the list still includes `observability`, `slack`, `typesense`, `mdm` and `tuist-ops`. The `tuist-ci-externalsecret-items` admission policy holds scoped deployers to their own items. |
 | `github-actions-deployer` ServiceAccounts with long-lived token Secrets, bound to cluster-admin (workload clusters and Atlas). | No ServiceAccount. RBAC binds each workflow file; only workflows that own cluster-scoped objects keep cluster-admin. |
 | `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`, Atlas's ESO service account, was a repository secret for the inbox worker deploy. | The inbox worker reads one item from its own `atlas-inbox-worker` vault with its own service account, held by the `production` environment. |
 
@@ -333,7 +333,7 @@ Only after staging rolled and authenticated a branch run.
 
 ### Before commit 4: per-app vaults
 
-Pushing commit 4 deploys Slack, Typesense, Luft, tuist-ops, MDM and Pulse
+Pushing commit 4 deploys Slack, Typesense, tuist-ops, MDM and Pulse
 with ExternalSecrets that read a namespaced `SecretStore`, so each store must
 be Ready first.
 
@@ -347,8 +347,10 @@ be Ready first.
    | `tuist-k8s-production-typesense` | `TYPESENSE_API_KEY`, `SEARCH_GITHUB_TOKEN` |
    | `tuist-k8s-production-mdm` | `MDM`, `S3_BACKUP_CREDENTIALS`, `TUIST_OPS_BOT` |
    | `tuist-k8s-production-tuist-ops` | `TUIST_OPS_BOT`, `S3_BACKUP_CREDENTIALS` |
-   | `tuist-k8s-production-luft` | `LUFT_SERVER` |
    | `atlas-inbox-worker` | `cloudflare-inbox-worker` (from `atlas-k8s-production`) |
+
+   Bootstrap Luft separately using [Luft production vault](onboarding.md#luft-production-vault).
+   Its token lives in the Luft vault and its store has its own manifest.
 
 2. For each vault, create a 1Password service account that can read only
    that vault, and keep its token in `Founders`. Put the app tokens in their
@@ -365,13 +367,13 @@ be Ready first.
    Store the `atlas-inbox-worker` token as secret
    `ATLAS_INBOX_WORKER_OP_SERVICE_ACCOUNT_TOKEN` of the `production` GitHub
    environment.
-3. Push commit 4. Watch the Slack, Typesense, Luft, tuist-ops and MDM
+3. Push commit 4. Watch the Slack, Typesense, tuist-ops and MDM
    deploys it starts (dispatch MDM and tuist-ops if no path triggered them),
    `pulse-production-deployment.yml` for all three envs, and an OpenObserve
    dispatch: every ExternalSecret must stay `SecretSynced`.
 4. Re-apply the ClusterSecretStore from commit 4's tree ("Namespace
    conditions on the stores"), which drops `observability`, `slack`,
-   `typesense`, `mdm`, `tuist-ops` and `luft`, and re-apply
+   `typesense`, `mdm` and `tuist-ops`, and re-apply
    `ci-deployers.yaml`, which drops Pulse's ClusterSecretStore read. Then
    delete the copied items from `tuist-k8s-<env>` except those another
    namespace still reads (`kubectl get externalsecrets -A -o json` lists

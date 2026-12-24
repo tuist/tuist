@@ -66,10 +66,10 @@ Enroute is pre-1.0, unaudited, and its API and storage format can change.
    to Enroute's live prefix. Scope credentials to that bucket/prefix with
    list/read/write/delete and multipart permissions; do not reuse Tuist's keys.
 3. A human must save the dedicated key in item **`LUFT_GIT_S3`**, vault
-   **`tuist-k8s-production`**, with text fields **`access_key_id`** and
+   **`tuist-k8s-production-luft`**, with text fields **`access_key_id`** and
    **`secret_access_key`** (mark the latter as concealed). Do not save the
    credentials in Git, Helm values, or this thread. Production enables the
-   chart's `ExternalSecret`: the existing `onepassword` ClusterSecretStore
+   chart's `ExternalSecret`: the [Luft `onepassword` SecretStore](../../k8s/onboarding.md#luft-production-vault)
    extracts that item into Secret `luft-git-s3` in namespace `luft`, mapping
    the fields to `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Its refresh
    interval is one hour. A deployment/operator identity must install this

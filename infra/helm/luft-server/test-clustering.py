@@ -53,6 +53,9 @@ class ChartTests(unittest.TestCase):
         self.assertNotIn("4369", public)
         self.assertNotIn("9100", public)
         self.assertNotIn("kind: Secret\n", result.stdout)
+        for source in ("externalsecret.yaml", "cluster-externalsecret.yaml"):
+            self.assertIn("secretStoreRef:\n    name: onepassword\n    kind: SecretStore\n",
+                          document(result.stdout, source))
         cookie = document(result.stdout, "cluster-externalsecret.yaml")
         for expected in ("name: luft-server-cluster-cookie", "refreshPolicy: OnChange",
                          "deletionPolicy: Retain", "name: onepassword",

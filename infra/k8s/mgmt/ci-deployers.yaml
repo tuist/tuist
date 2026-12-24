@@ -573,7 +573,7 @@ spec:
           'typesense': ['TYPESENSE_API_KEY', 'SEARCH_GITHUB_TOKEN'],
           'mdm': ['MDM', 'MDM_PG_BACKUP', 'TUIST_OPS_BOT'],
           'tuist-ops': ['TUIST_OPS_BOT', 'TUIST_OPS_PG_BACKUP'],
-          'luft': ['LUFT_SERVER', 'LUFT_SERVER_CLUSTER_COOKIE', 'LUFT_GIT_S3', 'CHATGPT_OAUTH'],
+          'luft': ['LUFT_SERVER', 'LUFT_SERVER_CLUSTER_COOKIE', 'LUFT_GIT_S3', 'LUFT_GIT_BACKUP_S3', 'CHATGPT_OAUTH'],
           'vm-image-registry': ['VM_IMAGE_REGISTRY_S3'],
           'symptoms-__ENV__': ['SYMPTOMS_PG_BACKUP', 'PULSE_SYMPTOMS_READER']
         }

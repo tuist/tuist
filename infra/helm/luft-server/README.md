@@ -61,16 +61,16 @@ offline; Kubernetes checks that the referenced Secret and key exist at startup.
 
 **Before the first production deployment with this configuration**, an operator
 must create the dedicated Password item `LUFT_SERVER_CLUSTER_COOKIE` in the
-`tuist-k8s-production` 1Password vault. Check that the item does not already exist
+`tuist-k8s-production-luft` 1Password vault. Check that the item does not already exist
 before creating it; never regenerate it during routine deployment or recovery:
 
 ```bash
-op item create --vault tuist-k8s-production --category Password \
+op item create --vault tuist-k8s-production-luft --category Password \
   --title LUFT_SERVER_CLUSTER_COOKIE --generate-password=letters,digits,64 >/dev/null
 ```
 
 Production enables `cluster.externalSecret.enabled`: the `onepassword`
-ClusterSecretStore syncs `LUFT_SERVER_CLUSTER_COOKIE/password` into the dedicated
+[SecretStore](../../k8s/onboarding.md#luft-production-vault) syncs `LUFT_SERVER_CLUSTER_COOKIE/password` into the dedicated
 `luft-server-cluster-cookie` Secret in namespace `luft`, key `release-cookie`.
 The ExternalSecret uses `refreshPolicy: OnChange` to avoid timer-driven rotation
 and `deletionPolicy: Retain` to preserve the runtime copy on source loss. Missing
