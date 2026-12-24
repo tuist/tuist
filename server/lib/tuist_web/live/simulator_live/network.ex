@@ -171,7 +171,11 @@ defmodule TuistWeb.SimulatorLive.Network do
   defp bar_kind(%{state: "pending"}), do: "pending"
   defp bar_kind(request), do: if(failed?(request), do: "failed", else: kind(request))
 
-  @doc "A request as a cURL command, with the headers and body it was recorded with."
+  @doc """
+  A request as a cURL command, with the headers and body it was recorded with.
+  The recorded app chose all of them, so each is quoted for the shell, and the
+  body is `--data-raw`, which doesn't read a file when it starts with `@`.
+  """
   def curl(request) do
     headers =
       Enum.map(request[:request_headers] || [], fn %{name: name, value: value} ->
@@ -180,11 +184,11 @@ defmodule TuistWeb.SimulatorLive.Network do
 
     body =
       case request[:request_body] do
-        %{base64: base64} -> " --data-binary #{shell_quote(Base.decode64!(base64))}"
+        %{base64: base64} -> " --data-raw #{shell_quote(Base.decode64!(base64))}"
         _ -> ""
       end
 
-    "curl -X #{request.method} #{shell_quote(request.url)}" <> Enum.join(headers) <> body
+    "curl -X #{shell_quote(request.method)} #{shell_quote(request.url)}" <> Enum.join(headers) <> body
   end
 
   defp shell_quote(value), do: "'" <> String.replace(value, "'", ~S('\'')) <> "'"
@@ -251,6 +255,7 @@ defmodule TuistWeb.SimulatorLive.Network do
           </span>
         </span>
         <.button
+          :if={@can_manage}
           id="simulator-network-har"
           variant="secondary"
           size="medium"
@@ -306,6 +311,9 @@ defmodule TuistWeb.SimulatorLive.Network do
             "dashboard_sandboxes",
             "This simulator doesn't record network requests. iOS simulators created on an up-to-date host do; Android emulators don't yet."
           )}
+        </p>
+        <p :if={@state == :forbidden} id="simulator-network-forbidden" data-part="net-empty">
+          {dgettext("dashboard_sandboxes", "You don't have access to this simulator's Mac.")}
         </p>
         <p :if={@state == :error} data-part="net-empty">
           {dgettext("dashboard_sandboxes", "Couldn't read the requests. Trying again…")}

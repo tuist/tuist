@@ -72,6 +72,8 @@ defmodule TuistWeb.SimulatorLive do
   # simulators will be paused, and how often it checks while open.
   @minutes_warning_percent 80
   @minutes_check_ms 60_000
+  # Why `Simulators` refuses a viewer the simulator's Mac.
+  @no_access [:forbidden, :creator_only, :integration_sandbox, :guest_grant_exceeded]
 
   @impl true
   def mount(
@@ -401,11 +403,15 @@ defmodule TuistWeb.SimulatorLive do
 
   def handle_event("network_range_clear", _params, socket), do: {:noreply, assign(socket, network_range: nil)}
 
-  def handle_event("network_select", %{"id" => id}, %{assigns: %{simulator: simulator}} = socket) do
+  def handle_event("network_select", %{"id" => id}, socket) do
+    %{simulator: simulator, current_user_session: session} = socket.assigns
+
     {:noreply,
      socket
      |> assign(network_selected: :loading, network_detail_tab: "headers")
-     |> start_async(:network_detail, fn -> Simulators.network_request(simulator, id) end)}
+     |> start_async(:network_detail, fn ->
+       Simulators.page_network(simulator, session, :request, %{"request_id" => id})
+     end)}
   end
 
   def handle_event("network_back", _params, socket), do: {:noreply, assign(socket, network_selected: nil)}
@@ -443,11 +449,13 @@ defmodule TuistWeb.SimulatorLive do
     {:noreply, assign(socket, artifact_entries: entries ++ more)}
   end
 
-  def handle_event("network_har", _params, %{assigns: %{network_exporting: false, simulator: simulator}} = socket) do
+  def handle_event("network_har", _params, %{assigns: %{network_exporting: false}} = socket) do
+    %{simulator: simulator, current_user_session: session} = socket.assigns
+
     {:noreply,
      socket
      |> assign(network_exporting: true)
-     |> start_async(:network_har, fn -> Simulators.network_har(simulator) end)}
+     |> start_async(:network_har, fn -> Simulators.page_network(simulator, session, :har) end)}
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
@@ -592,6 +600,12 @@ defmodule TuistWeb.SimulatorLive do
   def handle_async(:network, {:ok, {:error, :network_unavailable}}, socket),
     do: {:noreply, assign(socket, network_state: :unavailable, network_polling?: false)}
 
+  # Access the viewer lost takes what the page already read with it.
+  def handle_async(:network, {:ok, {:error, reason}}, socket) when reason in @no_access do
+    {:noreply,
+     assign(socket, network_state: :forbidden, network_polling?: false, network_requests: [], network_selected: nil)}
+  end
+
   def handle_async(:network, _result, socket) do
     state = if socket.assigns.network_state == :ready, do: :ready, else: :error
     {:noreply, socket |> assign(network_state: state) |> schedule_network(@network_poll_ms * 3)}
@@ -615,13 +629,13 @@ defmodule TuistWeb.SimulatorLive do
 
   # Reads past the cursor while the Network tab shows, one read at a time.
   defp poll_network(%{assigns: %{panel_tab: :network, network_polling?: false, network_state: state}} = socket)
-       when state != :unavailable do
-    %{simulator: simulator, network_cursor: cursor} = socket.assigns
+       when state not in [:unavailable, :forbidden] do
+    %{simulator: simulator, network_cursor: cursor, current_user_session: session} = socket.assigns
 
     if simulator.state == :ready do
       socket
       |> assign(network_polling?: true)
-      |> start_async(:network, fn -> Simulators.network_requests(simulator, %{"cursor" => cursor}) end)
+      |> start_async(:network, fn -> Simulators.page_network(simulator, session, :requests, %{"cursor" => cursor}) end)
     else
       schedule_network(socket, @network_poll_ms)
     end
@@ -710,7 +724,8 @@ defmodule TuistWeb.SimulatorLive do
   # A paused simulator is restored on a Mac of the account as the page opens,
   # and the page checks on it as on a booting one. One still being saved is
   # restored once it is paused. A restore that failed (no Mac had room, the
-  # account's limits) leaves it paused, which the page reports.
+  # account's limits) leaves it paused, which the page reports. For who may
+  # not use the simulator it stays paused.
   defp open_when_ready(%{assigns: %{simulator: %{state: state} = simulator, selected_account: account}} = socket)
        when state in [:pausing, :paused, :resuming] do
     case Simulators.get(account, simulator.id) do
@@ -718,10 +733,7 @@ defmodule TuistWeb.SimulatorLive do
         fail(assign(socket, simulator: current), restore_failure(current))
 
       {:ok, %{state: :paused} = current} ->
-        case start_restore(socket, current) do
-          {:ok, socket} -> restoring(socket, current)
-          {:error, limit} -> fail(socket, limit_message(limit))
-        end
+        if allowed?(socket), do: restore(socket, current), else: stay_paused(socket)
 
       {:ok, %{state: current_state} = current} when current_state in [:pausing, :resuming] ->
         restoring(socket, current)
@@ -862,14 +874,26 @@ defmodule TuistWeb.SimulatorLive do
   defp restore_message(_state, seconds, _moving?),
     do: dgettext("dashboard_sandboxes", "Restoring the simulator… %{seconds} s", seconds: seconds)
 
+  defp restore(socket, simulator) do
+    case start_restore(socket, simulator) do
+      {:ok, socket} -> restoring(socket, simulator)
+      {:error, limit} -> fail(socket, limit_message(limit))
+    end
+  end
+
   # The restore runs in a task of the server's; the page only polls the row.
-  defp start_restore(socket, simulator) do
+  # A paused simulator has no Mac, so the log names the simulator.
+  defp start_restore(%{assigns: %{selected_account: account, current_user: user}} = socket, simulator) do
     case Simulators.resume(simulator) do
       {:error, {:simulator_limit, limit}} ->
         {:error, limit}
 
       started ->
-        with {:ok, task} <- started, do: Task.ignore(task)
+        with {:ok, task} <- started do
+          Sandboxes.log_account_action(account.id, "simulator #{simulator.id} resumed", user)
+          Task.ignore(task)
+        end
+
         {:ok, assign(socket, restoring_since: socket.assigns.restoring_since || DateTime.utc_now())}
     end
   end
@@ -1232,7 +1256,7 @@ defmodule TuistWeb.SimulatorLive do
   defp error_message({:invalid_state, _}),
     do: dgettext("dashboard_sandboxes", "The simulator is still booting. Reload the page in a moment.")
 
-  defp error_message(reason) when reason in [:forbidden, :creator_only, :integration_sandbox, :guest_grant_exceeded],
+  defp error_message(reason) when reason in @no_access,
     do: dgettext("dashboard_sandboxes", "You don't have access to this simulator's Mac.")
 
   defp error_message(:view_unavailable),

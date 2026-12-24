@@ -777,6 +777,161 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert_received {:network, %{"TUIST_NETWORK_OP" => "set", "TUIST_FULL" => "true", "TUIST_PAUSED" => ""}}
   end
 
+  describe "access to the network capture" do
+    setup do
+      test_pid = self()
+
+      request = %{
+        "id" => "r1",
+        "method" => "POST",
+        "url" => "https://api.test/login?code=oauth-code",
+        "started_at" => 1_766_400_000_000,
+        "t" => "e",
+        "status" => 200,
+        "duration_ms" => 120,
+        "full" => true,
+        "request_headers" => [["X-Api-Key", "secret-key"]]
+      }
+
+      stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        op = opts[:env]["TUIST_NETWORK_OP"]
+        if op, do: send(test_pid, {:network, op})
+
+        stdout =
+          case op do
+            "list" ->
+              JSON.encode!(%{paused: false, full: true, cursor: "1:10", reset: false, more: false, events: [request]})
+
+            "show" ->
+              JSON.encode!(request)
+
+            "har" ->
+              "2048\n"
+
+            nil ->
+              "running\n"
+          end
+
+        {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+      end)
+
+      :ok
+    end
+
+    test "a viewer neither reads nor exports it", %{conn: conn, account: account, simulator: simulator} do
+      {:ok, view, _} = live(log_in_viewer(conn, account), ~p"/#{account.name}/simulators/#{simulator.id}")
+      refute has_element?(view, "#simulator-panel-tab-network")
+
+      render_hook(view, "panel_tab", %{"tab" => "network"})
+      render_async(view, 1_000)
+      refute render(view) =~ "oauth-code"
+      refute has_element?(view, "#simulator-network-har")
+
+      render_hook(view, "network_select", %{"id" => "r1"})
+      render_async(view, 1_000)
+      refute render(view) =~ "secret-key"
+
+      render_hook(view, "network_har", %{})
+      render_async(view, 1_000)
+      refute_push_event(view, "simulator-network-download", %{})
+      refute_received {:network, _}
+    end
+
+    test "a member who loses access stops reading it on a page already open", %{
+      conn: conn,
+      user: user,
+      account: account,
+      simulator: simulator
+    } do
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+      view |> element("#simulator-panel-tab-network") |> render_click()
+      render_async(view, 1_000)
+      assert render(view) =~ "oauth-code"
+      assert_received {:network, "list"}
+
+      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+      Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false)
+
+      send(view.pid, :poll_network)
+      render_async(view, 1_000)
+      refute render(view) =~ "oauth-code"
+      refute_received {:network, _}
+    end
+
+    test "logs who read and exported it", %{conn: conn, user: user, account: account, simulator: simulator} do
+      Logger.put_module_level(Sandboxes, :info)
+
+      log =
+        capture_log([level: :info], fn ->
+          {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+          view |> element("#simulator-panel-tab-network") |> render_click()
+          render_async(view, 1_000)
+          # The polls that follow the first read add no line.
+          send(view.pid, :poll_network)
+          render_async(view, 1_000)
+          view |> element("#simulator-network-r1") |> render_click()
+          assert render_async(view, 1_000) =~ "secret-key"
+          render_click(view, "network_back")
+          view |> element("#simulator-network-har") |> render_click()
+          render_async(view, 1_000)
+          assert_push_event(view, "simulator-network-download", %{url: _})
+        end)
+
+      by = "in #{simulator.sandbox_id} of account #{account.id} by user #{user.id}"
+
+      for action <- ["network requests", "network request", "network har"],
+          do: assert(length(String.split(log, "sandboxes: dashboard simulator #{action} #{by}")) == 2)
+    end
+  end
+
+  test "a viewer's page leaves a paused simulator paused", %{conn: conn, account: account, simulator: simulator} do
+    simulator
+    |> Ecto.Changeset.change(state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+    |> Repo.update!()
+
+    reject(&Simulators.resume/1)
+
+    {:ok, view, _} = live(log_in_viewer(conn, account), ~p"/#{account.name}/simulators/#{simulator.id}")
+    assert_push_event(view, "simulator-paused", %{state: "paused"})
+    render_hook(view, "resume", %{})
+    assert_push_event(view, "simulator-paused", %{state: "paused"})
+  end
+
+  test "logs who restored a paused simulator by opening its page", %{
+    conn: conn,
+    user: user,
+    account: account,
+    simulator: simulator
+  } do
+    Logger.put_module_level(Sandboxes, :info)
+
+    simulator
+    |> Ecto.Changeset.change(state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
+    |> Repo.update!()
+
+    expect(Simulators, :resume, fn %Simulator{id: id} ->
+      Repo.update_all(from(s in Simulator, where: s.id == ^id), set: [state: :resuming])
+      {:ok, Task.async(fn -> :ok end)}
+    end)
+
+    log =
+      capture_log([level: :info], fn ->
+        {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
+        assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds})
+      end)
+
+    assert log =~ "sandboxes: simulator #{simulator.id} resumed of account #{account.id} by user #{user.id}"
+  end
+
+  defp log_in_viewer(conn, account) do
+    viewer = AccountsFixtures.user_fixture()
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+    conn |> recycle() |> assign(:selected_account, account) |> log_in_user(viewer)
+  end
+
   test "the Network tab shows a page of a busy capture's requests and loads the rest", %{
     conn: conn,
     account: account,

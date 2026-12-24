@@ -1356,6 +1356,29 @@ defmodule Tuist.Sandboxes.Simulators do
          do: apps(simulator)
   end
 
+  @doc """
+  Reads `simulator`'s network capture for a dashboard viewer, with the checks
+  of `page_view/2` on every read, since an open page outlives its viewer's
+  access: `:requests` (`network_requests/2`), `:request` (`network_request/2`,
+  by `params["request_id"]`) or `:har` (`network_har/1`). Logs the viewer as
+  the API logs its callers, but not for the polls past a first read's cursor.
+  """
+  def page_network(%Simulator{} = simulator, %UserToken{} = session, read, params \\ %{}) do
+    with :ok <- ready(simulator),
+         host = Repo.preload(Repo.get!(Sandbox, simulator.sandbox_id), :account),
+         :ok <- Ports.authorize(session.user, host),
+         :ok <- Ports.session_policy(session, host.account) do
+      if is_nil(params["cursor"]),
+        do: Sandboxes.log_guest_action(host, "dashboard simulator network #{read}", session.user)
+
+      case read do
+        :requests -> network_requests(simulator, params)
+        :request -> network_request(simulator, params["request_id"])
+        :har -> network_har(simulator)
+      end
+    end
+  end
+
   defp open_view(%Simulator{} = simulator) do
     with :ok <- ready(simulator),
          {:ok, simulator} <- assign_view_port(simulator) do

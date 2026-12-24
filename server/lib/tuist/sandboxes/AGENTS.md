@@ -2055,7 +2055,7 @@ socket, the poller and the caller share a replica:
   every open page before the save, so a page stays on "Paused" until someone
   resumes it instead of taking the dropped stream for its Mac's expiry; a
   page that only reconnects stays paused too, and a page newly opened
-  restores it.
+  restores it, only for a viewer with `:sandboxes_write`, and logs them.
   A create inserts the row first and places and boots it in a
   `Tuist.Sandboxes.Tasks` task; `wait_seconds` (API, MCP) bounds the request's
   wait, after which the simulator is answered `creating` (no `sandbox_id` yet)
@@ -2229,6 +2229,11 @@ socket, the poller and the caller share a replica:
   exits 16, `network_unavailable`; Android answers that before exec. The
   first read without a cursor that finds requests records
   `simulator_network_viewed`, the capture's activation event.
+  The page reads and exports it only through `Simulators.page_network/4`,
+  which checks `Ports.authorize/2` and the session policy on every read, as
+  the API does: a capture holds the app's traffic, so `:sandboxes_read`, which
+  viewers and operators' read grants have, is not enough, and an open page
+  outlives its viewer's access. It logs who read (`Sandboxes.log_guest_action/4`).
   The simulated world and settings (`set_location`, `push`, `settings`,
   `status_bar`, `clipboard`, `set_clipboard`, `privacy`, `apps`) are thin
   `simctl` scripts, like the other verbs, so a per-simulator helper can take

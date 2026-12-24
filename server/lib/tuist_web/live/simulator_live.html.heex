@@ -411,7 +411,7 @@
             phx-value-tab="activity"
           />
           <.tab_menu_horizontal_item
-            :if={@simulator.platform == :ios}
+            :if={@simulator.platform == :ios and @can_manage}
             id="simulator-panel-tab-network"
             label={dgettext("dashboard_sandboxes", "Network")}
             selected={@panel_tab == :network}
@@ -557,7 +557,7 @@
         <.icon name="history" />
       </button>
       <button
-        :if={@simulator.platform == :ios}
+        :if={@simulator.platform == :ios and @can_manage}
         type="button"
         aria-label={dgettext("dashboard_sandboxes", "Network")}
         title={dgettext("dashboard_sandboxes", "Network")}
