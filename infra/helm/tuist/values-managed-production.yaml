@@ -2739,6 +2739,10 @@ rackLinuxFleet:
 # a single-host Scaleway BMC reboot or macOS upgrade doesn't take all
 # xcresult capacity offline.
 macosFleet:
+  # The Scaleway Macs pull VM images (the xcresult processor) from this env's
+  # VM image registry before ghcr.io, whose Xcode packages are going private.
+  imageMirrors:
+    - ghcr.io=http://tuist-vm-registry-production.taild6d7bb.ts.net:5000
   # Reload kvm_amd with AVIC on each runner host as it drains.
   kataAVIC: "on"
   # Two Kata runner boxes at a time for in-place host rollouts (kubelet config

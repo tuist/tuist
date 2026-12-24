@@ -1015,6 +1015,10 @@ ovhFleets:
 # operator orders each Mac mini, then SSH-bootstraps it with
 # tart-kubelet. The Mac mini joins the cluster as a real Node.
 macosFleet:
+  # The Scaleway Macs pull VM images (the xcresult processor) from this env's
+  # VM image registry before ghcr.io, whose Xcode packages are going private.
+  imageMirrors:
+    - ghcr.io=http://tuist-vm-images-staging.taild6d7bb.ts.net:5000
   # Reload kvm_amd with AVIC on each runner host as it drains.
   kataAVIC: "on"
   # Every Mac host this env runs, including the alder rack hosts production
