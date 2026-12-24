@@ -428,7 +428,7 @@ func cleanup(uid int, home, folders string, keep func()) error {
 		}
 		if err := os.RemoveAll(dir); err != nil {
 			drain()
-			return err
+			return errors.New("the action's files could not be removed")
 		}
 		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 			drain()
