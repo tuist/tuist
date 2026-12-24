@@ -150,6 +150,75 @@ func TestRestartAndRetryPreserveLeaseAndWarmResult(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The server accepted the version, but the agent failed or died before it
+// recorded that. "keep" is only ever the answer for a published version.
+func TestAcceptedVersionIsSealedAndReleasedAfterAFailedSeal(t *testing.T) {
+	b, remote := newLocal(t)
+	s, err := Open(b.Root, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Acquire(context.Background(), identity(first), "p", "u"); err != nil {
+		t.Fatal(err)
+	}
+	slots, _ := s.slots()
+	slot := slots[0]
+	jobWrote(t, s.activePath(slot))
+	done := func(string, string) (bool, error) { return true, nil }
+	answer := func(action string) Reporter {
+		return func(Slot, bool) (string, error) { return action, nil }
+	}
+	// Installing the local master fails once the upload was accepted.
+	masters := filepath.Join(b.Root, "masters", slot.Scope)
+	if err := os.WriteFile(masters, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reconcile(done, answer("seal")); err == nil || remote.uploads != 1 {
+		t.Fatal(err, remote.uploads)
+	}
+	// An agent killed before the server's answer arrived also leaves its archive.
+	if err := os.WriteFile(b.image(slot)+".zst", []byte("archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reconcile(done, answer("keep")); err != nil {
+		t.Fatal(err)
+	}
+	if slots, _ = s.slots(); slots[0].State != "sealed" {
+		t.Fatal("an accepted version stayed", slots[0].State)
+	}
+	if _, err := os.Stat(b.image(slot)); err != nil {
+		t.Fatal("released the branch before its sealed journal was durable", err)
+	}
+	if err := s.Reconcile(done, answer("keep")); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(b.image(slot) + "*"); len(left) != 0 {
+		t.Fatal("kept the branch of an accepted version", left)
+	}
+	if slots, _ = s.slots(); len(slots) != 1 || slots[0].State != "sealed" || remote.uploads != 1 {
+		t.Fatal(slots, remote.uploads)
+	}
+}
+
+// Sealing any other branch would report an unpublished version as sealed, and
+// the server would discard it.
+func TestOnlyKeepForAFinishedJobSealsWithoutPublishing(t *testing.T) {
+	for _, test := range []struct {
+		action string
+		done   bool
+	}{{"keep", false}, {"hold", true}, {"wait", true}} {
+		s, _ := newStore(t)
+		s.Acquire(context.Background(), identity(first), "p", "u")
+		if err := s.Reconcile(func(string, string) (bool, error) { return test.done, nil }, func(Slot, bool) (string, error) { return test.action, nil }); err != nil {
+			t.Fatal(err)
+		}
+		if slots, _ := s.slots(); slots[0].State != "active" {
+			t.Fatal(test, slots[0].State)
+		}
+	}
+}
 func TestDiscardedPRCannotBeSealedAndDeletionRequiresAcknowledgement(t *testing.T) {
 	s, b := newStore(t)
 	x := identity(first)
