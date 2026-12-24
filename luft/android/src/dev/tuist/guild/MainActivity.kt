@@ -147,6 +147,7 @@ class MainActivity : Activity() {
         visible = true
         getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(homeNetwork)
         if (screen == "home") { loadHome(); loadPlugins() }
+        if (openPlugin != null) loadPlugin()
         checkForUpdate()
         // Send what was written offline, such as threads started on a plane.
         if (active() != null) AppCore.submit("flush_outbox", JSONObject(), host) { }
@@ -167,6 +168,7 @@ class MainActivity : Activity() {
         getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(homeNetwork)
         homePoll?.let(handler::removeCallbacks)
         handler.removeCallbacks(pluginsPoll)
+        handler.removeCallbacks(pluginPoll)
         if (screen == "home") render()
         poll?.let(handler::removeCallbacks)
         presence?.let(handler::removeCallbacks)
@@ -315,6 +317,7 @@ class MainActivity : Activity() {
                         poll?.let(handler::removeCallbacks)
                         conversation = null; room = null; readSent = 0; reply = ""; outgoing = null
                         older = emptyList(); olderBefore = null
+                        closePlugin()
                     }
                     view = next
                 }
@@ -351,6 +354,7 @@ class MainActivity : Activity() {
         lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
         subscriptions = null; subscriptionsUnavailable = false; modelRouting = null; githubLogin = null
         mcpServers = null; organizationMcpServers = null
+        closePlugin()
     }
 
     /** Loads the current screen's data. */
@@ -369,6 +373,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (addingProfile && active() != null) cancelAddingProfile()
         else if ((screen == "threads" && threadId != null) || roomId != null) closeConversation()
+        else if (showsPlugin) leavePlugin()
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
@@ -387,7 +392,8 @@ class MainActivity : Activity() {
         // The threads list reloads as threads change, so it keeps its place too, and so does an
         // open thread while the agent answers.
         val place = if (screen == "lounges" || screen == "dms") "$screen/${roomId.orEmpty()}"
-            else if (screen == "threads") "threads/${threadId.orEmpty()}" else null
+            else if (screen == "threads") "threads/${threadId.orEmpty()}"
+            else if (showsPlugin) "plugin/${openPlugin?.string("id")}/$pluginCollection/$pluginRecord" else null
         val previous = lastScroll?.takeIf { place != null && place == scrolledPlace }
         val previousY = previous?.scrollY ?: 0
         val previousBottom = (previous?.getChildAt(0)?.height ?: 0) - previousY
@@ -418,7 +424,7 @@ class MainActivity : Activity() {
         if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
         if (busy) text(getString(R.string.loading))
         when (screen) {
-            "home" -> { homeScreen(); pluginRows() }
+            "home" -> if (showsPlugin) pluginScreen() else { homeScreen(); pluginRows() }
             "profile" -> profileScreen()
             "threads" -> threadsScreen()
             "lounges" -> loungesScreen(direct = false)
@@ -426,7 +432,7 @@ class MainActivity : Activity() {
             else -> previewScreen()
         }
         // A conversation takes the whole screen, as on iOS; Back returns to the inbox.
-        if (!(screen == "threads" && threadId != null) && roomId == null) root.addView(tabBar())
+        if (!(screen == "threads" && threadId != null) && roomId == null && !showsPlugin) root.addView(tabBar())
         setContentView(root)
         // Threads, lounges and DMs read like a chat: the newest messages are at the bottom. Follow them
         // only when the reader was already there or just sent one; earlier messages load above the reader.
@@ -579,7 +585,7 @@ class MainActivity : Activity() {
     private fun syncBack() {
         if (android.os.Build.VERSION.SDK_INT < 33) return
         val handlesBack = (addingProfile && active() != null) ||
-            (screen == "threads" && threadId != null) || roomId != null
+            (screen == "threads" && threadId != null) || roomId != null || showsPlugin
         if (handlesBack && backCallback == null) {
             val callback = android.window.OnBackInvokedCallback { onBackPressed() }
             backCallback = callback
@@ -1593,6 +1599,11 @@ class MainActivity : Activity() {
             val next = data.optJSONArray("plugins").objects()
             if (pluginsGeneration != generation || next.toString() != plugins.toString()) {
                 plugins = next; pluginsGeneration = generation
+                // Follows a rename of the open plugin, and closes it once it is deleted.
+                openPlugin?.let { open ->
+                    val found = next.firstOrNull { it.string("id") == open.string("id") }
+                    if (found == null) closePlugin() else openPlugin = found
+                }
                 if (visible && screen == "home") render()
             }
             return data
@@ -1612,7 +1623,6 @@ class MainActivity : Activity() {
         else AppCore.submit("cached", args, host) { cached -> runOnUiThread { show(cached); read() } }
     }
 
-    /** Nothing to open yet, so the rows are plain text and not controls. */
     private fun pluginRows() {
         if (plugins.isEmpty() || pluginsGeneration != view.optLong("generation", -1)) return
         content.addView(briefingText(getString(R.string.plugins), 20f, heading = true),
@@ -1625,7 +1635,336 @@ class MainActivity : Activity() {
                 val icon = getDrawable(pluginIcon(plugin.string("icon")))!!.mutate()
                 icon.setTint(noora("surface-label-secondary"))
                 setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null)
+                pressable(this) {
+                    openPlugin = plugin
+                    render(); loadPlugin()
+                }
             }, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    /** A ripple-backed row that reads as a button. */
+    private fun pressable(row: View, action: () -> Unit) {
+        val ripple = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+        row.setBackgroundResource(ripple.resourceId)
+        row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+        row.isFocusable = true
+        row.setOnClickListener { action() }
+    }
+
+    /** The plugin showing instead of Home, and the page of it the core last answered with. */
+    private var openPlugin: JSONObject? = null
+    private var pluginPage: JSONObject? = null
+    private var pluginCollection: String? = null
+    private var pluginRecord: String? = null
+    private var pluginSearch = ""
+    private var pluginFailed: String? = null
+    private var pluginRunning = false
+    /** What [pluginPage] answers. Its rows aren't shown for another question. */
+    private var pluginShown: List<String?>? = null
+    /** The session the plugin was opened in, so that nothing it does reaches another account. */
+    private var pluginGeneration = -1L
+    /** Drops the answers to older questions, such as an earlier search. */
+    private var pluginTicket = 0L
+    private val pluginPoll = Runnable { loadPlugin() }
+    private val showsPlugin get() = screen == "home" && openPlugin != null
+
+    private fun closePlugin() {
+        handler.removeCallbacks(pluginPoll)
+        pluginTicket++
+        openPlugin = null; pluginPage = null; pluginCollection = null; pluginRecord = null
+        pluginSearch = ""; pluginFailed = null; pluginRunning = false; pluginShown = null; pluginGeneration = -1L
+    }
+
+    /** Back: from a record to its list, then to Home. */
+    private fun leavePlugin() {
+        if (pluginRecord != null) showPlugin(pluginCollection, null)
+        else { closePlugin(); render(); load() }
+    }
+
+    private fun showPlugin(collection: String?, record: String?) {
+        pluginCollection = collection; pluginRecord = record; pluginFailed = null
+        // Until the answer arrives the old page would show another list's rows.
+        pluginPage?.let { page ->
+            pluginPage = JSONObject(page.toString()).put("record", JSONObject.NULL)
+                .also { if (page.string("collection") != collection) it.put("rows", JSONArray()).put("actions", JSONArray()) }
+        }
+        render(); loadPlugin()
+    }
+
+    /** Reads the open plugin's page, and again every 15 seconds while it shows. */
+    private fun loadPlugin() {
+        handler.removeCallbacks(pluginPoll)
+        val plugin = openPlugin ?: return
+        if (isDestroyed || !visible || !showsPlugin) return
+        if (pluginGeneration < 0) pluginGeneration = view.optLong("generation", -1)
+        val generation = pluginGeneration
+        val ticket = ++pluginTicket
+        val asked = listOf(pluginCollection, pluginRecord, pluginSearch)
+        val args = JSONObject().put("id", plugin.string("id")).put("if_generation", generation)
+            .put("collection", pluginCollection).put("record", pluginRecord).put("search", pluginSearch)
+        AppCore.submit("plugin_page", args, host) { result ->
+            runOnUiThread {
+                if (isDestroyed || ticket != pluginTicket || generation != view.optLong("generation", -1)) return@runOnUiThread
+                val data = result.optJSONObject("data")
+                val failed = pluginError(result)
+                val before = pluginPage?.toString()
+                val failedBefore = pluginFailed
+                if (failed == null) {
+                    pluginPage = data
+                    pluginShown = asked
+                    pluginFailed = null
+                    if (data?.optJSONObject("record") == null) pluginRecord = null
+                }
+                // What was read stays, unless it answers another question.
+                else if (asked != pluginShown) {
+                    pluginFailed = failed
+                    pluginPage?.put("rows", JSONArray())?.put("total", 0)
+                }
+                if (before != pluginPage?.toString() || failedBefore != pluginFailed) render()
+                if (visible && showsPlugin) handler.postDelayed(pluginPoll, 15_000)
+            }
+        }
+    }
+
+    /** Why the core or the plugin refused, or null when it didn't. */
+    private fun pluginError(result: JSONObject): String? {
+        val data = result.optJSONObject("data")
+            ?: return result.string("error").ifBlank { getString(R.string.request_failed) }
+        return data.string("error").ifBlank { null }
+    }
+
+    /** The open plugin's records, one record, or why there is nothing to show. */
+    private fun pluginScreen() {
+        val plugin = openPlugin ?: return
+        button(R.string.back, navigation = true) { leavePlugin() }
+        content.addView(briefingText(plugin.string("name"), 28f, heading = true))
+        pluginFailed?.let {
+            content.addView(briefingText(it, 16f).apply {
+                setTextColor(noora("surface-label-destructive"))
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            })
+        }
+        val page = pluginPage
+        if (page == null) {
+            if (pluginFailed == null) text(getString(R.string.loading))
+            else button(R.string.prompt_retry, navigation = true) { pluginFailed = null; render(); loadPlugin() }
+            return
+        }
+        if (page.optBoolean("empty")) { text(getString(R.string.plugin_empty)); return }
+        val record = page.optJSONObject("record")
+        if (pluginRecord != null) {
+            if (record == null) {
+                if (pluginFailed == null) text(getString(R.string.loading))
+                else button(R.string.prompt_retry, navigation = true) { pluginFailed = null; render(); loadPlugin() }
+                return
+            }
+            content.addView(briefingText(record.string("title"), 20f, heading = true))
+            record.optJSONArray("values").objects().forEach { value ->
+                content.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isFocusable = true
+                    addView(briefingText(value.string("title"), 14f, quiet = true).apply { setPadding(0, dp(8), 0, 0) })
+                    addView(briefingText(if (value.has("flag")) getString(if (value.optBoolean("flag")) R.string.yes else R.string.no)
+                        else value.string("text"), 16f).apply { setPadding(0, 0, 0, dp(4)) })
+                })
+            }
+            pluginActions(record, pluginRecord)
+            return
+        }
+        val collections = page.optJSONArray("collections").objects()
+        if (collections.size > 1) content.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(this@MainActivity).apply {
+                collections.forEach { item ->
+                    val selected = item.string("id") == page.string("collection")
+                    addView(styled(Button(this@MainActivity).apply {
+                        text = item.string("title")
+                        isSelected = selected
+                        setOnClickListener { showPlugin(item.string("id"), null) }
+                    }, selected), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                }
+            })
+        })
+        pluginActions(page, null)
+        content.addView(EditText(this).apply {
+            id = searchInputId
+            hint = getString(R.string.plugin_search)
+            contentDescription = hint
+            setText(pluginSearch)
+            setSingleLine(true)
+            setTextColor(noora("surface-label-primary")); setHintTextColor(noora("surface-label-secondary"))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    pluginSearch = s.toString()
+                    handler.removeCallbacks(pluginPoll)
+                    handler.postDelayed(pluginPoll, 250)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        })
+        val rows = page.optJSONArray("rows").objects()
+        if (rows.isEmpty() && pluginFailed != null)
+            button(R.string.prompt_retry, navigation = true) { pluginFailed = null; render(); loadPlugin() }
+        else if (rows.isEmpty()) text(getString(if (pluginSearch.isBlank()) R.string.plugin_no_records else R.string.plugin_no_matches))
+        rows.forEach { row ->
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(56)
+                setPadding(0, dp(4), 0, dp(4))
+                addView(briefingText(row.string("title"), 16f).apply { setPadding(0, 0, 0, 0) })
+                if (row.string("detail").isNotBlank())
+                    addView(briefingText(row.string("detail"), 14f, quiet = true).apply { setPadding(0, 0, 0, 0) })
+                pressable(this) { showPlugin(page.string("collection"), row.string("id")) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        val total = page.optInt("total")
+        if (total > rows.size && rows.isNotEmpty())
+            content.addView(briefingText(getString(R.string.plugin_more_records, rows.size, total), 14f, quiet = true))
+    }
+
+    private fun pluginActions(owner: JSONObject, record: String?) = owner.optJSONArray("actions").objects().forEach { action ->
+        button(action.string("title"), navigation = true) {
+            if (pluginRunning) return@button
+            if (action.optJSONArray("fields").objects().isNotEmpty()) pluginForm(action, record)
+            else if (action.optBoolean("destructive")) promptDialog(AlertDialog.Builder(this).setTitle(action.string("title"))
+                .setMessage(pluginQuestion(owner, record)).setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(action.string("title")) { _, _ -> runPlugin(action, JSONObject(), record) }.create(), pluginContext())
+            else runPlugin(action, JSONObject(), record)
+        }
+    }
+
+    /** What a destructive action is about to happen to. */
+    private fun pluginQuestion(owner: JSONObject, record: String?): String {
+        val name = openPlugin?.string("name").orEmpty()
+        return if (record == null) getString(R.string.plugin_confirm, name)
+        else getString(R.string.plugin_confirm_record, owner.string("title"), name)
+    }
+
+    /** Whether the plugin and session a dialog was opened for are still the ones showing. */
+    private fun pluginContext(): () -> Boolean {
+        val generation = view.optLong("generation", -1)
+        val id = openPlugin?.string("id")
+        return { !isDestroyed && generation == view.optLong("generation", -1) && showsPlugin && id == openPlugin?.string("id") }
+    }
+
+    /** Runs an action. [done] gets why it failed, or null; without it the page shows that. */
+    private fun runPlugin(action: JSONObject, values: JSONObject, record: String?, done: ((String?) -> Unit)? = null) {
+        val valid = pluginContext()
+        if (pluginRunning || !valid()) return
+        pluginRunning = true
+        val args = JSONObject().put("id", openPlugin?.string("id")).put("if_generation", pluginGeneration)
+            .put("action", action).put("values", values).put("record", record)
+        AppCore.submit("plugin_form", args, host) { result ->
+            runOnUiThread {
+                if (!valid()) return@runOnUiThread
+                pluginRunning = false
+                val failed = pluginError(result)
+                if (done != null) done(failed) else { pluginFailed = failed; render() }
+                if (failed == null) { pluginFailed = null; loadPlugin() }
+            }
+        }
+    }
+
+    /** An action's form. It stays open, with what the person typed, until the action has run. */
+    private fun pluginForm(action: JSONObject, record: String?) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        val error = TextView(this).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            column.addView(this)
+        }
+        if (action.optBoolean("destructive")) column.addView(TextView(this).apply { setText(R.string.plugin_no_undo) })
+        val controls = action.optJSONArray("fields").objects().map { field ->
+            val label = if (field.optBoolean("required")) field.string("title") else getString(R.string.plugin_optional, field.string("title"))
+            fun titled(control: View) {
+                val title = TextView(this).apply { text = label; setPadding(0, dp(12), 0, 0) }
+                if (control.id == View.NO_ID) control.id = View.generateViewId()
+                title.labelFor = control.id
+                column.addView(title); column.addView(control)
+            }
+            val read: () -> Any = when (val type = field.string("type")) {
+                "boolean" -> android.widget.CheckBox(this).run {
+                    text = field.string("title"); isChecked = field.optBoolean("value"); minHeight = dp(48)
+                    column.addView(this); { isChecked }
+                }
+                "enum", "reference" -> android.widget.Spinner(this).run {
+                    // The first choice is none, also for a required field that has no value yet.
+                    val options = listOf("" to getString(R.string.plugin_none)) +
+                        field.optJSONArray("options").objects().map { it.string("id") to it.string("title") }
+                    adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, options.map { it.second })
+                        .apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    setSelection(options.indexOfFirst { it.first == field.string("value") }.coerceAtLeast(0))
+                    minimumHeight = dp(48)
+                    titled(this); { options[selectedItemPosition.coerceAtLeast(0)].first }
+                }
+                "date" -> Button(this).run {
+                    var day = field.string("value")
+                    fun show() { text = day.ifBlank { getString(R.string.plugin_none) } }
+                    show()
+                    setOnClickListener {
+                        val shown = day.split("-").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 }
+                        val now = java.util.Calendar.getInstance()
+                        android.app.DatePickerDialog(this@MainActivity, { _, year, month, date ->
+                            day = String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", year, month + 1, date); show()
+                        }, shown?.get(0) ?: now.get(java.util.Calendar.YEAR), shown?.get(1)?.minus(1) ?: now.get(java.util.Calendar.MONTH),
+                            shown?.get(2) ?: now.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+                            if (!field.optBoolean("required"))
+                                setButton(AlertDialog.BUTTON_NEUTRAL, getString(R.string.plugin_none)) { _, _ -> day = ""; show() }
+                        }.show()
+                    }
+                    titled(this); { day }
+                }
+                else -> EditText(this).run {
+                    inputType = when (type) {
+                        "integer" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                        "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        "text" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    }
+                    if (type == "text") { minLines = 3; gravity = Gravity.TOP or Gravity.START }
+                    setText(field.string("value"))
+                    titled(this); { text.toString() }
+                }
+            }
+            field to read
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(action.string("title"))
+            .setView(ScrollView(this).apply { addView(column) })
+            .setNegativeButton(R.string.cancel, null).setPositiveButton(action.string("title"), null).create()
+        val valid = pluginContext()
+        promptDialog(dialog, valid)
+        val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        fun fail(message: String) { error.text = message; error.visibility = View.VISIBLE; (column.parent as? ScrollView)?.scrollTo(0, 0) }
+        submit.setOnClickListener {
+            if (!valid() || pluginRunning) return@setOnClickListener
+            val values = JSONObject()
+            controls.forEach { (field, read) -> values.put(field.string("name"), read()) }
+            controls.firstOrNull { (field, read) -> field.optBoolean("required") && read().toString().isBlank() }?.let { (field, _) ->
+                fail(getString(R.string.plugin_required, field.string("title")))
+                return@setOnClickListener
+            }
+            // Leaving now wouldn't stop the action, only hide what became of it.
+            val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+            submit.isEnabled = false; cancel.isEnabled = false
+            dialog.setCancelable(false)
+            error.visibility = View.GONE
+            runPlugin(action, values, record) { failed ->
+                submit.isEnabled = true; cancel.isEnabled = true
+                dialog.setCancelable(true)
+                if (failed == null) dialog.dismiss() else fail(failed)
+            }
         }
     }
 
