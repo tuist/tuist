@@ -30,6 +30,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   their masters never stand in for each other.
 - Only accepted publication becomes a master. Failed upload retries and restart
   recovery retain the same journal identity. Clear conflicts discard the branch.
+- The server answers `keep` only for a published version. On an `active` journal it
+  means the seal failed after the server accepted the upload: the Store seals the
+  journal and releases the branch on the next pass, without another upload.
 - Default custom capacity is 20 decimal GB; the server may choose 1 to 100 GB
   per volume, up to the host maximum.
 - Unknown measurements remain unknown; never report unavailable usage as zero.

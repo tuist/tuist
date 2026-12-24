@@ -525,7 +525,12 @@ func (s *Store) reconcileSlot(slot Slot, gone func(string, string) (bool, error)
 		}
 		return s.root.Remove("state/" + slot.ID + ".json")
 	case "keep":
-		if slot.State == "sealed" {
+		// The server only keeps a published version, so a branch still active
+		// here lost its seal after the server accepted the upload: the agent
+		// died or could not install the master. The next pass releases it.
+		if slot.State == "active" {
+			slot.State = "sealed"
+		} else if slot.State == "sealed" {
 			if keeper, ok := s.backend.(interface{ Keep(Slot, string) error }); ok {
 				if err = keeper.Keep(slot, s.activePath(slot)); err != nil && !errors.Is(err, ErrReleasePending) {
 					return err
