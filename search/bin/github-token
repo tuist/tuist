@@ -1,0 +1,39 @@
+#!/bin/bash
+# Prints the token the GitHub indexers authenticate with.
+#
+# With GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY set,
+# exchanges the App key for an installation token, which GitHub expires after an
+# hour. Each indexer calls this when it starts, so it never begins with a stale
+# token. Without an App, prints GITHUB_TOKEN, which may be empty.
+set -euo pipefail
+
+if [ -z "${GITHUB_APP_ID+set}" ]; then
+  printf '%s' "${GITHUB_TOKEN:-}"
+  exit 0
+fi
+
+: "${GITHUB_APP_ID:?GITHUB_APP_ID is empty}"
+: "${GITHUB_APP_INSTALLATION_ID:?GITHUB_APP_INSTALLATION_ID is required with GITHUB_APP_ID}"
+: "${GITHUB_APP_PRIVATE_KEY:?GITHUB_APP_PRIVATE_KEY is required with GITHUB_APP_ID}"
+
+base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# GitHub rejects a JWT issued in the future or valid for more than 10 minutes,
+# so leave a minute of clock drift on both sides.
+now=$(date +%s)
+header=$(printf '{"alg":"RS256","typ":"JWT"}' | base64url)
+payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$((now - 60))" "$((now + 540))" "$GITHUB_APP_ID" | base64url)
+signature=$(printf '%s.%s' "$header" "$payload" \
+  | openssl dgst -sha256 -sign <(printf '%s\n' "$GITHUB_APP_PRIVATE_KEY") -binary | base64url)
+
+if ! response=$(curl -sSf --retry 3 -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  -H "User-Agent: TuistSearchIndexer/1.0" \
+  -H "Authorization: Bearer ${header}.${payload}.${signature}" \
+  "https://api.github.com/app/installations/${GITHUB_APP_INSTALLATION_ID}/access_tokens"); then
+  echo "Could not create a GitHub App installation token" >&2
+  exit 1
+fi
+
+jq -er '.token' <<< "$response"

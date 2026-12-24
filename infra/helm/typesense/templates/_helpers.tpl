@@ -54,6 +54,10 @@ imagePullSecrets:
 {{- default (printf "%s-runtime" (include "typesense.fullname" .)) .Values.runtimeSecrets.secretName -}}
 {{- end -}}
 
+{{- define "typesense.githubAppSecretName" -}}
+{{- printf "%s-github-app" (include "typesense.fullname" .) -}}
+{{- end -}}
+
 {{- define "typesense.dataClaimName" -}}
 {{- if .Values.persistence.existingClaim -}}
 {{- .Values.persistence.existingClaim -}}

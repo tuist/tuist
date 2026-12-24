@@ -2,13 +2,14 @@
 # Indexes published GitHub releases from tuist/tuist into Typesense.
 # Drafts and screenshot-only releases are excluded. Prereleases remain indexed
 # so agent searches can opt into them, while the docs search filters them out.
-# Requires TYPESENSE_API_KEY and TYPESENSE_HOST when GITHUB_TOKEN is configured.
+# Requires TYPESENSE_API_KEY and TYPESENSE_HOST when a GitHub App or
+# GITHUB_TOKEN is configured (see github-token).
 # Tokenless installations skip this indexer because unauthenticated pagination
 # cannot retrieve the repository's full release history.
 set -euo pipefail
 
 GITHUB_REPO="tuist/tuist"
-GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+GITHUB_TOKEN="$("$(dirname "$0")/github-token")"
 
 if [ -z "$GITHUB_TOKEN" ]; then
   echo "Skipping GitHub release indexing: GITHUB_TOKEN is not configured"
