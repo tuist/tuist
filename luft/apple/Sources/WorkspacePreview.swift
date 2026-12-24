@@ -68,7 +68,8 @@
                         WorkspaceModuleSurface(
                             source: contextualSession ? sessionSource : module.source,
                             state: client.renderState,
-                            command: { try await client.command($0, module: module.id) },
+                            event: "workspace",
+                            commands: ["workspace": { try await client.command($0, module: module.id) }],
                             failure: { client.rendererFailed = true }
                         )
                         .id(client.renderRevision)

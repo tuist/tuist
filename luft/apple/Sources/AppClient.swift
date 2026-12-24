@@ -452,9 +452,13 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")
             }
         #endif
-        // These GETs release the Rust client lock during HTTP. Each gets its own
-        // host: NativeHost's callback buffer must not be shared between calls.
-        let parallel = ["read", "cached", "prefetch", "threads", "thread", "home", "prefetch_threads"].contains(operation)
+        // These GETs, and everything a plugin does, release the Rust client lock during
+        // HTTP. Each gets its own host: NativeHost's callback buffer must not be shared
+        // between calls.
+        let parallel = [
+            "read", "cached", "prefetch", "threads", "thread", "home", "prefetch_threads",
+            "plugin", "plugin_page", "plugin_query", "plugin_act", "plugin_form",
+        ].contains(operation)
         if parallel, args["if_generation"] == nil { args["if_generation"] = view.generation }
         let request = try JSONSerialization.data(withJSONObject: ["operation": operation, "args": args])
         let host = parallel ? NativeHost() : host
