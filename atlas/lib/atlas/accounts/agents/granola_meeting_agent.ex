@@ -288,7 +288,11 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
           account_id: %{type: "string", description: "account.id from find_account"},
           email: %{type: "string"},
           full_name: %{type: "string", description: "Person's name; use the email local part if no name is available"},
-          title: %{type: "string", description: "Job title or role if apparent from the meeting"},
+          title: %{
+            type: "string",
+            description:
+              "Job title or role if apparent from the meeting. A contact that has a title keeps it; if the meeting shows a different role, write it in notes with the meeting's date, without calling it new."
+          },
           notes: %{
             type: "string",
             description: """

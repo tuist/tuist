@@ -2,6 +2,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgentTest do
   use Atlas.DataCase, async: true
   use Mimic
 
+  alias Atlas.Accounts
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.EmailEventAgent
   alias Atlas.Agents.Sessions
@@ -152,6 +153,35 @@ defmodule Atlas.Accounts.Agents.EmailEventAgentTest do
                Inbox.upsert_contact(account.id, %{"email" => "maya@acme.example", "title" => "CTO"})
 
       assert notes == signed <> "\n\n" <> long <> "\n\nIn Berlin."
+    end
+
+    test "upsert_contact keeps a name and title that are filled in, and people can still change them", %{
+      account: account,
+      tools: tools
+    } do
+      {:ok, contact} =
+        Accounts.create_contact(account, %{
+          "email" => "maya@acme.example",
+          "full_name" => "Maya Chen",
+          "title" => "CTO"
+        })
+
+      # An old email shows a former role and no full name.
+      old = %{
+        "account_id" => account.id,
+        "email" => "maya@acme.example",
+        "full_name" => "maya",
+        "title" => "Engineer",
+        "notes" => "Sep 7: asked for a quote."
+      }
+
+      assert {:ok, _} = tools["upsert_contact"].call.(old, %{assigns: %{found_account_id: account.id}})
+
+      assert %{full_name: "Maya Chen", title: "CTO", notes: "Sep 7: asked for a quote."} =
+               contact = Repo.reload!(contact)
+
+      assert {:ok, %{full_name: "Maya Lee", title: "Advisor"}} =
+               Accounts.update_contact(contact, %{"full_name" => "Maya Lee", "title" => "Advisor"})
     end
 
     test "store_email_event refuses an account find_account did not match", %{account: account, tools: tools} do

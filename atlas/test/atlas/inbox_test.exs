@@ -363,9 +363,9 @@ defmodule Atlas.InboxTest do
       assert contact.account_id == account.id
     end
 
-    test "updates an existing contact" do
+    test "fills in a blank title and notes of an existing contact" do
       account = insert_account!(%{primary_domain: "acme.example"})
-      insert_contact!(account, %{email: "maya@acme.example", full_name: "Maya"})
+      insert_contact!(account, %{email: "maya@acme.example", full_name: "Maya Chen"})
 
       assert {:ok, updated} =
                Inbox.upsert_contact(account.id, %{
@@ -1279,7 +1279,7 @@ defmodule Atlas.InboxTest do
         assert event.account_id == account.id
         assert contact_emails(account) == Enum.sort([ctx.outsider, "buyer@#{domain}"])
         # The agent keeps updating people the account already has.
-        assert Enum.all?(Inbox.list_account_contacts(account.id), &(&1.full_name == "Someone"))
+        assert Enum.all?(Inbox.list_account_contacts(account.id), &(&1.notes == "Seen."))
       end
     end
 
@@ -1504,7 +1504,7 @@ defmodule Atlas.InboxTest do
 
         {:ok, %{account: %{id: id}}, assigns} ->
           for email <- emails do
-            params = %{"account_id" => id, "email" => email, "full_name" => "Someone"}
+            params = %{"account_id" => id, "email" => email, "full_name" => "Someone", "notes" => "Seen."}
             assert elem(tools["upsert_contact"].(params, %{assigns: assigns}), 0) == :ok
           end
 

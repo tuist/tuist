@@ -100,9 +100,10 @@ defmodule Atlas.Accounts.EventRouting do
   `"title"` (optional), `"notes"` (optional). Returns `{:ok, contact}`,
   `{:ok, :skipped}`, or `{:error, changeset}`.
 
-  `"notes"` is text to add. An existing contact keeps its notes word for word and
-  gets the new text after them, so the agents that call this can never rewrite,
-  shorten or remove notes. Edits go through `Accounts.update_contact/2`.
+  An existing contact keeps its name and title, and gets one only where it has
+  none: an old email or meeting can name a former role. `"notes"` is text to add
+  after its current notes, which stay word for word. So the agents that call this
+  can never replace what is there. Edits go through `Accounts.update_contact/2`.
   """
   def upsert_contact(account_id, params) do
     email = normalize_email(params["email"])
@@ -142,11 +143,17 @@ defmodule Atlas.Accounts.EventRouting do
     Repo.transaction(fn ->
       contact = Repo.one!(from c in Contact, where: c.id == ^contact.id, lock: "FOR UPDATE")
 
+      attrs = attrs |> drop_filled("full_name", contact.full_name) |> drop_filled("title", contact.title)
+
       case Accounts.update_contact(contact, append_notes(attrs, contact.notes)) do
         {:ok, contact} -> contact
         {:error, changeset} -> Repo.rollback(changeset)
       end
     end)
+  end
+
+  defp drop_filled(attrs, key, current) do
+    if String.trim(current || "") == "", do: attrs, else: Map.delete(attrs, key)
   end
 
   defp append_notes(%{"notes" => notes} = attrs, current) when is_binary(notes) do
