@@ -76,6 +76,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/linux-runner-image/go.mod
+          cache: false
       - name: Test cache client and mount broker
         working-directory: infra/linux-runner-image
         env:
@@ -122,7 +123,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     steps: &build-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -180,6 +181,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/linux-runner-image/gitlab-runner/go.mod
+          cache: false
 
       - name: Test GitLab job executor
         working-directory: infra/linux-runner-image/gitlab-runner
@@ -194,6 +196,8 @@ jobs:
         run: go test -race ./...
 
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          cache-image: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -241,7 +245,7 @@ jobs:
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
             ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
           # Validation can read the release cache, but never overwrite it.
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v3
           cache-to: type=local,dest=${{ runner.temp }}/linux-runner-cache,mode=max
 
       - name: Verify a script-only release adds at most 10 MiB
@@ -267,7 +271,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     strategy:
       fail-fast: false
       matrix:
@@ -308,7 +312,7 @@ jobs:
             OS_VERSION=${{ matrix.os_version }}
             ${{ inputs.runner_version && format('RUNNER_VERSION={0}', inputs.runner_version) || '' }}
             ${{ inputs.runner_sha256 && format('RUNNER_SHA256={0}', inputs.runner_sha256) || '' }}
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-${{ matrix.os_version }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v3-${{ matrix.os_version }}
       # The image's own claims about its OS, which setup actions and the
       # cached checkouts (owned by UID 1000) rely on.
       - name: Verify the release, ImageOS and runner user
@@ -346,7 +350,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     steps: &build-sidecar-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -377,7 +381,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.tags.outputs.tags }}
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v2-sidecar
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-v3-sidecar
       # The dockerd sidecar image. The controller's command skips its package
       # install only when both of these hold (podtemplate.go).
       - name: Check the dind image has its packages
@@ -441,7 +445,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

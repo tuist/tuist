@@ -175,9 +175,26 @@ also builds pull requests gives them a `-pr` job that reuses the steps through a
 YAML alias. `scripts/main-only-secrets-check.py` checks these rules on the
 inputs of workflow steps. It cannot see registry caches that a `run:` script or
 a bake `set:` names, nor a `type=local` cache restored through `actions/cache`,
-so review those by hand. Cache names with `-v2` or `-v3` replaced ones that unpinned jobs
-could write; never import the old names again. A same-repository branch that
-edits a workflow can still write packages.
+so review those by hand.
+
+Jobs that build or publish an image on Tuist's Linux runners use
+`tuist-linux-publish` (2 vCPUs, 8 GB) or `tuist-linux-publish-large` (4 vCPUs,
+16 GB). Every other Linux profile starts dockerd on the repository's `docker`
+volume, which any main job can save. That job is root over the daemon, so it can
+change the BuildKit image or a base image under an unchanged digest, and pinning
+does not help. The publish profiles must keep **Image cache** off and save no
+volumes. Both are settings of the `tuist` account's runner profiles that no check
+here can read; a job that has the image cache logs `Tuist Docker cache: reused`.
+The same check requires these labels, also for needed jobs that build an image or
+upload an artifact. There and in jobs with `packages: write` it rejects volumes
+and Actions caches, which any main job can save and whose archives can write
+outside the cached path, including the ones `actions/setup-go` and
+`docker/setup-qemu-action` restore by default. It cannot see Docker commands
+inside scripts a step calls.
+
+Cache names with a `-vN` suffix replaced ones that unpinned jobs could write;
+never import the old names again. A same-repository branch that edits a workflow
+can still write packages.
 
 Every `1password/install-cli-action` step sets `with: version:` to the
 `1password-cli` version in the root `mise.toml`, and the same check fails on
@@ -625,74 +642,17 @@ Keep persistent cache mounts outside `RUNNER_TEMP`: GitHub's end-of-job temp
 cleanup deletes their contents before the cache-volume backend publishes them.
 A warm attachment alone does not prove the snapshot retained the intended files.
 
-`server-docker-mix-cache.yml` tests the production Mix snapshot bridge. Its manual
-benchmark seeds one shared registry cache and compares the same Dockerfile and
-app change with/without project-build state on fresh large runners. Require a
-real cross-job snapshot restore whose `.run-id` matches the current run.
-Only manually dispatched jobs get package-write permissions, and all writes go
-to the isolated `tuist-mix-benchmark` package, never the deployment cache or image
-tags. Count restore/export and asynchronous publication separately; a compilation
-speedup alone does not establish a net win. The deployment workflows share the
-stable `server-image-prod-hosted-amd64-projects-v3` volume after a measured win.
-Keep fetched dependencies layer-cached, retain only the four local projects
-and their `phoenix-colocated` assets (commit rejects snapshots without them),
-and make attachment/preparation/export failures fall back without failing the
-image build. Historical deployment SHAs without the helper stay registry-only.
-Mix owns Elixir/OTP invalidation; native outputs never enter this snapshot.
-
-The manual Elixir benchmark also has a two-value `compilation` choice: `default` preserves the runner's compiler configuration, while opt-in `deterministic` sets `ERL_COMPILER_OPTIONS=[deterministic]` before setup and SDK bootstrap for every sample. Label summaries, artifacts, per-sample results and environment metadata with the mode and exact compiler options; never compare modes as if they were the same workload or weaken keys to hide upstream byte differences. Keep seeded-app coverage guards unchanged. Deterministic compiler output is an explicitly documented user configuration, not an SDK default or a general reproducibility guarantee.
+The manual Elixir benchmark in `server-docker-mix-cache.yml` has a two-value `compilation` choice: `default` preserves the runner's compiler configuration, while opt-in `deterministic` sets `ERL_COMPILER_OPTIONS=[deterministic]` before setup and SDK bootstrap for every sample. Label summaries, artifacts, per-sample results and environment metadata with the mode and exact compiler options; never compare modes as if they were the same workload or weaken keys to hide upstream byte differences. Keep seeded-app coverage guards unchanged. Deterministic compiler output is an explicitly documented user configuration, not an SDK default or a general reproducibility guarantee.
 
 The same workflow's manual `benchmark: elixir-remote` mode runs the actual locked server dependency graph on `tuist-linux-large`, without a Mix snapshot volume. Its Python/Elixir drivers seed the normal REAPI cache with a run-ID/attempt input namespace, then alternate disabled and remote-only clean builds. Keep the namespace identical across samples but different across reruns; do not let an already-populated production cache silently replace the cold seed. Reset pristine dependency sources and all build/local artifact state for every sample, include SDK bootstrap and server compilation, preserve the lock and interrupted results, and require actual remote writes/hits rather than accepting fail-open compilation. After generic dependency setup, restore the committed lock and use `server-elixir-cache-reconcile.exs` to fetch its exact SCM revisions without another dependency resolution; verify the lock before measuring. OIDC permission belongs only to the manually dispatched same-repository benchmark job. Record partial coverage as degraded and reject any seeded dependency that fails to restore after collecting comparisons, including key drift, bypasses and missing observations. Parse partition-prefixed compiler output. Preserve started/interrupted samples and terminate only the driver's isolated child process group on timeout/cancellation, within a total budget measured from the job's first step and below its timeout. Native download caches remain shared; configured dependency workers do not parallelize selected cache misses/bypasses. Upload raw JSON/logs, never credentials or the cache directory; endpoint metadata is origin-only. Validate the driver with `python3 .github/scripts/server-elixir-cache-benchmark.test.py` and actionlint.
 
-The production snapshot is executable build input. It uses the existing
-same-repository writer trust model, as does the registry build cache: a permitted
-same-repo writer can influence production artifacts. Forks cannot publish. Do
-not describe this as default-branch-only protection; deployments requiring that
-boundary need server-enforced per-key restrictions or account-wide writer policy.
-No workflow-side check can fence another job that can publish the same key.
-If a snapshot causes compilation to fail, clear that volume in Runners → Volumes
-or rotate its `-vN` key; do not retry the image build automatically.
-
-The deploy workflows attach the `server-image-prod-hosted-…-projects-v3`
-volume only when they build the main commit the run was started for, because
-attaching also lets the job save it: `mix compile` reuses a restored BEAM whose
-Mix manifest still matches the checked-out source without recompiling it, so
-whoever saves this key can plant BEAMs a later main build ships unreviewed. The
-restore step runs only if `github.ref == 'refs/heads/main'`, and in
-`server-deployment.yml` also `env.DEPLOY_SHA == github.sha`: a run dispatched
-from main can name any `commit_sha`, including a branch commit, and the
-production source guard checks that only for production. Branch dispatches and
-manual builds of other commits build cold. The key moved from `-v1` to `-v2`
-with this gate, because branches could save `-v1` before it, and to `-v3`
-because builds that saved `-v2` had imported layer caches unpinned jobs could
-write. The snapshot feeds the `server-v3` layer cache and is exported from it, so
-rename both together. A rerun of an
-older main run still saves that older main commit's snapshot; Mix recompiles
-what changed since, and the next main build replaces it.
-
-The xcresult processor release's two volumes (`xcresult-processor-release-mix-v2`
-and `-nif-macos-<major>-v2`) follow the same rule, in its composite.
-
-`scripts/main-only-secrets-check.py` fails when any job, privileged or not,
-attaches a `server-image-prod-hosted-` or `xcresult-processor-release-` key or
-the `tuist-server-docker-mix` or `tuist-ci/xcresult-processor-release`
-directory, through local composites too, with any `if:` other than an `&&`
-conjunction of exactly these terms: the main-ref test, one
-`<ref> == github.sha` for every other ref an `actions/checkout` in the job or
-its composites names, and `hashFiles('…') != ''` checks. Nothing else is
-accepted, so parentheses, negation, `||` and function wrappers fail, and a
-`run:` step that runs `git checkout` (or switch, reset, restore, worktree)
-makes the job fail outright. Keys and paths resolve `${{ env.NAME }}` from the
-step, job and workflow env; a key or path made only of other expressions counts
-as this cache when the job, its workflow env or the composite mentions it.
-Action names compare case-insensitively. The manual benchmark's isolated
-`server-image-prod-amd64-mix-benchmark-v1` key never feeds a deployed image and
-is exempt. Deliberate obfuscation, such as a key assembled in a shell step,
-still passes. These checks govern only the repository's own workflows: a branch
-that adds or modifies a workflow can still save the key, and a main-only
-**Save cache from** profile policy would not stop a run from main that builds
-another commit either. Closing that needs server-enforced per-key writer
-restrictions.
+The server image and the xcresult processor release compile without cache
+volumes. `mix compile` reuses a restored BEAM whose Mix manifest still matches
+the checked-out source, and any successful same-repository job, including one of
+a pull request, can save any volume by name whatever its workflow declares. A
+gate in the deploy workflow cannot prevent that, so do not add the volumes back
+unless the server restricts who saves a key. The image keeps its fetched
+dependencies in the registry layer cache.
 
 The Docker smoke eval also runs the shipped activity-log parser with no arguments
 and requires its usage message and exit code 2. Keep that assertion: app startup

@@ -468,7 +468,7 @@ jobs:
     # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM, killing the
     # runner mid-build ("lost communication"). Mirrors server.yml's
     # docker_build job.
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     # 60m absorbs a fully cold build (no buildcache hits).
     timeout-minutes: 60
     strategy:
@@ -509,26 +509,6 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Historical deploy SHAs without the bridge keep the registry-only path.
-      # Main's own head only: this volume's contents are copied into _build and
-      # shipped, and `mix compile` reuses a restored BEAM without recompiling
-      # it when its Mix manifest still matches the checked-out source.
-      # Attaching it also lets the job save it, so neither a branch dispatch
-      # nor a run from main that names another commit_sha may attach it; those
-      # builds are cold. See .github/AGENTS.md "Server production deployment".
-      - name: Restore production project builds
-        id: project-volume
-        if: github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && hashFiles('.github/scripts/server-docker-mix-cache.sh') != ''
-        continue-on-error: true
-        uses: tuist/cache-volume@v1
-        with:
-          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v3
-          path: ~/.cache/tuist-server-docker-mix
-      - name: Prepare the production Mix build context
-        id: project-cache
-        if: steps.project-volume.outcome == 'success'
-        continue-on-error: true
-        run: bash .github/scripts/server-docker-mix-cache.sh prepare
       # Retried once on failure, like the build-images job explains.
       - id: build-push
         name: Build and push server image
@@ -538,17 +518,16 @@ jobs:
           context: .
           file: ./server/Dockerfile
           target: runner
-          build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          # Shared `buildcache:server-v3` ref, kept warm by the push-to-main
+          # Shared `buildcache:server-v4` ref, kept warm by the push-to-main
           # build in server-production-deployment.yml. `mode=max` exports
           # cache for every stage (deps.compile, builder, og-images).
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v3${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v3{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -570,46 +549,19 @@ jobs:
           context: .
           file: ./server/Dockerfile
           target: runner
-          build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v3${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v3{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
             DEBIAN_SUITE=${{ steps.tag.outputs.debian_suite }}
             MIX_ENV=prod
-      - name: Export production project builds
-        id: project-export
-        if: steps.project-cache.outcome == 'success'
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: "false"
-          DOCKER_BUILD_SUMMARY: "false"
-        with:
-          context: .
-          file: ./server/Dockerfile
-          target: mix-cache-export
-          provenance: false
-          build-contexts: ${{ steps.project-cache.outputs.context }}
-          outputs: ${{ steps.project-cache.outputs.export }}
-          secrets: github_token=${{ secrets.GITHUB_TOKEN }}
-          build-args: |
-            TUIST_HOSTED=1
-            DEBIAN_SUITE=${{ steps.tag.outputs.debian_suite }}
-            MIX_ENV=prod
-      - name: Retain the production project snapshot
-        if: always() && steps.project-cache.outcome == 'success'
-        continue-on-error: true
-        env:
-          TUIST_MIX_CACHE_EXPORTED: ${{ steps.project-export.outcome == 'success' }}
-        run: bash .github/scripts/server-docker-mix-cache.sh commit
 
   # The deploy's other images, each in its own job beside `build` so none of
   # them waits on the server image. Their tags match the server image's.
@@ -617,7 +569,7 @@ jobs:
     name: Build + push ${{ matrix.name }}
     needs: guard_production_source
     if: inputs.build_only != true && needs.guard_production_source.result == 'success' && inputs.image_tag == ''
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -628,7 +580,7 @@ jobs:
             context: ./codebase-search
             file: ./codebase-search/Dockerfile
             build-args: TUIST_REVISION=${{ inputs.commit_sha || github.sha }}
-            cache: tuist/codebase-search-buildcache:main-v2
+            cache: tuist/codebase-search-buildcache:main-v3
           - name: Kura controller
             image: tuist/kura-controller
             context: .
@@ -747,7 +699,7 @@ jobs:
     if: inputs.build_only != true && inputs.environment == 'staging' && inputs.image_tag == '' && inputs.kura_runtime_image_tag == ''
     # tuist-linux is amd64; the staging node pool is amd64 (Hetzner ccx), so the
     # runner-native amd64-only build suffices (the release pipeline is multi-arch).
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     # Cold builds compile the -sys crates (rocksdb, aws-lc) from source, so allow
     # extra wall-clock when the remote cache misses.
     timeout-minutes: 60

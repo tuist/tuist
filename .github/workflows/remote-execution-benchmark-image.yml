@@ -19,7 +19,7 @@ permissions:
 jobs:
   publish:
     if: github.repository == 'tuist/tuist'
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     timeout-minutes: 60
     permissions:
       contents: read

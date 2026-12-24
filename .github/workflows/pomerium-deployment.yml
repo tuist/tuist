@@ -86,7 +86,7 @@ jobs:
     name: Build + push kube-impersonator image
     needs: guard
     if: github.repository == 'tuist/tuist' && inputs.image_tag == ''
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 15
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
@@ -115,8 +115,8 @@ jobs:
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          cache-from: type=registry,ref=ghcr.io/tuist/kube-impersonator:buildcache
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/kube-impersonator:buildcache,mode=max,ignore-error=true' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/kube-impersonator:buildcache-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/kube-impersonator:buildcache-v2,mode=max,ignore-error=true' || '' }}
 
   deploy:
     name: Pomerium (${{ matrix.environment }})

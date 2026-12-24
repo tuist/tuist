@@ -126,7 +126,7 @@ jobs:
           load: true
           tags: amp-orb-provider:test
           cache-from: |
-            type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-provider
+            type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-v2-provider
             type=gha,scope=amp-orb-provider
           cache-to: type=gha,mode=max,scope=amp-orb-provider,ignore-error=true
 
@@ -143,7 +143,7 @@ jobs:
           load: true
           tags: claude-code-orchestrator:test
           cache-from: |
-            type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-claude-code-provider
+            type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-v2-claude-code-provider
             type=gha,scope=claude-code-orchestrator
           cache-to: type=gha,mode=max,scope=claude-code-orchestrator,ignore-error=true
       - name: Exercise Claude Code orchestrator runtime
@@ -155,7 +155,7 @@ jobs:
   # job's lock can name it.
   version:
     if: github.event_name != 'pull_request'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 10
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
@@ -232,7 +232,7 @@ jobs:
       gateway_digest: ${{ steps.publish-gateway.outputs.digest }}
       provider_digest: ${{ steps.publish-provider.outputs.digest }}
       claude_code_digest: ${{ steps.publish-claude-code.outputs.digest }}
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -346,8 +346,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-provider
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-provider
-          cache-to: ${{ github.ref == 'refs/heads/main' && (inputs.commit_sha || github.sha) == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-provider,mode=max,ignore-error=true' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-v2-provider
+          cache-to: ${{ github.ref == 'refs/heads/main' && (inputs.commit_sha || github.sha) == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-v2-provider,mode=max,ignore-error=true' || '' }}
       - name: Reuse published Claude Code orchestrator
         id: existing-claude-code
         env:
@@ -365,11 +365,11 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-claude-code-provider
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-claude-code-provider
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-v2-claude-code-provider
           # A refused cache save must not fail the publish. On 2026-12-21 the
           # runner cache answered 413 (no staging room on the host), buildx
           # canceled the image push and the production deployment failed.
-          cache-to: ${{ github.ref == 'refs/heads/main' && (inputs.commit_sha || github.sha) == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-claude-code-provider,mode=max,ignore-error=true' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && (inputs.commit_sha || github.sha) == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-sandbox-template:buildcache-v2-claude-code-provider,mode=max,ignore-error=true' || '' }}
 
   # The ci and android templates build in jobs of their own, beside the build
   # job's default template: in one job the three ran one after another, and a
@@ -391,7 +391,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -456,7 +456,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

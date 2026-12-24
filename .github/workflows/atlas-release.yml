@@ -97,7 +97,7 @@ jobs:
     name: Release Atlas
     needs: [check, validation]
     if: needs.check.outputs.should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     # Main-only environment: the only place the Tuist Automation App key exists.
     environment: github-automation
     timeout-minutes: 30
@@ -178,8 +178,8 @@ jobs:
           # Reuse layers from the previous release. The Dockerfile declares
           # ATLAS_VERSION after compilation, so only the release step and the
           # layers whose inputs changed rebuild.
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas-v2
-          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas-v2,mode=max' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas-v3
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/tuist-buildcache:release-atlas-v3,mode=max' || '' }}
 
       - name: Publish matching Helm chart
         env:

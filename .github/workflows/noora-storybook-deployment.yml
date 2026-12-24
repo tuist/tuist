@@ -57,7 +57,7 @@ jobs:
     name: Build and push Storybook image
     needs: guard
     if: github.repository == 'tuist/tuist' && inputs.image_tag == ''
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}

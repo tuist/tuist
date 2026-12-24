@@ -36,6 +36,17 @@ read them:
   and fork jobs, and whoever controls a host can read its VMs' memory. The
   jobs in SHARED_POOL_SIGNING_JOBS predate the rule: never add one, and
   remove each once it moves.
+- A job that builds or publishes an image on Tuist's Linux runners uses a
+  tuist-linux-publish* label. Other profiles start with the repository's shared
+  Docker data, which any main job can save and so change the builder or a base
+  image under unchanged digests. The rule covers the jobs a publishing job needs
+  that build an image or upload an artifact.
+- Those jobs, and any job that can write packages, restore no volume or Actions
+  cache: any job of the repository can save any volume by name, including from a
+  pull request, and any job of a main run can save an Actions cache. setup-go,
+  setup-qemu-action and setup-gradle restore one unless told not to. The check
+  knows only the actions listed below: review any other action's caching, such
+  as setup-node's or setup-python's `cache` input, by hand.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -88,19 +99,31 @@ TOOL_DIRS = re.compile(
 )
 MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
 OP_TOKEN = "secrets.OP_SERVICE_ACCOUNT_TOKEN"
-# Build-output caches whose contents are copied into a published image or the
-# xcresult processor release. Any same-repo branch can save them, and `mix compile` reuses a restored BEAM
-# whose Mix manifest still matches the checked-out source without recompiling
-# it, so a branch could plant BEAMs a later main build ships unreviewed. A
-# job may attach them (which also lets it save them) only when it builds main's
-# own head. Any step that restores the deployment key, or anything into the
-# directory the image build reads, is checked; only the benchmark's isolated
-# key, which never feeds a deployment image, is exempt.
-BUILD_OUTPUT_CACHE_KEY = re.compile(r"server-image-prod-hosted-|xcresult-processor-release-(?:mix|nif)", re.IGNORECASE)
-BUILD_OUTPUT_CACHE_PATH = re.compile(r"tuist-server-docker-mix|tuist-ci/xcresult-processor-release", re.IGNORECASE)
-BUILD_OUTPUT_BENCHMARK_KEY = "server-image-prod-amd64-mix-benchmark-v1"
+# Runner profiles whose image cache is off and that save no volume.
+PUBLISHING_RUNNER = re.compile(r"tuist-linux-publish(?:-large)?", re.IGNORECASE)
+LINUX_RUNNER = re.compile(r"\btuist-linux\b[\w-]*", re.IGNORECASE)
+DOCKER_ACTIONS = ("docker/build-push-action@", "docker/bake-action@", "docker/setup-buildx-action@")
+# Commands that run on the daemon; login, manifest and imagetools only reach the registry.
+DOCKER_COMMAND = re.compile(r"\bdocker(?:\s|\\\n)+(?!login\b|logout\b|manifest\b|buildx\s+imagetools\b)[a-z-]")
+# Publish the CLI and the apps, not an image, and still reuse compiled files from
+# volumes. Remove each once it builds without them.
+VOLUME_EXCEPTIONS = {
+    ("cli-build-publish.yml", "release-cli-linux"),
+    ("cli-build-publish.yml", "release-cli"),
+    ("app-release.yml", "release-app"),
+    ("app-release.yml", "release-ios"),
+}
+# Actions that restore a volume or an Actions cache, and those that do unless an
+# input turns it off. An archive's paths are absolute when it says so, so
+# restoring one can write anywhere, not only to the cache's own path.
+VOLUME_ACTIONS = ("tuist/cache-volume@", "tuist/xcode-cache@", "tuist/module-cache@")
+CACHE_ACTIONS = RESTORING_ACTIONS + VOLUME_ACTIONS + ("swatinem/rust-cache@",)
+DEFAULT_CACHES = {
+    "actions/setup-go@": ("cache", "false"),
+    "docker/setup-qemu-action@": ("cache-image", "false"),
+    "gradle/actions/setup-gradle@": ("cache-disabled", "true"),
+}
 MAIN_REF = "github.ref == 'refs/heads/main'"
-HASH_FILES_TERM = re.compile(r"hashFiles\('[^'()]*'\) != ''")
 GIT_CHECKOUT = re.compile(r"\bgit\s+(?:checkout|switch|reset|restore|worktree)\b")
 UNPINNED_CHECKOUT = "<git checkout in a run step>"
 NOT_PULL_REQUEST = {
@@ -111,10 +134,6 @@ NOT_PULL_REQUEST = {
 }
 # Layer caches that never leave the job, or that no publishing job may read.
 UNSHARED_CACHE_EXPORT = re.compile(r"type=(?:gha|local|inline)\b.*")
-EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
-INPUT_IS_HEAD = re.compile(r"\binputs\.([A-Za-z_][\w-]*) == github\.sha\b")
-PLAIN_REFERENCE = re.compile(r"\$\{\{\s*([A-Za-z_][\w-]*(?:\.[\w-]+)+)\s*\}\}")
-ENV_REFERENCE = re.compile(r"\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 
 def text(value):
@@ -216,7 +235,7 @@ def layer_cache_errors(job_id, workflow, github):
     publishes = writes_packages(job, workflow)
     refs = checkout_refs(steps)
     needed = {MAIN_REF} | {f"({ref}) == github.sha" if "||" in ref else f"{ref} == github.sha" for ref in refs}
-    for label, step, _ in steps:
+    for label, step in steps:
         inputs = step.get("with") or {}
         if publishes and "type=gha" in text(step):
             yield f"publishes images and uses a type=gha layer cache any main job can write; use a registry cache or none ({label})"
@@ -271,45 +290,21 @@ def expression(value):
     return match.group(1) if match else value
 
 
-def env_map(node):
-    env = (node or {}).get("env")
-    return {str(name): str(value) for name, value in env.items()} if isinstance(env, dict) else {}
-
-
-def resolve_env(value, envs):
-    """Substitutes `${{ env.NAME }}` references the step, job or workflow defines."""
-    for _ in range(3):
-        value = ENV_REFERENCE.sub(lambda match: envs.get(match.group(1), match.group(0)), value)
-    return value
-
-
 def job_steps(steps, github, seen=()):
-    """Yields (label, step, source) for every step, descending into local
-    composites; source is the composite's text ("" for the job's own steps)."""
+    """Yields (label, step) for every step, descending into local composites."""
     for step in steps or []:
         if not isinstance(step, dict):
             continue
         uses = (step.get("uses") or "").rstrip("/")
         label = seen[-1] + " > " if seen else ""
-        yield f"{label}{uses or 'run'}", step, ""
+        yield f"{label}{uses or 'run'}", step
         if uses.startswith("./.github/actions/") and uses not in seen:
             path = github.parent / uses / "action.yml"
             if not path.exists():
                 path = path.with_suffix(".yaml")
             if path.exists():
-                source = path.read_text()
-                for inner, inner_step, inner_source in job_steps(
-                    (yaml.safe_load(source) or {}).get("runs", {}).get("steps"), github, seen + (uses,)
-                ):
-                    # Reads `inputs.revision == github.sha` with the reference the caller
-                    # passes. Any other use of an input stays as it is and fails: inputs
-                    # are strings, so a caller's false condition arrives as a truthy 'false'.
-                    def passed(match):
-                        value = PLAIN_REFERENCE.fullmatch(str((step.get("with") or {}).get(match.group(1)) or "").strip())
-                        return f"{value.group(1)} == github.sha" if value else match.group(0)
-
-                    condition = INPUT_IS_HEAD.sub(passed, str(inner_step.get("if") or ""))
-                    yield inner, {**inner_step, "if": condition}, inner_source or source
+                action = yaml.safe_load(path.read_text()) or {}
+                yield from job_steps(action.get("runs", {}).get("steps"), github, seen + (uses,))
 
 
 def checkout_refs(steps):
@@ -317,7 +312,7 @@ def checkout_refs(steps):
     A `git checkout`-like run step builds something no condition can pin
     (UNPINNED_CHECKOUT)."""
     refs = set()
-    for _, step, _ in steps:
+    for _, step in steps:
         uses = (step.get("uses") or "").lower()
         if uses.startswith("actions/checkout@"):
             ref = expression((step.get("with") or {}).get("ref")) or "github.sha"
@@ -328,59 +323,62 @@ def checkout_refs(steps):
     return refs
 
 
-def main_head_only(condition, refs):
-    """Whether a step's `if:` runs it only on a commit of main that the job
-    itself builds: an `&&` conjunction of only the main-ref test, one
-    `<ref> == github.sha` for each other ref the job checks out, and
-    hashFiles(...) != '' checks. Any other term, including a parenthesized,
-    negated or function-wrapped one, could change the meaning, so it fails."""
-    if UNPINNED_CHECKOUT in refs:
-        return False
-    condition = expression(condition)
-    if "${{" in condition or "||" in condition:
-        return False
-    terms = {term.strip() for term in condition.split("&&")}
-    # A composite's `inputs.x == github.sha` whose caller passes github.sha.
-    terms.discard("github.sha == github.sha")
-    required = {MAIN_REF} | {f"{ref} == github.sha" for ref in refs}
-    allowed = all(term in required or HASH_FILES_TERM.fullmatch(term) for term in terms)
-    return allowed and required <= terms
+def builds_images(job, github):
+    """Whether a job uses its runner's Docker daemon to build or push images."""
+    for label, step in job_steps(job.get("steps"), github):
+        if label.rpartition("> ")[2].lower().startswith(DOCKER_ACTIONS):
+            return True
+        script = re.sub(r"^\s*#.*$", "", str(step.get("run") or ""), flags=re.MULTILINE)
+        if DOCKER_COMMAND.search(script):
+            return True
+    return False
 
 
-def build_output_cache_uses(job, workflow, github):
-    """Yields (uses, reason) for each step, also inside local composites, that
-    attaches a deployment build-output cache without the gate main_head_only
-    accepts. Attaching lets the service save the volume after the job, so the
-    gate keeps both the restore and the save to main's reviewed commits."""
-    steps = list(job_steps(job.get("steps"), github))
-    refs = checkout_refs(steps)
-    context = text(job) + text(workflow.get("env"))
-    for label, step, source in steps:
-        if not (step.get("uses") or "").lower().startswith(RESTORING_ACTIONS):
+def uploads_artifact(job, github):
+    return any(label.rpartition("> ")[2].lower().startswith("actions/upload-artifact@") for label, _ in job_steps(job.get("steps"), github))
+
+
+def needed_jobs(job_id, jobs):
+    """A job and every job it needs, directly or not."""
+    found, queue = set(), [job_id]
+    while queue:
+        current = queue.pop()
+        if current in found or current not in jobs:
             continue
-        inputs = step.get("with") or {}
-        envs = {**env_map(workflow), **env_map(job), **env_map(step)}
-        key = resolve_env(str(inputs.get("key") or ""), envs)
-        path = resolve_env(str(inputs.get("path") or ""), envs)
-        # A key or path made only of expressions this check cannot evaluate
-        # may still name this cache: treat it as one when the job, its
-        # workflow env or the composite mentions the cache anywhere.
-        indirect = any(EXPRESSION.search(value) and not re.search(r"[A-Za-z0-9]", EXPRESSION.sub("", value)) for value in (key, path)) and (
-            BUILD_OUTPUT_CACHE_KEY.search(context + source) or BUILD_OUTPUT_CACHE_PATH.search(context + source)
-        )
-        feeds_image = BUILD_OUTPUT_CACHE_KEY.search(key) or indirect or (
-            BUILD_OUTPUT_CACHE_PATH.search(path) and key != BUILD_OUTPUT_BENCHMARK_KEY
-        )
-        if feeds_image and not main_head_only(step.get("if"), refs):
-            if UNPINNED_CHECKOUT in refs:
-                needed = "no run step that checks out another commit"
-            else:
-                needed = "if: " + " && ".join([MAIN_REF] + [f"{ref} == github.sha" for ref in sorted(refs)])
-            yield label, (
-                f"attaches the deployment build-output cache ({key}) that feeds the published image; "
-                f"it needs {needed} (plus hashFiles(...) != '' checks, nothing else) so only builds "
-                "of main's own commit save and restore it"
+        found.add(current)
+        needs = (jobs[current] or {}).get("needs") or []
+        queue += [needs] if isinstance(needs, str) else needs
+    return found
+
+
+def shared_state_errors(name, workflow, github):
+    """Yields (job, reason) for jobs that publish from state other jobs save."""
+    jobs = workflow.get("jobs") or {}
+    publishers = {job_id for job_id, job in jobs.items() if isinstance(job, dict) and "uses" not in job and writes_packages(job, workflow)}
+    image_publishers = {job_id for job_id in publishers if builds_images(jobs[job_id], github)}
+    needed = set().union(*(needed_jobs(publisher, jobs) for publisher in image_publishers))
+    shipping = {job_id for job_id in needed if "uses" not in jobs[job_id] and (builds_images(jobs[job_id], github) or uploads_artifact(jobs[job_id], github))}
+    for job_id in sorted(shipping):
+        job = jobs[job_id]
+        runner = text(job.get("runs-on"))
+        if re.search(r"\bmatrix\b", runner):
+            runner += text((job.get("strategy") or {}).get("matrix"))
+        shared = {label for label in LINUX_RUNNER.findall(runner) if not PUBLISHING_RUNNER.fullmatch(label)}
+        if shared:
+            yield job_id, (
+                f"builds published images, or an artifact of one, on {sorted(shared)}, which start with Docker data "
+                "any main job can save; use tuist-linux-publish or tuist-linux-publish-large"
             )
+    for job_id in sorted(publishers | shipping):
+        for label, step in job_steps(jobs[job_id].get("steps"), github):
+            uses, inputs = label.rpartition("> ")[2].lower(), step.get("with") or {}
+            if (name, job_id) in VOLUME_EXCEPTIONS and uses.startswith(VOLUME_ACTIONS):
+                continue
+            if uses.startswith(CACHE_ACTIONS):
+                yield job_id, f"publishes and restores a cache any job can save; build without it ({label})"
+            for action, (setting, off) in DEFAULT_CACHES.items():
+                if uses.startswith(action) and str(inputs.get(setting, "")).lower() != off:
+                    yield job_id, f"publishes and restores a cache any job can save; set {setting}: {off} ({label})"
 
 
 def signs_on_shared_pool(job):
@@ -412,6 +410,8 @@ def check(root):
             if f"secrets.{secret}" in workflow_env:
                 errors.append(f"{name}: {secret} in workflow-level env")
         exempt = {job_id for workflow_name, job_id in SHARED_POOL_SIGNING_JOBS if workflow_name == path.name}
+        for job_id, reason in shared_state_errors(path.name, workflow, github):
+            errors.append(f"{name}: job {job_id} {reason}")
         for job_id, job in (workflow.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
@@ -436,9 +436,6 @@ def check(root):
                     errors.append(f"{name}: job {job_id} {reason} ({uses})")
             for reason in layer_cache_errors(job_id, workflow, github):
                 errors.append(f"{name}: job {job_id} {reason}")
-            # Every job, privileged or not: any job that attaches the volume can save it.
-            for uses, reason in build_output_cache_uses(job, workflow, github):
-                errors.append(f"{name}: job {job_id} {reason} ({uses})")
             body = text(job)
             environment = environment_name(job)
             used = {secret for secret in MAIN_ONLY_SECRETS if f"secrets.{secret}" in body}

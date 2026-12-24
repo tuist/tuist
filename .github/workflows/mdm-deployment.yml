@@ -74,7 +74,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/mdm/enroller/go.mod
-          cache-dependency-path: infra/mdm/enroller/go.sum
+          cache: false
       - name: Test enroller
         working-directory: infra/mdm/enroller
         run: go test ./...

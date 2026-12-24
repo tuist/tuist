@@ -49,7 +49,7 @@ defaults:
 jobs:
   publish:
     name: Publish Pulse ${{ inputs.version }}
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     # Main-only environment: the only place the Tuist Automation App key exists.
     environment: github-automation
     timeout-minutes: 240

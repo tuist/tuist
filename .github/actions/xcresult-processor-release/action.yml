@@ -52,44 +52,21 @@ runs:
         install: "erlang elixir"
         working-directory: server
         cache: "false"
-    # Mix links each `_build/<env>/lib/<dep>` directory to `deps/<dep>`
-    # through relative symlinks, computed from the dependency's resolved
-    # path, and macOS attaches a cache volume as a symlink. The deps and
-    # build directories therefore share one volume and are addressed by
-    # its resolved path.
-    # Attaching a volume also saves it, and the release ships what these
-    # hold, so only builds of main's own commit attach them. Others build
-    # cold, in about 9 minutes instead of 3.
-    - uses: tuist/cache-volume@v1
-      if: github.ref == 'refs/heads/main' && inputs.revision == github.sha
-      with:
-        key: xcresult-processor-release-mix-v2
-        path: ~/.cache/tuist-ci/xcresult-processor-release/mix
-    # The Swift build's incremental state is only valid on the macOS that
-    # wrote it: a Golden Gate (macOS 27) guest restoring a Tahoe build
-    # crashed the linker and lost its .dia files. One volume per release.
-    - id: guest
-      shell: bash
-      run: echo "macos_major=$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
-    - uses: tuist/cache-volume@v1
-      if: github.ref == 'refs/heads/main' && inputs.revision == github.sha
-      with:
-        key: xcresult-processor-release-nif-macos-${{ steps.guest.outputs.macos_major }}-v2
-        path: ~/.cache/tuist-ci/xcresult-processor-release/nif
+    # Every release builds from scratch, in about 9 minutes: any job of the
+    # repository can save a cache volume, and this release would ship what it holds.
     # The deployment target keeps the C and Swift native code loadable on a
     # guest older than the runner. It matches the NIF packages' minimum.
-    - name: Point build caches at the volumes
+    - name: Configure the build
       shell: bash
       run: |
         set -euo pipefail
-        cache_root="${HOME}/.cache/tuist-ci/xcresult-processor-release"
-        mkdir -p "${cache_root}/mix" "${cache_root}/nif"
-        mix_root="$(cd "${cache_root}/mix" && pwd -P)"
+        root="${HOME}/.cache/tuist-ci/xcresult-processor-release"
+        mkdir -p "$root/nif"
         {
           echo "MIX_ENV=prod"
-          echo "MIX_BUILD_ROOT=${mix_root}/build"
-          echo "MIX_DEPS_PATH=${mix_root}/deps"
-          echo "TUIST_NIF_BUILD_ROOT=${cache_root}/nif"
+          echo "MIX_BUILD_ROOT=${root}/build"
+          echo "MIX_DEPS_PATH=${root}/deps"
+          echo "TUIST_NIF_BUILD_ROOT=${root}/nif"
           echo "MACOSX_DEPLOYMENT_TARGET=14.0"
         } >> "$GITHUB_ENV"
     - name: Install Hex and Rebar
@@ -112,9 +89,6 @@ runs:
         ./native/xcresult_nif/build.sh
         ./native/xcactivitylog_nif/build.sh
         mix compile --force --warnings-as-errors
-        # The release directory sits in the cached build root, and
-        # `mix release --overwrite` does not empty it first.
-        rm -rf "$release_dir"
         mix release tuist --overwrite
         echo "dir=${release_dir}" >> "$GITHUB_OUTPUT"
     # The guest has macOS and Xcode and nothing else, so a library loaded

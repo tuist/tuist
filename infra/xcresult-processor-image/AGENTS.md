@@ -47,9 +47,8 @@ published for that tag, or keeps the deployed one when the tag has none.
 The build fails when a Mach-O file in the release loads a library from
 outside the release and the OS, since the guest has nothing else, and
 `MACOSX_DEPLOYMENT_TARGET` keeps native code loadable on a guest older than
-the runner. Mix's deps and build directories share one cache volume,
-addressed by its resolved path: Mix links `_build` to `deps` with relative
-symlinks and macOS attaches cache volumes as symlinks.
+the runner. The release builds from scratch, in about 9 minutes, and attaches
+no cache volume, since any job of the repository can save one.
 
 ## Building the image
 

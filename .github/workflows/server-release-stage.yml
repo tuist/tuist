@@ -43,7 +43,10 @@ jobs:
   check-releases:
     name: Check release versions
     runs-on: tuist-linux
-    timeout-minutes: 5
+    # Reading the changed files of every commit since the oldest tag takes about 2 minutes.
+    timeout-minutes: 10
+    permissions:
+      contents: read
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "0"
     outputs:
@@ -75,15 +78,8 @@ jobs:
           install_args: "--locked git-cliff jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      # Restore only: the cascade's check-releases saves this cache.
-      - id: cliff-cache
-        run: echo "prefix=git-cliff-changed-files-$(git-cliff --version | tr ' ' '-')-" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .git/git-cliff-core
-          key: ${{ steps.cliff-cache.outputs.prefix }}
-          restore-keys: |
-            ${{ steps.cliff-cache.outputs.prefix }}
+      # Without the git-cliff cache the cascade's check-releases keeps: any main
+      # job can save it, and the jobs that publish run commands with these versions.
       - id: check
         run: mise run release:check helm capi-scaleway xcresult-processor-image runners-controller stable-egress-controller egress-tree-agent
 
@@ -179,7 +175,7 @@ jobs:
     name: Release CAPI operator
     needs: check-releases
     if: needs.check-releases.outputs.capi-scaleway-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -278,7 +274,7 @@ jobs:
     name: Release runners-controller
     needs: check-releases
     if: needs.check-releases.outputs.runners-controller-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -317,6 +313,8 @@ jobs:
       # emulation on the amd64 runner.
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -343,7 +341,7 @@ jobs:
             ghcr.io/tuist/tuist-runners-controller:latest
           # runners-controller-image.yml writes this cache on main, so releases
           # reuse its layers.
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache-v2
       - name: Wait before retrying build and push
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -358,7 +356,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runners-controller:latest
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache-v2
 
       # Retried once on failure, like the build-images job explains.
       - id: build-push-cache-volumes
@@ -374,7 +372,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache-v2
       - name: Wait before retrying build and push cache volume agent
         if: steps.build-push-cache-volumes.outcome == 'failure'
         run: sleep 30
@@ -390,13 +388,13 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache-v2
 
   release-stable-egress-controller:
     name: Release stable-egress-controller
     needs: check-releases
     if: needs.check-releases.outputs.stable-egress-controller-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -471,7 +469,7 @@ jobs:
     name: Release egress-tree-agent
     needs: check-releases
     if: needs.check-releases.outputs.egress-tree-agent-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

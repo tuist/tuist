@@ -94,39 +94,65 @@ class LayerCaches(unittest.TestCase):
         for condition in ("always()", "success() || github.actor == 'x'"):
             self.rejects("job build can write packages", plan + f"build:\n  needs: plan\n  if: {condition}\n  steps: []\n", on=on)
 
-    def test_a_composite_attaches_a_build_output_volume_only_on_mains_own_commit(self):
-        def release(condition, ref, revision):
-            with tempfile.TemporaryDirectory() as directory:
-                root = pathlib.Path(directory)
-                action = root / ".github/actions/release/action.yml"
-                action.parent.mkdir(parents=True)
-                action.write_text(
-                    "runs:\n  using: composite\n  steps:\n    - uses: tuist/cache-volume@v1\n"
-                    + (f"      if: {condition}\n" if condition else "")
-                    + "      with: {key: xcresult-processor-release-mix-v2, path: ~/x}\n"
-                )
-                workflow = root / ".github/workflows/deploy.yml"
-                workflow.parent.mkdir(parents=True)
-                workflow.write_text(
-                    "on: push\npermissions: {contents: read}\njobs:\n  build:\n    steps:\n"
-                    f"      - uses: actions/checkout@v4\n        with: {{ref: \"{ref}\"}}\n"
-                    f"      - uses: ./.github/actions/release\n        with: {{revision: \"{revision}\"}}\n"
-                )
-                return any("attaches the deployment build-output cache" in error for error in module.check(root))
+    def test_a_published_image_is_built_on_a_runner_without_shared_docker_data(self):
+        reason = "start with Docker data any main job can save"
+        on = lambda runner, more="": f"build:\n  runs-on: {runner}\n{more}  steps:\n    - uses: docker/build-push-action@v6\n"
+        for runner in ("tuist-linux", "tuist-linux-large", "tuist-linux-publisher", "[self-hosted, Tuist-Linux]"):
+            self.rejects(reason, on(runner))
+        self.rejects(reason, on("${{ matrix.runner }}", "  strategy: {matrix: {runner: [ubuntu-latest, tuist-linux-xlarge]}}\n"))
+        for command in ("docker push app", "docker --context x build .", "|\n        docker \\\n          build ."):
+            self.rejects(reason, f"build:\n  runs-on: tuist-linux\n  steps:\n    - run: {command}\n")
+        for runner in ("tuist-linux-publish", "tuist-linux-publish-large", "ubuntu-latest"):
+            self.accepts(on(runner))
+        self.accepts("build:\n  runs-on: tuist-linux\n  steps:\n    - run: |\n        # docker build .\n        docker login ghcr.io\n")
+        self.accepts(on("tuist-linux"), permissions="{contents: read}")
 
-        gate = f"{MAIN} && inputs.revision == github.sha"
-        sha, other = "${{ github.sha }}", "${{ env.DEPLOY_SHA }}"
-        self.assertFalse(release(gate, sha, sha))
-        self.assertFalse(release(gate, other, other))
-        self.assertTrue(release("", sha, sha))
-        self.assertTrue(release(MAIN, other, other))
-        self.assertTrue(release("inputs.revision == github.sha", sha, sha))
-        # Builds another commit than the one it compares.
-        self.assertTrue(release(gate, other, sha))
-        # A false condition passed through an input is the truthy string 'false'.
-        self.assertTrue(release(f"{MAIN} && inputs.revision", other, "${{ env.DEPLOY_SHA == github.sha }}"))
-        self.assertTrue(release("inputs.revision", sha, f"${{{{ {MAIN} }}}}"))
-        self.assertTrue(release(gate, other, "env.DEPLOY_SHA"))
+    def test_a_job_a_publisher_needs_is_built_there_too(self):
+        def jobs(runner, step="run: docker save app -o image.tar"):
+            return (
+                f"image:\n  runs-on: {runner}\n  permissions: {{contents: read}}\n  steps:\n    - {step}\n"
+                "check:\n  needs: image\n  permissions: {contents: read}\n  steps: []\n"
+                "publish:\n  needs: [check]\n  runs-on: tuist-linux-publish\n  steps:\n    - run: docker load -i image.tar\n"
+            )
+
+        upload = "uses: actions/upload-artifact@v4"
+        self.rejects("job image builds published images", jobs("tuist-linux"))
+        self.rejects("job image builds published images", jobs("tuist-linux", upload))
+        self.accepts(jobs("tuist-linux", "run: go test ./..."))
+        cache = upload + "\n    - uses: actions/cache@v4\n      with: {path: _build}"
+        self.rejects("job image publishes and restores", jobs("tuist-linux-publish", cache))
+        self.accepts(jobs("tuist-linux-publish"))
+
+    def test_a_publishing_job_restores_no_cache(self):
+        volume = "build:\n  steps:\n    - uses: tuist/cache-volume@v1\n      with: {key: app, path: _build}\n"
+        self.rejects("restores a cache any job can save", volume)
+        self.rejects("restores a cache any job can save", volume.replace("tuist/cache-volume", "actions/cache/restore"))
+        self.rejects("restores a cache any job can save", volume.replace("tuist/cache-volume", "tuist/module-cache"))
+        self.rejects("restores a cache any job can save", volume.replace("tuist/cache-volume", "Swatinem/rust-cache"))
+        for action, setting, off in (
+            ("actions/setup-go", "cache", "false"),
+            ("docker/setup-qemu-action", "cache-image", "false"),
+            ("gradle/actions/setup-gradle", "cache-disabled", "true"),
+        ):
+            step = f"build:\n  steps:\n    - uses: {action}@v3\n"
+            self.rejects(f"set {setting}: {off}", step)
+            self.accepts(step + f"      with: {{{setting}: {off}}}\n")
+            self.accepts(step, permissions="{contents: read}")
+        self.accepts(volume, permissions="{contents: read}")
+        excepted = volume.replace("build:", "release-app:", 1)
+        for action, rejected in (("tuist/cache-volume", False), ("actions/cache", True)):
+            found = errors(excepted.replace("tuist/cache-volume", action), file="app-release.yml")
+            self.assertEqual(any("restores a cache any job can save" in error for error in found), rejected, action)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for path, body in {
+                "actions/release/action.yml": "runs:\n  using: composite\n  steps:\n    - uses: tuist/cache-volume@v1\n",
+                "workflows/deploy.yml": "on: push\npermissions: {packages: write}\njobs:\n  build:\n    steps:\n      - uses: ./.github/actions/release\n",
+            }.items():
+                file = root / ".github" / path
+                file.parent.mkdir(parents=True)
+                file.write_text(body)
+            self.assertTrue(any("restores a cache any job can save" in error for error in module.check(root)))
 
 
 class SigningRunners(unittest.TestCase):

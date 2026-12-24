@@ -100,7 +100,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/kura-volumes-csi/go.mod
-          cache-dependency-path: infra/kura-volumes-csi/go.sum
+          cache: false
       - name: Install disposable stack prerequisites
         run: |
           sudo apt-get update
@@ -339,7 +339,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -397,7 +397,7 @@ jobs:
           tags: kura-borrowed-server:fixture-${{ github.sha }}
           outputs: type=docker,dest=/tmp/kura-borrowed-server.tar
           secrets: github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:server-v3-trixie
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-buildcache:server-v4-trixie
           build-args: |
             DEBIAN_SUITE=trixie
             TUIST_HOSTED=1

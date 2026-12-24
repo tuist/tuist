@@ -103,6 +103,10 @@ jobs:
     if: github.repository == 'tuist/tuist'
     runs-on: tuist-linux
     timeout-minutes: 5
+    # Read-only, because it restores a cache any main job can save.
+    permissions:
+      actions: read
+      contents: read
     # release:check only needs the git-cliff + jq installed below, but `mise run`
     # otherwise auto-installs the whole merged mise.toml toolset — including
     # github/npm-backend tools that hit the rate-limited GitHub API for SLSA
@@ -535,7 +539,7 @@ jobs:
     # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM, killing the
     # runner mid-build ("lost communication"). Mirrors server.yml's
     # docker_build job.
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -559,6 +563,9 @@ jobs:
           DEPLOY_SHA: ${{ github.sha }}
           DEBIAN_SUITE: ${{ matrix.debian_suite }}
         run: |
+          # check-releases restores a cache other jobs can save, and a newline in
+          # the suite would add build arguments, such as another builder image.
+          case "$DEBIAN_SUITE" in bookworm | trixie) ;; *) echo "::error::Unknown Debian suite"; exit 1 ;; esac
           echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
           if [ "$DEBIAN_SUITE" = trixie ]; then suffix=-trixie; else suffix=; fi
           echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
@@ -573,26 +580,6 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Main only: this volume's contents are copied into _build and shipped,
-      # and `mix compile` reuses a restored BEAM whose manifest still matches
-      # the checked-out source without recompiling it. Any same-repo branch
-      # may save this key, so attaching (and therefore saving) it off main
-      # would let a branch plant BEAMs that a later main build ships unreviewed.
-      # A branch dispatch builds cold instead. See .github/AGENTS.md
-      # "Server production deployment".
-      - name: Restore production project builds
-        id: project-volume
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
-        uses: tuist/cache-volume@v1
-        with:
-          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v3
-          path: ~/.cache/tuist-server-docker-mix
-      - name: Prepare the production Mix build context
-        id: project-cache
-        if: steps.project-volume.outcome == 'success'
-        continue-on-error: true
-        run: bash .github/scripts/server-docker-mix-cache.sh prepare
       # Retried once on failure, like the build-images job explains.
       - id: build-push
         name: Build and push server image
@@ -602,18 +589,17 @@ jobs:
           context: .
           file: ./server/Dockerfile
           target: runner
-          build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           # Shared registry layer cache. This workflow runs on every push to
-          # main, so it keeps `buildcache:server-v3` warm merge to merge;
+          # main, so it keeps `buildcache:server-v4` warm merge to merge;
           # server-deployment.yml reads and writes the same ref. `mode=max`
           # caches every stage (deps.compile, builder, og-images).
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v3${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v3{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -635,46 +621,19 @@ jobs:
           context: .
           file: ./server/Dockerfile
           target: runner
-          build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v3${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v3{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
             DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
-      - name: Export production project builds
-        id: project-export
-        if: steps.project-cache.outcome == 'success'
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: "false"
-          DOCKER_BUILD_SUMMARY: "false"
-        with:
-          context: .
-          file: ./server/Dockerfile
-          target: mix-cache-export
-          provenance: false
-          build-contexts: ${{ steps.project-cache.outputs.context }}
-          outputs: ${{ steps.project-cache.outputs.export }}
-          secrets: github_token=${{ secrets.GITHUB_TOKEN }}
-          build-args: |
-            TUIST_HOSTED=1
-            DEBIAN_SUITE=${{ matrix.debian_suite }}
-            MIX_ENV=prod
-      - name: Retain the production project snapshot
-        if: always() && steps.project-cache.outcome == 'success'
-        continue-on-error: true
-        env:
-          TUIST_MIX_CACHE_EXPORTED: ${{ steps.project-export.outcome == 'success' }}
-        run: bash .github/scripts/server-docker-mix-cache.sh commit
 
   # The deploy's other images, each in its own job beside `build` so none of
   # them waits on the server image. Their tags match the server image's.
@@ -694,7 +653,7 @@ jobs:
         needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
         needs.check-releases.outputs.kura-changed == 'true'
       )
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -705,7 +664,7 @@ jobs:
             context: ./codebase-search
             file: ./codebase-search/Dockerfile
             build-args: TUIST_REVISION=${{ github.sha }}
-            cache: tuist/codebase-search-buildcache:main-v2
+            cache: tuist/codebase-search-buildcache:main-v3
           - name: Kura controller
             image: tuist/kura-controller
             context: .
@@ -783,12 +742,12 @@ jobs:
     if: >-
       needs.check-releases.outputs.superseded != 'true' &&
       needs.check-releases.outputs.capi-scaleway-should-release == 'true'
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
     timeout-minutes: 30
     env:
       IMAGE: ghcr.io/tuist/capi-provider-scaleway-applesilicon
       # Reused layers include OpenSSH and Tailscale, built from source.
-      CACHE: ghcr.io/tuist/capi-provider-scaleway-applesilicon-buildcache:main-v2
+      CACHE: ghcr.io/tuist/capi-provider-scaleway-applesilicon-buildcache:main-v3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
