@@ -1,9 +1,10 @@
-//! The organization's plugins, listed under the sidebar's sections.
-use super::prompts::Guarded;
+//! The organization's plugins, listed under the sidebar's sections, and the open one.
+use super::{plugin_page::PluginPage, prompts::Guarded};
+use crate::keyboard::KeyboardControl;
 use crate::theme::{SIDEBAR_FONT_SIZE, Theme};
 use gpui::{
-    Context, FontWeight, IntoElement, SharedString, Subscription, Task, Window, div, prelude::*,
-    svg,
+    Context, Entity, FontWeight, IntoElement, ScrollHandle, SharedString, Subscription, Task,
+    Window, div, prelude::*, svg,
 };
 use serde_json::Value;
 use std::{
@@ -21,6 +22,8 @@ pub(super) struct Plugins {
     handle: Option<String>,
     /// The last answer; a failed read keeps it.
     list: Value,
+    /// Shows instead of the selected section until someone goes elsewhere.
+    open: Option<Entity<PluginPage>>,
     active: bool,
     authorized: Arc<AtomicBool>,
     task: Option<Task<()>>,
@@ -44,6 +47,7 @@ impl Plugins {
             session,
             handle,
             list: Value::Null,
+            open: None,
             active: window.is_window_active(),
             authorized: Arc::default(),
             task: None,
@@ -60,8 +64,53 @@ impl Plugins {
         if self.handle != handle {
             self.handle = handle;
             self.list = Value::Null;
+            self.open = None;
             self.follow(cx);
             cx.notify();
+        }
+    }
+
+    pub(super) fn page(&self) -> Option<Entity<PluginPage>> {
+        self.open.clone()
+    }
+
+    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn show(
+        &mut self,
+        id: String,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let session = self.session.clone();
+        self.open = Some(cx.new(|cx| PluginPage::new(session, handle, id, name, window, cx)));
+        cx.notify();
+    }
+
+    /// Follows a rename of the open plugin, and closes it once it is deleted.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.open.clone() else {
+            return;
+        };
+        let found = self.list["plugins"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|plugin| plugin["id"] == open.read(cx).id());
+        match found.and_then(|plugin| plugin["name"].as_str()) {
+            Some(name) => {
+                let name = SharedString::from(name.to_owned());
+                open.update(cx, |page, cx| page.rename(name, cx));
+            }
+            None => self.open = None,
         }
     }
 
@@ -97,6 +146,7 @@ impl Plugins {
                         && this.list != list
                     {
                         this.list = list;
+                        this.settle(cx);
                         cx.notify();
                     }
                     this.list["refresh_after_seconds"].as_u64().unwrap_or(15)
@@ -111,16 +161,19 @@ impl Plugins {
         }));
     }
 
-    /// Nothing to open yet, so the rows are plain text and not controls.
-    pub(super) fn sidebar(&self, theme: Theme) -> Option<impl IntoElement + use<>> {
-        sidebar(&self.list, theme)
-    }
-}
-
-fn sidebar(list: &Value, theme: Theme) -> Option<impl IntoElement + use<>> {
-    let rows = list["plugins"].as_array().filter(|rows| !rows.is_empty())?;
-    Some(
-        div()
+    pub(super) fn sidebar(
+        &mut self,
+        scroll: &ScrollHandle,
+        theme: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let rows = self.list["plugins"]
+            .as_array()
+            .filter(|rows| !rows.is_empty())?
+            .clone();
+        let open = self.open.as_ref().map(|page| page.read(cx).id().to_owned());
+        let mut list = div()
             .id("sidebar-plugins")
             .debug_selector(|| "sidebar-plugins".into())
             .flex()
@@ -140,31 +193,51 @@ fn sidebar(list: &Value, theme: Theme) -> Option<impl IntoElement + use<>> {
                     .text_color(theme.text_muted)
                     .font_weight(FontWeight::MEDIUM)
                     .child(gpui::text!("Plugins")),
-            )
-            .children(rows.iter().enumerate().map(|(index, plugin)| {
-                let name =
-                    SharedString::from(plugin["name"].as_str().unwrap_or_default().to_owned());
-                let icon = plugin["icon"].as_str().unwrap_or(plugins::ICONS[0]);
+            );
+        for plugin in rows {
+            let id = plugin["id"].as_str().unwrap_or_default().to_owned();
+            let name = SharedString::from(plugin["name"].as_str().unwrap_or_default().to_owned());
+            let icon = plugin["icon"].as_str().unwrap_or(plugins::ICONS[0]);
+            let selected = open.as_ref() == Some(&id);
+            let selector = format!("plugin-{id}");
+            list = list.child(
                 div()
-                    .id(("plugin", index))
-                    .role(gpui::Role::ListItem)
-                    .aria_label(name.clone())
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
                     .flex()
                     .items_center()
                     .gap_2()
                     .h_7()
                     .flex_none()
                     .px_1p5()
+                    .rounded_sm()
+                    .cursor_default()
                     .text_size(SIDEBAR_FONT_SIZE)
                     .text_color(theme.text)
+                    .when(selected, |row| {
+                        row.bg(theme.accent.opacity(0.08))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
+                    .keyboard_control(name.clone(), theme, Some(scroll), window, cx)
+                    .when(selected, |row| row.aria_description("Current section"))
                     .child(
                         svg()
                             .path(format!("icons/plugins/{icon}.svg"))
                             .size_3p5()
                             .flex_none()
-                            .text_color(theme.text_muted),
+                            .text_color(if selected {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }),
                     )
-                    .child(div().min_w_0().flex_1().truncate().child(name))
-            })),
-    )
+                    .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show(id.clone(), name.clone(), window, cx)
+                    })),
+            );
+        }
+        Some(list)
+    }
 }
