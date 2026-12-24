@@ -11,14 +11,11 @@ Some Tuist features require a server which adds persistence of data and can inte
 
 ## Accounts {#accounts}
 
-To use the server, you'll need an account. There are two types of accounts:
+To use the server, you'll need an account. Signing up creates one with your first organization, so you have a place for your projects right away. Its handle comes from the identity provider (e.g. GitHub) or the first part of your email address, and it's also your username.
 
-- **Personal account:** Those accounts are created automatically when you sign up and are identified by a handle that's obtained either from the identity provider (e.g. GitHub) or the first part of the email address.
-- **Organization account:** Those accounts are manually created and are identified by a handle that's defined by the developer. Organizations allow inviting other members to collaborate on projects.
+Organizations own projects and let you invite other members to collaborate on them. They are identified by a *handle* that's used when constructing URLs. You can create more of them, for example one for your company, and delete the first one in its **Settings** when you no longer need it. Deleting it deletes its projects and keeps your sign-in and username, so you can't use that handle for another organization.
 
-If you are familiar with [GitHub](https://github.com), the concept is similar to theirs, where you can have personal and organization accounts, and they are identified by a *handle* that's used when constructing URLs.
-
-You can manage the organization through the subcommands under <.localized_link href="/cli/organization">`tuist organization`</.localized_link>. To create a new organization account, run:
+You can manage the organization through the subcommands under <.localized_link href="/cli/organization">`tuist organization`</.localized_link>. To create a new organization, run:
 ```bash
 tuist organization create {account-handle}
 ```
