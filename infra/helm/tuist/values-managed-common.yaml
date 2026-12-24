@@ -325,13 +325,24 @@ server:
       timeoutSeconds: 3
       failureThreshold: 60
 
+  # /tmp is on the node's disk. It holds request bodies over 1 MB, multipart
+  # files and repository checkouts (up to about 8 GB for one while it is tarred),
+  # and nothing else caps the total. A pod past the ephemeral-storage limit (/tmp
+  # plus its logs) is evicted with a one-second grace period, so its requests are
+  # cut, but the pods beside it keep their disk. 20Gi holds about 400 unfinished
+  # 50 MB bodies. Production pods each wrote at most 1.2 GB in total in their
+  # first 8 hours of spooling, overnight on 2026-12-24. When the node itself runs
+  # low, a pod using less than its request is evicted after pods that request
+  # nothing. The env overlays' cpu and memory merge in.
   resources:
     requests:
       cpu: "500m"
       memory: "1Gi"
+      ephemeral-storage: "2Gi"
     limits:
       cpu: "2000m"
       memory: "2Gi"
+      ephemeral-storage: "20Gi"
 
   terminationGracePeriodSeconds: 60
 
