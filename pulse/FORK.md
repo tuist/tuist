@@ -37,6 +37,13 @@ line under its license header, or a `Tuist:` comment at the change. Files
 without a license header, such as test expectations and configuration, are
 covered by this list.
 
+- **Region rebalancing.** The managed chart sets `PULSE_REBALANCE_DATANODES`
+  to the number of StatefulSet replicas. With remote WAL and failover enabled,
+  the metasrv leader's region supervisor uses heartbeat statistics to spread
+  each physical table's leaders, then balance stored bytes. It submits one
+  `AutoRebalance` migration at a time through the existing procedure manager.
+  Manual drains take priority. See `meta-srv/src/region/supervisor/rebalance.rs`
+  and `meta-srv/src/procedure/region_migration/manager.rs`.
 - **Serialized retained-window recovery.** `ADMIN flush_flow(name, true)`
   marks the retained, aligned windows of an ordinary time-windowed batching
   flow dirty and recomputes them while holding its live execution lock.

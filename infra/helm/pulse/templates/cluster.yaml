@@ -521,6 +521,8 @@ spec:
           # The WAL over SSL from cluster.kafka.tls `use` on (config-kafka-tls.toml).
           args: [metasrv, start, --config-file, /etc/pulse/config/{{ ternary "config-kafka-tls.toml" "config.toml" $kafkaClientTls }}, --grpc-server-addr, "$(POD_IP):3002"]
           env:
+            - name: PULSE_REBALANCE_DATANODES
+              value: {{ .Values.cluster.datanode.replicas | quote }}
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}
           ports:

@@ -35,8 +35,12 @@ for environment in staging canary production; do
   [[ "$environment" == production ]] && values="$chart/values-production.yaml"
   helm template pulse "$chart" -n observability -f "$values" \
     --set "environment=$environment,storage.bucket=tuist-pulso-$environment" |
-    yq ea -o=json -I=0 'select(.kind == "StatefulSet" and .metadata.name == "pulse-datanode") | .spec.updateStrategy' |
-    jq -e '. == {type: "RollingUpdate", rollingUpdate: {partition: 3}}' > /dev/null
+    yq ea -o=json -I=0 'select(.metadata.name == "pulse-datanode" or .metadata.name == "pulse-metasrv")' |
+    jq -se '
+      (.[] | select(.kind == "StatefulSet" and .metadata.name == "pulse-datanode").spec) as $dn |
+      $dn.updateStrategy == {type: "RollingUpdate", rollingUpdate: {partition: 3}} and
+      any(.[] | select(.metadata.name == "pulse-metasrv").spec.template.spec.containers[]?.env[]?;
+        .name == "PULSE_REBALANCE_DATANODES" and .value == ($dn.replicas | tostring))' > /dev/null
 done
 for setting in storage.prefix=tenants/ storage.bucket=tuist-pulso-production; do
   if helm template pulse "$chart" -n observability --set "$setting" > "$tmp/refused.log" 2>&1; then

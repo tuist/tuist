@@ -378,8 +378,8 @@ roleRef:
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-metric-split.yml"}
 ---
-# pulse-rebalance.yml runs the same probe pod to move leader regions
-# (.github/scripts/pulse-datanode-rollout.sh rebalance).
+# The deployer workflow uses apply without pruning. Clear the retired
+# binding in existing clusters before dropping this object.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -389,8 +389,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: tuist-ci-namespace-deployer
-subjects:
-  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-rebalance.yml"}
+subjects: []
 ---
 # `admin` in `observability` is not enough on its own to scope the Pulse
 # workflows: the namespace also runs k8s-monitoring, whose alloy-operator
@@ -421,8 +420,7 @@ spec:
       expression: >-
         request.userInfo.groups.exists(g, g in [
           'github-actions:workflow:pulse-deployment.yml',
-          'github-actions:workflow:pulse-metric-split.yml',
-          'github-actions:workflow:pulse-rebalance.yml'])
+          'github-actions:workflow:pulse-metric-split.yml'])
   validations:
     - expression: >-
         request.name.matches('^(sh[.]helm[.]release[.]v1[.]|data-)?pulse([-.]|$)')
@@ -473,8 +471,7 @@ spec:
       expression: >-
         request.userInfo.groups.exists(g, g in [
           'github-actions:workflow:pulse-deployment.yml',
-          'github-actions:workflow:pulse-metric-split.yml',
-          'github-actions:workflow:pulse-rebalance.yml'])
+          'github-actions:workflow:pulse-metric-split.yml'])
   variables:
     - name: spec
       expression: >-
@@ -554,7 +551,6 @@ spec:
         request.userInfo.groups.exists(g, g in [
           'github-actions:workflow:pulse-deployment.yml',
           'github-actions:workflow:pulse-metric-split.yml',
-          'github-actions:workflow:pulse-rebalance.yml',
           'github-actions:workflow:symptoms-deployment.yml',
           'github-actions:workflow:slack-deployment.yml',
           'github-actions:workflow:noora-storybook-deployment.yml',

@@ -163,9 +163,11 @@ declare -A scoped=(
   [pulse-deployment]=observability [pulse-metric-split]=observability [slack-deployment]=slack
   [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft
-  [vm-registry-deployment]=vm-image-registry [pulse-rebalance]=observability
+  [vm-registry-deployment]=vm-image-registry
   [luft-git-deployment]=luft [symptoms-deployment]=symptoms-staging)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply cluster-maintenance; do ci_identity "$wf"; done
+ci_identity pulse-rebalance
+check "retired Pulse rebalance cannot create pods" no "$(can pulse-rebalance create pods -n observability)"
 ci_identity runner-image-base-announce
 ci_identity macos-xcode-image
 ci_identity runner-image-release

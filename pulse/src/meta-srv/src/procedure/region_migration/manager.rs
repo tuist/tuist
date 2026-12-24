@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use common_event_recorder::PersistentEventContext;
 use common_meta::key::table_info::TableInfoValue;
@@ -48,6 +50,7 @@ pub struct RegionMigrationManager {
     procedure_manager: ProcedureManagerRef,
     context_factory: DefaultContextFactory,
     tracker: RegionMigrationProcedureTracker,
+    last_manual: Mutex<Option<Instant>>,
 }
 
 #[derive(Default, Clone)]
@@ -189,6 +192,7 @@ impl RegionMigrationManager {
             procedure_manager,
             context_factory,
             tracker: RegionMigrationProcedureTracker::default(),
+            last_manual: Mutex::new(None),
         }
     }
 
@@ -220,6 +224,28 @@ impl RegionMigrationManager {
         &self,
         task: &RegionMigrationProcedureTask,
     ) -> Option<RegionMigrationProcedureGuard> {
+        // Serialize admission with registration, not execution. Recovery uses
+        // the tracker directly and must always restore its existing guards.
+        let mut manual = self.last_manual.lock().unwrap();
+        if task.trigger_reason == RegionMigrationTriggerReason::Manual {
+            // A drained rollout can wait 15 minutes for the node to restart.
+            *manual = Some(Instant::now());
+            if self
+                .tracker
+                .running_procedures
+                .read()
+                .unwrap()
+                .values()
+                .any(|t| t.trigger_reason == RegionMigrationTriggerReason::AutoRebalance)
+            {
+                return None;
+            }
+        } else if task.trigger_reason == RegionMigrationTriggerReason::AutoRebalance
+            && (manual.is_some_and(|at| at.elapsed() < Duration::from_secs(1800))
+                || !self.tracker.running_procedures.read().unwrap().is_empty())
+        {
+            return None;
+        }
         self.tracker.insert_running_procedure(task)
     }
 
@@ -783,6 +809,38 @@ mod test {
     #[tokio::test]
     async fn test_submit_region_migration_task_registration() {
         check_submission_registration(true).await;
+    }
+
+    #[tokio::test]
+    async fn rebalance_yields_to_drains_but_never_blocks_failover() {
+        let env = TestingEnv::new();
+        let manager =
+            RegionMigrationManager::new(env.procedure_manager().clone(), env.context_factory());
+        let task = |id, reason| {
+            RegionMigrationProcedureTask::new(
+                RegionId::new(1024, id),
+                Peer::empty(0),
+                Peer::empty(1),
+                Duration::from_secs(120),
+                reason,
+            )
+        };
+        let auto = task(1, RegionMigrationTriggerReason::AutoRebalance);
+        let manual = task(2, RegionMigrationTriggerReason::Manual);
+        let guard = manager.insert_running_procedure(&auto).unwrap();
+        assert!(manager.insert_running_procedure(&manual).is_none());
+        assert!(
+            manager
+                .insert_running_procedure(&task(3, RegionMigrationTriggerReason::Failover))
+                .is_some()
+        );
+        drop(guard);
+        let drain = manager.insert_running_procedure(&manual).unwrap();
+        assert!(manager.insert_running_procedure(&auto).is_none());
+        drop(drain);
+        assert!(manager.insert_running_procedure(&auto).is_none());
+        *manager.last_manual.lock().unwrap() = Some(Instant::now() - Duration::from_secs(1800));
+        assert!(manager.insert_running_procedure(&auto).is_some());
     }
 
     #[tokio::test]

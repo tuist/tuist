@@ -174,13 +174,16 @@ Pulse, so the fork carries no code for it.
   revision, which `pulse-readiness.sh` rejects. Rerun the deployment: the
   script skips datanodes already on the update revision. Regions it moved away
   before failing stay where they are.
-- Region failover still covers unplanned stops (node failure, eviction), but
-  it never moves regions back, so placement drifts toward the datanodes that
-  stayed up. Before restarting anything, every deployment runs the script with
-  `rebalance`. That spreads leader regions by stored bytes and moves regions
-  only while the fullest and emptiest datanode differ by more than a quarter
-  of the mean. To rebalance without a code change, dispatch `Pulse Deployment`
-  for that environment.
+- After an unplanned stop, the Pulse metasrv leader restores balance once all
+  `PULSE_REBALANCE_DATANODES` replicas report fresh statistics. It checks every
+  two minutes outside the first ten minutes of each hour (Symptoms refresh).
+  It waits 30 minutes after a leader change or manual migration request so it
+  does not undo a drain. Maintenance mode and paused procedures stop new moves.
+- Each check moves at most one region. Pulse spreads each table's leaders first,
+  then reduces the byte gap between the fullest and emptiest nodes when it
+  exceeds a quarter of the mean. Search metasrv logs for `Rebalancing Pulse
+  region` to find the procedure ID. A region too large to move without worsening
+  the gap may require splitting its table.
 
 ## Deployment order and gates
 
