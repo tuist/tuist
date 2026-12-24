@@ -373,6 +373,10 @@ defmodule Condukt.Sandbox.NetworkPolicy.K8s.ControlBridgeTest do
         )
 
       ref = Process.monitor(pid)
+      # Signals from different senders are unordered: without this round trip
+      # the bridge can see its owner's death and exit before our monitor
+      # reaches it, which reports `:noproc` instead of the exit reason.
+      _ = :sys.get_state(pid)
       Process.exit(owner, :kill)
 
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
