@@ -4273,8 +4273,8 @@ buildersFleet:
   # keeps failing releases the host, so override both or neither.
   # Renovate reads the two lines as one.
   # renovate: datasource=custom.actions-runner-osx-arm64 depName=actions/runner
-  ghRunnerVersion: "2.337.0"
-  ghRunnerSHA256: "5a2cd92908a93d7276a194e1de6008099f3e7946f3f8e14aa7a1a7b4a31fdec2"
+  ghRunnerVersion: "2.339.1"
+  ghRunnerSHA256: "7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962"
   # Override the auto-derived Secret name (default:
   # `<fleetName>-gh-app`). Self-hosters who manage the Secret
   # out-of-band point at their own name here. The Secret has three

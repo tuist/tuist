@@ -156,7 +156,7 @@ a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
   and `MemAvailable` in the same pass — kata hot-plugs the sandbox up
   to the shape's memory after boot, so a total cached at sidecar
   start goes stale mid-job. `metrics-sampler_test.sh` covers both.
-- `externals/node{20,24}{,_alpine}/bin/node` — the node shim
+- `externals/node24{,_alpine}/bin/node` — the node shim
   (`cmd/tuist-node-shim`), with the runner's node renamed to `node.real` beside
   it. The runner sets `ACTIONS_RESULTS_URL` immediately before it starts each
   JavaScript action, so only the shim can point it at the cache agent
