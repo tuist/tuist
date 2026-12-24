@@ -112,6 +112,12 @@
         }
       }
 
+      /* Empty until Cloudflare asks for an interaction, so it must not take a
+         gap of its own before then. */
+      & > [data-part="turnstile"]:not([data-interactive]) {
+        position: absolute;
+      }
+
       & > [data-part="status"] {
         max-width: 748px;
         color: var(--noora-surface-label-secondary);

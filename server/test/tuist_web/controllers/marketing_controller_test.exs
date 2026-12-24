@@ -16,6 +16,8 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Marketing.Localization
+  alias TuistWeb.RateLimit
+  alias TuistWeb.Turnstile
   alias TuistWeb.Utilities.MarketingMarkdown
 
   @home_description "Tuist offers managed CI runners, coding agent sandboxes, build caching, and test insights for Xcode, Gradle, Bazel, and more."
@@ -1102,6 +1104,18 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   end
 
   describe "GET /newsletter" do
+    test "renders the challenge only while it is required", %{conn: conn} do
+      stub(Turnstile, :site_key, fn -> "site-key" end)
+
+      stub(Turnstile, :required?, fn -> true end)
+      html = conn |> get(~p"/newsletter") |> html_response(200)
+      assert html =~ ~s(data-sitekey="site-key")
+      assert html =~ ~s(data-action="newsletter_signup")
+
+      stub(Turnstile, :required?, fn -> false end)
+      refute conn |> get(~p"/newsletter") |> html_response(200) =~ "data-sitekey"
+    end
+
     test "renders the newsletter page", %{conn: conn} do
       conn = get(conn, ~p"/newsletter")
 
@@ -1166,6 +1180,51 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   end
 
   describe "POST /newsletter" do
+    setup do
+      stub(RateLimit.Newsletter, :hit_requester, fn _conn -> {:allow, 1} end)
+      stub(RateLimit.Newsletter, :hit_recipient, fn _email -> {:allow, 1} end)
+      :ok
+    end
+
+    test "sends the confirmation when the challenge was solved for this form", %{conn: conn} do
+      expect(Turnstile, :verify, fn "token", [expected_action: "newsletter_signup"] -> :ok end)
+      expect(Email, :send_newsletter_confirmation, fn "test@example.com", _verification_url -> :ok end)
+
+      conn = post(conn, ~p"/newsletter", %{"email" => "test@example.com", "cf-turnstile-response" => "token"})
+
+      assert %{"success" => true} = json_response(conn, 200)
+    end
+
+    test "asks for a reload, without charging the recipient, when the challenge was not solved", %{conn: conn} do
+      # A page cached before the challenge existed posts no token.
+      expect(Turnstile, :verify, fn nil, _opts -> {:error, :missing_token} end)
+      reject(&RateLimit.Newsletter.hit_recipient/1)
+      reject(&Email.send_newsletter_confirmation/2)
+
+      conn = post(conn, ~p"/newsletter", %{"email" => "test@example.com"})
+
+      assert json_response(conn, 400) == %{
+               "success" => false,
+               "message" => "The security check failed. Please reload the page and try again."
+             }
+    end
+
+    test "sends nothing once the requester or the recipient is over the limit", %{conn: conn} do
+      reject(&Email.send_newsletter_confirmation/2)
+
+      for limit <- [:hit_requester, :hit_recipient] do
+        stub(RateLimit.Newsletter, :hit_requester, fn _conn -> {:allow, 1} end)
+        stub(RateLimit.Newsletter, limit, fn _subject -> {:deny, 1000} end)
+
+        conn = post(conn, ~p"/newsletter", %{"email" => "test@example.com"})
+
+        assert json_response(conn, 429) == %{
+                 "success" => false,
+                 "message" => "Too many sign-up attempts. Please try again later."
+               }
+      end
+    end
+
     test "successfully sends confirmation email", %{conn: conn} do
       # Given
       email = "test@example.com"
@@ -1240,6 +1299,32 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
                  "success" => false,
                  "message" => "Something went wrong. Please try again."
                }
+      end
+    end
+
+    test "rejects anything but one plain address", %{conn: conn} do
+      reject(&Email.send_newsletter_confirmation/2)
+
+      for email <- [
+            "one@example.com,two@example.com",
+            "one@example.com\r\nBcc: two@example.com",
+            "One <one@example.com>",
+            "one@example。com",
+            "=?utf-8?q?one=40example.com=2Ctwo=40example.com?=@example.com"
+          ] do
+        conn = post(conn, ~p"/newsletter", %{"email" => email})
+
+        assert json_response(conn, 400)["success"] == false
+      end
+    end
+
+    test "accepts tagged, subdomain and apostrophe addresses", %{conn: conn} do
+      stub(Email, :send_newsletter_confirmation, fn _email, _verification_url -> :ok end)
+
+      for email <- ["one+news@example.com", "o'neil@mail.example.co.uk", " One.Two@EXAMPLE.com "] do
+        conn = post(conn, ~p"/newsletter", %{"email" => email})
+
+        assert json_response(conn, 200)["success"] == true
       end
     end
 

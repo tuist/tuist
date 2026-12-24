@@ -17,6 +17,8 @@ defmodule TuistWeb.Marketing.MarketingController do
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Marketing.SocialCards
+  alias TuistWeb.RateLimit
+  alias TuistWeb.Turnstile
   alias TuistWeb.Utilities.MarketingMarkdown
 
   plug :assign_default_head_tags
@@ -25,6 +27,12 @@ defmodule TuistWeb.Marketing.MarketingController do
 
   @newsletter_verification_salt "newsletter_subscription"
   @newsletter_verification_max_age 2 * 24 * 60 * 60
+  @newsletter_turnstile_action "newsletter_signup"
+  # The address goes into the `To` header as is, so a list would reach several
+  # people while the recipient limit counts it as one. ASCII only, because other
+  # spellings of a domain reach the same mailbox under another limit, and no `?`,
+  # because encoded words (`=?utf-8?q?...?=`) can hide a list.
+  @single_email_address ~r/\A[A-Za-z0-9.!#$%&'*+\/=^_`{|}~-]+@[A-Za-z0-9.-]+\z/
 
   def home(conn, _params) do
     conn
@@ -636,23 +644,49 @@ defmodule TuistWeb.Marketing.MarketingController do
   defp render_newsletter(conn) do
     conn
     |> assign(:issues, Enum.sort_by(Newsletter.issues(), & &1.number, :desc))
+    |> assign(:turnstile_site_key, if(Turnstile.required?(), do: Turnstile.site_key()))
+    |> assign(:turnstile_action, @newsletter_turnstile_action)
     |> render(:newsletter, layout: false)
   end
 
-  def newsletter_signup(conn, %{"email" => email}) when is_binary(email) do
+  def newsletter_signup(conn, %{"email" => email} = params) when is_binary(email) do
     email = String.trim(email)
 
-    verification_token = sign_newsletter_verification_token(email)
-    verification_url = url(conn, ~p"/newsletter/verify?token=#{verification_token}")
+    # The recipient's budget comes last, so only a visitor who solved the
+    # challenge can use up someone else's.
+    with {:single_address, true} <- {:single_address, Regex.match?(@single_email_address, email)},
+         {:allow, _count} <- RateLimit.Newsletter.hit_requester(conn),
+         {:turnstile, :ok} <-
+           {:turnstile, Turnstile.verify(params["cf-turnstile-response"], expected_action: @newsletter_turnstile_action)},
+         {:allow, _count} <- RateLimit.Newsletter.hit_recipient(email),
+         verification_token = sign_newsletter_verification_token(email),
+         verification_url = url(conn, ~p"/newsletter/verify?token=#{verification_token}"),
+         :ok <- Email.send_newsletter_confirmation(email, verification_url) do
+      conn
+      |> put_resp_content_type("application/json")
+      |> json(%{
+        success: true,
+        message: dgettext("marketing", "Please check your email to confirm your subscription.")
+      })
+    else
+      {:single_address, false} ->
+        newsletter_signup_error(conn)
 
-    case Email.send_newsletter_confirmation(email, verification_url) do
-      :ok ->
-        conn
-        |> put_resp_content_type("application/json")
-        |> json(%{
-          success: true,
-          message: dgettext("marketing", "Please check your email to confirm your subscription.")
-        })
+      {:deny, _retry_after} ->
+        newsletter_signup_error(
+          conn,
+          429,
+          dgettext("marketing", "Too many sign-up attempts. Please try again later.")
+        )
+
+      # Also what a page cached before the challenge existed gets, so the
+      # message has to ask for a reload.
+      {:turnstile, {:error, _reason}} ->
+        newsletter_signup_error(
+          conn,
+          400,
+          dgettext("marketing", "The security check failed. Please reload the page and try again.")
+        )
 
       {:error, _reason} ->
         newsletter_signup_error(conn)
@@ -663,13 +697,14 @@ defmodule TuistWeb.Marketing.MarketingController do
   def newsletter_signup(conn, _params), do: newsletter_signup_error(conn)
 
   defp newsletter_signup_error(conn) do
+    newsletter_signup_error(conn, 400, dgettext("marketing", "Something went wrong. Please try again."))
+  end
+
+  defp newsletter_signup_error(conn, status, message) do
     conn
     |> put_resp_content_type("application/json")
-    |> put_status(400)
-    |> json(%{
-      success: false,
-      message: dgettext("marketing", "Something went wrong. Please try again.")
-    })
+    |> put_status(status)
+    |> json(%{success: false, message: message})
   end
 
   def newsletter_verify(conn, %{"token" => token} = _params) do
