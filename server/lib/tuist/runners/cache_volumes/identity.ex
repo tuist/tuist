@@ -262,11 +262,12 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     )
   end
 
-  # Push, schedule and workflow_dispatch runs are runs of the repository itself,
-  # so the token's claims settle their identity; only the default branch, which
-  # no claim carries, comes from GitHub. Only a branch ref can be the default
-  # branch: a tag of the same name matches writer patterns but never saves as
-  # the default branch. A pull request still needs the run to
+  # Push, schedule, workflow_dispatch and merge_group runs are runs of the
+  # repository itself, so the token's claims settle their identity; only the
+  # default branch, which no claim carries, comes from GitHub. Only a branch ref
+  # can be the default branch: a tag of the same name matches writer patterns but
+  # never saves as the default branch, and a merge queue's
+  # `gh-readonly-queue/...` ref never matches it. A pull request still needs the run to
   # tell a fork from the repository itself; when GitHub cannot answer, the job
   # reads its repository's volumes and saves nothing.
   defp claimed_identity(job, claims) do
@@ -277,7 +278,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          true <- claimed_integer(claims["run_attempt"]) == {:ok, job.run_attempt} do
       branch = claimed_branch(claims)
 
-      if claims["event_name"] in ["push", "schedule", "workflow_dispatch"] and branch do
+      if claims["event_name"] in ["push", "schedule", "workflow_dispatch", "merge_group"] and branch do
         case default_branch(job, repository_id) do
           {:ok, default} ->
             {:ok,
@@ -438,6 +439,10 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # itself publication by supplying a branch name or commit input. Forks,
   # pull_request_target and other events never qualify. On push and dispatch
   # runs head_branch can also be a tag name, as for the default-branch check.
+  # A merge_group run saves under its queue ref (`gh-readonly-queue/<base>/pr-...`):
+  # GitHub creates it in the repository for changes a writer queued, and it is
+  # never `trusted`, so like a pull request it never publishes the Docker volume
+  # or moves a checkout master.
   defp github_writer_branch(run, repository_id, true) do
     branch = run["head_branch"]
 
@@ -448,7 +453,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
           _ -> nil
         end
 
-      event when event in ["push", "schedule", "workflow_dispatch"] ->
+      event when event in ["push", "schedule", "workflow_dispatch", "merge_group"] ->
         branch
 
       _ ->

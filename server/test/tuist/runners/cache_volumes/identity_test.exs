@@ -660,9 +660,20 @@ defmodule Tuist.Runners.CacheVolumes.IdentityTest do
     assert {:ok, %{trusted: true, writer_branch: "main"}} =
              Identity.github_identity(job, %{run | "head_branch" => "main"})
 
-    for event <- ["pull_request_target", "merge_group", "unknown"] do
+    for event <- ["pull_request_target", "unknown"] do
       assert {:ok, %{writer_branch: nil}} = Identity.github_identity(job, %{run | "event" => event})
     end
+
+    queue = %{run | "event" => "merge_group", "head_branch" => "gh-readonly-queue/main/pr-7-abc"}
+
+    assert {:ok, %{trusted: false, writer_branch: "gh-readonly-queue/main/pr-7-abc"}} =
+             Identity.github_identity(job, queue)
+
+    assert {:ok, %{trusted: false, writer_branch: "main"}} =
+             Identity.github_identity(job, %{queue | "head_branch" => "main"})
+
+    assert {:ok, %{writer_branch: nil}} =
+             Identity.github_identity(job, %{queue | "head_repository" => %{"id" => 999}})
 
     pr =
       Map.merge(run, %{

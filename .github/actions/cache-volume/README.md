@@ -125,9 +125,12 @@ By default every successful job from the repository saves its changes. Turn on
 - **Additional branches** holds up to 20 branch names that also save. `*`
   matches any characters, so `release/*` covers `release/1.0`.
 
-Successful push, schedule and manual-dispatch jobs, and pull requests from the
-same repository, save their changes when their branch matches. On push and
-manual-dispatch runs, a tag with a matching name also matches.
+Successful push, schedule and manual-dispatch jobs, pull requests from the
+same repository, and merge queue jobs save their changes when their branch
+matches. On push and manual-dispatch runs, a tag with a matching name also
+matches. A merge queue job's branch is its queue ref, such as
+`gh-readonly-queue/main/pr-42-<sha>`, so add `gh-readonly-queue/*` to
+**Additional branches** when only the default branch saves.
 
 Fork pull requests and `pull_request_target` never save. Buildkite and GitLab CI
 jobs follow the same settings. Narrowing these settings or deleting

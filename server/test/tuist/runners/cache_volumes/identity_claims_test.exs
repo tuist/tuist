@@ -92,6 +92,16 @@ defmodule Tuist.Runners.CacheVolumes.IdentityClaimsTest do
     assert {:ok, %{trusted: false, same_repository: true, writer_branch: "main"}} = Identity.resolve(job)
   end
 
+  test "a merge queue job saves under its queue ref but never as the default branch", %{job: job} do
+    default_branch("main")
+    reject(&GitHubClient.get_workflow_run/1)
+
+    bind(job, %{"event_name" => "merge_group", "ref" => "refs/heads/gh-readonly-queue/main/pr-7-abc"})
+
+    assert {:ok, %{trusted: false, same_repository: true, writer_branch: "gh-readonly-queue/main/pr-7-abc"}} =
+             Identity.resolve(job)
+  end
+
   test "the default branch the volumes recorded stands in when GitHub cannot answer", %{account: account, job: job} do
     bind(job, %{"event_name" => "schedule"})
     stub(GitHubClient, :get_repository, fn _, _ -> {:error, :server_error} end)
