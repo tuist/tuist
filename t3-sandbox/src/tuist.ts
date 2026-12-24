@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { userInfo } from 'node:os';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -49,6 +50,12 @@ export async function tuistAccount(server: string, explicit?: string): Promise<s
   throw new Error(
     `Choose the Tuist account for sandboxes with --account <handle> or TUIST_ACCOUNT_HANDLE${names ? ` (yours: ${names})` : ''}.`,
   );
+}
+
+/** Who the default sandbox names belong to: the signed-in user or, for a token that names none, the local one. */
+export async function tuistUser(server: string): Promise<string> {
+  const own = claims(await tuistToken(server))?.preferred_username;
+  return typeof own === 'string' && own ? own : userInfo().username;
 }
 
 function claims(token: string): Record<string, unknown> | undefined {

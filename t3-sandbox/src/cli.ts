@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util';
 import { defaultName, forwardedEnv, open, openAppLink, PLATFORMS, remove, type Opened, type Platform } from './t3.js';
 import { forget, SSH_HOST, setUp, sshAlias } from './ssh.js';
-import { tuistAccount, tuistServerURL } from './tuist.js';
+import { tuistAccount, tuistServerURL, tuistUser } from './tuist.js';
 
 const usage = `Usage: tuist-t3-sandbox ssh [--platform linux|macos|all] [--name <name>] [--retention-days <days>] [--ssh-host <host>] [--account <handle>] [--server <url>]
        tuist-t3-sandbox open [--platform linux|macos|all] [--name <name>] [--retention-days <days>] [--restart] [--no-open] [--json] [--account <handle>] [--server <url>]
@@ -16,10 +16,11 @@ open runs T3 Code in a Tuist sandbox, creating it the first time, and opens the 
 with it, where it shows up as "Tuist Linux" or "Tuist macOS". --platform picks the sandbox: linux
 (the default) is persistent, sleeps when no client is connected and wakes when T3 Code reconnects;
 macos runs T3 Code for 6 hours, then sleeps with its files until the next open resumes it; all
-opens both. The sandboxes are named t3-code and t3-code-macos unless --name says otherwise (with
-all, the Mac gets the name plus -macos). Run it again to pair another device. ANTHROPIC_API_KEY or
-CLAUDE_CODE_OAUTH_TOKEN, when set, signs Claude in on a server open starts; --restart restarts a
-running one to take them. delete deletes the sandbox, everything in it
+opens both. The sandboxes are named t3-code-<user> and t3-code-<user>-macos unless --name says
+otherwise (with all, the Mac gets the name plus -macos). open and ssh refuse a sandbox you didn't
+create. Run open again to pair another device. ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, when
+set, signs Claude in on a server open starts, where by default other members of the account can read
+it; --restart restarts a running one to take them. delete deletes the sandbox, everything in it
 and its SSH host.
 Authenticates with TUIST_TOKEN or the Tuist CLI's session (\`tuist auth login\`).`;
 
@@ -55,8 +56,9 @@ async function main(): Promise<void> {
   }
   const server = tuistServerURL(values.server);
   const account = await tuistAccount(server, values.account);
+  const user = await tuistUser(server);
   const nameFor = (platform: Platform) =>
-    !values.name ? defaultName(platform) : platform === 'macos' && platforms.length > 1 ? `${values.name}-macos` : values.name;
+    !values.name ? defaultName(platform, user) : platform === 'macos' && platforms.length > 1 ? `${values.name}-macos` : values.name;
   // With both platforms, each line says which sandbox it is about.
   const logFor = (platform: Platform) => (message: string) =>
     process.stderr.write(`${platforms.length > 1 ? `[${PLATFORM_NAMES[platform]}] ` : ''}${message}\n`);
@@ -65,7 +67,7 @@ async function main(): Promise<void> {
     case 'ssh': {
       // One at a time: each may ask to accept the host key or to add an SSH key to the profile.
       for (const platform of platforms) {
-        const options = { server, account, platform, name: nameFor(platform), retentionDays, host: values['ssh-host'] };
+        const options = { server, account, user, platform, name: nameFor(platform), retentionDays, host: values['ssh-host'] };
         const { alias, label } = await setUp(options, logFor(platform));
         process.stdout.write(`${label}: ${alias}\n`);
       }
@@ -80,6 +82,7 @@ async function main(): Promise<void> {
             {
               server,
               account,
+              user,
               platform,
               name: nameFor(platform),
               retentionDays,
@@ -106,7 +109,7 @@ async function main(): Promise<void> {
       for (const platform of platforms) {
         const name = nameFor(platform);
         const deleted = await remove({ server, account, name });
-        await forget(sshAlias(platform, name));
+        await forget(sshAlias(platform, name, user));
         logFor(platform)(deleted ? `Deleted sandbox ${name} (${deleted}).` : `No sandbox named ${name} in ${account}.`);
       }
       return;

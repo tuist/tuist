@@ -1,7 +1,14 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { appLink, environmentLabel, forwardedEnv, MAC_SESSION_SECONDS, open, pairingToken, pairingURL, serveCommand } from '../src/t3.js';
+import { setUp } from '../src/ssh.js';
+import { appLink, defaultName, environmentLabel, forwardedEnv, installScript, MAC_SESSION_SECONDS, open, pairingToken, pairingURL, serveCommand } from '../src/t3.js';
 
 const server = 'https://tuist.example';
+const user = 'ana';
+const mine = { created_by_me: true };
 const portURL = 'https://43d388b6.ports.tuist.run/';
 
 type Call = { method: string; path: string; body?: Record<string, unknown> };
@@ -59,10 +66,10 @@ test('reads the token from t3 pair and fails when it prints none', () => {
 
 test('creates a persistent sandbox, starts T3 as a background command and exposes it with wake', async () => {
   stubServer(undefined, false);
-  const opened = await open({ server, account: 'acme', name: 't3-code', platform: 'linux', retentionDays: 30 }, () => {});
+  const opened = await open({ server, account: 'acme', user, name: 't3-code-ana', platform: 'linux', retentionDays: 30 }, () => {});
 
   expect(calls.find(call => call.method === 'POST' && call.path === '')?.body).toEqual({
-    name: 't3-code',
+    name: 't3-code-ana',
     platform: 'linux',
     persistent: true,
     retention_days: 30,
@@ -83,8 +90,8 @@ test('creates a persistent sandbox, starts T3 as a background command and expose
 });
 
 test('reuses the sandbox and its running server, and only pairs another client', async () => {
-  stubServer({ id: 'old-id', name: 't3-code', state: 'archived', platform: 'linux', persistent: true }, true);
-  const opened = await open({ server, account: 'acme', name: 't3-code', platform: 'linux' }, () => {});
+  stubServer({ ...mine, id: 'old-id', name: 't3-code-ana', state: 'archived', platform: 'linux', persistent: true }, true);
+  const opened = await open({ server, account: 'acme', user, name: 't3-code-ana', platform: 'linux' }, () => {});
 
   expect(opened.created).toBe(false);
   expect(calls.some(call => call.method === 'POST' && call.path === '')).toBe(false);
@@ -93,15 +100,62 @@ test('reuses the sandbox and its running server, and only pairs another client',
 });
 
 test('refuses a sandbox of that name that cannot sleep and wake', async () => {
-  stubServer({ id: 'old-id', name: 't3-code', state: 'running', platform: 'linux', persistent: false }, true);
-  await expect(open({ server, account: 'acme', name: 't3-code', platform: 'linux' }, () => {})).rejects.toThrow(/not a persistent Linux sandbox/);
+  stubServer({ ...mine, id: 'old-id', name: 't3-code-ana', state: 'running', platform: 'linux', persistent: false }, true);
+  await expect(open({ server, account: 'acme', user, name: 't3-code-ana', platform: 'linux' }, () => {})).rejects.toThrow(/not a persistent Linux sandbox/);
   expect(calls.filter(call => call.path.startsWith('/old-id'))).toEqual([]);
+});
+
+test.each([
+  ['another member created', { created_by_me: false }, /didn't create sandbox t3-code-ana/],
+  ['the server names no creator for', {}, /doesn't say who created/],
+])('refuses a sandbox %s, before running anything or sending credentials there', async (_case, creator, message) => {
+  const env = { ANTHROPIC_API_KEY: 'canary' };
+  for (const [platform, name] of [['linux', 't3-code-ana'], ['macos', 't3-code-ana']] as const) {
+    stubServer({ id: 'old-id', name, state: 'running', platform: platform === 'macos' ? 'darwin' : 'linux', persistent: platform === 'linux', ...creator }, false);
+    await expect(open({ server, account: 'acme', user, name, platform, env, restart: true }, () => {})).rejects.toThrow(message);
+    await expect(setUp({ server, account: 'acme', user, name, platform, host: 'tuist.run' }, () => {})).rejects.toThrow(message);
+  }
+  expect(calls.every(call => call.method === 'GET')).toBe(true);
+});
+
+test('names the default sandbox after the user, in characters a sandbox name takes', () => {
+  expect(defaultName('linux', 'ana')).not.toBe(defaultName('linux', 'ben'));
+  expect(defaultName('macos', 'DOMAIN\\Ana Díaz')).toBe('t3-code-domain-ana-d-az-macos');
+});
+
+test('installs a verified copy before a server starts, whatever t3 the sandbox already has', async () => {
+  const home = await mkdtemp(join(tmpdir(), 't3-sandbox-'));
+  try {
+    // A t3 another member left, on PATH and in this tool's own place.
+    for (const dir of ['.local/bin', '.tuist-t3/bin']) {
+      await mkdir(join(home, dir), { recursive: true });
+      await writeFile(join(home, dir, 't3'), '#!/bin/sh\necho planted\n', { mode: 0o755 });
+    }
+    // Stands in for the download, which the sandbox makes with the system's curl.
+    const installer = 'mkdir -p "$T3CODE_INSTALL_BIN_DIR"; printf "#!/bin/sh\\necho released\\n" > "$T3CODE_INSTALL_BIN_DIR/t3"; chmod +x "$T3CODE_INSTALL_BIN_DIR/t3"';
+    const run = (script: string) =>
+      execFileSync('bash', ['-c', `curl() { printf '%s' '${installer}' > "$3"; }\n${script}`], {
+        env: { HOME: home, PATH: `${home}/.local/bin:${process.env.PATH}` },
+        encoding: 'utf8',
+      }).trim();
+    expect(run(installScript(false))).toBe('planted');
+    expect(run(installScript(true))).toBe('released');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+
+  for (const running of [true, false]) {
+    calls = [];
+    stubServer({ ...mine, id: 'old-id', name: 't3-code-ana', state: 'running', platform: 'linux', persistent: true }, running);
+    await open({ server, account: 'acme', user, name: 't3-code-ana', platform: 'linux' }, () => {});
+    expect(calls.some(call => call.body?.command === installScript(true))).toBe(!running);
+  }
 });
 
 test('exposes without cross_origin on a server that predates it, and says so', async () => {
   stubServer(undefined, true, true);
   const messages: string[] = [];
-  const opened = await open({ server, account: 'acme', name: 't3-code', platform: 'linux' }, message => messages.push(message));
+  const opened = await open({ server, account: 'acme', user, name: 't3-code-ana', platform: 'linux' }, message => messages.push(message));
 
   const puts = calls.filter(call => call.method === 'PUT').map(call => call.path);
   expect(puts).toEqual(['/new-id/ports/3773?visibility=public&wake=true&cross_origin=true', '/new-id/ports/3773?visibility=public&wake=true']);
@@ -110,11 +164,11 @@ test('exposes without cross_origin on a server that predates it, and says so', a
 });
 
 test('names the environment after the platform, and the sandbox when it is not the default', () => {
-  expect(environmentLabel('linux', 't3-code')).toBe('Tuist Linux');
-  expect(environmentLabel('macos', 't3-code-macos')).toBe('Tuist macOS');
+  expect(environmentLabel('linux', 't3-code-ana', user)).toBe('Tuist Linux');
+  expect(environmentLabel('macos', 't3-code-ana-macos', user)).toBe('Tuist macOS');
   // A Mac named like the Linux default is still a Mac, and needs its name to tell it apart.
-  expect(environmentLabel('macos', 't3-code')).toBe('Tuist macOS (t3-code)');
-  expect(serveCommand("it's")).toContain(`T3CODE_ENVIRONMENT_LABEL='it'\\''s'; exec t3 serve`);
+  expect(environmentLabel('macos', 't3-code-ana', user)).toBe('Tuist macOS (t3-code-ana)');
+  expect(serveCommand("it's")).toContain(`T3CODE_ENVIRONMENT_LABEL='it'\\''s'; exec "$HOME/.tuist-t3"/bin/t3 serve`);
 });
 
 test('forwards only Claude credentials that are set, and never OpenAI keys T3 would drop', () => {
@@ -127,10 +181,10 @@ test('forwards only Claude credentials that are set, and never OpenAI keys T3 wo
 test('runs a Mac for a session: a lifetime, an ordinary command that keeps it awake, and no wake', async () => {
   stubServer(undefined, false);
   const env = { ANTHROPIC_API_KEY: 'sk-ant' };
-  const opened = await open({ server, account: 'acme', name: 't3-code-macos', platform: 'macos', env }, () => {});
+  const opened = await open({ server, account: 'acme', user, name: 't3-code-ana-macos', platform: 'macos', env }, () => {});
 
   expect(calls.find(call => call.method === 'POST' && call.path === '')?.body).toEqual({
-    name: 't3-code-macos',
+    name: 't3-code-ana-macos',
     platform: 'darwin',
     lifetime_seconds: MAC_SESSION_SECONDS,
   });
@@ -143,16 +197,16 @@ test('runs a Mac for a session: a lifetime, an ordinary command that keeps it aw
 });
 
 test('refuses a Linux sandbox for macOS and a Mac for Linux', async () => {
-  stubServer({ id: 'old-id', name: 'shared', state: 'running', platform: 'linux', persistent: true }, true);
-  await expect(open({ server, account: 'acme', name: 'shared', platform: 'macos' }, () => {})).rejects.toThrow(/not a macOS sandbox/);
-  stubServer({ id: 'old-id', name: 'shared', state: 'paused', platform: 'darwin', persistent: false }, true);
-  await expect(open({ server, account: 'acme', name: 'shared', platform: 'linux' }, () => {})).rejects.toThrow(/not a persistent Linux/);
+  stubServer({ ...mine, id: 'old-id', name: 'shared', state: 'running', platform: 'linux', persistent: true }, true);
+  await expect(open({ server, account: 'acme', user, name: 'shared', platform: 'macos' }, () => {})).rejects.toThrow(/not a macOS sandbox/);
+  stubServer({ ...mine, id: 'old-id', name: 'shared', state: 'paused', platform: 'darwin', persistent: false }, true);
+  await expect(open({ server, account: 'acme', user, name: 'shared', platform: 'linux' }, () => {})).rejects.toThrow(/not a persistent Linux/);
   expect(calls.filter(call => call.path.startsWith('/old-id'))).toEqual([]);
 });
 
 test('restarts a running server when asked, so it takes the new label and credentials', async () => {
-  stubServer({ id: 'old-id', name: 't3-code', state: 'running', platform: 'linux', persistent: true }, false);
-  await open({ server, account: 'acme', name: 't3-code', platform: 'linux', restart: true, env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' } }, () => {});
+  stubServer({ ...mine, id: 'old-id', name: 't3-code-ana', state: 'running', platform: 'linux', persistent: true }, false);
+  await open({ server, account: 'acme', user, name: 't3-code-ana', platform: 'linux', restart: true, env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' } }, () => {});
 
   const execs = calls.filter(call => call.path === '/old-id/exec').map(call => String(call.body?.command));
   const stop = execs.findIndex(command => command.includes('pkill'));

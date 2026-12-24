@@ -8,8 +8,8 @@ import { defaultName, environmentLabel, findOrCreate, ROOT_ENV, shellQuote, type
 export const SSH_HOST = 'tuist.run';
 
 /** The host T3 Code lists for the sandbox, from ~/.ssh/config. */
-export const sshAlias = (platform: Platform, name: string) =>
-  name === defaultName(platform) ? `tuist-${platform}` : `tuist-${platform}-${name}`;
+export const sshAlias = (platform: Platform, name: string, user: string) =>
+  name === defaultName(platform, user) ? `tuist-${platform}` : `tuist-${platform}-${name}`;
 
 const configPath = () => join(homedir(), '.ssh', 'config');
 
@@ -17,12 +17,13 @@ const configPath = () => join(homedir(), '.ssh', 'config');
 const entryPattern = (alias: string) => new RegExp(`^# Added by tuist-t3-sandbox\\nHost ${alias}\\n(?:[ \\t]+.*\\n)*\\n?`, 'm');
 
 /**
- * Adds the host that reaches the sandbox `name`. It goes first, since ssh takes the first value it
+ * Adds the host that reaches the sandbox `id`, not its name, which another member can take once the
+ * sandbox is gone. It goes first, since ssh takes the first value it
  * finds and a `Host *` above it could set another user. An entry that already points there stays as
  * it is, with whatever the member added to it, such as an IdentityFile.
  */
-export function addHost(config: string, alias: string, host: string, name: string): string {
-  const lines = `  HostName ${host}\n  User ${name}\n`;
+export function addHost(config: string, alias: string, host: string, id: string): string {
+  const lines = `  HostName ${host}\n  User ${id}\n`;
   if (entryPattern(alias).exec(config)?.[0].includes(lines)) return config;
   return `# Added by tuist-t3-sandbox\nHost ${alias}\n${lines}\n${removeHost(config, alias)}`;
 }
@@ -52,7 +53,7 @@ export const prepareScript = (platform: Platform, label: string) =>
     ? `sudo scutil --set ComputerName ${shellQuote(label)}`
     : `printf 'PRETTY_HOSTNAME="%s"\\n' ${shellQuote(label)} > /etc/machine-info && echo 'export ${ROOT_ENV}' > /etc/profile.d/t3-code.sh`;
 
-export type SetUpOptions = Pick<OpenOptions, 'server' | 'account' | 'name' | 'platform' | 'retentionDays'> & { host: string };
+export type SetUpOptions = Pick<OpenOptions, 'server' | 'account' | 'user' | 'name' | 'platform' | 'retentionDays'> & { host: string };
 
 /**
  * Prepares a sandbox for T3 Code's SSH environments: T3 Code installs and starts its server over
@@ -62,13 +63,13 @@ export type SetUpOptions = Pick<OpenOptions, 'server' | 'account' | 'name' | 'pl
  */
 export async function setUp(options: SetUpOptions, log: (message: string) => void): Promise<{ alias: string; label: string }> {
   const api = new SandboxAPI(options.server, options.account);
-  const label = environmentLabel(options.platform, options.name);
-  const alias = sshAlias(options.platform, options.name);
+  const label = environmentLabel(options.platform, options.name, options.user);
+  const alias = sshAlias(options.platform, options.name, options.user);
   const { sandbox, created } = await findOrCreate(api, options, log);
   if (!created && sandbox.state !== 'running') log(`Waking ${options.name}...`);
   const prepared = await api.exec(sandbox.id, prepareScript(options.platform, label));
   if (prepared.exitCode !== 0) throw new Error(`Preparing the sandbox failed:\n${prepared.stderr.trim()}`);
-  await editConfig(config => addHost(config, alias, options.host, options.name));
+  await editConfig(config => addHost(config, alias, options.host, sandbox.id));
 
   log(`Connecting to ${alias}...`);
   if ((await ssh(process.stdin.isTTY ? '-t' : '-T', alias, 'true')) !== 0) {
