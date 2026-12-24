@@ -18,7 +18,7 @@ Shared caching avoids repeating work that another machine has already completed.
 > **Requirements**
 >
 > - A Tuist account with remote execution enabled and available execution capacity.
-> - A Struo version with Tuist remote execution support.
+> - Struo 4.4.0 or later.
 > - A compatible server that advertises the worker image, cache endpoint, concurrency, and an absolute execution directory. Servers that omit the directory are not compatible with the current Struo client; Struo stops before uploading work.
 > - Commands and toolchains that can run on `linux/amd64` inside the advertised worker image.
 
@@ -26,20 +26,21 @@ This runs graph actions, not an entire CI job. Configuring Struo does not instal
 
 ## Setup {#setup}
 
-Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>. Select the same Tuist provider for caching and execution, and pin the worker image advertised by the service:
+Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>. Select the same Tuist provider for caching and execution, and pin the worker image advertised by the service, in `struo.star`:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
-execution_image = "sha-REPLACE_WITH_THE_IMAGE_TAG"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+    execution_image = "sha-REPLACE_WITH_THE_IMAGE_TAG",
+)
 
-[infrastructure.cache]
-provider = "tuist"
-
-[infrastructure.execution]
-provider = "tuist"
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    execution = {"provider": "tuist"},
+)
 ```
 
 Authenticate with credentials that can read and write the project's cache, then request remote execution:

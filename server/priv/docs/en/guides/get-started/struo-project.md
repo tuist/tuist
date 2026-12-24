@@ -18,21 +18,25 @@ https://tuist.dev/en/docs/guides/get-started/struo-project
 
 :::
 
-[Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) runs cacheable scripts and build graphs. Connect it to Tuist to share cached work across machines, follow runs live, and publish applications for your team to try. Keep your existing project sources and build definitions; the integration lives in `struo.toml`.
+[Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) runs cacheable scripts and build graphs. Connect it to Tuist to share cached work across machines, follow runs live, and publish applications for your team to try. Keep your existing project sources and build definitions; the integration lives in `struo.star`, at the root of your repository.
 
 ## Prerequisites
 
-- [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later installed and a workspace or cacheable script. Follow the [installation guide](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started), or pin it with mise:
+- [Struo 4.4.0](https://github.com/tuist/struo/releases/tag/4.4.0) or later installed and a workspace or cacheable script. Follow the [installation guide](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started), or pin it with mise:
 
   ```bash
-  mise use -g github:tuist/struo@1.0.0
+  mise use -g github:tuist/struo@4.4.0
   ```
 
 - A Tuist account. The Tuist CLI is not required for the Struo integration.
 
+## Upgrading from struo.toml {#upgrading-from-struo-toml}
+
+Struo 4.4.0 replaced `struo.toml` with a single `struo.star` at the root of the repository. It ignores `struo.toml` files without a warning, so a project that still has them loses its Tuist connection when it updates. Before you update, move the settings and targets of every `struo.toml` to the root `struo.star`. See [One struo.star for the whole repository](https://struo.run/changelog/2026-12-24-one-struo-star?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) for how to declare targets in subfolders.
+
 ## Upgrading from Once {#upgrading-from-once}
 
-Struo is the new name for Once. Rename `once.toml` files to `struo.toml`, update mise pins from `github:tuist/once` to `github:tuist/struo`, and replace `once` commands with `struo`. Update script headers from `# once` to `# struo` and shebangs to `#!/usr/bin/env -S struo exec -- bash`. Rename `ONCE_*` environment variables to `STRUO_*`, such as `STRUO_CACHE_PROVIDER`; Tuist credentials still use `TUIST_TOKEN`.
+Struo is the new name for Once. Move the settings and targets of your `once.toml` files to one `struo.star` at the root of the repository, update mise pins from `github:tuist/once` to `github:tuist/struo`, and replace `once` commands with `struo`. Update script headers from `# once` to `# struo` and shebangs to `#!/usr/bin/env -S struo exec -- bash`. Rename `ONCE_*` environment variables to `STRUO_*`, such as `STRUO_CACHE_PROVIDER`; Tuist credentials still use `TUIST_TOKEN`.
 
 Change `.once/` entries in ignore files to `.struo/`. Outputs now live under `.struo/out/`, and the shared local content cache uses `$XDG_CACHE_HOME/struo/cas` (by default `~/.cache/struo/cas`). Cache keys and local storage use the new name, so expect a cold local cache after upgrading rather than moving old cache entries. Sign in again with `struo auth login --provider tuist`.
 
@@ -48,19 +52,20 @@ For interactive setup instead, run from your repository root:
 struo connect --provider tuist --create
 ```
 
-Struo signs you in when needed, creates a Tuist project under your personal account, and writes the provider binding to `struo.toml`. See [Connect a project](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) to select another account or an existing project.
+Struo signs you in when needed, creates a Tuist project under your personal account, and writes the provider binding to `struo.star`. See [Connect a project](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) to select another account or an existing project.
 
 For an existing Tuist project, configure the provider and cache binding yourself:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
-# url = "https://your-tuist-server.example.com"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+    # url = "https://your-tuist-server.example.com",
+)
 
-[infrastructure.cache]
-provider = "tuist"
+use_infrastructure(cache = {"provider": "tuist"})
 ```
 
 Replace `acme` and `app` with your account and project handles. With authorized build credentials supplied, run your commands directly; otherwise authenticate interactively:
@@ -69,7 +74,7 @@ Replace `acme` and `app` with your account and project handles. With authorized 
 struo auth login --provider tuist
 ```
 
-Commit `struo.toml` so your teammates and CI share the destination, not your credentials. Each developer signs in on their own machine.
+Commit `struo.star` so your teammates and CI share the destination, not your credentials. Each developer signs in on their own machine.
 
 ## Shared cache
 
@@ -103,11 +108,13 @@ When the suite outgrows one machine, create a hosted shard plan and distribute i
 
 ## Previews and bundle size
 
-Add an artifact binding to the same provider to publish supported Android, Apple simulator, and macOS applications:
+Add an artifact binding to the same provider to publish supported Android, Apple simulator, and macOS applications. Struo accepts one `use_infrastructure` call, so add `artifacts` to the one you have:
 
-```toml
-[infrastructure.artifacts]
-name = "tuist"
+```python
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+)
 ```
 
 ```bash

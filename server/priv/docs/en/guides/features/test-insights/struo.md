@@ -48,7 +48,7 @@ Tuist uses reported attempts and CI history to identify inconsistent results. Re
 
 ## Selection and code coverage {#selection-and-code-coverage}
 
-Struo selects tests conservatively from its local graph with `--changed-path`. Test targets with `coverage_per_test = true` can also upload their coverage with `struo test --all --coverage-report`, and narrow the graph's selection to the tests a change can affect with `--coverage-selection`. See <.localized_link href="/guides/features/test-code-coverage/struo">Struo code coverage</.localized_link> and <.localized_link href="/guides/features/selective-testing/struo">selective testing for Struo</.localized_link>. An ordinary test report or shard plan doesn't populate the Code Coverage dashboard.
+Struo selects tests conservatively from its local graph with `--changed-path`. Test targets with `coverage_per_test = True` can also upload their coverage with `struo test --all --coverage-report`, and narrow the graph's selection to the tests a change can affect with `--coverage-selection`. See <.localized_link href="/guides/features/test-code-coverage/struo">Struo code coverage</.localized_link> and <.localized_link href="/guides/features/selective-testing/struo">selective testing for Struo</.localized_link>. An ordinary test report or shard plan doesn't populate the Code Coverage dashboard.
 
 ## Troubleshooting {#troubleshooting}
 

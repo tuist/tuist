@@ -11,8 +11,8 @@ Struo already selects tests from its build graph: a change runs the test targets
 
 ## Requirements {#requirements}
 
-- Struo 4.2.0 or later, or 4.3.0 for a workspace with several hundred dependencies
-- <.localized_link href="/guides/features/test-code-coverage/struo">Code coverage</.localized_link> turned on for the test targets you want to narrow (`coverage_per_test = true`)
+- Struo 4.4.0 or later
+- <.localized_link href="/guides/features/test-code-coverage/struo">Code coverage</.localized_link> turned on for the test targets you want to narrow (`coverage_per_test = True`)
 - Test targets whose runner accepts one exact test at a time, which every target kind that supports per-test coverage does
 - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root on a clean checkout. The workspace can be a subdirectory of the repository, such as one product of a monorepo
 - **Full test runs, often enough.** A run of every test becomes a baseline, and a selective run compares against the nearest one in its commit's history, running every graph-selected test without one. Your project's <.localized_link href="/guides/features/selective-testing#branch-rules">branch rules</.localized_link> decide which CI runs those are: by default, every run on your default branch.
@@ -76,27 +76,25 @@ Selection never fails your run: if Tuist can't be reached or the checkout has un
 
 Some files affect tests without showing in coverage. A change to one runs every test of the targets it concerns:
 
-- **Workspace-wide**: the files Struo read to load the graph, such as `struo.toml` files, your Starlark modules and the manifests the target kinds read (for a Cargo workspace, `Cargo.toml` and `Cargo.lock`), and the workspace files a target kind declares, such as `rust-toolchain.toml` and `.cargo/config.toml`.
+- **Workspace-wide**: the files Struo read to load the graph, such as `struo.star`, the Starlark files it loads and the manifests the target kinds read (for a Cargo workspace, `Cargo.toml` and `Cargo.lock`), and the workspace files a target kind declares, such as `rust-toolchain.toml` and `.cargo/config.toml`.
 - **Per target**: the target's inputs outside its `coverage_sources`, such as manifests, data files and Rust files without functions, which coverage records nothing for. A target's test files aren't tracked: each test's coverage names the test files it ran.
 
-To keep a file from making every test run, move it out of the target's inputs or into its `coverage_sources`, or exclude it in the root `struo.toml`. The same table adds files of your own:
+To keep a file from making every test run, move it out of the target's inputs or into its `coverage_sources`, or exclude it with `test_selection` in `struo.star`. The same call adds files of your own:
 
-```toml
-[test_selection]
+```python
 # Changing these runs every test, on top of the files Struo tracks.
 # A leading "!" excludes files, Struo's included.
-tracked_files = ["crates/core/migrations/**", "!docs/**"]
+test_selection(tracked_files = ["crates/core/migrations/**", "!docs/**"])
 ```
 
 Patterns are relative to the workspace root and use `*`, `**`, `?` and `[...]`. In a workspace below the repository root, Struo prefixes them with the workspace's directory, so Tuist matches them against the repository's paths.
 
 ### Coverage paths {#coverage-paths}
 
-In a repository that holds more than one product, `[coverage] paths` in the root `struo.toml` limits selection to the files that concern this workspace. A changed file outside them selects no test and never matches a tracked file, so editing another product's `mise.toml` doesn't make your tests run:
+In a repository that holds more than one product, `coverage(paths = ...)` in `struo.star` limits selection to the files that concern this workspace. A changed file outside them selects no test and never matches a tracked file, so editing another product's `mise.toml` doesn't make your tests run:
 
-```toml
-[coverage]
-paths = ["crates/**", "Cargo.toml", "Cargo.lock", "!crates/*/tests/fixtures/**"]
+```python
+coverage(paths = ["crates/**", "Cargo.toml", "Cargo.lock", "!crates/*/tests/fixtures/**"])
 ```
 
 A leading `!` excludes, and excludes win. Without `paths`, every file of the repository counts. The same patterns limit the files stored with your <.localized_link href="/guides/features/test-code-coverage/struo">code coverage</.localized_link>.
@@ -107,7 +105,7 @@ Tuist takes at most 1,000 patterns for each list in a run. For tracked files, th
 > **Limitations**
 >
 > - Selection is approximate. Coverage only sees the code a test executes: a test whose real inputs are fixtures, resources, the network or the environment can break without any covered code changing, which is why full runs on your default branch matter.
-> - A Rust test file only reaches a test's evidence through code the test ran. A test file holding only constants or `mod` declarations reaches none, so a change to it selects nothing; track it with `[test_selection] tracked_files` if it matters.
+> - A Rust test file only reaches a test's evidence through code the test ran. A test file holding only constants or `mod` declarations reaches none, so a change to it selects nothing; track it with `test_selection(tracked_files = ...)` if it matters.
 > - Each test runs in a process of its own, as with an exact filter per test. A test that relies on state another test left in its process behaves as if it ran alone.
 > - A selective run never becomes a baseline and reports no coverage of its own. Tuist's <.localized_link href="/guides/features/test-code-coverage/struo">code coverage</.localized_link> carries the skipped tests' coverage forward from the baseline, so the commit's figure stays whole.
-> - **Est. time saved** on the Test Selection page adds up the durations of the skipped tests. Rust tests report theirs unless their target sets `report_time = false`; a test that reports none adds nothing.
+> - **Est. time saved** on the Test Selection page adds up the durations of the skipped tests. Rust tests report theirs unless their target sets `report_time = False`; a test that reports none adds nothing.

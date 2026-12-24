@@ -9,20 +9,24 @@
 
 <a id="once-previews"></a>
 
-[Struo](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-previews#publish-application-previews) can publish application artifacts to Tuist so teammates can try a build without rebuilding it locally. Use [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later and a Tuist server with the artifact receiver.
+[Struo](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-previews#publish-application-previews) can publish application artifacts to Tuist so teammates can try a build without rebuilding it locally. Use [Struo 4.4.0](https://github.com/tuist/struo/releases/tag/4.4.0) or later and a Tuist server with the artifact receiver.
 
 ## Configure the destination
 
-Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, then add the artifact binding in the workspace's `struo.toml`. Reuse the provider if it is already configured for caching:
+Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, then add the artifact binding in the workspace's `struo.star`. Reuse the provider if it is already configured for caching, and add `artifacts` to your existing `use_infrastructure` call, since Struo accepts only one:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+)
 
-[infrastructure.artifacts]
-name = "tuist"
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+)
 ```
 
 ```bash
@@ -38,9 +42,14 @@ Apple projection accepts `dev.struo.apple-install.v2` metadata for ad-hoc signed
 
 ## Opt in to publication after builds
 
-```toml
-[infrastructure]
-publish_on_build = ["MyApplication"]
+List the applications in the same `use_infrastructure` call:
+
+```python
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+    publish_on_build = ["MyApplication"],
+)
 ```
 
 ```bash

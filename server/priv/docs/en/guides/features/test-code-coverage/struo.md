@@ -12,8 +12,8 @@ Code coverage tells you which lines of your code your tests executed. Struo meas
 > [!IMPORTANT]
 > **Requirements**
 >
-> - Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, with a Tuist project in `[infrastructures]`
-> - Struo 4.2.0 or later. A workspace with several hundred dependencies may need 4.3.0: earlier versions can stop `struo test --all` with `internal test snapshot exceeds size limit`
+> - Complete <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>, with a Tuist project in an `infrastructure(...)` call
+> - Struo 4.4.0 or later
 > - A test target kind that supports per-test coverage (see [supported targets](#supported-targets))
 > - Your workspace in a Git repository with an `origin` remote, and Struo run from the workspace root, which can be a subdirectory of the repository
 
@@ -21,30 +21,27 @@ Code coverage tells you which lines of your code your tests executed. Struo meas
 
 ### Turn coverage on for a target {#turn-coverage-on}
 
-Set `coverage_per_test = true` on the test targets you want to measure, and list the product sources their coverage counts in `coverage_sources`:
+In `struo.star`, set `coverage_per_test = True` on the test targets you want to measure, and list the product sources their coverage counts in `coverage_sources`:
 
-```toml
-[[target]]
-name = "Crates"
-kind = "cargo_workspace"
-srcs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", "crates/*/src/**/*"]
-
-[target.attrs]
-manifest = "Cargo.toml"
-lockfile = "Cargo.lock"
-coverage_per_test = true
-coverage_sources = ["crates/*/src/**/*.rs"]
+```python
+cargo_workspace(
+    name = "Crates",
+    srcs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", "crates/*/src/**/*"],
+    manifest = "Cargo.toml",
+    lockfile = "Cargo.lock",
+    coverage_per_test = True,
+    coverage_sources = ["crates/*/src/**/*.rs"],
+)
 ```
 
 Workspace kinds such as Cargo, SwiftPM, Xcode, Nx and Turborepo forward the opt-in to the test targets they generate. A Cargo workspace forwards to each generated test only the `coverage_sources` its test binary compiles, so one list can describe the whole workspace.
 
 `coverage_sources` is the universe a target's coverage is measured against: files outside it are never uploaded and never let selection skip a test. Leave test code out of it.
 
-To keep the files of other products in the same repository out of the stored coverage, list this workspace's files under `[coverage] paths` in the root `struo.toml`. Patterns are relative to the workspace root, and a leading `!` excludes. Tuist names files from the repository root, so a workspace in `luft/` reports `luft/crates/core/src/lib.rs`:
+To keep the files of other products in the same repository out of the stored coverage, list this workspace's files in a `coverage(paths = ...)` call in `struo.star`. Patterns are relative to the workspace root, and a leading `!` excludes. Tuist names files from the repository root, so a workspace in `luft/` reports `luft/crates/core/src/lib.rs`:
 
-```toml
-[coverage]
-paths = ["crates/**", "!crates/*/tests/fixtures/**"]
+```python
+coverage(paths = ["crates/**", "!crates/*/tests/fixtures/**"])
 ```
 
 ### Report a full run {#report-a-full-run}
