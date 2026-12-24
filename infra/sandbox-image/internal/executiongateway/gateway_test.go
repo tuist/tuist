@@ -1,6 +1,7 @@
 package executiongateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -512,6 +513,8 @@ type blobStore struct {
 	// inputs answers a read of one action that asks for its inputs with them
 	// too, as Kura does; tamper corrupts the last input it returns.
 	inputs, tamper bool
+	// leaveOut is a blob the returned inputs lack, as one past Kura's budget.
+	leaveOut string
 	// fail answers every read with an error, unavailable its first reads.
 	fail        bool
 	unavailable int32
@@ -600,7 +603,7 @@ func (b *blobStore) actionInputs(action *re.Digest) []*re.BatchReadBlobsResponse
 		var level []*re.Digest
 		for _, d := range next {
 			data, ok := b.blobs[d.GetHash()]
-			if !ok {
+			if !ok || d.GetHash() == b.leaveOut {
 				continue
 			}
 			out = append(out, &re.BatchReadBlobsResponse_Response{Digest: d, Data: data, Status: &rpc.Status{}})
@@ -821,6 +824,49 @@ func TestPrefetchReadsTheActionWithItsInputsInOneCall(t *testing.T) {
 	}
 	if store.reads.Load() != 1 || store.treeCalls.Load() != 0 {
 		t.Fatalf("batch reads %d, GetTree calls %d; want one read and no tree", store.reads.Load(), store.treeCalls.Load())
+	}
+}
+
+// A macOS VM keeps its project's files but no directories, and Kura spends the
+// budget on files first, so a macOS action is seeded with its directories even
+// where its files do not fit.
+func TestPrefetchSeedsAMacOSActionsDirectoriesBeforeItsFiles(t *testing.T) {
+	for _, tc := range []struct {
+		os    string
+		leafs bool
+	}{{"Darwin", true}, {"Linux", false}} {
+		t.Run(tc.os, func(t *testing.T) {
+			store := &blobStore{blobs: map[string][]byte{}, tree: true, inputs: true}
+			leaf := store.message(&re.Directory{Files: []*re.FileNode{{Name: "input", Digest: store.put([]byte("input"))}}})
+			root := &re.Directory{Directories: []*re.DirectoryNode{{Name: "leaf", Digest: leaf}}}
+			// Five of these 60 KiB files exceed the budget at the root's level.
+			for i := range 5 {
+				data := bytes.Repeat([]byte{byte('a' + i)}, 60<<10)
+				root.Files = append(root.Files, &re.FileNode{Name: string(data[:1]), Digest: store.put(data)})
+			}
+			_, _, g := prefetchLab(t, store)
+			action := store.message(&re.Action{
+				CommandDigest:   store.message(&re.Command{Arguments: []string{"true"}}),
+				InputRootDigest: store.message(root),
+				Platform:        &re.Platform{Properties: []*re.Platform_Property{{Name: "Arch", Value: "arm64"}, {Name: "OSFamily", Value: tc.os}}},
+			})
+			store.leaveOut = leaf.Hash
+			encoded, _ := g.prefetch(authenticated(), "tuist", "app", "Bearer secret", action)
+			b, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil || len(b) == 0 {
+				t.Fatalf("no seed: %v", err)
+			}
+			var seed re.BatchUpdateBlobsRequest
+			if err := proto.Unmarshal(b, &seed); err != nil {
+				t.Fatal(err)
+			}
+			if got := seeded(&seed)[leaf.Hash]; got != tc.leafs {
+				t.Fatalf("leaf directory seeded: %v; want %v", got, tc.leafs)
+			}
+			if len(b) > prefetchBytes+4096 {
+				t.Fatalf("seed of %d bytes exceeds the budget", len(b))
+			}
+		})
 	}
 }
 

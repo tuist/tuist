@@ -268,7 +268,13 @@ func (g *Gateway) prefetch(parent context.Context, account, project, auth string
 		return "", nil
 	}
 	seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: action, Data: response.Responses[0].Data})
-	if inputs := response.Responses[1:]; len(inputs) > 0 {
+	// Kura spends the budget on each level's files before its directories. A
+	// macOS VM keeps its project's files (executor/blobs.go) but reads every
+	// directory left out one level per round trip, so its actions get the
+	// whole tree first, as below.
+	darwin, _ := worker.DarwinPlatform(a.Platform)
+	inputs := response.Responses[1:]
+	if len(inputs) > 0 && !(darwin && g.treeSupported(url) && !holdsTree(inputs, a.InputRootDigest)) {
 		for _, item := range inputs {
 			if matches(item, item.GetDigest()) && len(take(nil, item.GetDigest(), prefetchFile)) == 1 {
 				seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: item.Digest, Data: item.Data})
@@ -323,6 +329,31 @@ func (g *Gateway) prefetch(parent context.Context, account, project, auth string
 		next = queue
 	}
 	return encode(), &a
+}
+
+// holdsTree reports whether items include every directory under root.
+func holdsTree(items []*re.BatchReadBlobsResponse_Response, root *re.Digest) bool {
+	data := make(map[string][]byte, len(items))
+	for _, item := range items {
+		data[item.GetDigest().GetHash()] = item.GetData()
+	}
+	seen := map[string]bool{root.GetHash(): true}
+	for next := []*re.Digest{root}; len(next) > 0; {
+		d := next[len(next)-1]
+		next = next[:len(next)-1]
+		b, ok := data[d.GetHash()]
+		var dir re.Directory
+		if !ok || proto.Unmarshal(b, &dir) != nil {
+			return false
+		}
+		for _, child := range dir.Directories {
+			if !seen[child.GetDigest().GetHash()] {
+				seen[child.GetDigest().GetHash()] = true
+				next = append(next, child.Digest)
+			}
+		}
+	}
+	return true
 }
 
 // seedTree seeds the directories GetTree returned that the tree references by
