@@ -113,6 +113,15 @@ a pod and repeat. Local rendering and shell regressions do not prove live cluste
 membership or event delivery. To roll back without clustering, first reduce to
 one replica, then disable clustering; do not run multiple isolated PubSub islands.
 
+## Organization Git storage
+
+`git.endpoint` sets `LUFT_GIT_ENDPOINT`, the private Git API that holds one
+repository per organization. Production uses the [`luft-git`](../luft-git/README.md)
+release in the same namespace, whose NetworkPolicies already allow this
+release's pods. Luft creates an organization's repository on its first save.
+While Git is down, the plugin list and plugin changes fail but the rest of Luft
+keeps working. To disconnect, empty `git.endpoint` and deploy; repositories stay.
+
 ## Production deploy
 
 `.github/workflows/luft-server-deployment.yml` builds the headless release into `ghcr.io/tuist/luft-server` and deploys it on relevant pushes to `main` (the server, Condukt, certificate trust, this chart, or the workflow). It does not build or package the standalone web frontend. Pull requests only build:

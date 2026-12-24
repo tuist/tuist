@@ -24,6 +24,10 @@ credentialEncryption:
   legacyFallback: false
   dataLegacyFallback: true
 
+# The luft-git release in this namespace.
+git:
+  endpoint: luft-git.luft.svc:50051
+
 ingress:
   enabled: true
   className: nginx

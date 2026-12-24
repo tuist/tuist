@@ -261,7 +261,7 @@ is lazy, after verified Tuist scope, installation binding and author grants;
 there is no public raw-Git, repository-selection or credential endpoint. The Git
 service itself does not isolate tenants: it must stay private and reachable only
 by trusted services. Production enablement also needs the corresponding network
-policy; this change does not configure or deploy it.
+policy. Production sets the endpoint through the chart's `git.endpoint`.
 
 Proposals fork the observed `refs/heads/main` into
 `refs/heads/releases/<account_id>/<hash>` and write only

@@ -1,9 +1,10 @@
 # Luft Git
 
 Standalone, private Git storage in namespace `luft` on `tuist-k8s-production`.
-This is infrastructure for a future organization-repository adapter, not that
-adapter: installing it neither migrates existing behavior releases nor makes
-Git pushes approve or activate them. Luft's PostgreSQL database remains the
+The Luft server connects through its chart's `git.endpoint` and keeps one
+repository per organization, today for plugins. Installing this release neither
+migrates existing behavior releases nor makes Git pushes approve or activate
+them. Luft's PostgreSQL database remains the
 source of truth for existing releases, review decisions, permissions and live
 business records.
 

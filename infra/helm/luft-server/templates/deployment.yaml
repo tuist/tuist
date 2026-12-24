@@ -81,6 +81,10 @@ spec:
               value: {{ .Values.publicUrl | quote }}
             - name: TUIST_URL
               value: {{ .Values.tuistUrl | quote }}
+            {{- with .Values.git.endpoint }}
+            - name: LUFT_GIT_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.credentialEncryption.legacyFallback }}
             # Reads credentials still under SECRET_KEY_BASE until they are
             # re-encrypted; turn off once reencrypt_stored/0 reports none left.

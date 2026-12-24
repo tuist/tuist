@@ -53,6 +53,13 @@ chatgptClient:
   item: CHATGPT_OAUTH
   field: client_id
 
+# host:port of the private Git API (infra/helm/luft-git) that holds one
+# repository per organization (LUFT_GIT_ENDPOINT). It has no login: only that
+# chart's NetworkPolicies restrict who reaches it. Empty turns plugins and
+# Git-backed releases off.
+git:
+  endpoint: ""
+
 postgresql:
   # Connect over TLS and verify the server against CNPG's `<cluster>-ca`
   # (mounts its ca.crt and sets DATABASE_SSL_CA_CERT_FILE). Revert: false,

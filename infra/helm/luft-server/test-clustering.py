@@ -127,6 +127,12 @@ class ChartTests(unittest.TestCase):
         self.assertIn("name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", deployment)
         self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
 
+    def test_git_endpoint_is_optional_and_set_in_production(self):
+        self.assertNotIn("LUFT_GIT_ENDPOINT", render().stdout)
+        deployment = document(render(production=True).stdout, "deployment.yaml")
+        self.assertIn('name: LUFT_GIT_ENDPOINT\n              value: "luft-git.luft.svc:50051"',
+                      deployment)
+
     def test_invalid_cluster_settings(self):
         for overrides, message in (
             (("cluster.enabled=false",), "Multiple Luft replicas require"),

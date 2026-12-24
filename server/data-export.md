@@ -2052,7 +2052,7 @@ data until coordinated export, erasure, retention and backups are implemented.
   Git base and organization/account IDs), under proposal refs
   `refs/heads/releases/<account_id>/<hash>` and the approved desired ref
   `refs/heads/main`. Other account files are preserved when main advances.
-  Main also holds the organization's plugins, one
+  Main also holds the organization's plugins (stored in production), one
   `plugins/<id>/plugin.json` each (format, name, icon and any keys a newer
   server wrote). They have no database rows: export those files from main, and
   main's commit history for earlier and deleted versions and who changed them.
