@@ -176,7 +176,7 @@ defmodule Tuist.DocsTest do
       end
 
       onboarding = Docs.get_page("/en/guides/get-started/struo-project").markdown
-      assert onboarding =~ "github:tuist/struo@1.0.0"
+      assert onboarding =~ "github:tuist/struo@4.4.0"
       assert onboarding =~ "struo connect --provider tuist --create"
       assert onboarding =~ "`struo.toml`"
       assert onboarding =~ "`STRUO_CACHE_PROVIDER`"
