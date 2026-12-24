@@ -211,9 +211,11 @@ prefetch and jobs refill it. Do one host at a time.
    wait for its `runner-cache-volumes` Pod to go.
 4. Run the "Cluster maintenance" workflow, which a reviewer approves:
    `gh workflow run cluster-maintenance.yml -f environment=<env> -f action=runner-cache-remove -f node=<node>`.
-   It refuses a host that skipped a step above or still holds a job journal
-   (then remove the taint, let the agent finish and start again), unmounts the
-   cache and deletes its backing file.
+   It refuses a host that skipped a step above or whose agent has not finished a
+   job (then remove the taint, let the agent finish and start again), unmounts
+   the cache and deletes its backing file. Journals with `"state":"sealed"` do
+   not block it: the server has accepted those versions or refused them for
+   good, and the agent keeps the journal while the version is current.
 5. `kubectl taint node <node> tuist.dev/cache-rebuild-`. The agent's init
    container provisions the new size (it needs that size plus 40 GB free on
    `/data`), and the agent becomes ready.
