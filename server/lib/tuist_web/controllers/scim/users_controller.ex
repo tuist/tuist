@@ -11,8 +11,11 @@ defmodule TuistWeb.SCIM.UsersController do
   alias Tuist.SCIM.Resource
 
   @reserved_email_detail "userName is in a reserved email domain"
-  @email_not_managed_detail "userName can only be changed for users this organization provisioned"
-  @authenticator_app_detail "userName can't be changed while the user has an authenticator app"
+  @mutability_details %{
+    email_not_managed: "userName can only be changed for users this organization provisioned",
+    authenticator_app_enrolled: "userName can't be changed while the user has an authenticator app",
+    account_owner: "This organization is the user's own account, so they can't be removed from it"
+  }
 
   def index(conn, params) do
     organization = conn.assigns.scim_organization
@@ -73,6 +76,9 @@ defmodule TuistWeb.SCIM.UsersController do
       {:error, %Ecto.Changeset{} = changeset} ->
         send_scim_error(conn, 400, format_changeset(changeset), "invalidValue")
 
+      {:error, :account_owner} ->
+        send_mutability_error(conn, :account_owner)
+
       {:error, _other} ->
         send_scim_error(conn, 500, "Could not provision user")
     end
@@ -90,8 +96,7 @@ defmodule TuistWeb.SCIM.UsersController do
       {:error, :invalid_email} -> send_scim_error(conn, 400, "userName must be a valid email", "invalidValue")
       {:error, :email_taken} -> send_scim_error(conn, 409, "User already exists", "uniqueness")
       {:error, :reserved_email} -> send_scim_error(conn, 400, @reserved_email_detail, "invalidValue")
-      {:error, :email_not_managed} -> send_scim_error(conn, 400, @email_not_managed_detail, "mutability")
-      {:error, :authenticator_app_enrolled} -> send_scim_error(conn, 400, @authenticator_app_detail, "mutability")
+      {:error, reason} when is_map_key(@mutability_details, reason) -> send_mutability_error(conn, reason)
       {:error, %Ecto.Changeset{} = c} -> send_scim_error(conn, 400, format_changeset(c), "invalidValue")
       {:error, _} -> send_scim_error(conn, 500, "Could not replace user")
     end
@@ -107,8 +112,7 @@ defmodule TuistWeb.SCIM.UsersController do
       {:error, :not_found} -> send_scim_error(conn, 404, "User not found")
       {:error, :email_taken} -> send_scim_error(conn, 409, "User already exists", "uniqueness")
       {:error, :reserved_email} -> send_scim_error(conn, 400, @reserved_email_detail, "invalidValue")
-      {:error, :email_not_managed} -> send_scim_error(conn, 400, @email_not_managed_detail, "mutability")
-      {:error, :authenticator_app_enrolled} -> send_scim_error(conn, 400, @authenticator_app_detail, "mutability")
+      {:error, reason} when is_map_key(@mutability_details, reason) -> send_mutability_error(conn, reason)
       {:error, %Ecto.Changeset{} = c} -> send_scim_error(conn, 400, format_changeset(c), "invalidValue")
       {:error, _} -> send_scim_error(conn, 500, "Could not patch user")
     end
@@ -120,7 +124,12 @@ defmodule TuistWeb.SCIM.UsersController do
     case SCIM.deactivate_user(organization, id) do
       {:ok, _user} -> send_resp(conn, 204, "")
       {:error, :not_found} -> send_scim_error(conn, 404, "User not found")
+      {:error, :account_owner} -> send_mutability_error(conn, :account_owner)
     end
+  end
+
+  defp send_mutability_error(conn, reason) do
+    send_scim_error(conn, 400, Map.fetch!(@mutability_details, reason), "mutability")
   end
 
   defp parse_user_attrs(params, opts \\ []) do

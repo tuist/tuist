@@ -677,12 +677,12 @@ defmodule TuistWeb.MembersLive do
 
       {:noreply, socket}
     else
-      {:error, :last_admin} ->
+      {:error, reason} when reason in [:last_admin, :account_owner] ->
         socket =
           socket
           |> assign(managing_member: nil)
           |> push_event("close-modal", %{id: "manage-role-modal-#{member_id}"})
-          |> put_flash(:error, last_admin_message())
+          |> put_flash(:error, role_error_message(reason))
 
         {:noreply, socket}
 
@@ -789,11 +789,11 @@ defmodule TuistWeb.MembersLive do
 
       {:noreply, socket}
     else
-      {:error, :last_admin} ->
+      {:error, reason} when reason in [:last_admin, :account_owner] ->
         socket =
           socket
           |> push_event("close-modal", %{id: "remove-member-modal-#{member_id}"})
-          |> put_flash(:error, last_admin_message())
+          |> put_flash(:error, role_error_message(reason))
 
         {:noreply, socket}
 
@@ -802,7 +802,11 @@ defmodule TuistWeb.MembersLive do
     end
   end
 
-  defp last_admin_message do
+  defp role_error_message(:account_owner) do
+    dgettext("dashboard_account", "This organization is the member's own account, so they always administer it.")
+  end
+
+  defp role_error_message(:last_admin) do
     dgettext("dashboard_account", "The organization needs at least one admin. Make another member an admin first.")
   end
 

@@ -292,7 +292,7 @@ defmodule Tuist.SCIM do
         Repo.rollback(:email_taken)
 
       true ->
-        :ok = remove_from_organization(user, organization)
+        with {:error, reason} <- remove_from_organization(user, organization), do: Repo.rollback(reason)
         %{user | active: false}
     end
   end
@@ -437,12 +437,20 @@ defmodule Tuist.SCIM do
         if to_string(role) == name do
           {:ok, :unchanged}
         else
-          Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change)
+          change_role(user, organization, role)
         end
 
       _ ->
         {:ok, :unchanged}
     end
+  end
+
+  # A person always administers the organization that is their own account, so
+  # their role stays, and the rest of the request goes through.
+  defp change_role(user, organization, role) do
+    if Accounts.account_owner?(user, organization),
+      do: {:ok, :unchanged},
+      else: Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change)
   end
 
   def replace_user(%Organization{} = organization, user_id, attrs) do
@@ -466,9 +474,9 @@ defmodule Tuist.SCIM do
   defp apply_attrs(%User{} = user, organization, %{active: false} = attrs) do
     result = apply_attrs(user, organization, Map.delete(attrs, :active))
     # Decide with the email the request may just have changed.
-    :ok = remove_from_organization(Repo.reload!(user), organization)
+    removal = remove_from_organization(Repo.reload!(user), organization)
 
-    with {:ok, updated_user} <- result do
+    with {:ok, updated_user} <- result, :ok <- removal do
       {:ok, %{updated_user | active: false}}
     end
   end
@@ -596,14 +604,20 @@ defmodule Tuist.SCIM do
       |> Repo.all()
       |> Enum.all?(&(&1 == organization_identity and is_binary(organization.sso_organization_id))) and
       not Repo.exists?(from(r in AgentRegistration, where: r.claimed_by_user_id == ^user_id)) and
-      Enum.all?(Accounts.get_user_organization_accounts(user), &(&1.organization.id == organization_id))
+      user
+      |> Accounts.get_user_organization_accounts()
+      |> Enum.all?(fn %{organization: other, account: account} ->
+        # Their own organization holds other people's work once they let someone in.
+        other.id == organization_id or
+          (account.user_id == user_id and not Accounts.organization_shared?(other, user))
+      end)
   end
 
   defp maybe_update_role(multi, user, organization, %{role: role}) when role in [:admin, :user, :viewer] do
     # The user is a member (`get_user/2`), unless their claim of the account
     # ended that meanwhile, so this never adds them.
     Multi.run(multi, :role, fn _repo, _ ->
-      case Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change) do
+      case change_role(user, organization, role) do
         {:ok, _} -> {:ok, :ok}
         {:error, :not_found} -> {:ok, :ok}
         {:error, reason} -> {:error, reason}
@@ -726,8 +740,7 @@ defmodule Tuist.SCIM do
   """
   def deactivate_user(%Organization{} = organization, user_id) do
     with {:ok, user} <- get_user(organization, user_id) do
-      :ok = remove_from_organization(user, organization)
-      {:ok, %{user | active: false}}
+      with :ok <- remove_from_organization(user, organization), do: {:ok, %{user | active: false}}
     end
   end
 
@@ -736,7 +749,17 @@ defmodule Tuist.SCIM do
   # as removing a member by hand does. Elsewhere the identity grants nothing
   # and is what lets the identity provider attach the user again later, so it
   # stays. The account itself always stays.
+  #
+  # Refuses with `{:error, :account_owner}` when the organization is the user's
+  # own account: they would keep access to it, so the identity provider must not
+  # be told it ended.
   defp remove_from_organization(%User{} = user, %Organization{} = organization) do
+    if Accounts.account_owner?(user, organization),
+      do: {:error, :account_owner},
+      else: end_membership(user, organization)
+  end
+
+  defp end_membership(user, organization) do
     # One transaction under the membership lock, so the marker and the role
     # removal land together and a concurrent sign-in sees both or neither.
     {:ok, :ok} =
@@ -882,7 +905,7 @@ defmodule Tuist.SCIM do
   end
 
   defp add_member_user(organization, user, role) do
-    case Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change) do
+    case change_role(user, organization, role) do
       {:ok, _} -> :ok
       {:error, :not_found} -> :ok
       {:error, reason} -> {:error, reason}

@@ -86,7 +86,7 @@ defmodule TuistWeb.SandboxSettingsLiveTest do
   end
 
   test "is unavailable on personal accounts", %{conn: conn} do
-    user = AccountsFixtures.user_fixture(preload: [:account])
+    user = AccountsFixtures.personal_user_fixture()
 
     assert_raise UnauthorizedError, fn ->
       live(log_in_user(conn, user), ~p"/#{user.account.name}/settings/sandboxes")

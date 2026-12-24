@@ -46,22 +46,28 @@ defmodule Tuist.Guardian do
       {:ok, account} ->
         user = load_user_from_claims(claims)
 
-        if Accounts.account_credentials_revoked?(account, claims) or
-             (user && Accounts.credentials_revoked?(user, claims)) do
-          {:error, :credentials_revoked}
-        else
-          {:ok,
-           %AuthenticatedAccount{
-             account: account,
-             scopes: claims["scopes"],
-             all_projects: Map.get(claims, "all_projects", false),
-             project_ids: extract_project_ids(claims),
-             issued_by: user,
-             agent_registration_id: claims["agent_registration_id"],
-             resource: claims["resource"],
-             connection: connection(claims),
-             github_run: claims["github_run"]
-           }}
+        cond do
+          Accounts.account_credentials_revoked?(account, claims) or
+              (user && Accounts.credentials_revoked?(user, claims)) ->
+            {:error, :credentials_revoked}
+
+          # The token was the deleted organization's, not its person's.
+          is_nil(user) and Accounts.organization_deleted?(account) ->
+            {:error, :resource_not_found}
+
+          true ->
+            {:ok,
+             %AuthenticatedAccount{
+               account: account,
+               scopes: claims["scopes"],
+               all_projects: Map.get(claims, "all_projects", false),
+               project_ids: extract_project_ids(claims),
+               issued_by: user,
+               agent_registration_id: claims["agent_registration_id"],
+               resource: claims["resource"],
+               connection: connection(claims),
+               github_run: claims["github_run"]
+             }}
         end
 
       {:error, :not_found} ->

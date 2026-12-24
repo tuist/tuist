@@ -62,7 +62,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
         |> json_response(200)
 
       assert Enum.sort(Enum.map(response["organizations"], & &1["name"])) ==
-               Enum.sort([organization.account.name, other_organization.account.name])
+               Enum.sort([user.account.name, organization.account.name, other_organization.account.name])
 
       {:ok, restricted_token, _} =
         Tuist.Guardian.encode_and_sign(
@@ -71,27 +71,28 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
           token_type: "access_token"
         )
 
-      assert build_conn()
-             |> put_req_header("authorization", "Bearer #{restricted_token}")
-             |> get(~p"/api/organizations")
-             |> json_response(200) == %{"organizations" => []}
+      own_organization_only = fn token ->
+        assert %{"organizations" => [%{"name" => name}]} =
+                 build_conn()
+                 |> put_req_header("authorization", "Bearer #{token}")
+                 |> get(~p"/api/organizations")
+                 |> json_response(200)
+
+        assert name == user.account.name
+      end
+
+      own_organization_only.(restricted_token)
 
       Accounts.remove_user_from_organization(user, organization)
       Accounts.remove_user_from_organization(user, other_organization)
 
-      assert build_conn()
-             |> put_req_header("authorization", "Bearer #{token}")
-             |> get(~p"/api/organizations")
-             |> json_response(200) == %{"organizations" => []}
+      own_organization_only.(token)
 
       Accounts.add_user_to_organization(user, organization, role: :viewer)
       grant = Boruta.AccessTokensAdapter.get_by(value: token)
       {:ok, _} = Boruta.AccessTokensAdapter.revoke(grant)
 
-      assert build_conn()
-             |> put_req_header("authorization", "Bearer #{token}")
-             |> get(~p"/api/organizations")
-             |> json_response(200) == %{"organizations" => []}
+      own_organization_only.(token)
     end
 
     test "account tokens do not discover their creator's other organizations", %{user: user} do
@@ -114,8 +115,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
           |> get(~p"/api/organizations")
           |> json_response(200)
 
-        assert Enum.map(response["organizations"], & &1["name"]) ==
-                 if(account.id == user.account.id, do: [], else: [organization.account.name])
+        assert Enum.map(response["organizations"], & &1["name"]) == [account.name]
       end
     end
 
@@ -152,14 +152,22 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
                  "name" => "tuist-org-3",
                  "plan" => "air"
                }
-             ] == Enum.sort_by(response["organizations"], & &1["name"])
+             ] ==
+               response["organizations"]
+               |> Enum.reject(&(&1["id"] == user.account.organization_id))
+               |> Enum.sort_by(& &1["name"])
     end
 
-    test "returns empty list when user does not belong to any organization", %{
-      conn: conn,
-      user: user
-    } do
+    test "returns the user's own account, which is an organization", %{conn: conn, user: user} do
+      conn = conn |> Authentication.put_current_user(user) |> get(~p"/api/organizations")
+
+      assert [%{"id" => id, "name" => name}] = json_response(conn, :ok)["organizations"]
+      assert {id, name} == {user.account.organization_id, user.account.name}
+    end
+
+    test "returns empty list when user does not belong to any organization", %{conn: conn} do
       # Given
+      user = AccountsFixtures.personal_user_fixture()
       conn = Authentication.put_current_user(conn, user)
 
       # When
@@ -201,10 +209,10 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
     end
 
     test "returns empty list when authenticated with a project token of a personal account", %{
-      conn: conn,
-      user: user
+      conn: conn
     } do
       # Given
+      user = AccountsFixtures.personal_user_fixture()
       project = ProjectsFixtures.project_fixture(account: user.account, preload: [:account])
       conn = Authentication.put_current_project(conn, project)
 
@@ -223,7 +231,8 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       @owner owner
       @credential credential
 
-      test "returns only the owning organization for #{@owner} #{@credential}", %{conn: conn, user: user} do
+      test "returns only the owning organization for #{@owner} #{@credential}", %{conn: conn} do
+        user = AccountsFixtures.personal_user_fixture()
         organization = AccountsFixtures.organization_fixture()
         Accounts.add_user_to_organization(user, organization)
         other_organization = AccountsFixtures.organization_fixture()
@@ -786,6 +795,17 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
         |> put(~p"/api/organizations/tuist-org", sso_provider: "none")
 
       assert json_response(conn, :ok)["sso_provider"] == nil
+    end
+
+    test "only the person can change SSO on the organization that is their own account", %{conn: conn, user: user} do
+      owner = AccountsFixtures.user_fixture(preload: [:account])
+      {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+      Accounts.add_user_to_organization(user, organization, role: :admin)
+      conn = put_req_header(conn, "content-type", "application/json")
+      path = ~p"/api/organizations/#{owner.account.name}"
+
+      assert conn |> Authentication.put_current_user(user) |> put(path, sso_provider: "none") |> json_response(:forbidden)
+      assert conn |> Authentication.put_current_user(owner) |> put(path, sso_provider: "none") |> json_response(:ok)
     end
 
     test "instance trust does not bypass ordinary organization authorization", %{conn: conn, user: user} do

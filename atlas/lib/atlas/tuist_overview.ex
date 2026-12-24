@@ -108,6 +108,7 @@ defmodule Atlas.TuistOverview do
     SELECT a.name AS name, o.created_at AS created_at
     FROM organizations o
     JOIN accounts a ON a.organization_id = o.id
+    WHERE a.user_id IS NULL
     ORDER BY o.created_at DESC
     LIMIT #{limit}
     """
@@ -240,7 +241,14 @@ defmodule Atlas.TuistOverview do
   end
 
   defp cumulative_table(:users), do: "users"
-  defp cumulative_table(:organizations), do: "organizations"
+
+  # Every person gets an organization at sign-up, on the account that has their
+  # `user_id`. Those are counted as users.
+  defp cumulative_table(:organizations) do
+    "(SELECT o.created_at FROM organizations o JOIN accounts a ON a.organization_id = o.id " <>
+      "WHERE a.user_id IS NULL) AS organizations"
+  end
+
   defp cumulative_table(:projects), do: "projects"
 
   # Cumulative curve: measure the running total at each day inside the window

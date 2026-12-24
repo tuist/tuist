@@ -72,7 +72,7 @@ defmodule Tuist.OrganizationContext.SignalsTest do
   test "republishes with current organization ownership and removes transferred personal projects" do
     project = ProjectsFixtures.project_fixture()
     other = ProjectsFixtures.project_fixture()
-    personal = AccountsFixtures.user_fixture().account
+    personal = AccountsFixtures.personal_user_fixture().account
     run(project, is_flaky: true)
     assert :ok = Signals.refresh()
     assert signals(project).account_id == project.account_id

@@ -128,6 +128,51 @@ defmodule TuistWeb.API.AccountControllerTest do
     end
   end
 
+  describe "an organization that is a person's account" do
+    test "the CLI deletes the organization and the apps delete the person", %{conn: conn} do
+      user = user_fixture(preload: [:account])
+      handle = user.account.name
+      conn = assign(conn, :current_user, user)
+      cli = put_req_header(conn, "x-tuist-cli-version", "4.100.0")
+
+      cli |> delete("/api/accounts/#{handle}") |> json_response(:no_content)
+      assert Accounts.get_organization_by_id(user.account.organization_id) == {:error, :not_found}
+      assert Accounts.get_account_from_user(user).name == handle
+
+      cli |> delete("/api/accounts/#{handle}") |> json_response(:not_found)
+      assert Accounts.get_user_by_id(user.id)
+
+      json = put_req_header(conn, "content-type", "application/json")
+      json |> patch("/api/accounts/#{handle}", %{handle: "#{handle}-new"}) |> json_response(:ok)
+      handle = "#{handle}-new"
+
+      conn |> assign(:current_user, user_fixture()) |> delete("/api/accounts/#{handle}") |> json_response(:forbidden)
+      assert Accounts.get_user_by_id(user.id)
+
+      conn |> delete("/api/accounts/#{handle}") |> json_response(:no_content)
+      assert Accounts.get_user_by_id(user.id) == nil
+    end
+
+    test "can't be renamed or deleted by another admin", %{conn: conn} do
+      owner = user_fixture(preload: [:account])
+      account = owner.account
+      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+      admin = user_fixture(preload: [:account])
+      Accounts.add_user_to_organization(admin, organization, role: :admin)
+
+      conn = assign(conn, :current_user, admin)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/accounts/#{account.name}", %{handle: "renamed"})
+      |> json_response(:forbidden)
+
+      conn |> delete("/api/accounts/#{account.name}") |> json_response(:forbidden)
+
+      assert Accounts.get_account_from_user(owner).name == account.name
+    end
+  end
+
   describe "DELETE /api/accounts/:account_handle" do
     setup [:register_and_log_in_user]
 

@@ -440,7 +440,7 @@ defmodule Tuist.Kura.Demand do
   defp accounts_with_subscriptions(account_ids) do
     Repo.all(
       from(a in Account,
-        where: a.id in ^account_ids,
+        where: a.id in ^account_ids and is_nil(a.organization_deleted_at),
         preload: [:subscriptions]
       )
     )
@@ -497,10 +497,12 @@ defmodule Tuist.Kura.Demand do
   # An account deleted between resolving its region and this insert would fail
   # the foreign key and crash the buffer, dropping every other account's
   # buffered demand with it. The key-share lock holds off a concurrent delete
-  # until the insert commits; an already-deleted account is simply skipped.
+  # until the insert commits; an already-deleted account is simply skipped. So
+  # is one whose organization was deleted: its row is back under the same ID, but
+  # its `destroyed` servers are not, and demand would provision a new one.
   defp lock_live_account_ids(account_ids) do
     from(a in Account,
-      where: a.id in ^Enum.uniq(account_ids),
+      where: a.id in ^Enum.uniq(account_ids) and is_nil(a.organization_deleted_at),
       order_by: a.id,
       select: a.id,
       lock: "FOR KEY SHARE"

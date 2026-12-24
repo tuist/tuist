@@ -271,6 +271,7 @@ defmodule TuistWeb.AgentAuthDocument do
     | `expired_token` | `/oauth2/token` | Restart an anonymous claim attempt, or register again for other flows. |
     | `sso_required` | Claim page | Single sign-on is required; the user must authenticate through their organization's provider. |
     | `mfa_required` | Claim page or legacy claim completion | Sign in in the browser and complete two-factor authentication. For legacy email claims, start a new registration through `/agent/identity` and use its browser claim ceremony. |
+    | `organization_deleted` | Registration or claim | The user deleted the organization their API keys belong to. Register for an access token instead. |
     | `rate_limited` | Registration or claim | Back off before retrying. |
 
     Retry server errors with exponential backoff. Do not retry a client error with the same unchanged payload.

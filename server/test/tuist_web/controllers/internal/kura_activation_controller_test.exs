@@ -41,6 +41,18 @@ defmodule TuistWeb.Internal.KuraActivationControllerTest do
     assert_enqueued(worker: ProvisionOnDemandWorker, args: %{account_id: account.id, traffic: true})
   end
 
+  test "a token issued before the organization was deleted provisions nothing", %{
+    conn: conn,
+    account: account,
+    token: token
+  } do
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    Accounts.delete_organization!(organization)
+
+    assert conn |> activate("#{account.name}.cache.tuist.dev", token) |> json_response(403)
+    refute_enqueued(worker: ProvisionOnDemandWorker)
+  end
+
   test "an admitted cache request counts as traffic", %{conn: conn, account: account, token: token} do
     expect(Demand, :record, fn id, _origin, opts ->
       assert id == account.id

@@ -69,7 +69,7 @@ defmodule Tuist.Release do
   # a Grafana edit widens silently. Keep in sync with
   # infra/cnpg/tuist-grafana-ro-grants.sql (a test asserts this).
   @grafana_read_columns [
-    {"accounts", ~w(id name billing_email organization_id)},
+    {"accounts", ~w(id name billing_email organization_id user_id)},
     {"bundles", ~w(project_id inserted_at git_ref)},
     {"organizations", ~w(id created_at)},
     {"previews", ~w(project_id inserted_at)},

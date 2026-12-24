@@ -3,8 +3,6 @@ defmodule TuistWeb.API.PreviewsController do
   use TuistWeb, :controller
 
   alias OpenApiSpex.Schema
-  alias Tuist.Accounts.AuthenticatedAccount
-  alias Tuist.Accounts.User
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.RackStorage
   alias Tuist.Projects.Project
@@ -177,13 +175,7 @@ defmodule TuistWeb.API.PreviewsController do
         } = conn,
         _params
       ) do
-    account =
-      case Authentication.authenticated_subject(conn) do
-        %Project{} = project -> project.account
-        %User{} = user -> user.account
-        %AuthenticatedAccount{account: account} -> account
-      end
-
+    created_by_account_id = Authentication.credited_account_id(conn)
     supported_platforms = Map.get(body_params, :supported_platforms, [])
     type = body_params |> Map.get(:type) |> String.to_atom()
 
@@ -192,7 +184,7 @@ defmodule TuistWeb.API.PreviewsController do
       bundle_identifier: Map.get(body_params, :bundle_identifier),
       version: Map.get(body_params, :version),
       git_commit_sha: Map.get(body_params, :git_commit_sha),
-      created_by_account_id: account.id,
+      created_by_account_id: created_by_account_id,
       display_name: Map.get(body_params, :display_name),
       git_branch: Map.get(body_params, :git_branch),
       git_ref: Map.get(body_params, :git_ref),
@@ -216,7 +208,7 @@ defmodule TuistWeb.API.PreviewsController do
            version: Map.get(body_params, :version),
            git_branch: Map.get(body_params, :git_branch),
            git_commit_sha: Map.get(body_params, :git_commit_sha),
-           created_by_account_id: account.id,
+           created_by_account_id: created_by_account_id,
            supported_platforms: supported_platforms,
            supported_architectures: Map.get(body_params, :supported_architectures, []),
            binary_id: binary_id,

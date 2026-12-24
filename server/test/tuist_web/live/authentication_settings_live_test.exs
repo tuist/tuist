@@ -17,6 +17,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias Tuist.Repo
   alias Tuist.SCIM
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistWeb.Errors.UnauthorizedError
 
   setup %{conn: conn} do
     stub(Environment, :sandbox_ssh_host, fn -> "tuist.run" end)
@@ -408,8 +409,9 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     refute has_element?(view, "#two-factor-settings", "Enable 2FA")
   end
 
-  test "shows workload identities directly for personal accounts without SSO or SCIM", %{conn: conn, user: user} do
-    {:ok, lv, _html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+  test "shows workload identities directly for personal accounts without SSO or SCIM", %{conn: conn} do
+    user = AccountsFixtures.personal_user_fixture()
+    {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/#{user.account.name}/settings/authentication")
     assert has_element?(lv, "#setup-authenticator-modal button", "Enable 2FA")
     assert has_element?(lv, "#oidc-trust-policy-modal[phx-hook=NooraModal]")
     assert has_element?(lv, "#oidc-add-trust-policy", "Add trust policy")
@@ -426,13 +428,52 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     end
   end
 
+  test "only the person can change single sign-on for the organization that is their own account", %{
+    conn: conn,
+    user: user
+  } do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+    Accounts.add_user_to_organization(user, organization, role: :admin)
+
+    {:ok, lv, _html} = live(conn, ~p"/#{owner.account.name}/settings/authentication")
+
+    assert render_hook(lv, "save_sso", %{}) =~
+             "Only #{owner.account.name} can change single sign-on for their own organization."
+  end
+
+  test "shows a person's sign-in methods next to their organization's SSO and SCIM only to them", %{
+    conn: conn,
+    user: user
+  } do
+    path = ~p"/#{user.account.name}/settings/authentication"
+    {:ok, lv, _html} = live(conn, path)
+    assert has_element?(lv, "#two-factor-settings")
+    assert has_element?(lv, "#sso-form")
+    assert has_element?(lv, "[data-part=scim-card]")
+    render_hook(lv, "toggle_sso", %{})
+    assert has_element?(lv, "#two-factor-settings")
+
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+    admin = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(admin, organization, role: :admin)
+
+    {:ok, lv, _html} = conn |> log_in_user(admin) |> live(path)
+    refute has_element?(lv, "#two-factor-settings")
+    assert has_element?(lv, "#sso-form")
+
+    assert_raise UnauthorizedError, fn ->
+      lv.module.handle_event("remove_ssh_key", %{"id" => "1"}, :sys.get_state(lv.pid).socket)
+    end
+  end
+
   test "raises UnauthorizedError when user is not an admin", %{conn: conn} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
     other_user = AccountsFixtures.user_fixture()
     Accounts.add_user_to_organization(other_user, organization)
     conn = log_in_user(conn, other_user)
 
-    assert_raise TuistWeb.Errors.UnauthorizedError, fn ->
+    assert_raise UnauthorizedError, fn ->
       live(conn, ~p"/#{organization.account.name}/settings/authentication")
     end
   end

@@ -103,6 +103,14 @@ defmodule TuistWeb.API.ProjectsController do
         |> put_status(:not_found)
         |> json(%Error{message: "The account #{account_handle} was not found"})
 
+      Accounts.organization_deleted?(account) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%Error{
+          message:
+            "The organization #{account.name} was deleted. Choose another organization or create one with 'tuist organization create'."
+        })
+
       Authorization.authorize(:project_create, subject, account) != :ok ->
         conn
         |> put_status(:forbidden)

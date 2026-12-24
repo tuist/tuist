@@ -22,7 +22,7 @@ defmodule TuistWeb.API.LuftContextController do
       json(conn, %{
         user_id: user.id,
         account_id: account.id,
-        organization_id: account.organization_id,
+        organization_id: if(personal?(user, account), do: nil, else: account.organization_id),
         can_create_threads: Authorization.authorize(:account_update, user, account) == :ok,
         people: Enum.map(people, &%{id: &1.id, handle: &1.account.name, active: &1.active})
       })
@@ -35,11 +35,20 @@ defmodule TuistWeb.API.LuftContextController do
     end
   end
 
-  defp people(user, %Account{organization_id: nil, user_id: owner_id}) do
-    if user.id == owner_id, do: {:ok, [user]}, else: {:error, :not_found}
+  # The owner of an account that is also an organization keeps using Luft as
+  # before the conversion until the organization has Luft.
+  defp personal?(user, account) do
+    account.user_id == user.id and
+      (is_nil(account.organization_id) or not FeatureFlags.organization_luft_enabled?(account))
   end
 
-  defp people(user, %Account{organization_id: organization_id} = account) do
+  defp people(user, %Account{} = account) do
+    if personal?(user, account), do: {:ok, [user]}, else: organization_people(user, account)
+  end
+
+  defp organization_people(_user, %Account{organization_id: nil}), do: {:error, :not_found}
+
+  defp organization_people(user, %Account{organization_id: organization_id} = account) do
     with true <- FeatureFlags.organization_luft_enabled?(account),
          {:ok, %Organization{} = organization} <- Accounts.get_organization_by_id(organization_id),
          true <- Accounts.belongs_to_organization?(user, organization) do

@@ -22,6 +22,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.OIDCTrustPolicies
   alias Tuist.Accounts.OIDCTrustPolicy
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.OrganizationAIConnection
   alias Tuist.Accounts.OrganizationRole
   alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
@@ -171,7 +172,7 @@ defmodule Tuist.Accounts do
 
   def new_organizations_in_period(start_at, end_at) do
     Repo.all(
-      from(o in Organization,
+      from(o in team_organizations(),
         where: o.created_at >= ^start_at and o.created_at < ^end_at,
         order_by: [asc: o.created_at, asc: o.id],
         preload: [:account]
@@ -210,7 +211,15 @@ defmodule Tuist.Accounts do
   end
 
   def get_organizations_count do
-    Repo.aggregate(Organization, :count, :id)
+    Repo.aggregate(team_organizations(), :count, :id)
+  end
+
+  @doc """
+  The organizations somebody created, without the one every person gets with
+  their account. Growth reports count these; people are counted as users.
+  """
+  def team_organizations do
+    from(o in Organization, join: a in Account, on: a.organization_id == o.id, where: is_nil(a.user_id))
   end
 
   @doc """
@@ -1013,41 +1022,205 @@ defmodule Tuist.Accounts do
     end)
   end
 
-  def delete_user(%User{} = user) do
-    account = get_account_from_user(user)
-    destroy_account_kura_servers(account)
+  @doc """
+  Turns a personal account into an organization its owner administers.
 
-    {:ok, _} =
-      result =
-      Multi.new()
-      |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
-      |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
-      |> Multi.run(:delete_command_events, fn _repo, _changes ->
-        CommandEvents.delete_account_events(account.id)
-        {:ok, :deleted}
-      end)
-      |> Multi.delete(:delete_account, account)
-      |> Multi.delete(:delete_user, user)
-      |> Repo.transaction()
+  The account row stays linked to its owner (`user_id`) and gains the
+  organization, so its ID, handle, projects, tokens, subscription and storage
+  are untouched, and the owner's sign-ins and attribution, which resolve
+  through `user.account`, keep working. The owner administers it until it is
+  deleted (`delete_organization!/1`), which leaves them their sign-in.
+  """
+  def convert_personal_account_to_organization(%Account{id: account_id}) do
+    Repo.transaction(fn ->
+      case Repo.one(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")) do
+        %Account{organization_id: nil, organization_deleted_at: nil, user_id: user_id} = account
+        when not is_nil(user_id) ->
+          organization = Repo.insert!(%Organization{created_at: account.created_at})
+          Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization.id))
+          account = account |> Changeset.change(organization_id: organization.id) |> Repo.update!()
+          :ok = add_user_to_organization(%User{id: user_id}, organization, role: :admin)
+          account
 
-    purge_account_storage(account)
-    result
+        %Account{} ->
+          Repo.rollback(:not_personal_account)
+
+        nil ->
+          Repo.rollback(:not_found)
+      end
+    end)
   end
 
+  @doc """
+  Deletes the user and their account. When the account is also an organization
+  (`convert_personal_account_to_organization/1`), the organization goes with
+  it, so this refuses with `{:error, :organization_has_members}` while other
+  people belong to it.
+  """
+  def delete_user(%User{} = user) do
+    account = get_account_from_user(user)
+    organization = account.organization_id && Repo.get!(Organization, account.organization_id)
+
+    if organization_shared?(organization, user) do
+      {:error, :organization_has_members}
+    else
+      delete_user(user, account, organization)
+    end
+  end
+
+  @doc """
+  Whether anyone other than the user belongs to the organization.
+  """
+  def organization_shared?(nil, _user), do: false
+
+  def organization_shared?(organization, user) do
+    Enum.any?(get_organization_members(organization), &(&1.id != user.id))
+  end
+
+  defp delete_user(user, account, organization) do
+    destroy_account_kura_servers(account)
+
+    Multi.new()
+    # Someone may have joined since the first check. Joining writes a role event
+    # that references the organization, so it waits for this lock and then fails.
+    |> Multi.run(:sole_member, fn _repo, _changes ->
+      if organization, do: lock_organization(organization)
+      if organization_shared?(organization, user), do: {:error, :organization_has_members}, else: {:ok, true}
+    end)
+    |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
+    |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
+    |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
+    |> Multi.run(:delete_command_events, fn _repo, _changes ->
+      CommandEvents.delete_account_events(account.id)
+      {:ok, :deleted}
+    end)
+    |> Multi.delete(:delete_account, account)
+    |> Multi.delete(:delete_user, user)
+    |> delete_owned_organization(organization)
+    |> Repo.transaction()
+    |> case do
+      {:error, :sole_member, :organization_has_members, _changes} ->
+        {:error, :organization_has_members}
+
+      result ->
+        {:ok, _} = result
+        purge_account_storage(account)
+        result
+    end
+  end
+
+  defp delete_owned_organization(multi, nil), do: multi
+
+  defp delete_owned_organization(multi, organization) do
+    multi
+    |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
+    |> Multi.delete(:delete_organization, organization)
+  end
+
+  @doc """
+  Deletes the organization with its account and everything the account owns.
+  A person whose account it is keeps their sign-in, username and authorship
+  (`organization_deleted?/1`).
+  """
   def delete_organization!(%Organization{} = organization) do
     account = get_account_from_organization(organization)
+
     destroy_account_kura_servers(account)
 
     {:ok, %{delete_organization: deleted}} =
       Multi.new()
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
       |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
+      |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
       |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
+      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
+      |> Multi.run(:authorship, fn _repo, _changes ->
+        {:ok, if(user?(account), do: detach_authorship(account), else: [])}
+      end)
+      |> Multi.run(:reserved_handles, fn _repo, _changes -> {:ok, reserved_handles(account)} end)
       |> Multi.delete(:delete_organization, organization)
+      |> Multi.run(:identity, fn _repo, changes ->
+        {:ok,
+         if(user?(account), do: restore_identity(changes.locked_account, changes.authorship, changes.reserved_handles))}
+      end)
       |> Repo.transaction()
 
     purge_account_storage(account)
     deleted
+  end
+
+  # Read again under the lock, so a rename or a credential revocation that
+  # committed since is not undone when the row is put back. Its person is locked
+  # first, the order a revocation takes.
+  defp lock_account(%Account{id: account_id, user_id: user_id}) do
+    if user_id, do: Repo.one!(from(u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id))
+    Repo.one!(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE"))
+  end
+
+  defp lock_organization(%Organization{id: organization_id}) do
+    Repo.one(from(o in Organization, where: o.id == ^organization_id, lock: "FOR UPDATE"))
+  end
+
+  # What a person made in other accounts, by the account that made it. Deleting
+  # the row would delete or clear these, so they are set aside while it goes.
+  @authorship [
+    {"previews", :created_by_account_id},
+    {"account_tokens", :created_by_account_id},
+    {"artifact_publications", :created_by_account_id},
+    {"snapshot_commits", :approved_by_account_id},
+    {"snapshot_commits", :rejected_by_account_id},
+    {"snapshot_builds", :approved_by_account_id},
+    {"snapshot_builds", :rejected_by_account_id}
+  ]
+
+  defp detach_authorship(%Account{id: account_id}) do
+    for {table, column} <- @authorship do
+      {_count, ids} =
+        Repo.update_all(from(r in table, where: field(r, ^column) == ^account_id, select: r.id), set: [{column, nil}])
+
+      {table, column, ids}
+    end
+  end
+
+  defp reserved_handles(%Account{id: account_id}) do
+    Repo.all(
+      from(r in "account_handle_reservations",
+        where: r.account_id == ^account_id,
+        select: %{
+          name: r.name,
+          account_id: r.account_id,
+          inserted_at: r.inserted_at,
+          client_url_expires_at: r.client_url_expires_at
+        }
+      )
+    )
+  end
+
+  # The organization took the account row and everything it owned. The person
+  # keeps the row's ID and handle: "ran by" history, the tokens apps hold for
+  # them, and their username refer to it. Cleanup of the deleted organization
+  # still runs by this ID, so the row never owns anything again.
+  defp restore_identity(%Account{} = account, authorship, reserved_handles) do
+    identity =
+      Repo.insert!(%Account{
+        id: account.id,
+        name: account.name,
+        user_id: account.user_id,
+        billing_email: account.billing_email,
+        created_at: account.created_at,
+        credentials_revoked_at: account.credentials_revoked_at,
+        organization_deleted_at: DateTime.utc_now(:second)
+      })
+
+    # Inserting the row reserves its current handle. The retired ones stay
+    # reserved too, so nobody can take over links to the person's old name.
+    Repo.insert_all("account_handle_reservations", reserved_handles, on_conflict: :nothing)
+
+    for {table, column, ids} <- authorship do
+      Repo.update_all(from(r in table, where: r.id in ^ids), set: [{column, account.id}])
+    end
+
+    identity
   end
 
   # Deleting the organization clears `provisioned_by_organization_id` on the
@@ -1056,8 +1229,8 @@ defmodule Tuist.Accounts do
   # (`unclaimed_scim_account?/1`). Members on its trusted login domain keep
   # their access, as while it existed. The row lock makes a concurrent SCIM
   # create finish first or fail.
-  defp mark_provisioned_users(%Organization{id: organization_id}) do
-    organization = Repo.one(from(o in Organization, where: o.id == ^organization_id, lock: "FOR UPDATE"))
+  defp mark_provisioned_users(%Organization{id: organization_id} = organization) do
+    organization = lock_organization(organization)
 
     unproven =
       from(u in User, where: u.provisioned_by_organization_id == ^organization_id and is_nil(u.email_verified_at))
@@ -1762,11 +1935,16 @@ defmodule Tuist.Accounts do
     Repo.all(
       from(u in User,
         join: oi in assoc(u, :oauth2_identities),
-        left_join: ur in assoc(u, :user_roles),
-        left_join: r in Role,
-        on: ur.role_id == r.id,
         where: oi.provider == ^provider and oi.provider_organization_id == ^provider_organization_id,
-        where: is_nil(r.id) or r.resource_type != "Organization" or r.resource_id != ^organization.id,
+        where:
+          u.id not in subquery(
+            from(ur in UserRole,
+              join: r in Role,
+              on: ur.role_id == r.id,
+              where: r.resource_type == "Organization" and r.resource_id == ^organization.id,
+              select: ur.user_id
+            )
+          ),
         # Someone the organization's SCIM deprovisioned waits for an explicit grant.
         where:
           u.id not in subquery(
@@ -1897,7 +2075,7 @@ defmodule Tuist.Accounts do
   end
 
   defp owns_account?(user, account) do
-    account.user_id == user.id
+    account.user_id == user.id and not organization_deleted?(account)
   end
 
   def add_user_to_organization(%User{id: user_id}, %Organization{id: organization_id}, opts \\ []) do
@@ -1975,10 +2153,11 @@ defmodule Tuist.Accounts do
   @doc """
   Ends the user's membership in the organization.
 
-  Refuses with `{:error, :last_admin}` when the user is its only admin, so the
+  Refuses with `{:error, :account_owner}` when the organization is the user's
+  own account, and `{:error, :last_admin}` when the user is its only admin, so the
   organization keeps someone who can manage it. SCIM passes
   `enforce_last_admin: false`, since the identity provider stays authoritative
-  over who belongs to the organization, and `unlink_sso_identity: false` to
+  over who else belongs to the organization, and `unlink_sso_identity: false` to
   keep the organization's SSO identity linked. `:actor` and `:source`
   attribute the audit entry.
   """
@@ -1998,9 +2177,7 @@ defmodule Tuist.Accounts do
             :ok
 
           %{user_role: user_role, role: role} ->
-            if enforce_last_admin? and role.name == "admin" and last_admin?(organization_id) do
-              Repo.rollback(:last_admin)
-            end
+            ensure_role_can_end!(user_id, organization_id, role.name, enforce_last_admin?)
 
             Repo.delete!(user_role)
             Repo.delete!(role)
@@ -2059,6 +2236,33 @@ defmodule Tuist.Accounts do
     Repo.one(from(o in Organization, where: o.id == ^organization_id, select: o.id, lock: "FOR NO KEY UPDATE"))
   end
 
+  # Rolls back when the member has to keep the role they hold. Callers that
+  # enforce the last admin hold the organization's row (`hold_organization/1`).
+  defp ensure_role_can_end!(user_id, organization_id, role_name, enforce_last_admin?) do
+    cond do
+      account_owner?(%User{id: user_id}, %Organization{id: organization_id}) -> Repo.rollback(:account_owner)
+      enforce_last_admin? and role_name == "admin" and last_admin?(organization_id) -> Repo.rollback(:last_admin)
+      true -> :ok
+    end
+  end
+
+  @doc """
+  Whether the organization is the user's own account, which they always
+  administer whatever role they hold.
+  """
+  def account_owner?(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.exists?(from(a in Account, where: a.user_id == ^user_id and a.organization_id == ^organization_id))
+  end
+
+  @doc """
+  Whether the user may change how members of the organization sign in. When the
+  organization is a person's own account, only they may: they can't leave it, so
+  another admin could otherwise lock them out of their own account.
+  """
+  def can_manage_sso?(%User{id: user_id}, %Organization{id: organization_id}) do
+    not Repo.exists?(from(a in Account, where: a.organization_id == ^organization_id and a.user_id != ^user_id))
+  end
+
   # Whether the organization has at most one admin. Callers hold its row
   # (`hold_organization/1`).
   defp last_admin?(organization_id) do
@@ -2109,7 +2313,8 @@ defmodule Tuist.Accounts do
   @doc """
   Changes the user's role in the organization.
 
-  Refuses with `{:error, :last_admin}` when that would leave the organization
+  Refuses with `{:error, :account_owner}` when the organization is the user's
+  own account, and `{:error, :last_admin}` when that would leave the organization
   without an admin; SCIM passes `enforce_last_admin: false`, as for
   `remove_user_from_organization/3`. `:actor` and `:source` attribute the audit
   entry.
@@ -2136,9 +2341,7 @@ defmodule Tuist.Accounts do
             current
 
           %Role{name: previous_name} = current ->
-            if enforce_last_admin? and previous_name == "admin" and last_admin?(organization_id) do
-              Repo.rollback(:last_admin)
-            end
+            ensure_role_can_end!(user_id, organization_id, previous_name, enforce_last_admin?)
 
             updated = current |> Changeset.change(name: new_name) |> Repo.update!()
 
@@ -2160,6 +2363,11 @@ defmodule Tuist.Accounts do
     end
   end
 
+  @doc """
+  The organizations the user belongs to with their accounts. The one that is the
+  user's own account comes last, so callers that default to the first one pick a
+  team's.
+  """
   def get_user_organization_accounts(%User{id: user_id}) do
     query =
       from(u in UserRole,
@@ -2177,7 +2385,7 @@ defmodule Tuist.Accounts do
         }
       )
 
-    Repo.all(query)
+    query |> Repo.all() |> Enum.sort_by(&(&1.account.user_id == user_id))
   end
 
   def list_organization_invitations(%Organization{id: organization_id}, opts \\ []) do
@@ -3581,12 +3789,16 @@ defmodule Tuist.Accounts do
       set: [status: :revoked, revoked_at: DateTime.truncate(DateTime.utc_now(), :second)]
     )
 
-    revoke_personal_account_access(user_id)
+    revoke_personal_account_access(user)
     Enum.map(session_tokens, &UserToken.live_socket_id/1)
   end
 
-  defp revoke_personal_account_access(user_id) do
-    if account = Repo.get_by(Account, user_id: user_id) do
+  defp revoke_personal_account_access(%User{id: user_id} = user) do
+    account = Account |> Repo.get_by(user_id: user_id) |> Repo.preload(:organization)
+
+    if account do
+      if account.organization, do: revoke_organization_access(account.organization, user)
+
       # The second before, for the reason `prove_mailbox/2` gives: an agent
       # claim issues the owner's account token right after the proof.
       revoked_at = DateTime.add(DateTime.truncate(DateTime.utc_now(), :second), -1)
@@ -3635,6 +3847,43 @@ defmodule Tuist.Accounts do
         inc: [token_generation: 1]
       )
     end
+  end
+
+  # Whoever held the account before its owner proved the address could let others
+  # into its organization, or make its sign-in depend on a provider they control.
+  defp revoke_organization_access(%Organization{id: organization_id} = organization, owner) do
+    Repo.delete_all(from(i in Invitation, where: i.organization_id == ^organization_id))
+
+    for member <- get_organization_members(organization), member.id != owner.id do
+      :ok = remove_user_from_organization(member, organization, enforce_last_admin: false)
+    end
+
+    Repo.update_all(from(o in Organization, where: o.id == ^organization_id),
+      set: [
+        sso_provider: nil,
+        sso_organization_id: nil,
+        sso_enforced: false,
+        sso_login_domain: nil,
+        sso_login_domain_verification_token: nil,
+        sso_login_domain_verified_at: nil,
+        sso_login_domain_last_verified_at: nil,
+        sso_automatic_enrollment: false,
+        sso_default_role: "user",
+        oauth2_client_id: nil,
+        oauth2_client_authentication_method: :client_secret_basic,
+        oauth2_encrypted_client_secret: nil,
+        oauth2_authorize_url: nil,
+        oauth2_token_url: nil,
+        oauth2_user_info_url: nil
+      ]
+    )
+
+    # An admin decides what the other roles allow, so those return to the defaults.
+    Repo.delete_all(from(r in OrganizationRole, where: r.organization_id == ^organization_id))
+    Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization_id))
+
+    # Agents send code to these providers. Models and routes go with them.
+    Repo.delete_all(from(c in OrganizationAIConnection, where: c.organization_id == ^organization_id))
   end
 
   defp write_mailbox_proof(user, query, changes, on_write) do
@@ -4021,12 +4270,23 @@ defmodule Tuist.Accounts do
   defp reject_inactive_account_token_users(%AccountToken{} = token) do
     token = Repo.preload(token, account: :user, created_by_account: :user)
 
-    if account_user_inactive?(token.account) or account_user_inactive?(token.created_by_account) do
+    if account_owner_inactive?(token.account) or account_user_inactive?(token.created_by_account) do
       {:error, :inactive_user}
     else
       :ok
     end
   end
+
+  @doc """
+  Whether the account's tokens stopped working because its person was
+  deactivated. An organization other people belong to keeps its tokens.
+  Expects `account.user` to be preloaded.
+  """
+  def account_owner_inactive?(%Account{user: %User{active: false} = user, organization_id: organization_id}) do
+    is_nil(organization_id) or not organization_shared?(%Organization{id: organization_id}, user)
+  end
+
+  def account_owner_inactive?(_account), do: false
 
   defp account_user_inactive?(%Account{user: %User{active: false}}), do: true
   defp account_user_inactive?(_account), do: false
@@ -4514,6 +4774,25 @@ defmodule Tuist.Accounts do
 
   def organization?(account), do: !is_nil(account.organization_id)
   def user?(account), do: !is_nil(account.user_id)
+
+  @doc """
+  Whether a person deleted the organization on their account. What is left is
+  their username and authorship: nobody holds a permission on it, so nothing
+  can be created there, and only the person's own settings open for it.
+  """
+  def organization_deleted?(%Account{organization_deleted_at: deleted_at}), do: not is_nil(deleted_at)
+
+  @doc """
+  The account a user lands on: their own, or the first organization they belong
+  to once they deleted theirs. Nil when they belong to none.
+  """
+  def home_account(%User{account: %Account{} = account} = user) do
+    if organization_deleted?(account) do
+      user |> get_user_organization_accounts() |> Enum.map(& &1.account) |> List.first()
+    else
+      account
+    end
+  end
 
   @doc """
   Lists all account cache endpoints for the given account and cache technology.

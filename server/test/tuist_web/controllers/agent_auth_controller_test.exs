@@ -344,6 +344,41 @@ defmodule TuistWeb.AgentAuthControllerTest do
   end
 
   describe "claim completion" do
+    test "refuses an API key for a person who deleted their organization", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+      Accounts.delete_organization!(organization)
+
+      for {type, status} <- [{"api_key", 403}, {"access_token", 200}] do
+        registration =
+          conn
+          |> post("/agent/auth", %{
+            "type" => "identity_assertion",
+            "assertion_type" => "verified_email",
+            "assertion" => user.email,
+            "requested_credential_type" => type
+          })
+          |> json_response(200)
+
+        assert_delivered_email_matches(%{html_body: html_body})
+
+        otp =
+          build_conn()
+          |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
+          |> html_response(200)
+          |> extract_otp()
+
+        response =
+          build_conn()
+          |> post("/agent/auth/claim/complete", %{"claim_token" => registration["claim_token"], "otp" => otp})
+          |> json_response(status)
+
+        if type == "api_key", do: assert(response["error"] == "organization_deleted")
+      end
+
+      refute Repo.get_by(AccountToken, account_id: user.account.id)
+    end
+
     for credential <- ["access_token", "api_key", "anonymous"] do
       @tag :agent_claim_mfa
       test "requires browser MFA instead of mailbox proof for #{credential} claims", %{conn: conn} do

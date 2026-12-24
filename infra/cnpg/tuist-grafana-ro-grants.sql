@@ -38,7 +38,7 @@ GRANT USAGE ON SCHEMA :"tuist_schema" TO tuist_grafana_ro;
 -- (s3_access_key_id, s3_secret_access_key, s3_endpoint, s3_bucket_name) and
 -- customer_id.
 GRANT SELECT (
-  id, name, billing_email, organization_id
+  id, name, billing_email, organization_id, user_id
 ) ON :"tuist_schema".accounts TO tuist_grafana_ro;
 
 -- projects: identity + the Gradle build-system panels. Excludes the Slack webhook URLs.

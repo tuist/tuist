@@ -30,7 +30,9 @@ defmodule Tuist.Kura.Activation do
   def resolve(host, token, opts) when is_binary(host) and is_binary(token) do
     with true <- Environment.tuist_hosted?(),
          {:ok, handle} <- account_handle(host),
-         account when not is_nil(account) <- Identity.account_for_handle(handle),
+         # A cache token issued before its organization was deleted still carries
+         # grants for the account, which must not get an instance again.
+         %{organization_deleted_at: nil} = account <- Identity.account_for_handle(handle),
          true <- handle in Identity.client_handles(account),
          {:authenticated, %{active: true} = identity} <- {:authenticated, Introspection.token_response(token)},
          {:billing, false} <- {:billing, payment_required?(identity, account)},

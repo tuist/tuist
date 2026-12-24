@@ -107,7 +107,7 @@ defmodule Tuist.Accounts.CredentialRevocation do
     session_tokens
   end
 
-  defp users(%Account{user_id: user_id}) when not is_nil(user_id), do: [Repo.get!(User, user_id)]
+  defp users(%Account{organization_id: nil, user_id: user_id}), do: [Repo.get!(User, user_id)]
 
   defp users(%Account{} = account) do
     organization = account |> Repo.preload(:organization) |> Map.fetch!(:organization)

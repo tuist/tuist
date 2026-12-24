@@ -89,9 +89,10 @@ struct InitPrompter: InitPrompting {
     func promptAccountType(authenticatedUserHandle: String, organizations: [String])
         -> InitPromptingAccountType
     {
-        var promptOptions = [
-            InitPromptingAccountType.userAccount(authenticatedUserHandle),
-        ]
+        // The user's own account is listed with the organizations once it is one.
+        var promptOptions: [InitPromptingAccountType] = organizations.contains(authenticatedUserHandle)
+            ? []
+            : [.userAccount(authenticatedUserHandle)]
         promptOptions += organizations.map { InitPromptingAccountType.organization($0) }
         promptOptions.append(InitPromptingAccountType.createOrganizationAccount)
         return Noora.current.singleChoicePrompt(

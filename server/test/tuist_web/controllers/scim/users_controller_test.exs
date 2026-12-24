@@ -398,6 +398,28 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert conn |> get("/scim/v2/Users/#{user.id}") |> json_response(200)
     end
 
+    test "keeps a person as the admin of the organization that is their own account" do
+      owner = user_fixture(preload: [:account])
+      {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+      {:ok, {_token, token}} = SCIM.create_token(organization, %{name: "own"})
+      path = "/scim/v2/Users/#{owner.id}"
+
+      conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{token}")
+        |> put_req_header("content-type", "application/scim+json")
+
+      assert %{"scimType" => "mutability"} = conn |> delete(path) |> json_response(400)
+
+      deactivation = JSON.encode!(%{userName: owner.email, active: false})
+      assert %{"scimType" => "mutability"} = conn |> put(path, deactivation) |> json_response(400)
+      assert %{"scimType" => "mutability"} = conn |> post("/scim/v2/Users", deactivation) |> json_response(400)
+
+      demotion = JSON.encode!(%{userName: owner.email, active: true, roles: [%{value: "viewer"}]})
+      assert conn |> put(path, demotion) |> json_response(200)
+      assert Accounts.organization_admin?(owner, organization)
+    end
+
     test "answers as for a stranger once the owner of an address outside the verified domain claimed it", %{
       conn: conn,
       organization: org

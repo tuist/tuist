@@ -45,7 +45,7 @@ defmodule TuistWeb.Internal.AtlasAccountsControllerTest do
 
   test "lookup resolves an organization handle to its account ID, not the organization ID", %{conn: conn} do
     organization = AccountsFixtures.organization_fixture(name: "SteyCorp", preload: [:account])
-    user = AccountsFixtures.user_fixture(preload: [:account])
+    user = AccountsFixtures.personal_user_fixture()
 
     assert conn |> authed() |> get("/api/internal/atlas/accounts/lookup", %{"handle" => "steycorp"}) |> json_response(200) ==
              %{

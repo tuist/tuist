@@ -7,6 +7,7 @@ defmodule TuistWeb.AgentAuthController do
   alias TuistWeb.RateLimit.AgentAuth
   alias TuistWeb.RemoteIp
 
+  @organization_deleted_message "This person deleted the organization their API keys belong to. Request an access token, or create an account token in another of their organizations."
   @supported_assertion_type "verified_email"
   @id_jag_assertion_type "urn:ietf:params:oauth:token-type:id-jag"
   @supported_assertion_types ["verified_email", "urn:ietf:params:oauth:token-type:id-jag"]
@@ -302,6 +303,9 @@ defmodule TuistWeb.AgentAuthController do
           "Sign out and authenticate with your organization's identity provider."
         )
 
+      {:error, :organization_deleted} ->
+        render_claim_status(conn, :forbidden, "Organization deleted", @organization_deleted_message)
+
       {:error, :mfa_required} ->
         render_claim_status(
           conn,
@@ -382,6 +386,9 @@ defmodule TuistWeb.AgentAuthController do
 
       {:error, :sso_required} ->
         render_sso_required_error(conn)
+
+      {:error, :organization_deleted} ->
+        render_error(conn, :forbidden, "organization_deleted", @organization_deleted_message)
 
       {:error, reason}
       when reason in [
@@ -726,6 +733,9 @@ defmodule TuistWeb.AgentAuthController do
   end
 
   defp render_complete_claim_error(conn, :sso_required), do: render_sso_required_error(conn)
+
+  defp render_complete_claim_error(conn, :organization_deleted),
+    do: render_error(conn, :forbidden, "organization_deleted", @organization_deleted_message)
 
   defp render_complete_claim_error(conn, :mfa_required),
     do:

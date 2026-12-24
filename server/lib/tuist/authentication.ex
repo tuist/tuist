@@ -63,34 +63,42 @@ defmodule Tuist.Authentication do
   defp reject_if_inactive_user(other), do: other
 
   defp reject_if_inactive_account_user(%AuthenticatedAccount{account: %Account{} = account} = resource) do
-    case Tuist.Repo.preload(account, :user) do
-      %Account{user: %User{active: false}} ->
-        nil
+    account = Tuist.Repo.preload(account, :user)
 
-      %Account{user: %User{} = user} = account ->
-        Accounts.touch_last_sign_in(user)
-        %{resource | account: account}
-
-      account ->
-        %{resource | account: account}
+    if inactive_issuer?(resource) or Accounts.account_owner_inactive?(account) do
+      nil
+    else
+      touch_issuer_sign_in(resource, account)
+      %{resource | account: account}
     end
   end
 
   defp reject_if_inactive_account_user(resource), do: resource
 
-  # A personal account token is how most operators actually reach the API, so
-  # authenticating with one is activity. Without this an operator who only ever
-  # uses the command line looks dormant to the inactivity sweep and is
-  # eventually retired while working every day. Organization accounts have no
-  # user behind them and are skipped.
-  defp touch_account_owner_sign_in(%Account{} = account) do
-    case Tuist.Repo.preload(account, :user) do
-      %Account{user: %User{} = user} -> Accounts.touch_last_sign_in(user)
-      _ -> :ok
+  defp inactive_issuer?(%AuthenticatedAccount{issued_by: %User{active: false}}), do: true
+  defp inactive_issuer?(_resource), do: false
+
+  # A token that names its person is that person's activity. One that names
+  # nobody, such as CI's, says nothing about the person behind an organization.
+  defp touch_issuer_sign_in(%AuthenticatedAccount{issued_by: %User{id: id}}, %Account{user: %User{id: id} = user}),
+    do: Accounts.touch_last_sign_in(user)
+
+  defp touch_issuer_sign_in(%AuthenticatedAccount{issued_by: nil}, %Account{organization_id: nil, user: %User{} = user}),
+    do: Accounts.touch_last_sign_in(user)
+
+  defp touch_issuer_sign_in(_resource, _account), do: :ok
+
+  # A token somebody made on their own account is how most operators actually
+  # reach the API, so authenticating with one is activity. Without this an
+  # operator who only ever uses the command line looks dormant to the inactivity
+  # sweep and is eventually retired while working every day. A token another
+  # member made on the account says nothing about its person.
+  defp touch_account_owner_sign_in(%AccountToken{account: %Account{} = account} = token) do
+    with true <- token.created_by_account_id in [nil, account.id],
+         %Account{user: %User{} = user} <- Tuist.Repo.preload(account, :user) do
+      Accounts.touch_last_sign_in(user)
     end
   end
-
-  defp touch_account_owner_sign_in(_), do: :ok
 
   defp account_or_project_token(token) do
     project_token = Projects.get_project_by_full_token(token)
@@ -98,7 +106,7 @@ defmodule Tuist.Authentication do
     if is_nil(project_token) do
       case Accounts.account_token(token, preload: [:account, :account_token_projects]) do
         {:ok, account_token} ->
-          touch_account_owner_sign_in(account_token.account)
+          touch_account_owner_sign_in(account_token)
 
           snapshot(
             %AuthenticatedAccount{

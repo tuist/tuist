@@ -12,6 +12,7 @@ defmodule TuistWeb.API.AccountController do
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.ValidationError
   alias TuistWeb.Authentication
+  alias TuistWeb.Headers
 
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
@@ -57,12 +58,7 @@ defmodule TuistWeb.API.AccountController do
     current_user = Authentication.current_user(conn)
 
     with {:ok, account} <- get_account(handle),
-         :ok <-
-           Authorization.authorize(
-             :organization_update,
-             current_user,
-             account
-           ),
+         :ok <- authorize_update(current_user, account),
          # The field is called `handle` in the public API, but `name` in our domain.
          {handle, params} = Map.pop(params, :handle),
          params = Map.put(params, :name, handle),
@@ -97,9 +93,9 @@ defmodule TuistWeb.API.AccountController do
     current_user = Authentication.current_user(conn) || oauth_account_deleter(conn)
 
     with {:ok, account} <- get_account(handle),
-         :ok <- Authorization.authorize(:account_delete, current_user, account) do
-      Accounts.delete_account!(account)
-
+         {:ok, account} <- deletable(account, conn),
+         :ok <- authorize_delete(current_user, account, conn),
+         :ok <- delete(account, conn) do
       conn
       |> put_status(:no_content)
       |> json(%{})
@@ -109,10 +105,62 @@ defmodule TuistWeb.API.AccountController do
         |> put_status(:not_found)
         |> json(%{message: "Account #{handle} not found."})
 
+      {:error, :organization_has_members} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "Remove the other members of #{handle} before deleting the account."})
+
       {:error, :forbidden} ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
+    end
+  end
+
+  # A person's account is also their username and sign-in, so no other admin of
+  # its organization may rename it or delete the person.
+  defp authorize_owner(user, %Account{user_id: owner_id}) when not is_nil(owner_id) and owner_id != user.id,
+    do: {:error, :forbidden}
+
+  defp authorize_owner(_user, _account), do: :ok
+
+  # Nobody holds a permission on the account of a person who deleted their
+  # organization, and it is still their username.
+  defp authorize_update(%User{id: id}, %Account{user_id: id, organization_deleted_at: %DateTime{}}), do: :ok
+
+  defp authorize_update(user, account) do
+    with :ok <- Authorization.authorize(:organization_update, user, account), do: authorize_owner(user, account)
+  end
+
+  # The CLI calls this endpoint for `tuist organization delete`, the apps to
+  # delete the person signed in. An account that is both tells them apart by
+  # the caller, so the CLI never deletes the person behind an organization.
+  defp cli?(conn), do: not is_nil(Headers.get_cli_version_string(conn))
+
+  defp deletable(account, conn) do
+    if cli?(conn) and Accounts.organization_deleted?(account),
+      do: {:error, :not_found, "account"},
+      else: {:ok, account}
+  end
+
+  defp authorize_delete(%User{id: id}, %Account{user_id: id, organization_deleted_at: %DateTime{}}, _conn), do: :ok
+
+  defp authorize_delete(user, account, conn) do
+    with :ok <- Authorization.authorize(:account_delete, user, account) do
+      if cli?(conn) and Accounts.organization?(account), do: :ok, else: authorize_owner(user, account)
+    end
+  end
+
+  defp delete(account, conn) do
+    if cli?(conn) and Accounts.organization?(account) do
+      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+      Accounts.delete_organization!(organization)
+      :ok
+    else
+      case Accounts.delete_account!(account) do
+        {:error, reason} -> {:error, reason}
+        _deleted -> :ok
+      end
     end
   end
 

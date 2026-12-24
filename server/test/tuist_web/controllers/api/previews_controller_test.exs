@@ -508,6 +508,29 @@ defmodule TuistWeb.PreviewsControllerTest do
       assert app_build.supported_platforms == [:android]
     end
 
+    test "credits nobody for a preview uploaded with the account's token", %{
+      conn: conn,
+      project: project,
+      account: account
+    } do
+      attrs = %{account: account, created_by_account: account, scopes: ["ci"], name: "ci", all_projects: true}
+      {:ok, {_, token}} = Accounts.create_account_token(attrs)
+      stub(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
+
+      conn
+      |> put_req_header("authorization", "Bearer #{token}")
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+        type: "ipa",
+        version: "1.0.0",
+        bundle_identifier: "dev.tuist.ci",
+        supported_platforms: ["ios"]
+      )
+      |> json_response(:ok)
+
+      assert [%Preview{created_by_account_id: nil}] = Repo.all(Preview)
+    end
+
     test "does not create a new preview when account and commit_sha are the same", %{
       conn: conn,
       user: user,

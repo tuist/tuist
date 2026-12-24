@@ -36,6 +36,60 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     assert html =~ "Settings · #{account.name} · Tuist"
   end
 
+  test "another admin of a person's organization can delete it, but not rename or delete the person", %{conn: conn} do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    account = owner.account
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    admin = AccountsFixtures.user_fixture(preload: [:account])
+    Accounts.add_user_to_organization(admin, organization, role: :admin)
+
+    {:ok, view, _html} = conn |> log_in_user(admin) |> live(~p"/#{account.name}/settings")
+    refute has_element?(view, "#rename-account")
+    refute has_element?(view, "#delete-user-form")
+    assert has_element?(view, "#delete-organization-form")
+    render_hook(view, "delete_user", %{"name" => account.name})
+    assert Accounts.get_user_by_id(owner.id)
+
+    {:ok, view, _html} = conn |> log_in_user(owner) |> live(~p"/#{account.name}/settings")
+    assert has_element?(view, "#rename-account")
+    render_hook(view, "delete_user", %{"name" => account.name})
+    assert has_element?(view, "#account-settings-error", "Remove the other members")
+    assert Accounts.get_user_by_id(owner.id)
+  end
+
+  test "a person deletes their organization and keeps their own settings", %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+    conn = log_in_user(conn, user)
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings")
+    view |> form("#delete-organization-form", %{"name" => "not-it"}) |> render_submit()
+    refute Accounts.organization_deleted?(Accounts.get_account_from_user(user))
+    view |> form("#delete-organization-form", %{"name" => account.name}) |> render_submit()
+    assert Accounts.organization_deleted?(Accounts.get_account_from_user(user))
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings")
+    assert has_element?(view, "#dashboard-language-selection")
+    assert has_element?(view, "#rename-account")
+    assert has_element?(view, "#delete-user-form")
+    refute has_element?(view, "#delete-organization-form")
+    refute has_element?(view, "#region-selection")
+
+    render_hook(view, "create_cache_endpoint", %{"account_cache_endpoint" => %{"url" => "https://cache.example.com"}})
+    assert Accounts.list_account_cache_endpoints(account) == []
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+    assert has_element?(view, "#two-factor-settings")
+    refute has_element?(view, "#sso-form")
+    refute has_element?(view, "#oidc-trust-policies")
+
+    other = log_in_user(build_conn(), AccountsFixtures.user_fixture())
+
+    for page <- ["settings", "settings/authentication"] do
+      assert_raise UnauthorizedError, fn -> live(other, "/#{account.name}/#{page}") end
+    end
+  end
+
   test "personal general settings leave sign-in management to the authentication tab", %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
     conn = log_in_user(conn, user)

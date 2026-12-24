@@ -124,6 +124,23 @@ defmodule TuistWeb.Authentication do
   end
 
   @doc """
+  The ID of the account to credit for an upload, or `nil` when no person made it.
+
+  An account that is a person's own is also their name in the dashboard, so an
+  upload counts as theirs only when the credential is (`attributed_user/1`), not
+  when CI used a token of the account or of one of its projects.
+  """
+  def credited_account_id(conn) do
+    %{id: id, user_id: owner_id} = authenticated_subject_account(conn)
+
+    case attributed_user(conn) do
+      _user when is_nil(owner_id) -> id
+      %User{id: ^owner_id} -> id
+      _ -> nil
+    end
+  end
+
+  @doc """
   Returns the signed-in user for a user session or a signed-in first-party app (the
   Tuist app or Luft), or `nil`.
 
@@ -1061,8 +1078,16 @@ defmodule TuistWeb.Authentication do
 
   def signed_in_path(user) do
     case signed_in_project(user) do
-      nil -> "/#{user.account.name}/projects"
+      nil -> home_path(user)
       project -> "/#{project.handle}"
+    end
+  end
+
+  @doc "The projects of the account the user lands on, or organization creation when they have none."
+  def home_path(user) do
+    case Accounts.home_account(user) do
+      nil -> "/organizations/new"
+      account -> "/#{account.name}/projects"
     end
   end
 
@@ -1074,11 +1099,11 @@ defmodule TuistWeb.Authentication do
   def signed_in_billing_path(user) do
     account =
       case signed_in_project(user) do
-        nil -> user.account
+        nil -> Accounts.home_account(user)
         project -> project.account
       end
 
-    "/#{account.name}/billing"
+    if account, do: "/#{account.name}/billing", else: "/organizations/new"
   end
 
   defp signed_in_project(user) do

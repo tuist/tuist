@@ -162,10 +162,10 @@ defmodule TuistWeb.Oauth.OpenidProviderTest do
       assert %{"sub" => ^sub, "email" => ^email} =
                build_conn() |> bearer.() |> get(URI.parse(metadata["userinfo_endpoint"]).path) |> json_response(200)
 
-      assert %{"organizations" => [%{"name" => listed}]} =
+      assert %{"organizations" => listed} =
                build_conn() |> bearer.() |> get("/api/organizations") |> json_response(200)
 
-      assert listed == organization.account.name
+      assert Enum.sort(Enum.map(listed, & &1["name"])) == Enum.sort([user.account.name, organization.account.name])
 
       assert %{"name" => "luft-created"} =
                build_conn()
@@ -174,7 +174,7 @@ defmodule TuistWeb.Oauth.OpenidProviderTest do
                |> post("/api/organizations", JSON.encode!(%{name: "luft-created"}))
                |> json_response(200)
 
-      assert [_, _] = Accounts.get_user_organization_accounts(user)
+      assert [_, _, _] = Accounts.get_user_organization_accounts(user)
 
       # Not a first-party app: endpoints only the Tuist and Luft apps may use
       # stay closed to it.
@@ -355,7 +355,7 @@ defmodule TuistWeb.Oauth.OpenidProviderTest do
              |> post("/api/organizations", JSON.encode!(%{name: "luft-unscoped"}))
              |> json_response(403)
 
-      assert Accounts.get_user_organization_accounts(user) == []
+      assert Accounts.get_account_by_handle("luft-unscoped") == nil
     end
 
     test "refuses a wrong secret, a missing PKCE verifier, and scopes it was not given", %{conn: conn} do

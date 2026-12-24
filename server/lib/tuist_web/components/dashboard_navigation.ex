@@ -14,6 +14,14 @@ defmodule TuistWeb.DashboardNavigation do
 
   # Shared by the account sidebar and global search, including on project pages.
   def account(user, account) do
+    if Accounts.organization_deleted?(account) do
+      [item(dgettext("dashboard", "Settings"), "/#{account.name}/settings", "settings")]
+    else
+      organization_pages(user, account)
+    end
+  end
+
+  defp organization_pages(user, account) do
     root = "/#{account.name}"
     admin? = Authorization.authorize(:account_update, user, account) == :ok
 

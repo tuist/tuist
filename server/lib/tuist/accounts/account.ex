@@ -56,6 +56,9 @@ defmodule Tuist.Accounts.Account do
     field :free_tier_reset_at, :utc_datetime
     # See `Tuist.Accounts.account_credentials_revoked?/2`.
     field :credentials_revoked_at, :utc_datetime
+    # Set once a person deleted the organization on their account. See
+    # `Tuist.Accounts.organization_deleted?/1`.
+    field :organization_deleted_at, :utc_datetime
     field :region, Ecto.Enum, values: [all: 0, europe: 1, usa: 2], default: :all
     field :visibility, Ecto.Enum, values: [private: 0, public: 1], default: :private
 

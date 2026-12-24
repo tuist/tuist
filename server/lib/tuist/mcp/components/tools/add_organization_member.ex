@@ -101,6 +101,9 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
 
       {:error, :last_admin} ->
         {:error, "#{account.name} needs at least one admin. Make another member an admin first."}
+
+      {:error, :account_owner} ->
+        {:error, "#{account.name} is this person's own account, so they always administer it."}
     end
   end
 

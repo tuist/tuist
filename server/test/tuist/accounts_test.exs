@@ -16,6 +16,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.OrganizationAIConnection
   alias Tuist.Accounts.OrganizationRole
   alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
@@ -56,6 +57,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Webhooks.WebhookEndpoint
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.KuraFixtures
@@ -1931,7 +1933,8 @@ defmodule Tuist.AccountsTest do
     got = Accounts.get_user_organization_accounts(user)
 
     # Then
-    assert organization.id == hd(got).organization.id
+    assert Enum.sort(Enum.map(got, & &1.organization.id)) ==
+             Enum.sort([user.account.organization_id, organization.id])
   end
 
   describe "get_user_by_email/1" do
@@ -2426,6 +2429,170 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert got == nil
+    end
+  end
+
+  describe "convert_personal_account_to_organization/1" do
+    setup do
+      stub(Tuist.Storage, :delete_all_objects, fn _prefix, _actor -> {:ok, 0} end)
+      user = AccountsFixtures.personal_user_fixture()
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+      {:ok, {_token, token}} =
+        Accounts.create_account_token(%{
+          account: user.account,
+          created_by_account: user.account,
+          scopes: ["project:runs:read"],
+          name: "ci",
+          all_projects: true
+        })
+
+      {:ok, account} = Accounts.convert_personal_account_to_organization(user.account)
+      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+      %{user: user, project: project, token: token, account: account, organization: organization}
+    end
+
+    test "keeps the account, its projects and its tokens", context do
+      %{user: user, project: project, token: token, account: account, organization: organization} = context
+      kept = [:id, :name, :user_id, :kura_tenant_id, :customer_id, :billing_email]
+
+      assert Map.take(account, kept) == Map.take(user.account, kept)
+      assert Accounts.get_account_from_user(user).id == account.id
+      assert Accounts.organization_admin?(user, organization)
+      assert organization.created_at == user.account.created_at
+      assert Enum.map(Projects.list_accessible_projects(user), & &1.id) == [project.id]
+
+      subject = Authentication.authenticated_subject(token)
+      assert Tuist.Authorization.authorize(:run_read, subject, Repo.preload(project, :account)) == :ok
+    end
+
+    test "refuses an account that is already an organization", %{account: account} do
+      assert Accounts.convert_personal_account_to_organization(account) == {:error, :not_personal_account}
+    end
+
+    test "keeps the owner as an admin", %{user: user, organization: organization} do
+      Accounts.add_user_to_organization(AccountsFixtures.user_fixture(), organization, role: :admin)
+
+      assert Accounts.remove_user_from_organization(user, organization) == {:error, :account_owner}
+      assert Accounts.update_user_role_in_organization(user, organization, :viewer) == {:error, :account_owner}
+
+      assert Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false) ==
+               {:error, :account_owner}
+    end
+
+    test "deleting the organization keeps its person, their username and what they made elsewhere", context do
+      %{user: user, project: project, token: token, account: account, organization: organization} = context
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: :admin)
+      own_preview = AppBuildsFixtures.preview_fixture(project: project, created_by_account_id: account.id)
+      team_preview = AppBuildsFixtures.preview_fixture(created_by_account_id: account.id)
+      other_preview = AppBuildsFixtures.preview_fixture(created_by_account_id: member.account.id)
+
+      Accounts.delete_organization!(organization)
+
+      assert Accounts.get_organization_by_id(organization.id) == {:error, :not_found}
+      assert Projects.get_project_by_id(project.id) == nil
+      assert Authentication.authenticated_subject(token) == nil
+
+      user = user.id |> Accounts.get_user_by_id() |> Repo.preload(:account, force: true)
+      assert {user.account.id, user.account.name} == {account.id, account.name}
+      assert Accounts.organization_deleted?(user.account)
+      assert Accounts.get_user_organization_accounts(user) == []
+
+      assert Repo.reload(own_preview) == nil
+      assert Repo.reload!(team_preview).created_by_account_id == account.id
+      assert Repo.reload!(other_preview).created_by_account_id == member.account.id
+    end
+
+    test "nobody can use the account once its organization is deleted", context do
+      %{user: user, account: account, organization: organization} = context
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: :admin)
+
+      organization_claims = %{
+        "sub" => to_string(account.id),
+        "type" => "account",
+        "scopes" => ["ci"],
+        "all_projects" => true
+      }
+
+      person_claims = Map.put(organization_claims, "user_id", user.id)
+      assert {:ok, _} = Tuist.Guardian.resource_from_claims(organization_claims)
+
+      Accounts.delete_organization!(organization)
+      account = Repo.reload!(account)
+
+      assert Tuist.Guardian.resource_from_claims(organization_claims) == {:error, :resource_not_found}
+      {:ok, person} = Tuist.Guardian.resource_from_claims(person_claims)
+
+      for subject <- [user, member, person], action <- [:project_create, :account_cache_create, :account_update] do
+        assert Tuist.Authorization.authorize(action, subject, account) == {:error, :forbidden}
+      end
+
+      refute Accounts.owns_account_or_belongs_to_account_organization?(user, account)
+      assert Tuist.Cache.accessible_handles(user).accounts == []
+      assert Accounts.convert_personal_account_to_organization(account) == {:error, :not_personal_account}
+    end
+
+    test "a person without their organization can still be deleted", %{user: user, organization: organization} do
+      Accounts.delete_organization!(organization)
+
+      assert {:ok, _} = Accounts.delete_user(user)
+      assert Accounts.get_user_by_id(user.id) == nil
+      assert Accounts.get_account_by_id(user.account.id) == {:error, :not_found}
+    end
+
+    test "deletes the organization with its owner once nobody else belongs to it", context do
+      %{user: user, account: account, organization: organization} = context
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization)
+
+      assert Accounts.delete_user(user) == {:error, :organization_has_members}
+      assert Accounts.get_user_by_id(user.id)
+
+      :ok = Accounts.remove_user_from_organization(member, organization)
+      assert {:ok, _} = Accounts.delete_user(user)
+      assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
+      assert Accounts.get_organization_by_id(organization.id) == {:error, :not_found}
+    end
+
+    test "keeps everyone when somebody joins while the owner is being deleted", context do
+      %{user: user, organization: organization} = context
+      member = AccountsFixtures.user_fixture()
+
+      # The Kura teardown runs between the first member check and the deletion.
+      expect(Tuist.Kura, :destroy_servers_for_account, fn _account_id ->
+        Accounts.add_user_to_organization(member, organization)
+      end)
+
+      assert Accounts.delete_user(user) == {:error, :organization_has_members}
+      assert Accounts.get_user_by_id(user.id)
+      assert Accounts.belongs_to_organization?(member, organization)
+    end
+
+    test "keeps a rename and a revocation that land while the organization is being deleted", context do
+      %{account: account, organization: organization} = context
+      revoked_at = DateTime.utc_now(:second)
+
+      expect(Tuist.Kura, :destroy_servers_for_account, fn account_id ->
+        Repo.update_all(from(a in Account, where: a.id == ^account_id),
+          set: [name: "renamed-meanwhile", credentials_revoked_at: revoked_at]
+        )
+      end)
+
+      Accounts.delete_organization!(organization)
+
+      assert %{name: "renamed-meanwhile", credentials_revoked_at: ^revoked_at} = Repo.reload!(account)
+    end
+
+    test "keeps the person's retired handles reserved once the organization is deleted", context do
+      %{account: account, organization: organization} = context
+      Repo.update_all(from(a in Account, where: a.id == ^account.id), set: [name: "renamed-before"])
+
+      Accounts.delete_organization!(organization)
+
+      assert {:error, _} =
+               Accounts.create_organization(%{name: account.name, creator: AccountsFixtures.user_fixture()})
     end
   end
 
@@ -3489,6 +3656,51 @@ defmodule Tuist.AccountsTest do
         refute kept.session
         assert Enum.all?(Map.values(Map.delete(kept, :session)))
       end
+    end
+
+    test "takes the owner's organization back from whoever held the account before the proof" do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      stub(Environment, :sso_require_login_domain_verification?, fn -> false end)
+
+      {:ok, user} =
+        Tuist.SCIM.provision_user(organization_fixture(), %{user_name: "taken-#{unique_integer()}@corp.example"})
+
+      user = Repo.preload(user, :account)
+      {:ok, account} = Accounts.convert_personal_account_to_organization(user.account)
+      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+      intruder = user_fixture()
+      Accounts.add_user_to_organization(intruder, organization, role: :admin)
+
+      {:ok, _} =
+        Accounts.invite_user_to_organization("later@evil.example", %{inviter: user, to: organization, url: & &1})
+
+      {:ok, _} =
+        Accounts.update_organization(organization, %{
+          sso_provider: :google,
+          sso_organization_id: "evil-#{unique_integer()}.example",
+          sso_enforced: true
+        })
+
+      Repo.insert!(%OrganizationAIConnection{
+        organization_id: organization.id,
+        name: "Intruder",
+        base_url: "https://evil.example",
+        api_key: "key"
+      })
+
+      user_role = fn -> Repo.get_by!(OrganizationRole, organization_id: organization.id, preset: :user) end
+      delete = "account:organization:delete"
+      {:ok, _} = Accounts.update_organization_role(user_role.(), %{permissions: [delete | user_role.().permissions]})
+
+      reset_password(user)
+
+      refute delete in user_role.().permissions
+      {:ok, organization} = Accounts.get_organization_by_id(organization.id)
+      assert Enum.map(Accounts.get_organization_members(organization), & &1.id) == [user.id]
+      assert Accounts.organization_admin?(user, organization)
+      assert organization |> Accounts.list_organization_invitations() |> elem(0) == []
+      assert {organization.sso_provider, organization.sso_organization_id, organization.sso_enforced} == {nil, nil, false}
+      refute Repo.get_by(OrganizationAIConnection, organization_id: organization.id)
     end
 
     test "ends that access after the organization that created the account is deleted" do

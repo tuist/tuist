@@ -236,6 +236,18 @@ defmodule Tuist.Kura.DemandTest do
       assert Demand.get(deleted.id, "us-east") == nil
       assert %AccountRegionLifecycle{} = Demand.get(live.id, "us-east")
     end
+
+    test "skips an account whose organization was deleted after the demand was recorded" do
+      account = air_account()
+      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+
+      Demand.record(account.id)
+      Accounts.delete_organization!(organization)
+
+      assert {:ok, 0} = Demand.flush()
+      assert {:ok, 0} = Demand.upsert(account.id, "us-east", DateTime.utc_now())
+      assert Demand.get(account.id, "us-east") == nil
+    end
   end
 
   describe "upsert_many/1" do

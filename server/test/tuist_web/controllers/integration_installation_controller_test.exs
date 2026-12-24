@@ -140,6 +140,20 @@ defmodule TuistWeb.IntegrationInstallationControllerTest do
     assert get_resp_header(conn, "cache-control") == ["no-store"]
   end
 
+  test "asks before connecting a personal GitHub installation to an account other people belong to", %{
+    conn: conn,
+    user: user,
+    pending: pending
+  } do
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+    Accounts.add_user_to_organization(AccountsFixtures.user_fixture(), organization, role: :admin)
+
+    conn = conn |> put_personal_github_installation(pending) |> get(~p"/integrations/installation")
+
+    assert html_response(conn, 200)
+    assert {:error, :not_found} = VCS.get_github_app_installation_for_account(user.account.id)
+  end
+
   test "rechecks authorization before automatically connecting the only eligible account", %{
     conn: conn,
     user: user,

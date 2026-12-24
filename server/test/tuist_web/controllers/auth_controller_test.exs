@@ -2960,7 +2960,7 @@ defmodule TuistWeb.AuthControllerTest do
   describe "GET /auth/complete-signup" do
     test "logs in user and redirects when token is valid", %{conn: conn} do
       # Given
-      user = AccountsFixtures.user_fixture()
+      user = AccountsFixtures.personal_user_fixture()
       token = Phoenix.Token.sign(TuistWeb.Endpoint, "signup_completion", %{user_id: user.id, oauth_return_url: nil})
 
       # When

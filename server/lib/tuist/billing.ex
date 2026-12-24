@@ -15,6 +15,7 @@ defmodule Tuist.Billing do
   alias Tuist.Billing.Subscription
   alias Tuist.Billing.TokenUsage
   alias Tuist.Billing.UsagePricing
+  alias Tuist.Billing.Workers.CancelSubscriptionWorker
   alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
   alias Tuist.Repo
   alias Tuist.Runners.Billing, as: RunnerBilling
@@ -1087,6 +1088,47 @@ defmodule Tuist.Billing do
   def cancel_subscription_at_period_end(%Subscription{} = subscription) do
     Stripe.Subscription.update(subscription.subscription_id, %{cancel_at_period_end: true})
   end
+
+  @doc """
+  The jobs that stop the account's subscriptions from renewing once it is
+  deleted, to insert in the deletion transaction.
+  """
+  def cancellation_jobs(%Account{id: account_id}) do
+    from(s in Subscription,
+      where: s.account_id == ^account_id and s.status not in ^@ended_subscription_statuses,
+      select: s.subscription_id
+    )
+    |> Repo.all()
+    |> Enum.map(&CancelSubscriptionWorker.new(%{subscription_id: &1}))
+  end
+
+  @doc """
+  Cancels the subscription of a deleted account at the end of its billing
+  period, as a downgrade does: the last invoice still collects the usage of the
+  period. One that already ended, or that Stripe doesn't know, needs nothing.
+  """
+  def stop_renewal(subscription_id) do
+    case Stripe.Subscription.retrieve(subscription_id) do
+      {:ok, %{status: status}} when status in @ended_subscription_statuses -> :ok
+      {:ok, %{cancel_at_period_end: true}} -> :ok
+      {:ok, stripe_subscription} -> cancel_renewal(stripe_subscription)
+      {:error, %Stripe.Error{extra: %{http_status: 404}}} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # Stripe refuses to change the cancellation of a subscription that a schedule
+  # (`schedule_pro_plan/3`) still manages.
+  defp cancel_renewal(%{id: subscription_id} = stripe_subscription) do
+    with {:ok, _} <- release_schedule(Map.get(stripe_subscription, :schedule)),
+         {:ok, _} <- Stripe.Subscription.update(subscription_id, %{cancel_at_period_end: true}) do
+      :ok
+    end
+  end
+
+  defp release_schedule(nil), do: {:ok, nil}
+  defp release_schedule(%{id: schedule_id}), do: release_schedule(schedule_id)
+  defp release_schedule(schedule_id), do: Stripe.SubscriptionSchedule.release(schedule_id)
 
   @doc """
   One-off cleanup of the Air subscriptions earlier downgrades left behind,

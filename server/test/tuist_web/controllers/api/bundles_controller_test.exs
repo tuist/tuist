@@ -19,6 +19,41 @@ defmodule TuistWeb.API.BundlesControllerTest do
   end
 
   describe "POST /api/projects/:account_handle/:project_handle/bundles" do
+    test "credits a person for their own upload and nobody for one made with the account's token", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      attrs = %{account: user.account, created_by_account: user.account, scopes: ["ci"], name: "ci", all_projects: true}
+      {:ok, {_, token}} = Tuist.Accounts.create_account_token(attrs)
+
+      params = %{
+        "bundle" => %{
+          "app_bundle_id" => "com.example.app",
+          "name" => "App",
+          "install_size" => 1024,
+          "supported_platforms" => ["ios"],
+          "version" => "1.0.0",
+          "artifacts" => []
+        }
+      }
+
+      upload = fn conn ->
+        response =
+          conn
+          |> put_req_header("content-type", "application/json")
+          |> post(~p"/api/projects/#{project.account.name}/#{project.name}/bundles", params)
+          |> json_response(:ok)
+
+        assert response["uploaded_by_account"] == project.account.name
+        {:ok, bundle} = Bundles.get_bundle(response["id"], project_id: project.id)
+        bundle.uploaded_by_account_id
+      end
+
+      assert conn |> Authentication.put_current_user(user) |> upload.() == user.account.id
+      assert conn |> put_req_header("authorization", "Bearer #{token}") |> upload.() == nil
+    end
+
     test "creates a bundle and returns its URL", %{conn: conn, user: user, project: project} do
       # Given
       bundle_params = %{

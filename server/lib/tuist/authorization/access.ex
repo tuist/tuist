@@ -67,6 +67,10 @@ defmodule Tuist.Authorization.Access do
 
   defp resolve(_user, nil), do: %__MODULE__{}
 
+  # `Accounts.organization_deleted?/1`
+  defp resolve(_user, %Account{organization_deleted_at: deleted_at} = account) when not is_nil(deleted_at),
+    do: %__MODULE__{account_id: account.id}
+
   defp resolve(%User{id: user_id}, %Account{user_id: user_id} = account) when not is_nil(user_id) do
     %__MODULE__{account_id: account.id, preset: :admin, permissions: Permissions.for_preset(:admin)}
   end

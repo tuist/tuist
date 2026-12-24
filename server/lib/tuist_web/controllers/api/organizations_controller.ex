@@ -18,6 +18,7 @@ defmodule TuistWeb.API.OrganizationsController do
   alias TuistWeb.Authentication
 
   @last_admin_message "The organization needs at least one admin. Make another member an admin first."
+  @account_owner_message "The organization is this person's own account, so they always administer it."
 
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
@@ -508,6 +509,11 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action."})
 
+      not Accounts.can_manage_sso?(user, organization) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "Only #{organization_name} can change single sign-on for their own organization."})
+
       sso_provider == "none" ->
         {:ok, organization} =
           Accounts.update_organization(
@@ -685,10 +691,8 @@ defmodule TuistWeb.API.OrganizationsController do
               |> put_status(:no_content)
               |> json(%{})
 
-            {:error, :last_admin} ->
-              conn
-              |> put_status(:bad_request)
-              |> json(%{message: @last_admin_message})
+            {:error, reason} ->
+              role_error(conn, reason)
           end
         else
           conn
@@ -805,12 +809,13 @@ defmodule TuistWeb.API.OrganizationsController do
       {:ok, _} ->
         json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
 
-      {:error, :last_admin} ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{message: @last_admin_message})
+      {:error, reason} ->
+        role_error(conn, reason)
     end
   end
+
+  defp role_error(conn, :last_admin), do: conn |> put_status(:bad_request) |> json(%{message: @last_admin_message})
+  defp role_error(conn, :account_owner), do: conn |> put_status(:bad_request) |> json(%{message: @account_owner_message})
 
   # The user a membership change is attributed to in the audit log: the
   # signed-in user, or the user a token was issued for.

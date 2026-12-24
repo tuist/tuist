@@ -5,11 +5,8 @@ defmodule TuistWeb.API.BundlesController do
   use OpenApiSpex.ControllerSpecs
 
   alias OpenApiSpex.Schema
-  alias Tuist.Accounts.AuthenticatedAccount
-  alias Tuist.Accounts.User
   alias Tuist.Bundles
   alias Tuist.Bundles.Bundle
-  alias Tuist.Projects.Project
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Bundle
   alias TuistWeb.API.Schemas.BundleArtifact
@@ -320,13 +317,6 @@ defmodule TuistWeb.API.BundlesController do
     bundle_params = body_params[:bundle]
     id = UUIDv7.generate()
 
-    account_id =
-      case Authentication.authenticated_subject(conn) do
-        %Project{} = project -> project.account.id
-        %User{} = user -> user.account.id
-        %AuthenticatedAccount{account: account} -> account.id
-      end
-
     # Derive type if not provided for older CLI versions: :ipa if download_size is specified, :app otherwise
     type =
       Map.get(bundle_params, :type) ||
@@ -354,7 +344,7 @@ defmodule TuistWeb.API.BundlesController do
              git_ref: Map.get(bundle_params, :git_ref),
              custom_tags: get_in(bundle_params, [:custom_metadata, :tags]) || [],
              type: type,
-             uploaded_by_account_id: account_id
+             uploaded_by_account_id: Authentication.credited_account_id(conn)
            },
            preload: [:uploaded_by_account, project: [:account]]
          ) do
@@ -404,10 +394,15 @@ defmodule TuistWeb.API.BundlesController do
       custom_metadata: %{tags: bundle.custom_tags},
       type: bundle.type,
       inserted_at: bundle.inserted_at,
-      uploaded_by_account: bundle.uploaded_by_account.name,
+      uploaded_by_account: uploader_name(bundle),
       url: url(~p"/#{bundle.project.account.name}/#{bundle.project.name}/bundles/#{bundle.id}")
     }
   end
+
+  # Uploads nobody is credited for (`Authentication.credited_account_id/1`)
+  # keep answering with the project's account, as the API requires a name.
+  defp uploader_name(%{uploaded_by_account: nil, project: project}), do: project.account.name
+  defp uploader_name(%{uploaded_by_account: account}), do: account.name
 
   defp bundle_to_map(bundle) do
     artifacts =
@@ -430,7 +425,7 @@ defmodule TuistWeb.API.BundlesController do
       custom_metadata: %{tags: bundle.custom_tags},
       type: bundle.type,
       inserted_at: bundle.inserted_at,
-      uploaded_by_account: bundle.uploaded_by_account.name,
+      uploaded_by_account: uploader_name(bundle),
       artifacts: artifacts,
       url: url(~p"/#{bundle.project.account.name}/#{bundle.project.name}/bundles/#{bundle.id}")
     }

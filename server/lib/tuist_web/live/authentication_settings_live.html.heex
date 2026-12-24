@@ -54,7 +54,7 @@
 
   <.card_section
     :if={
-      is_nil(@organization) and @selected_account.user_id == @current_user.id and
+      @selected_account.user_id == @current_user.id and
         @passkeys_enabled?
     }
     id="passkeys-settings"
@@ -104,7 +104,7 @@
     </div>
   </.card_section>
   <.card_section
-    :if={is_nil(@organization) and @selected_account.user_id == @current_user.id}
+    :if={@selected_account.user_id == @current_user.id}
     id="two-factor-settings"
     data-part="security-card-section"
   >
@@ -229,7 +229,7 @@
   </.card_section>
   <.card_section
     :if={
-      is_nil(@organization) and @selected_account.user_id == @current_user.id and
+      @selected_account.user_id == @current_user.id and
         not is_nil(@ssh_host)
     }
     id="ssh-keys-settings"
@@ -1363,5 +1363,7 @@
     </div>
   </.card_section>
 
-  <WorkloadIdentities.workload_identities {assigns} />
+  <%= if not Accounts.organization_deleted?(@selected_account) do %>
+    <WorkloadIdentities.workload_identities {assigns} />
+  <% end %>
 </div>

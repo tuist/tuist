@@ -6,6 +6,9 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.Oauth2Identity
+  alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.Role
+  alias Tuist.Accounts.UserRole
 
   @doc """
   A user access JWT, the credential the CLI sends after `tuist auth login`.
@@ -35,9 +38,31 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
     {:ok, user} =
       Accounts.create_user(email, create_opts)
 
+    {:ok, account} = Accounts.convert_personal_account_to_organization(user.account)
+    user = %{user | account: account}
+
     put_cache_usage(from(a in Account, where: a.user_id == ^user.id), opts)
 
     Tuist.Repo.preload(user, Keyword.get(opts, :preload, [:account]))
+  end
+
+  @doc """
+  A user whose account is not an organization, as sign-up creates them. The other
+  fixtures convert it with
+  `Tuist.Accounts.convert_personal_account_to_organization/1`.
+  """
+  def personal_user_fixture(opts \\ []) do
+    user = opts |> Keyword.delete(:preload) |> user_fixture()
+    organization_id = user.account.organization_id
+
+    Tuist.Repo.update_all(from(a in Account, where: a.id == ^user.account.id), set: [organization_id: nil])
+
+    roles = from(r in Role, where: r.resource_type == "Organization" and r.resource_id == ^organization_id)
+    Tuist.Repo.delete_all(from(u in UserRole, where: u.role_id in subquery(from(r in roles, select: r.id))))
+    Tuist.Repo.delete_all(roles)
+    Tuist.Repo.delete_all(from(o in Organization, where: o.id == ^organization_id))
+
+    Tuist.Repo.preload(user, Keyword.get(opts, :preload, [:account]), force: true)
   end
 
   def oauth2_identity_fixture(opts \\ []) do

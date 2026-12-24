@@ -161,7 +161,7 @@ defmodule Tuist.ReleaseTest do
 
     test "grants exactly the dashboard, alert and runner incident columns" do
       assert granted_columns(Enum.join(statements(), "\n"), ~s|"public"|) == %{
-               "accounts" => Enum.sort(~w(id name billing_email organization_id)),
+               "accounts" => Enum.sort(~w(id name billing_email organization_id user_id)),
                "bundles" => Enum.sort(~w(project_id inserted_at git_ref)),
                "organizations" => Enum.sort(~w(id created_at)),
                "previews" => Enum.sort(~w(project_id inserted_at)),

@@ -6,7 +6,7 @@ defmodule Tuist.Ops.DailySlackReportWorker do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Tuist.Accounts.Organization
+  alias Tuist.Accounts
   alias Tuist.Accounts.User
   alias Tuist.CommandEvents
   alias Tuist.Projects.Project
@@ -17,7 +17,7 @@ defmodule Tuist.Ops.DailySlackReportWorker do
   def perform(_job) do
     {_, today, _, _} = dates = get_dates()
     user_numbers = growth(User, dates)
-    organization_numbers = growth(Organization, dates)
+    organization_numbers = growth(Accounts.team_organizations(), dates)
     project_numbers = growth(Project, dates)
     command_event_numbers = growth_command_events(dates)
 
@@ -126,10 +126,10 @@ defmodule Tuist.Ops.DailySlackReportWorker do
     |> String.reverse()
   end
 
-  defp growth(model, {beginning_of_this_week, today, beginning_of_last_week, same_weekday_last_week}) do
+  defp growth(queryable, {beginning_of_this_week, today, beginning_of_last_week, same_weekday_last_week}) do
     this_week =
       Repo.aggregate(
-        from(e in model,
+        from(e in queryable,
           where:
             fragment(
               "? >= ? AND ? <= ?",
@@ -144,7 +144,7 @@ defmodule Tuist.Ops.DailySlackReportWorker do
 
     last_week =
       Repo.aggregate(
-        from(e in model,
+        from(e in queryable,
           where:
             fragment(
               "? >= ? AND ? <= ?",
@@ -157,7 +157,7 @@ defmodule Tuist.Ops.DailySlackReportWorker do
         :count
       )
 
-    total = Repo.aggregate(from(e in model, []), :count)
+    total = Repo.aggregate(from(e in queryable, []), :count)
 
     {this_week, total, percentage_increase(this_week, last_week)}
   end

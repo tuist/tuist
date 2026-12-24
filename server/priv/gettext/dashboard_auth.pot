@@ -699,7 +699,7 @@ msgstr ""
 msgid "Choose an organization"
 msgstr ""
 
-#: lib/tuist_web/controllers/integration_installation_controller.ex:100
+#: lib/tuist_web/controllers/integration_installation_controller.ex:104
 #, elixir-autogen, elixir-format
 msgid "Choose an organization · Tuist"
 msgstr ""
@@ -882,7 +882,7 @@ msgstr ""
 msgid "This passkey is already registered."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:917
+#: lib/tuist_web/authentication.ex:934
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr ""
@@ -1497,22 +1497,22 @@ msgstr ""
 msgid "Remove SSH key?"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:154
+#: lib/tuist_web/live/authentication_settings_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:196
+#: lib/tuist_web/live/authentication_settings_live.ex:198
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:177
+#: lib/tuist_web/live/authentication_settings_live.ex:179
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:167
+#: lib/tuist_web/live/authentication_settings_live.ex:169
 #: lib/tuist_web/live/ssh_key_link_live.ex:51
 #, elixir-autogen, elixir-format
 msgid "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
@@ -1609,12 +1609,12 @@ msgstr ""
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:970
+#: lib/tuist_web/authentication.ex:987
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:939
+#: lib/tuist_web/authentication.ex:956
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr ""

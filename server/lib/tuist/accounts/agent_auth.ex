@@ -279,9 +279,10 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_claim_mfa_policy_satisfied(user, Map.get(attrs, :user_session)),
            :ok <- ensure_session_stands(user, Map.get(attrs, :user_session)),
            :ok <- ensure_browser_sso_policy_satisfied(user, Map.get(attrs, :user_session)),
-           true <- secure_compare_hash(hash_secret(user_code), registration.otp_hash) do
+           true <- secure_compare_hash(hash_secret(user_code), registration.otp_hash),
+           user = Repo.preload(user, :account),
+           :ok <- ensure_holds_token(user, if(registration.registration_type == :anonymous, do: :api_key)) do
         now = Time.utc_now()
-        user = Repo.preload(user, :account)
         :ok = bind_protocol_registration(registration, user)
 
         {:ok, registration} =
@@ -635,6 +636,7 @@ defmodule Tuist.Accounts.AgentAuth do
          :ok <- ensure_sso_policy_satisfied(email) do
       fn ->
         with {:ok, user} <- get_or_provision_user_from_assertion(claims, email, audience),
+             :ok <- ensure_holds_token(user, requested_credential_type),
              {:ok, credential} <- issue_credential(user, requested_credential_type),
              {:ok, registration} <-
                %{
@@ -815,7 +817,8 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_sso_policy_satisfied(registration.email),
            true <- secure_compare_hash(hash_secret(otp), registration.otp_hash),
            user = get_or_provision_user!(registration.email),
-           :ok <- ensure_claim_mfa_policy_satisfied(user) do
+           :ok <- ensure_claim_mfa_policy_satisfied(user),
+           :ok <- ensure_holds_token(user, claimed_credential_type(registration)) do
         now = Time.utc_now()
         {:ok, credential} = claim_credential(registration, user)
 
@@ -1949,6 +1952,18 @@ defmodule Tuist.Accounts.AgentAuth do
   defp hash_secret(secret) when is_binary(secret) do
     :crypto.hash(:sha256, secret)
   end
+
+  # An anonymous registration already has an API key, which moves to the user.
+  defp claimed_credential_type(%AgentRegistration{registration_type: :anonymous}), do: :api_key
+  defp claimed_credential_type(%AgentRegistration{requested_credential_type: type}), do: type
+
+  # An API key belongs to the user's account and acts only there, so it would do
+  # nothing on one whose organization was deleted.
+  defp ensure_holds_token(user, :api_key) do
+    if Accounts.organization_deleted?(user.account), do: {:error, :organization_deleted}, else: :ok
+  end
+
+  defp ensure_holds_token(_user, _credential_type), do: :ok
 
   defp claim_credential(%AgentRegistration{registration_type: :anonymous} = registration, user) do
     account_token = Repo.get!(AccountToken, registration.account_token_id)

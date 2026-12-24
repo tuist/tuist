@@ -314,6 +314,19 @@ defmodule TuistWeb.API.ProjectsControllerTest do
              }
     end
 
+    test "tells someone who deleted their organization to pick another", %{conn: conn, user: user} do
+      {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+      Accounts.delete_organization!(organization)
+
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/projects", full_handle: "#{user.account.name}/my-project")
+
+      assert json_response(conn, :forbidden)["message"] =~ "The organization #{user.account.name} was deleted"
+    end
+
     test "returns an error if a user can't create projects for a given organization", %{
       conn: conn,
       user: user

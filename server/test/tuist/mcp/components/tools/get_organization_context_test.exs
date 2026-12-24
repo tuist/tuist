@@ -135,7 +135,8 @@ defmodule Tuist.MCP.Components.Tools.GetOrganizationContextTest do
   } do
     assert GetOrganizationContext.call(subject(user, %{atlas_operator: user}), args)["isError"]
     assert GetOrganizationContext.call(subject(AccountsFixtures.user_fixture()), args)["isError"]
-    assert GetOrganizationContext.call(conn, %{"account_handle" => user.account.name})["isError"]
+    personal = AccountsFixtures.personal_user_fixture()
+    assert GetOrganizationContext.call(subject(personal), %{"account_handle" => personal.account.name})["isError"]
     stub(Environment, :tuist_hosted?, fn -> false end)
     stub(Environment, :organization_context_opt_in?, fn -> false end)
     assert GetOrganizationContext.call(conn, args)["isError"]

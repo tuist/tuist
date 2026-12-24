@@ -44,18 +44,23 @@ defmodule TuistWeb.API.LuftContextControllerTest do
     assert %{"can_create_threads" => false} = member |> token() |> request(account.name) |> json_response(200)
   end
 
-  test "only the owner can access a personal account and its sole person is self", %{user: user, member: member} do
-    reject(FeatureFlags, :organization_luft_enabled?, 1)
+  test "only the owner can access their account and its sole person is self until its organization has Luft", %{
+    user: user,
+    member: member
+  } do
+    stub(FeatureFlags, :organization_luft_enabled?, fn _ -> false end)
 
-    assert user |> token() |> request(user.account.name) |> json_response(200) == %{
-             "user_id" => user.id,
-             "account_id" => user.account.id,
-             "organization_id" => nil,
-             "can_create_threads" => true,
-             "people" => [person(user)]
-           }
+    for user <- [user, AccountsFixtures.personal_user_fixture()] do
+      assert user |> token() |> request(user.account.name) |> json_response(200) == %{
+               "user_id" => user.id,
+               "account_id" => user.account.id,
+               "organization_id" => nil,
+               "can_create_threads" => true,
+               "people" => [person(user)]
+             }
 
-    assert_not_found(request(token(member), user.account.name))
+      assert_not_found(request(token(member), user.account.name))
+    end
   end
 
   test "missing and foreign accounts have identical not found responses", %{account: account} do

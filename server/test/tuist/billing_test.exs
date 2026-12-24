@@ -10,6 +10,7 @@ defmodule Tuist.BillingTest do
   alias Tuist.Billing.Customer
   alias Tuist.Billing.PaymentMethod
   alias Tuist.Billing.UsagePricing
+  alias Tuist.Billing.Workers.CancelSubscriptionWorker
   alias Tuist.Billing.Workers.SubscriptionUnpaidNotificationWorker
   alias Tuist.Environment
   alias Tuist.IngestRepo
@@ -2960,6 +2961,53 @@ defmodule Tuist.BillingTest do
 
       # Then
       assert updated.cancel_at_period_end
+    end
+  end
+
+  describe "stopping the renewal of a deleted account's subscriptions" do
+    test "deleting an organization or a person ends their live subscriptions with the billing period" do
+      delete_organization = fn user ->
+        {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+        Accounts.delete_organization!(organization)
+      end
+
+      for delete <- [delete_organization, &Accounts.delete_user/1] do
+        user = AccountsFixtures.user_fixture(preload: [:account])
+        live = "sub_#{System.unique_integer([:positive])}"
+        BillingFixtures.subscription_fixture(account_id: user.account.id, subscription_id: live, status: "past_due")
+        ended = BillingFixtures.subscription_fixture(account_id: user.account.id, status: "canceled")
+
+        delete.(user)
+
+        assert_enqueued(worker: CancelSubscriptionWorker, args: %{subscription_id: live})
+        refute_enqueued(worker: CancelSubscriptionWorker, args: %{subscription_id: ended.subscription_id})
+      end
+    end
+
+    test "releases a schedule that manages the subscription first" do
+      expect(Stripe.Subscription, :retrieve, fn "sub_1" ->
+        {:ok, %{id: "sub_1", status: "active", cancel_at_period_end: false, schedule: "sched_1"}}
+      end)
+
+      expect(Stripe.SubscriptionSchedule, :release, fn "sched_1" -> {:ok, %{id: "sched_1"}} end)
+      expect(Stripe.Subscription, :update, fn "sub_1", %{cancel_at_period_end: true} -> {:ok, %{id: "sub_1"}} end)
+
+      assert :ok = perform_job(CancelSubscriptionWorker, %{subscription_id: "sub_1"})
+    end
+
+    test "leaves ended and unknown subscriptions alone, and retries when Stripe fails" do
+      reject(&Stripe.Subscription.update/2)
+      failure = %Stripe.Error{source: :stripe, code: :api_error, message: "down", extra: %{http_status: 500}}
+      missing = %Stripe.Error{source: :stripe, code: :invalid_request_error, message: "gone", extra: %{http_status: 404}}
+
+      for {answer, result} <- [
+            {{:ok, %{id: "sub_1", status: "canceled"}}, :ok},
+            {{:error, missing}, :ok},
+            {{:error, failure}, {:error, failure}}
+          ] do
+        expect(Stripe.Subscription, :retrieve, fn "sub_1" -> answer end)
+        assert perform_job(CancelSubscriptionWorker, %{subscription_id: "sub_1"}) == result
+      end
     end
   end
 

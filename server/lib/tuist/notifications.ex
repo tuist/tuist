@@ -214,7 +214,7 @@ defmodule Tuist.Notifications do
     |> Enum.sort()
   end
 
-  defp member_ids(%Account{user_id: user_id}) when is_integer(user_id), do: [user_id]
+  defp member_ids(%Account{organization_id: nil, user_id: user_id}), do: [user_id]
 
   defp member_ids(%Account{organization_id: organization_id}) do
     UserRole

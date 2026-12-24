@@ -10,6 +10,7 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
   alias Phoenix.LiveView.Socket
   alias Tuist.Accounts
   alias Tuist.Authorization
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.AuthenticationSettingsLive
   alias TuistWeb.Components.WorkloadIdentities
@@ -225,11 +226,9 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
     assert has_element?(lv, "input[name='oidc_trust_policy[name]'][value='Production workload']")
   end
 
-  test "personal accounts can manage workload identities before creating projects and without SSO", %{
-    conn: conn,
-    user: user
-  } do
-    conn = assign(conn, :selected_account, user.account)
+  test "personal accounts can manage workload identities before creating projects and without SSO", %{conn: conn} do
+    user = AccountsFixtures.personal_user_fixture()
+    conn = conn |> log_in_user(user) |> assign(:selected_account, user.account)
     {:ok, lv, _} = live(conn, path(user.account))
     assert has_element?(lv, "#oidc-add-trust-policy", "Add trust policy")
     refute has_element?(lv, "#oidc-projects")

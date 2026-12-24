@@ -46,7 +46,7 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
          account when not is_nil(account) <- Accounts.get_account_by_handle(handle),
          :ok <- Authorization.authorize(:account_update, user, account),
          true <- FeatureFlags.luft_enabled?(user),
-         true <- is_nil(account.organization_id) or FeatureFlags.organization_luft_enabled?(account),
+         true <- account.user_id == user.id or FeatureFlags.organization_luft_enabled?(account),
          true <- FeatureFlags.sandboxes_enabled?(account),
          true <- valid_payload?(params),
          {:ok, result} <- dispatch(account, user, operation, params) do

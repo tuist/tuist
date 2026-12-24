@@ -359,7 +359,7 @@ defmodule Tuist.Accounts.OrganizationAITest do
       assert {:error, :not_found} = OrganizationAI.set_default(user, account, id)
     end
 
-    personal = AccountsFixtures.user_fixture(preload: [:account])
+    personal = AccountsFixtures.personal_user_fixture()
     assert {:error, :forbidden} = OrganizationAI.save_connection(personal, personal.account, %{})
     assert {:error, :not_configured} = OrganizationAI.complete(personal.account, [])
   end

@@ -25,16 +25,20 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   @start_path "/zero-to-bazel/start"
 
   @impl true
-  def mount(_params, _session, socket) do
-    if not BazelMigrations.enabled?(socket.assigns.current_user), do: raise(NotFoundError)
+  def mount(_params, _session, %{assigns: %{current_user: user, live_action: action}} = socket) do
+    if not BazelMigrations.enabled?(user), do: raise(NotFoundError)
 
-    {:ok,
-     assign(socket,
-       head_title: "Start your migration · Zero to Bazel",
-       head_description: TuistWeb.ZeroToBazel.LandingHTML.description(),
-       canonical_url: ZeroToBazel.landing_url(),
-       noindex: true
-     )}
+    if (action == :start and user) && accounts(user) == [] do
+      {:ok, redirect(socket, to: ~p"/organizations/new")}
+    else
+      {:ok,
+       assign(socket,
+         head_title: "Start your migration · Zero to Bazel",
+         head_description: TuistWeb.ZeroToBazel.LandingHTML.description(),
+         canonical_url: ZeroToBazel.landing_url(),
+         noindex: true
+       )}
+    end
   end
 
   @impl true
@@ -163,7 +167,9 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
     personal = Accounts.get_account_from_user(user)
     organizations = Enum.map(Accounts.get_user_organization_accounts(user), & &1.account)
 
-    Enum.filter([personal | organizations], &(Authorization.authorize(:project_create, user, &1) == :ok))
+    [personal | organizations]
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.filter(&(Authorization.authorize(:project_create, user, &1) == :ok))
   end
 
   # The account's GitHub App repositories when it has an installation; a

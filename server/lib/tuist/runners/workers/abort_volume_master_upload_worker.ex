@@ -16,7 +16,7 @@ defmodule Tuist.Runners.Workers.AbortVolumeMasterUploadWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"account_id" => account_id, "object_key" => object_key, "upload_id" => upload_id}}) do
-    with {:ok, account} <- Accounts.get_account_by_id(account_id),
+    with {:ok, %{organization_deleted_at: nil} = account} <- Accounts.get_account_by_id(account_id),
          {:error, reason} = error <- Storage.multipart_abort(object_key, upload_id, account) do
       Logger.warning("runners: cache volume master upload abort failed for #{object_key}: #{inspect(reason)}")
       error

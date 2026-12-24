@@ -47,7 +47,7 @@ defmodule Tuist.MCP.Components.Tools.ReportFeedbackTest do
              "category" => "missing_data",
              "reporter_id" => to_string(user.id),
              "reporter_handle" => user.account.name,
-             "organization_handles" => []
+             "organization_handles" => [user.account.name]
            }
   end
 
@@ -91,7 +91,7 @@ defmodule Tuist.MCP.Components.Tools.ReportFeedbackTest do
     assert_received {:posted, context}
     assert context["account_handle"] == organization.account.name
     assert context["project_handle"] == project.name
-    assert context["organization_handles"] == [organization.account.name]
+    assert context["organization_handles"] == Enum.sort([user.account.name, organization.account.name])
 
     reject(&Req.post/2)
 

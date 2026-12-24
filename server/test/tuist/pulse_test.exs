@@ -132,7 +132,8 @@ defmodule Tuist.PulseTest do
     end
   end
 
-  test "personal accounts remain forbidden even when configured", %{user: user, config: config} do
+  test "personal accounts remain forbidden even when configured", %{config: config} do
+    user = AccountsFixtures.personal_user_fixture()
     stub(Environment, :pulse_config, fn -> Keyword.put(config, :account_id, user.account.id) end)
     reject(Req, :request, 1)
     assert Pulse.available?(user.account)
@@ -794,8 +795,9 @@ defmodule Tuist.PulseTest do
       Accounts.remove_user_from_organization(outsider, ctx.organization)
       assert {:error, :forbidden} = Pulse.analytics(outsider, ctx.account, "metrics", %{})
 
-      stub(Environment, :pulse_config, fn -> Keyword.put(ctx.config, :account_id, ctx.user.account.id) end)
-      assert {:error, :forbidden} = Pulse.analytics(ctx.user, ctx.user.account, "metrics", %{})
+      personal = AccountsFixtures.personal_user_fixture()
+      stub(Environment, :pulse_config, fn -> Keyword.put(ctx.config, :account_id, personal.account.id) end)
+      assert {:error, :forbidden} = Pulse.analytics(personal, personal.account, "metrics", %{})
     end
 
     test "accepts only string range, never caller queries or upstream configuration", ctx do

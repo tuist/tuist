@@ -32,60 +32,59 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   @oauth2_client_authentication_methods ["client_secret_basic", "private_key_jwt"]
 
   @impl true
-  def mount(
-        _params,
-        _uri,
-        %{assigns: %{selected_account: %{organization_id: nil} = account, current_user: current_user}} = socket
-      ) do
+  def mount(_params, _uri, %{assigns: %{selected_account: account}} = socket) do
     :ok = authorize_account_update!(socket)
 
     {:ok,
      socket
-     |> assign(organization: nil, flash_message: nil, passkeys_enabled?: TuistWeb.UserPasskeyController.enabled?())
-     |> assign(fresh_session?: UserMFA.fresh_session?(socket.assigns.current_user_session, current_user), mfa_secret: nil)
-     |> assign(:mfa_enabled?, account.user_id == current_user.id and UserMFA.enabled?(current_user))
-     |> assign(:passkeys, if(account.user_id == current_user.id, do: UserPasskey.list(current_user), else: []))
-     |> assign(:ssh_keys, if(account.user_id == current_user.id, do: UserSSHKey.list(current_user), else: []))
-     |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
-     |> assign(:ssh_host, Environment.sandbox_ssh_host())
-     |> WorkloadIdentities.initialize()
+     |> assign(organization: nil, flash_message: nil)
+     |> assign_personal_settings()
+     |> assign_organization_settings()
+     |> assign_workload_identities()
      |> assign(:head_title, "#{dgettext("dashboard_account", "Authentication")} · #{account.name} · Tuist")}
   end
 
-  def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_authentication_update, current_user, selected_account) != :ok do
-      raise UnauthorizedError,
-            dgettext("dashboard_account", "You are not authorized to perform this action.")
-    end
-
-    {:ok, organization} = Accounts.get_organization_by_id(selected_account.organization_id)
-
-    sso_enabled = not is_nil(organization.sso_provider)
-
-    socket =
+  # The person's own sign-in methods, on the account that is theirs.
+  defp assign_personal_settings(%{assigns: %{selected_account: account, current_user: current_user}} = socket) do
+    if account.user_id == current_user.id do
       socket
-      |> assign(organization: organization)
-      |> assign(sso_enabled: sso_enabled)
-      |> assign(sso_enforced: organization.sso_enforced)
-      |> assign(sso_automatic_enrollment: organization.sso_automatic_enrollment)
-      |> assign(sso_default_role: Accounts.sso_default_role(organization))
-      |> assign(flash_message: nil, field_errors: %{})
-      |> assign_form_from_organization(organization)
-      |> assign_saved_state()
-      |> assign(:scim_base_url, Environment.app_url(path: "/scim/v2"))
-      |> assign(:sso_client_assertion_available, SSOClientAssertion.available?())
-      |> assign(:sso_client_jwks_url, Environment.app_url(path: "/.well-known/sso-client-jwks.json"))
-      |> assign(:sso_client_certificate_urls, sso_client_certificate_urls())
-      |> assign(:scim_tokens, SCIM.list_tokens(organization))
-      |> assign(:new_scim_token_plaintext, nil)
-      |> assign(:new_scim_token_form, to_form(%{"name" => ""}, as: "scim_token"))
-      |> WorkloadIdentities.initialize()
-      |> assign(
-        :head_title,
-        "#{dgettext("dashboard_account", "Authentication")} · #{selected_account.name} · Tuist"
-      )
+      |> assign(passkeys_enabled?: TuistWeb.UserPasskeyController.enabled?(), mfa_secret: nil)
+      |> assign(:fresh_session?, UserMFA.fresh_session?(socket.assigns.current_user_session, current_user))
+      |> assign(:mfa_enabled?, UserMFA.enabled?(current_user))
+      |> assign(:passkeys, UserPasskey.list(current_user))
+      |> assign(:ssh_keys, UserSSHKey.list(current_user))
+      |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
+      |> assign(:ssh_host, Environment.sandbox_ssh_host())
+    else
+      socket
+    end
+  end
 
-    {:ok, socket}
+  defp assign_workload_identities(%{assigns: %{selected_account: account}} = socket) do
+    if Accounts.organization_deleted?(account), do: socket, else: WorkloadIdentities.initialize(socket)
+  end
+
+  defp assign_organization_settings(%{assigns: %{selected_account: %{organization_id: nil}}} = socket), do: socket
+
+  defp assign_organization_settings(%{assigns: %{selected_account: account}} = socket) do
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+
+    socket
+    |> assign(organization: organization)
+    |> assign(sso_enabled: not is_nil(organization.sso_provider))
+    |> assign(sso_enforced: organization.sso_enforced)
+    |> assign(sso_automatic_enrollment: organization.sso_automatic_enrollment)
+    |> assign(sso_default_role: Accounts.sso_default_role(organization))
+    |> assign(field_errors: %{})
+    |> assign_form_from_organization(organization)
+    |> assign_saved_state()
+    |> assign(:scim_base_url, Environment.app_url(path: "/scim/v2"))
+    |> assign(:sso_client_assertion_available, SSOClientAssertion.available?())
+    |> assign(:sso_client_jwks_url, Environment.app_url(path: "/.well-known/sso-client-jwks.json"))
+    |> assign(:sso_client_certificate_urls, sso_client_certificate_urls())
+    |> assign(:scim_tokens, SCIM.list_tokens(organization))
+    |> assign(:new_scim_token_plaintext, nil)
+    |> assign(:new_scim_token_form, to_form(%{"name" => ""}, as: "scim_token"))
   end
 
   @impl true
@@ -103,7 +102,10 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   # an administrator demoted while this page is open from carrying on changing
   # the single sign-on configuration or minting SCIM tokens.
   defp authorize_account_update!(%{assigns: %{current_user: current_user, selected_account: selected_account}}) do
-    if Authorization.authorize(:account_authentication_update, current_user, selected_account) == :ok do
+    # A person who deleted their organization still manages how they sign in.
+    own_sign_in? = Accounts.organization_deleted?(selected_account) and selected_account.user_id == current_user.id
+
+    if own_sign_in? or Authorization.authorize(:account_authentication_update, current_user, selected_account) == :ok do
       :ok
     else
       raise UnauthorizedError,
@@ -141,7 +143,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
     {:noreply, push_event(socket, "open-modal", %{id: id})}
   end
 
-  def handle_event("add_ssh_key", %{"ssh_key" => params}, %{assigns: %{organization: nil}} = socket) do
+  def handle_event("add_ssh_key", %{"ssh_key" => params}, socket) do
     %{current_user: user, current_user_session: session, selected_account: account} = socket.assigns
     if account.user_id != user.id, do: raise(UnauthorizedError)
 
@@ -182,7 +184,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
     end
   end
 
-  def handle_event("remove_ssh_key", %{"id" => id}, %{assigns: %{organization: nil}} = socket) do
+  def handle_event("remove_ssh_key", %{"id" => id}, socket) do
     %{current_user: user, current_user_session: session, selected_account: account} = socket.assigns
     if account.user_id != user.id, do: raise(UnauthorizedError)
 
@@ -412,24 +414,18 @@ defmodule TuistWeb.AuthenticationSettingsLive do
     {:noreply, socket}
   end
 
-  def handle_event("save_sso", _params, %{assigns: %{sso_enabled: false}} = socket) do
+  def handle_event("save_sso", params, %{assigns: %{organization: organization, current_user: user}} = socket) do
     :ok = authorize_account_update!(socket)
 
-    disable_sso(socket)
-  end
+    if Accounts.can_manage_sso?(user, organization) do
+      save_sso(socket, params)
+    else
+      message =
+        dgettext("dashboard_account", "Only %{name} can change single sign-on for their own organization.",
+          name: socket.assigns.selected_account.name
+        )
 
-  def handle_event("save_sso", params, socket) do
-    :ok = authorize_account_update!(socket)
-
-    case validate_sso_enforcement(socket) do
-      :ok ->
-        case socket.assigns.selected_provider do
-          "google" -> save_google_sso(socket, params)
-          provider when provider in @oauth2_form_providers -> save_oauth2_sso(socket, params)
-        end
-
-      {:error, message} ->
-        {:noreply, assign(socket, flash_message: {"error", message})}
+      {:noreply, assign(socket, flash_message: {"error", message})}
     end
   end
 
@@ -554,6 +550,21 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   end
 
   ## SSO helpers ---------------------------------------------------------
+
+  defp save_sso(%{assigns: %{sso_enabled: false}} = socket, _params), do: disable_sso(socket)
+
+  defp save_sso(socket, params) do
+    case validate_sso_enforcement(socket) do
+      :ok ->
+        case socket.assigns.selected_provider do
+          "google" -> save_google_sso(socket, params)
+          provider when provider in @oauth2_form_providers -> save_oauth2_sso(socket, params)
+        end
+
+      {:error, message} ->
+        {:noreply, assign(socket, flash_message: {"error", message})}
+    end
+  end
 
   defp disable_sso(%{assigns: %{organization: organization}} = socket) do
     if is_nil(organization.sso_provider) and not organization.sso_enforced do

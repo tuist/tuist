@@ -8,6 +8,7 @@ defmodule TuistWeb.IntegrationInstallationController do
   alias Tuist.GitHub.Installations
   alias Tuist.Origin
   alias Tuist.Origin.Signatures
+  alias Tuist.Repo
   alias Tuist.VCS
   alias TuistWeb.Authentication
   alias TuistWeb.Errors.BadRequestError
@@ -41,12 +42,14 @@ defmodule TuistWeb.IntegrationInstallationController do
       |> put_resp_header("referrer-policy", "no-referrer")
 
     # Only an installation on a personal GitHub account connects without asking, and only when the
-    # personal Tuist account is the sole choice. GitHub organization installations and Origin receipts
+    # user's own Tuist account is the sole choice and nobody else belongs to it. GitHub organization installations and Origin receipts
     # (which don't say whether the namespace is personal) always ask: a new user's personal account is
     # usually the only choice until they're added to their team's organization.
     case {accounts, pending} do
-      {[%{organization_id: nil} = account], %{provider: :github, github_account: %{type: :user}}} ->
-        complete_installation(conn, pending, user, account)
+      {[%{user_id: user_id} = account], %{provider: :github, github_account: %{type: :user}}} when user_id == user.id ->
+        if Accounts.organization_shared?(Repo.preload(account, :organization).organization, user),
+          do: render_chooser(conn, pending),
+          else: complete_installation(conn, pending, user, account)
 
       _ ->
         render_chooser(conn, pending)
@@ -84,6 +87,7 @@ defmodule TuistWeb.IntegrationInstallationController do
     |> Accounts.get_user_organization_accounts()
     |> Enum.map(& &1.account)
     |> Enum.concat([account])
+    |> Enum.uniq_by(& &1.id)
     |> Enum.filter(
       &(Authorization.authorize(:account_integrations_update, user, &1) == :ok and installable?(&1, provider))
     )

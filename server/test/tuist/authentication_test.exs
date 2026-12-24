@@ -115,6 +115,34 @@ defmodule Tuist.AuthenticationTest do
     assert NaiveDateTime.diff(NaiveDateTime.utc_now(:second), refreshed.last_sign_in_at, :day) == 0
   end
 
+  test "a shared organization's tokens neither count as its person's activity nor stop when they are deactivated" do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    member = AccountsFixtures.user_fixture(preload: [:account])
+    {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+    Accounts.add_user_to_organization(member, organization, role: :admin)
+    long_ago = NaiveDateTime.add(NaiveDateTime.utc_now(:second), -200, :day)
+    Repo.update_all(from(u in User, where: u.id == ^owner.id), set: [last_sign_in_at: long_ago, active: false])
+
+    token = fn creator ->
+      attrs = %{account: owner.account, created_by_account: creator, scopes: ["ci"], name: "t#{unique_integer()}"}
+      {:ok, {_, value}} = Accounts.create_account_token(attrs)
+      value
+    end
+
+    {:ok, own, _} =
+      Tuist.Guardian.encode_and_sign(owner.account, %{"type" => "account", "scopes" => ["ci"], "user_id" => owner.id})
+
+    {:ok, workload, _} =
+      Tuist.Guardian.encode_and_sign(owner.account, %{"type" => "account", "scopes" => ["ci"], "all_projects" => true})
+
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(token.(member.account))
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(workload)
+    assert Accounts.get_user_by_id(owner.id).last_sign_in_at == long_ago
+
+    assert Authentication.authenticated_subject(token.(owner.account)) == nil
+    assert Authentication.authenticated_subject(own) == nil
+  end
+
   test "authenticated_subject returns nil for account tokens owned by inactive personal users" do
     # Given
     user = AccountsFixtures.user_fixture(preload: [:account])
