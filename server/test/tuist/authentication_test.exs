@@ -2,6 +2,7 @@ defmodule Tuist.AuthenticationTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  alias Guardian.Token.Jwt
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
@@ -219,6 +220,24 @@ defmodule Tuist.AuthenticationTest do
 
     # When/Then
     assert Authentication.authenticated_subject(jwt_token) == nil
+  end
+
+  test "refresh/2 refuses a refresh token that differs from the one issued under its id" do
+    [user, victim] = for _ <- 1..2, do: AccountsFixtures.user_fixture(preload: [:account])
+    account_claims = %{"type" => "account", "scopes" => ["cache_read"], "user_id" => user.id}
+
+    for {resource, claims, forged_claims} <- [
+          {user, %{}, %{"sub" => to_string(victim.id)}},
+          {user.account, account_claims, %{"sub" => to_string(victim.account.id)}},
+          {user.account, account_claims, %{"scopes" => ["mcp"]}},
+          {user.account, account_claims, %{"all_projects" => true}}
+        ] do
+      {:ok, token, claims} = Authentication.encode_and_sign(resource, claims, token_type: :refresh)
+      {:ok, forged} = Jwt.create_token(Tuist.Guardian, Map.merge(claims, forged_claims))
+
+      assert {:error, :token_not_found} = Authentication.refresh(forged, ttl: {60, :minute})
+      assert {:ok, _old, _new} = Authentication.refresh(token, ttl: {60, :minute})
+    end
   end
 
   test "refresh/2 refreshes an account JWT" do

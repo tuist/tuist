@@ -7,10 +7,35 @@ defmodule Tuist.GuardianDatabaseAdapter do
 
   alias Guardian.DB.EctoAdapter
 
+  require Logger
+
   @default_schema_name "guardian_tokens"
 
+  # `EctoAdapter` finds a record by the token's `jti` and `aud` alone. Whoever
+  # holds a signing key could then put someone else's `sub` or more scopes under
+  # the `jti` of a token of their own, so the rest must match what we issued too.
   @impl true
-  defdelegate one(claims, options), to: EctoAdapter
+  def one(claims, options) do
+    with %{claims: stored} = token <- EctoAdapter.one(claims, options) do
+      claims = comparable(claims)
+      stored = comparable(stored || %{})
+
+      if claims == stored do
+        token
+      else
+        different = for key <- Map.keys(Map.merge(claims, stored)), claims[key] != stored[key], do: key
+        Logger.warning("Refused token #{claims["jti"]}: #{inspect(different)} differ from what was issued")
+        nil
+      end
+    end
+  end
+
+  # JOSE decodes a claim's `null` as `:null`, which the record of a refreshed
+  # token, made from those claims, holds as the string.
+  defp comparable(%{} = claims), do: Map.new(claims, fn {key, value} -> {key, comparable(value)} end)
+  defp comparable(claims) when is_list(claims), do: Enum.map(claims, &comparable/1)
+  defp comparable(claim) when claim in [nil, :null], do: "null"
+  defp comparable(claim), do: claim
 
   @impl true
   def insert(changeset, options) do
