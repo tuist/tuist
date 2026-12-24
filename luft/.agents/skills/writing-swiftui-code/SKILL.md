@@ -14,7 +14,7 @@ Follow `UPSTREAM.md` and its topic router. Its paths (`references/…`, `scripts
 
 ## Luft notes
 
-- **Deployment targets.** Luft supports iOS and iPadOS 17+ and macOS 14+ (`luft/struo.toml`). Check every API in `references/latest-apis.md` against those minimums; anything newer needs `#available` with a working fallback. Upstream's iOS 26 and 27 material (Liquid Glass, SDK 27, iPhone Duo) applies only when the task asks for it.
+- **Deployment targets.** Luft supports iOS and iPadOS 17+ and macOS 14+ (`luft/struo.star`). Check every API in `references/latest-apis.md` against those minimums; anything newer needs `#available` with a working fallback. Upstream's iOS 26 and 27 material (Liquid Glass, SDK 27, iPhone Duo) applies only when the task asks for it.
 - **Logic lives in Rust.** Luft's SwiftUI is a thin edge over `crates/core` (see `luft/AGENTS.md`). Where upstream suggests separating business logic from views, move it into the Rust core, not into Swift view models.
 - **Platform conventions.** Shared sources do not mean shared patterns: use the macOS scene, window, settings and toolbar guidance in `references/macos-*.md` on macOS, and iOS patterns on iOS. Design questions go to `designing-apple-interfaces`.
 - **Colors and copy.** Use Noora colors (`Noora.*`) or system semantic colors, and put new copy in `apple/Resources/en.lproj/Localizable.strings`.

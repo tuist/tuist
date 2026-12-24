@@ -18,7 +18,7 @@ Read by the `designing-apple-interfaces` skill in `luft/.agents/skills/`. Update
 | watchOS  | No        |        |       |
 | visionOS | No        |        |       |
 
-Minimum versions come from `../struo.toml`.
+Minimum versions come from `../struo.star`.
 
 ## Technology
 - **UI Framework**: SwiftUI (`apple/Sources/`), shared between iOS and macOS with `#if os(...)` where conventions differ

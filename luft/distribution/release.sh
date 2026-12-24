@@ -12,15 +12,6 @@ decode() {
     [[ $value =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] || fail 'Invalid base64'
     printf '%s' "$value" | openssl base64 -d -A
 }
-query() { (cd "$1"; shift; struo --format json query "$@"); }
-
-toml() {
-    jq -r 'def value:
-      if type == "object" then "{ " + (to_entries | map((.key | tojson) + " = " + (.value | value)) | join(", ")) + " }"
-      elif type == "array" then "[" + (map(value) | join(", ")) + "]"
-      else tojson end;
-      to_entries | map((.key | tojson) + " = " + (.value | value)) | join("\n")'
-}
 
 public_key() {
     local value=$1 output=$2
@@ -245,7 +236,7 @@ native_target() {
 # Builds, tests and stages the app without packaging it, so this step, which
 # runs every dependency's build script, needs no signing certificate.
 compile() (
-    local stage=$1 release=$2 target fmt=appimage root value binary name
+    local stage=$1 release=$2 target fmt=appimage root value binary name report
     check_tools
     target=$(native_target) || exit 1
     test "$target" != windows-x86_64 || fmt=nsis
@@ -259,9 +250,8 @@ compile() (
     # Core tests read the app definitions in apps/ with include_str!.
     cp -R "$ROOT/gpui" "$ROOT/gpui-web" "$ROOT/crates" "$ROOT/vendor" "$ROOT/apps" "$root/"
     # Packaging needs only the Cargo graph, not native frontend rules or prepared SDK dependencies.
-    yq -p toml -o json '.' "$ROOT/struo.toml" |
-        jq '.workspace.include = ["struo.toml"] | del(.modules) | .target |= map(select(.name == "LuftDesktop"))' |
-        toml > "$root/struo.toml"
+    cp "$ROOT/desktop.star" "$root/"
+    printf '%s\n' 'load("desktop.star", "desktop")' 'workspace(exclude = ["Cargo.toml"])' 'desktop()' > "$root/struo.star"
     value=$(version "$root")
     if test "$release" = true; then
         # Only public keys reach the build host; `feed` signs the payload.
@@ -275,13 +265,15 @@ compile() (
     # Concurrent Struo test batches remove and recreate shared per-package
     # outputs (`.struo/out/<package>/deps-rlib-search`). Windows fails on that
     # race, so run its batches one at a time.
-    jobs=
+    # Elsewhere Struo splits its memory limit between batches, and a native build
+    # script needs 2 GiB of it: four batches leave less on a 16 GB machine.
+    jobs=3
     test "$fmt" != nsis || jobs=1
     # GPUI keyboard/layout tests require debug-only bounds instrumentation.
     # Test the staged sources before switching to the shipping profile.
     (
         cd "$root"
-        if struo test --all ${jobs:+--jobs "$jobs"}; then :; else
+        if struo test --all --jobs "$jobs"; then :; else
             status=$?
             for log in .struo/out/*/test/rust-libtest.log; do
                 test -f "$log" || continue
@@ -292,8 +284,10 @@ compile() (
         fi
     )
     optimize "$root"
-    (cd "$root"; struo build "$BINARY")
-    query "$root" target "$BINARY" | jq -e '.attrs._cargo_profile_flags | any(contains("opt-level=3"))' >/dev/null || fail 'Struo built the desktop binary without optimization'
+    # The build reports the flags it used. A query afterwards can find the graph
+    # incomplete, as it does on Windows.
+    report=$(cd "$root"; struo --format json build "$BINARY" --graph-inventory --graph-inventory-attr _cargo_profile_flags)
+    jq -e --arg id "$BINARY" 'any(.graph_inventory.targets[] | select(.id == $id) | .attrs._cargo_profile_flags[]?; contains("opt-level=3"))' <<< "$report" >/dev/null || fail 'Struo built the desktop binary without optimization'
     name=Luft
     test "$fmt" != nsis || name=Luft.exe
     binary=$root/.struo/out/$BINARY/$name

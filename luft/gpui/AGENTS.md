@@ -3,7 +3,7 @@
 Rust and [gpui](https://crates.io/crates/gpui) desktop app for Linux and Windows,
 built with Struo. It also compiles on macOS so changes can be tried locally; the
 Swift app in `../../app/` remains the shipping macOS client. This is an independent
-Struo workspace: Cargo owns the dependency graph and `struo.toml` seeds it with a
+Struo workspace: Cargo owns the dependency graph and `desktop.star` seeds it with a
 `cargo_workspace` target alongside the new native frontend targets. Builds report to the Tuist project
 `tuist/luft` for caching and insights;
 sign in once per machine with `struo auth login --provider tuist`.
@@ -136,11 +136,11 @@ Record native VoiceOver/Narrator/NVDA/Orca acceptance separately in the README.
 
 Run from the parent `luft/` Struo workspace, with the root mise config excluded as documented in its README:
 
-The GPUI source layout in `struo.toml` requires Struo's `build_script_sources`
+The GPUI source layout in `desktop.star` requires Struo's `build_script_sources`
 support; optimized Windows builds also require its build-script debug-assertions
 fix, and Windows staged builds need its Cargo workspace path comparison fix,
 its non-verbatim command path fix, and `SystemRoot` in Rust test environments.
-All were available in Once 0.77.5; the workspace pins Struo 1.0.0. Use the published binary
+All were available in Once 0.77.5; the workspace pins Struo 4.4.0. Use the published binary
 installed by mise. Do not replace this dependency with patched Cargo sources.
 
 ```sh

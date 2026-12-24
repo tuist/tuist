@@ -43,15 +43,12 @@ cmp "$ROOT/gpui/resources/icon.png" "$temp/icon.png"
 test "$(od -An -tx1 -N6 "$temp/icon.ico" | tr -d ' \n')" = 000001000100
 echo 'PASS brand PNG retained in ICO'
 
-yq -p toml -o json '.' "$ROOT/struo.toml" | toml | yq -p toml -o json '.' > "$temp/roundtrip"
-yq -p toml -o json '.' "$ROOT/struo.toml" > "$temp/original"
-jq -en --slurpfile original "$temp/original" --slurpfile roundtrip "$temp/roundtrip" '$original == $roundtrip' >/dev/null
-echo 'PASS TOML source mappings round-trip'
-
 cp "$ROOT/Cargo.toml" "$temp/project/Cargo.toml"
 optimize "$temp/project"
 # The staged manifest gains the shipping profile and changes nothing else.
-yq -p toml -o json '.' "$temp/project/Cargo.toml" | jq -e --slurpfile original <(yq -p toml -o json '.' "$ROOT/Cargo.toml") '
+# Through a file: Windows jq cannot open Bash's <(...) paths.
+yq -p toml -o json '.' "$ROOT/Cargo.toml" > "$temp/original"
+yq -p toml -o json '.' "$temp/project/Cargo.toml" | jq -e --slurpfile original "$temp/original" '
   .profile.dev["opt-level"] == 3 and .profile.dev["debug-assertions"] == false and del(.profile) == $original[0]' >/dev/null
 if (optimize "$temp/project") >/dev/null 2>&1; then fail 'Accepted a manifest that already sets the dev profile'; fi
 echo 'PASS shipping profile applies to the staged workspace only'
@@ -70,11 +67,10 @@ cat > "$temp/bin/struo" <<'STRUO'
 set -euo pipefail
 if test "$1" = --version; then printf 'struo %s\n' "$TEST_STRUO_VERSION"; exit; fi
 test "$1 $2" = 'test --all'
-yq -p toml -o json '.' struo.toml | jq -e '
-    .workspace.include == ["struo.toml"] and (has("modules") | not) and
-    (.target | length == 1) and .target[0].name == "LuftDesktop" and
-    .target[0].kind == "cargo_workspace" and
-    .target[0].attrs.resolver_inputs == ["Cargo.toml", "Cargo.lock", "gpui/Cargo.toml", "crates/*/Cargo.toml"]' >/dev/null
+# Loads only the desktop target, which is the one the workspace declares.
+test "$(grep -c '^load(' struo.star)" = 1 && grep -qx 'load("desktop.star", "desktop")' struo.star
+grep -qx 'desktop()' struo.star
+test "$(grep -c '^ *name = ' desktop.star)" = 1 && grep -qx '        name = "LuftDesktop",' desktop.star
 test -f gpui/Cargo.toml && test -f crates/core/Cargo.toml && test -f Cargo.lock
 test ! -d native-dependencies && test ! -d modules && test ! -d android
 printf 'PASS isolated desktop packaging workspace\n' > "$TEST_PACKAGING_MARKER"

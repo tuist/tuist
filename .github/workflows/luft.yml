@@ -74,7 +74,8 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # Windows builds and tests take well over an hour before packaging does both again.
+    timeout-minutes: ${{ matrix.os == 'windows-2022' && 240 || 90 }}
     defaults:
       run:
         shell: bash
@@ -126,7 +127,9 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
-          install_args: rust github:tuist/struo jq yq
+          # Struo compiles the Kotlin tests with this one: the Ubuntu image's
+          # /usr/bin/kotlinc has no standard library beside it.
+          install_args: rust github:tuist/struo jq yq${{ runner.os == 'Linux' && ' kotlin' || '' }}
           cache: "false"
       - name: Authenticate hosted cache and insights
         if: github.event.pull_request.head.repo.fork != true
@@ -135,7 +138,9 @@ jobs:
         run: cargo install --locked cargo-packager --version '=0.11.7'
       - name: Hosted Struo build and tests
         env:
-          # Linux reports each test's coverage to Tuist (struo.toml's
+          # Restoring a cached build on Windows takes longer than building it.
+          STRUO_CACHE_PROVIDER: ${{ (runner.os == 'Windows' || github.event.pull_request.head.repo.fork == true) && 'local' || 'tuist' }}
+          # Linux reports each test's coverage to Tuist (desktop.star's
           # coverage_per_test; strace sees the test's processes). Pull requests
           # run only the tests their changes reach; pushes and manual runs run
           # every test and record the commit's coverage for later selections.
@@ -150,6 +155,9 @@ jobs:
           # them one at a time, as distribution/release.sh does.
           jobs=
           test "$RUNNER_OS" != Windows || jobs='--jobs 1'
+          # Struo splits its memory limit between test batches. Split four ways,
+          # this runner leaves less than the 2 GiB a native build script needs.
+          test "$RUNNER_OS" != Linux || jobs='--jobs 3'
           struo test --all $jobs $COVERAGE_FLAG || status=1
           if test "$status" != 0; then
             for log in .struo/out/*/test/rust-libtest.log; do
@@ -353,7 +361,7 @@ jobs:
         run: |
           sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.3.13750724"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
-          # build_script_tools in native-dependencies/struo.toml finds the NDK clang here.
+          # build_script_tools in struo.star finds the NDK clang here.
           echo "$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
           rustup target add aarch64-linux-android
       - name: Generate ephemeral debug keystore
@@ -368,6 +376,9 @@ jobs:
           python3 prepare-native.py
           python3 android/dependencies_test.py
           python3 android/dependencies.py prepare
+          # A cached dependency's outputs can stay in the cache, so build the
+          # target whose R.txt the check reads by name.
+          struo build LuftBrowser
           struo build LuftAndroid
           python3 android/dependencies.py verify "$ANDROID_HOME/build-tools/35.0.0/aapt2" .struo/out/LuftBrowser/R.txt .struo/out/LuftAndroid/LuftAndroid.apk
       - name: Publish internal Tuist preview
