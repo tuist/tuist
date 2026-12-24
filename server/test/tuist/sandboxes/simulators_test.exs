@@ -26,6 +26,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes.SimulatorHelper
   alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.SimulatorWarmFloor
+  alias Tuist.Sandboxes.Tasks
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -2458,6 +2459,138 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       wait_until(fn -> is_nil(Repo.get(Sandbox, host.id)) end)
       assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
       refute_received {:deleted_object, ^key, _account_id}
+    end
+
+    test "a restore whose server stopped is taken over on its Mac and finishes; one still alive is left alone",
+         %{account: account, simulator: simulator, key: key} do
+      host_id = simulator.sandbox_id
+      old_restore = Ecto.UUID.generate()
+      row = from(s in Simulator, where: s.id == ^simulator.id)
+      ago = &DateTime.add(DateTime.utc_now(:second), -&1, :second)
+
+      Repo.update_all(row,
+        set: [state: :resuming, restore_id: old_restore, updated_at: ago.(20), last_active_at: ago.(200)]
+      )
+
+      Simulators.reap()
+      assert %{state: :resuming, restore_id: ^old_restore} = Repo.get!(Simulator, simulator.id)
+
+      # A server that predates the heartbeat restores without one, for minutes.
+      Repo.update_all(row, set: [restore_id: nil, updated_at: ago.(200)])
+      Simulators.reap()
+      assert %{state: :resuming, restore_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute_received {:download_url, _key, _account_id}
+
+      Repo.update_all(row, set: [restore_id: old_restore, updated_at: ago.(40)])
+      Simulators.reap()
+
+      # A caller waiting on the first restore gets the simulator.
+      assert {:ok, %{state: :ready, sandbox_id: ^host_id, restore_id: nil}} = Simulators.wake(simulator)
+      assert_received {:download_url, ^key, account_id}
+      assert account_id == account.id
+      wait_until(fn -> Task.Supervisor.children(Tasks) == [] end)
+    end
+
+    test "a restore interrupted while its Mac booted is finished on another Mac",
+         %{simulator: simulator} do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      host |> Ecto.Changeset.change(state: :creating) |> Repo.update!()
+      silent = DateTime.add(DateTime.utc_now(:second), -40, :second)
+
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id),
+        set: [state: :resuming, restore_id: Ecto.UUID.generate(), updated_at: silent, last_active_at: silent]
+      )
+
+      Simulators.reap()
+
+      assert {:ok, %{state: :ready, sandbox_id: new_host}} = Simulators.wake(simulator)
+      refute new_host == host.id
+      refute Repo.get(Sandbox, host.id)
+      wait_until(fn -> Task.Supervisor.children(Tasks) == [] end)
+    end
+
+    test "a restore that keeps being interrupted goes back to paused with its saved copy",
+         %{simulator: simulator, key: key} do
+      long_ago = DateTime.add(DateTime.utc_now(:second), -16 * 60, :second)
+      silent = DateTime.add(DateTime.utc_now(:second), -40, :second)
+
+      Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id),
+        set: [state: :resuming, restore_id: Ecto.UUID.generate(), updated_at: silent, last_active_at: long_ago]
+      )
+
+      Simulators.reap()
+
+      assert %{state: :paused, sandbox_id: nil, restore_id: nil} = Repo.get!(Simulator, simulator.id)
+      refute_received {:deleted_object, ^key, _account_id}
+    end
+
+    test "a restore that was taken over neither finishes nor undoes the one that replaced it",
+         %{simulator: simulator, key: key} do
+      Simulators.reap()
+      test_pid = self()
+      row = from(s in Simulator, where: s.id == ^simulator.id)
+
+      for {exit_code, stdout} <- [{0, simulator.device_id <> "\n0\n{\"devices\":{}}"}, {1, ""}] do
+        Repo.update_all(row, set: [state: :paused, sandbox_id: nil])
+
+        stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+          if opts[:env]["TUIST_DOWNLOAD_URL"] do
+            send(test_pid, {:restoring, self()})
+            receive do: (:answer -> :ok)
+          end
+
+          {:ok, %{exit_code: exit_code, stdout: stdout, stderr: "failed"}}
+        end)
+
+        {:ok, task} = Simulators.resume(Repo.get!(Simulator, simulator.id))
+        assert_receive {:restoring, pid}
+        newer = Ecto.UUID.generate()
+        Repo.update_all(row, set: [restore_id: newer])
+        send(pid, :answer)
+        Task.yield(task, 5000)
+
+        assert %{state: :resuming, restore_id: ^newer, sandbox_id: host_id} = Repo.get!(Simulator, simulator.id)
+        assert Repo.get(Sandbox, host_id)
+      end
+
+      flush = fn flush, seen ->
+        receive do
+          {:deleted_object, ^key, _account_id} -> flush.(flush, seen + 1)
+        after
+          0 -> seen
+        end
+      end
+
+      # Only the pause's own cleanup before its upload.
+      assert flush.(flush, 0) == 1
+    end
+
+    test "a restore whose Mac's connection dropped is sent again and finishes", %{simulator: simulator} do
+      Simulators.reap()
+      test_pid = self()
+      drops = :counters.new(1, [])
+
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        udid = opts[:env]["TUIST_DEVICE"]
+
+        if opts[:env]["TUIST_DOWNLOAD_URL"] do
+          send(test_pid, :restore_sent)
+          :counters.add(drops, 1, 1)
+        end
+
+        if :counters.get(drops, 1) == 1 do
+          {:error, :node_disconnected}
+        else
+          device = %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted", "isAvailable" => true}
+          devices = JSON.encode!(%{"devices" => %{"com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [device]}})
+          {:ok, %{exit_code: 0, stdout: udid <> "\n0\n" <> devices, stderr: ""}}
+        end
+      end)
+
+      assert {:ok, %{state: :ready}} = Simulators.wake(simulator)
+      assert_received :restore_sent
+      assert_received :restore_sent
+      refute_received :restore_sent
     end
 
     test "a pause whose Mac vanished after the save finished keeps the saved copy and the simulator",

@@ -2015,7 +2015,16 @@ socket, the poller and the caller share a replica:
   on another Mac (tested in production, 2026-12-22); the app starts again,
   since the device boots. A failed save boots the device again and leaves
   it `ready`; a failed restore leaves it `paused` with its copy; `settle/1`
-  recovers a pause or restore whose task was lost after 15 minutes. A paused
+  recovers a pause whose task was lost after 15 minutes. A restore moves
+  `updated_at` every 10 s under its own `restore_id`; one silent for 30 s,
+  such as after a deploy stopped its server, is taken over by the next
+  `reap/0` under a new `restore_id` on the same Mac if it still runs, for 15
+  minutes at most before it is settled to `paused`. Only the owner of
+  `restore_id` may end a restore. The Mac runs a restore script to its end
+  without its server, so a second one waits for the first and answers its
+  device; never let a restore remove a device without that wait. Take a paused or
+  half-restored device off its Mac with `Devices.discard/3`, never `simctl
+  delete`: CoreSimulator would not see it when it is unpacked there again. A paused
   simulator is kept until someone deletes it (Marek's decision, 2026-12-23),
   and deleting it or the account deletes its copy. Its iOS version may be
   gone from the Mac image by then: the restore answers `:saved_runtime_gone`

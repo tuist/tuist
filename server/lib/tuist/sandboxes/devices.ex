@@ -50,6 +50,8 @@ defmodule Tuist.Sandboxes.Devices do
   @background_boot_wait_seconds 60
   @create_wait_seconds 60
   @axe_warm_seconds 30
+  # How long a restore waits for an earlier one of the same device to end.
+  @restore_wait_seconds 120
   # Below the exec's 1 MiB stdout cap, with room for the size line.
   @max_output_bytes 900_000
   @max_log_seconds 600
@@ -426,13 +428,16 @@ defmodule Tuist.Sandboxes.Devices do
                    """ <> @boot_created
 
   # Saves a session's device to `$TUIST_UPLOAD_URL` and prints the saved
-  # copy's size, leaving the device shut down on the Mac for `delete` to
+  # copy's size, leaving the device shut down on the Mac for `discard` to
   # remove once the server recorded the save. The copy is the device's
   # directory (its `device.plist` and `data`: apps, their data, the keychain,
   # settings, Safari's cookies) and its network capture as a zstd tar, without `MobileAsset`, the
   # assets iOS downloads and downloads again: 3.7 GB of the 4.8 GB a device
   # held after a few minutes of use, which left a 353 MB copy, packed in 3 s
-  # (production, 2026-12-22). A failed save boots the device again and
+  # (production, 2026-12-22). Their unfinished downloads stay out too: one
+  # iOS was still unpacking had a 28 MB resource fork, which tar wrote as a
+  # header it refuses to read (2026-12-24). So the copy is also read back
+  # before the save counts. A failed save boots the device again and
   # restarts its helper, so it stays as it was.
   @save_script @prelude <>
                  @helper <>
@@ -458,14 +463,42 @@ defmodule Tuist.Sandboxes.Devices do
                  capture=""; [ ! -d "$netdir" ] || capture=1
                  ( set -o pipefail
                    cd "$set_dir" &&
-                     tar -cf - --exclude "$TUIST_DEVICE/data/private/var/MobileAsset" "$TUIST_DEVICE" \\
+                     tar -cf - --exclude "$TUIST_DEVICE/data/private/var/MobileAsset" \\
+                       --exclude "$TUIST_DEVICE/data/Library/Caches/com.apple.nsurlsessiond/Downloads/com.apple.MobileAsset.DownloadService" \\
+                       "$TUIST_DEVICE" \\
                        ${capture:+-C "$HOME/.tuist/network" "$TUIST_SESSION"} |
                      /opt/homebrew/bin/zstd -T0 -3 -q -c > "$archive" ) || restore_device "Packing the device failed."
+                 ( set -o pipefail; /opt/homebrew/bin/zstd -d -q -c "$archive" | tar -tf - >/dev/null ) ||
+                   restore_device "The packed device cannot be read back."
                  curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$archive" "$TUIST_UPLOAD_URL" >&2 ||
                    restore_device "Uploading the saved device failed."
                  wc -c < "$archive" | tr -d ' '
                  rm -f "$archive"
                  """
+
+  # Takes a session's device off the Mac without `simctl delete`. CoreSimulator
+  # reads a set once: it never sees a device unpacked into a set it loaded
+  # without that device, or deleted it from, and a restore onto that Mac then
+  # fails. A device whose folder went and came back boots (iOS 27.3,
+  # 2026-12-24). So this calls `sim` only while the set holds the device.
+  @discard """
+  discard_device() {
+    remove_helper
+    [ ! -f "$set_dir/$1/device.plist" ] || sim shutdown "$1" >/dev/null 2>&1
+    rm -rf "$set_dir/$1" "$netdir"
+  }
+  """
+
+  @discard_script @prelude <>
+                    @helper <>
+                    @network <>
+                    @discard <>
+                    """
+                    [ -n "$set_dir" ] || exit 1
+                    case "$TUIST_DEVICE" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
+                    discard_device "$TUIST_DEVICE"
+                    rm -rf "$HOME/.tuist/recordings/$TUIST_SESSION"
+                    """
 
   # Unpacks a device `save` stored into the session's set under its own UDID
   # and boots it as a create does. Any failure removes what it unpacked, so
@@ -474,16 +507,35 @@ defmodule Tuist.Sandboxes.Devices do
   # exits `@saved_runtime_gone`. The copy comes in 8 ranges at once: over one
   # connection the same storage took 6 to 148 s for 400 MB, in ranges 2 to
   # 18 s (production, 2026-12-23). Storage that ignores ranges is streamed.
+  # A script outlives the server and the connection that started it, so a
+  # restore sent again waits for the first and answers the device it booted,
+  # which `$restored` marks with the copy it came from, so a device left from
+  # an earlier pause is never taken for it, and whether it got its helper.
   @restore_script @prelude <>
                     @helper <>
                     @network <>
+                    @discard <>
                     """
                     [ -n "$set_dir" ] || exit 1
                     udid="$TUIST_DEVICE"
                     case "$udid" in "" | *[!A-Fa-f0-9-]*) exit 1 ;; esac
+                    restored="$set_dir/$udid/tuist-restored"
+                    running="/tmp/tuist-restore-$TUIST_SESSION.pid"
+                    first="$(cat "$running" 2>/dev/null)"
+                    if [ -n "$first" ]; then
+                      for _ in $(seq #{@restore_wait_seconds}); do kill -0 "$first" 2>/dev/null || break; sleep 1; done
+                      ! kill -0 "$first" 2>/dev/null || { echo "Another restore of the device is still running." >&2; exit 1; }
+                    fi
+                    if [ "$(head -n 1 "$restored" 2>/dev/null)" = "$TUIST_COPY" ] && sim list devices | grep -F "($udid)" | grep -q '(Booted)'; then
+                      printf '%s\n%s\n' "$udid" "$(sed -n 2p "$restored")"
+                      sim list devices available -j
+                      exit
+                    fi
+                    echo $$ > "$running"
                     work="$(mktemp -d /tmp/tuist-restore.XXXXXX)" || exit 1
-                    trap 'status=$?; rm -rf "$work"; if [ "$status" -ne 0 ]; then remove_helper; sim shutdown "$udid" >/dev/null 2>&1; rm -rf "$set_dir/$udid" "$set_dir/$TUIST_SESSION" "$netdir"; fi' EXIT
-                    rm -rf "$set_dir/$udid" "$netdir"
+                    trap 'status=$?; rm -rf "$work" "$running"; if [ "$status" -ne 0 ]; then discard_device "$udid"; rm -rf "$set_dir/$TUIST_SESSION"; fi' EXIT
+                    # What a restore that was killed left behind.
+                    discard_device "$udid"
                     size="$(curl -gfsS --retry 3 -r 0-0 -D - -o /dev/null "$TUIST_DOWNLOAD_URL" | tr -d '\\r' |
                       awk -F/ 'tolower($1) ~ /^content-range:/ { print $2 }')"
                     saved_copy() {
@@ -500,6 +552,7 @@ defmodule Tuist.Sandboxes.Devices do
                     ( set -o pipefail
                       saved_copy | /opt/homebrew/bin/zstd -d -q -c | tar -xf - -C "$set_dir" ) ||
                       { echo "Downloading the saved device failed." >&2; exit 1; }
+                    rm -f "$restored"
                     [ -f "$set_dir/$udid/device.plist" ] || { echo "The saved copy holds no device." >&2; exit 1; }
                     rm -rf "$work"
                     # Its capture, with the switches that say what it records.
@@ -510,7 +563,7 @@ defmodule Tuist.Sandboxes.Devices do
                     runtimes="$(xcrun simctl list runtimes -j)" || exit 1
                     printf '%s' "$runtimes" | /opt/homebrew/bin/jq -e --arg id "$runtime_id" \\
                       'any(.runtimes[]; .isAvailable and .identifier == $id)' >/dev/null || exit #{@saved_runtime_gone}
-                    """ <> @boot_created
+                    """ <> @boot_created <> ~S(printf '%s\n%s\n' "$TUIST_COPY" "$helper" > "$restored") <> "\n"
 
   # Only a device `create_device` made: any in a session's set, and those
   # `$created` lists in the default set, so the image's warm devices stay.
@@ -1856,6 +1909,7 @@ defmodule Tuist.Sandboxes.Devices do
     delete: @delete_script,
     save: @save_script,
     restore: @restore_script,
+    discard: @discard_script,
     boot: @boot_script,
     launch: @launch_script,
     install: @install_script,
@@ -2014,16 +2068,26 @@ defmodule Tuist.Sandboxes.Devices do
   into the session's device set and boots it, as `create/4` does, `helper:`
   included. Returns the device, or `:saved_runtime_gone` when the Mac no
   longer has its iOS version. A failure leaves nothing of it on the Mac.
+  Called again for the same `copy` after its answer was lost, it returns the
+  same device; `copy` names the save, so each pause needs its own.
   """
-  def restore(%Sandbox{} = sandbox, device, session, download_url, opts \\ []) do
+  def restore(%Sandbox{} = sandbox, device, session, download_url, copy, opts \\ []) do
     env =
-      %{"TUIST_DEVICE" => device, "TUIST_DOWNLOAD_URL" => download_url}
+      %{"TUIST_DEVICE" => device, "TUIST_DOWNLOAD_URL" => download_url, "TUIST_COPY" => copy}
       |> with_session(session)
       |> with_helper(opts[:helper])
 
     sandbox
-    |> run(:restore, env, 300 + @create_wait_seconds + @axe_warm_seconds, device)
+    |> run(:restore, env, 300 + @restore_wait_seconds + @create_wait_seconds + @axe_warm_seconds, device)
     |> booted_device(opts[:helper])
+  end
+
+  @doc """
+  Takes the session's `device` off the Mac once it is saved, or what a restore
+  left of it, so that `restore/6` can put it back on the same Mac.
+  """
+  def discard(%Sandbox{} = sandbox, device, session) do
+    with {:ok, _} <- run(sandbox, :discard, with_session(%{"TUIST_DEVICE" => device}, session), 60, device), do: :ok
   end
 
   @doc """

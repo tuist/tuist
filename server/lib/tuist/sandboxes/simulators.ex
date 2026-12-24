@@ -85,6 +85,12 @@ defmodule Tuist.Sandboxes.Simulators do
   # A simulator still `pausing` or `resuming` after this lost its task: the
   # save and the restore each take up to five minutes on the Mac.
   @transition_stuck_seconds 900
+  # A restore shows it is alive this often, and one silent for longer than
+  # `@restore_silent_seconds` lost its server, so another one takes it over.
+  @restore_beat_ms 10_000
+  @restore_silent_seconds 30
+  # A deploy drops the Mac's connection while its script runs on.
+  @restore_resends 2
   # How long an action waits for a paused simulator to be restored. A restore
   # onto the account's running Mac took about 20 s (353 MB: 9 s download, 3 s
   # unpack, 6 s boot, production, 2026-12-22); one that boots a Mac takes
@@ -1698,9 +1704,13 @@ defmodule Tuist.Sandboxes.Simulators do
   emulators, simulators whose create never finished and failed ones once
   their caller had time to read why, with the hosts they leave empty. A paused
   simulator is kept until someone deletes it, however long that is.
-  It also settles a pause or a restore whose task was lost (`settle/1`).
+  It also restarts a restore whose server stopped (`recover_restores/0`) and
+  settles any other pause or restore whose task was lost (`settle/1`).
   """
   def reap do
+    # First, since someone may be waiting for it and the saves take a while.
+    recover_restores()
+
     stuck = DateTime.add(now(), -@stuck_seconds, :second)
 
     reaped =
@@ -1750,6 +1760,40 @@ defmodule Tuist.Sandboxes.Simulators do
     from(s in Simulator, where: s.state in [:pausing, :resuming] and s.updated_at < ^lost)
     |> Repo.all()
     |> Enum.each(&settle/1)
+  end
+
+  # Takes over restores that stopped showing they are alive, such as when a
+  # deploy stopped their server. One that began too long ago is settled
+  # instead, so a restore that keeps crashing does not hold a Mac for good. A
+  # server that predates `restore_id` sends no heartbeat and leaves it null,
+  # so its restores are only settled.
+  defp recover_restores do
+    silent = DateTime.add(now(), -@restore_silent_seconds, :second)
+    lost = DateTime.add(now(), -@transition_stuck_seconds, :second)
+
+    from(s in Simulator, where: s.state == :resuming and not is_nil(s.restore_id) and s.updated_at < ^silent)
+    |> Repo.all()
+    |> Enum.each(fn simulator ->
+      if DateTime.after?(simulator.last_active_at, lost), do: take_over(simulator), else: settle(simulator)
+    end)
+  end
+
+  # Under a new `restore_id`, which ends the old restore should it still run.
+  defp take_over(%Simulator{updated_at: seen} = simulator) do
+    query = from(s in owned_restore(simulator), where: s.updated_at == ^seen, select: s)
+
+    case Repo.update_all(query, set: [restore_id: Ecto.UUID.generate(), updated_at: now()]) do
+      {1, [taken]} ->
+        Logger.warning("sandboxes: restarting an interrupted simulator restore (#{taken.id})",
+          sandbox_id: taken.sandbox_id
+        )
+
+        {:ok, _pid} = Task.Supervisor.start_child(Tasks, fn -> restore(taken) end)
+        :ok
+
+      {0, _} ->
+        :ok
+    end
   end
 
   @doc """
@@ -1961,8 +2005,8 @@ defmodule Tuist.Sandboxes.Simulators do
 
     # A Mac that is gone took the device with it.
     if match?({:ok, _}, moved) and host do
-      case Devices.delete(host, simulator.device_id, simulator.id) do
-        {:ok, _} -> :ok
+      case Devices.discard(host, simulator.device_id, simulator.id) do
+        :ok -> :ok
         {:error, reason} -> Logger.warning("sandboxes: paused simulator's device not deleted", reason: inspect(reason))
       end
 
@@ -1995,7 +2039,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
       %Simulator{state: :paused} = simulator ->
         case resume(simulator) do
-          {:ok, task} -> await_resume(task, max(remaining, 0))
+          {:ok, task} -> await_resume(task, id, deadline)
           # Another caller claimed it first.
           :busy -> wake_until(id, deadline)
           {:error, {:simulator_limit, _limit}} = refused -> refused
@@ -2014,10 +2058,13 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
-  defp await_resume(task, wait_ms) do
-    case Task.yield(task, wait_ms) || Task.ignore(task) do
+  defp await_resume(task, id, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    case Task.yield(task, remaining) || Task.ignore(task) do
       {:ok, result} -> result
-      {:exit, _reason} -> {:error, :internal_error}
+      # Another restore took over, or will (`recover_restores/0`).
+      {:exit, _reason} -> wake_until(id, deadline)
       nil -> {:error, :simulator_resuming}
     end
   end
@@ -2028,7 +2075,7 @@ defmodule Tuist.Sandboxes.Simulators do
   account already runs as many iOS simulators as its limit allows. The
   restore takes a slot on a Mac of the account, or boots one, under the same
   checks and limits as a create, and unpacks
-  the saved device there (`Devices.restore/5`) under its own ID, UDID and
+  the saved device there (`Devices.restore/6`) under its own ID, UDID and
   session. The saved copy is deleted once the device runs again. A failure
   frees the slot and leaves the simulator paused with its saved copy.
   """
@@ -2039,7 +2086,12 @@ defmodule Tuist.Sandboxes.Simulators do
     claimed =
       Repo.transaction(fn ->
         with :ok <- room(simulator.account_id, :ios) do
-          transition(simulator.id, :paused, :resuming, last_active_at: now(), error_code: nil, error_message: nil)
+          transition(simulator.id, :paused, :resuming,
+            restore_id: Ecto.UUID.generate(),
+            last_active_at: now(),
+            error_code: nil,
+            error_message: nil
+          )
         end
       end)
 
@@ -2061,36 +2113,19 @@ defmodule Tuist.Sandboxes.Simulators do
 
   defp restore(%Simulator{} = simulator) do
     account = Repo.get!(Account, simulator.account_id)
+    beat = Task.async(fn -> keep_restore(simulator) end)
 
-    result =
-      with :ok <- platform_enabled(account, :ios),
-           :ok <- allowance(account),
-           {:ok, simulator, _boot_source} <- reserve(account, simulator, capacity_wait_ms: @capacity_wait_ms),
-           # Packed onto a Mac another create or restore of the account is
-           # still booting, it waits for that Mac to run.
-           :ok <- await_restore_host(simulator),
-           host = Repo.get!(Sandbox, simulator.sandbox_id),
-           helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
-           url = Storage.generate_download_url(saved_key(simulator), account, expires_in: 15 * 60),
-           {:ok, device} <- Devices.restore(host, simulator.device_id, simulator.id, url, helper: helper) do
-        hold_host(host)
-
-        {:ok, ready} =
-          transition(simulator.id, :resuming, :ready,
-            paused_at: nil,
-            saved_bytes: nil,
-            last_active_at: now(),
-            helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
-          )
-
-        Events.record(host, "simulator_started")
-        Storage.delete_object(saved_key(simulator), account)
-        {:ok, ready}
+    # Stopped before the row leaves `resuming`, which would read as taken over.
+    placed =
+      try do
+        place_and_restore(account, simulator)
+      after
+        Task.shutdown(beat, :brutal_kill)
       end
 
-    case result do
-      {:ok, _ready} ->
-        result
+    case placed do
+      {:ok, host, simulator, device} ->
+        restored(account, host, simulator, device)
 
       # Trying again does not help, so the row says why to the page, which
       # only polls it.
@@ -2100,13 +2135,103 @@ defmodule Tuist.Sandboxes.Simulators do
             "It stays paused with its apps and data until you delete it."
 
         Logger.warning("sandboxes: simulator not restored (#{simulator.id})", reason: "saved_runtime_gone")
-        unresume(simulator.id, error_code: "invalid_input", error_message: message)
+        unresume(simulator, error_code: "invalid_input", error_message: message)
         {:error, {:invalid_input, message}}
 
-      {:error, reason} ->
+      {:error, reason} = error ->
         Logger.warning("sandboxes: simulator not restored (#{simulator.id})", reason: inspect(reason))
-        unresume(simulator.id)
+        unresume(simulator)
+        error
+    end
+  end
+
+  defp place_and_restore(account, simulator) do
+    simulator = drop_unusable_host(simulator)
+
+    with :ok <- platform_enabled(account, :ios),
+         :ok <- allowance(account),
+         {:ok, simulator, _boot_source} <- reserve(account, simulator, capacity_wait_ms: @capacity_wait_ms),
+         # Packed onto a Mac another create or restore of the account is
+         # still booting, it waits for that Mac to run.
+         :ok <- await_restore_host(simulator),
+         host = Repo.get!(Sandbox, simulator.sandbox_id),
+         helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
+         url = Storage.generate_download_url(saved_key(simulator), account, expires_in: 15 * 60),
+         # Held before the script too: should this server stop, the Mac must
+         # outlast the script until another server takes the restore over.
+         if(host.state == :running, do: hold_host(host)),
+         {:ok, device} <- restore_device(host, simulator, url, helper, @restore_resends) do
+      {:ok, host, simulator, device}
+    end
+  end
+
+  # The script runs on when its Mac's connection drops, and sent again it waits
+  # for the first and answers its device (`Devices.restore/6`).
+  defp restore_device(host, simulator, url, helper, resends) do
+    if not beat(simulator), do: exit({:shutdown, :taken_over})
+
+    copy = to_string(simulator.paused_at)
+
+    case Devices.restore(host, simulator.device_id, simulator.id, url, copy, helper: helper) do
+      {:error, reason} when reason in [:node_disconnected, :not_connected] and resends > 0 ->
+        restore_device(host, simulator, url, helper, resends - 1)
+
+      result ->
         result
+    end
+  end
+
+  defp restored(account, host, simulator, device) do
+    hold_host(host)
+
+    fields = [
+      restore_id: nil,
+      paused_at: nil,
+      saved_bytes: nil,
+      last_active_at: now(),
+      helper_port: if(Map.get(device, :helper), do: simulator.helper_port)
+    ]
+
+    case transition(owned_restore(simulator), :resuming, :ready, fields) do
+      {:ok, ready} ->
+        Events.record(host, "simulator_started")
+        Storage.delete_object(saved_key(simulator), account)
+        {:ok, ready}
+
+      {:error, :stale} ->
+        exit({:shutdown, :taken_over})
+    end
+  end
+
+  # Runs linked beside a restore, and ends it once another one owns the row.
+  defp keep_restore(simulator) do
+    Process.sleep(@restore_beat_ms)
+    if beat(simulator), do: keep_restore(simulator), else: exit({:shutdown, :taken_over})
+  end
+
+  # A database that does not answer is no reason to stop: a restore silent for
+  # too long is taken over, and learns it here once the database is back.
+  defp beat(simulator) do
+    {count, _} = Repo.update_all(owned_restore(simulator), set: [updated_at: now()])
+    count == 1
+  rescue
+    DBConnection.ConnectionError -> true
+  end
+
+  defp owned_restore(%Simulator{id: id, restore_id: nil}),
+    do: from(s in Simulator, where: s.id == ^id and s.state == :resuming and is_nil(s.restore_id))
+
+  defp owned_restore(%Simulator{id: id, restore_id: restore_id}),
+    do: from(s in Simulator, where: s.id == ^id and s.state == :resuming and s.restore_id == ^restore_id)
+
+  # An interrupted restore keeps its Mac only if it runs: the device may be
+  # there already. The server booting a Mac for it stopped with it.
+  defp drop_unusable_host(%Simulator{sandbox_id: nil} = simulator), do: simulator
+
+  defp drop_unusable_host(%Simulator{sandbox_id: host_id} = simulator) do
+    case Repo.get(Sandbox, host_id) do
+      %Sandbox{state: state, delete_requested_at: nil} when state in [:running, :paused] -> simulator
+      _unusable -> detach(simulator)
     end
   end
 
@@ -2121,11 +2246,11 @@ defmodule Tuist.Sandboxes.Simulators do
 
   # Back to `paused` without a Mac. Whatever the restore unpacked on the
   # Mac it removed itself; the Mac goes if this left it empty.
-  defp unresume(id, fields \\ []) do
+  defp unresume(%Simulator{id: id} = simulator, fields \\ []) do
     host_id = Repo.one(from(s in Simulator, where: s.id == ^id, select: s.sandbox_id))
+    fields = [restore_id: nil, sandbox_id: nil, helper_port: nil, view_port: nil] ++ fields
 
-    with {:ok, _paused} <-
-           transition(id, :resuming, :paused, [sandbox_id: nil, helper_port: nil, view_port: nil] ++ fields),
+    with {:ok, _paused} <- transition(owned_restore(simulator), :resuming, :paused, fields),
          %Sandbox{} = host <- host_id && Repo.get(Sandbox, host_id) do
       delete_empty_host(host)
     end
@@ -2180,8 +2305,8 @@ defmodule Tuist.Sandboxes.Simulators do
 
   defp settle(%Simulator{state: :resuming} = simulator) do
     host = simulator.sandbox_id && Repo.get(Sandbox, simulator.sandbox_id)
-    if host && host.state in @host_states, do: Devices.delete(host, simulator.device_id, simulator.id)
-    unresume(simulator.id)
+    if host && host.state in @host_states, do: Devices.discard(host, simulator.device_id, simulator.id)
+    unresume(simulator)
   end
 
   # A warm simulator (no account) gets a host of its own that no account

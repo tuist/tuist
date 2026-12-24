@@ -28,6 +28,10 @@ defmodule Tuist.Sandboxes.Simulator do
     # retention counts from, and the size of its saved copy.
     field :paused_at, :utc_datetime
     field :saved_bytes, :integer
+    # While `resuming`: the restore that owns the row. It alone may finish it,
+    # and moves `updated_at` as its heartbeat
+    # (`Tuist.Sandboxes.Simulators.recover_restores/0`).
+    field :restore_id, Ecto.UUID
     # `Tuist.Sandboxes.Query.error/1`'s code and message, once `failed`.
     field :error_code, :string
     field :error_message, :string
