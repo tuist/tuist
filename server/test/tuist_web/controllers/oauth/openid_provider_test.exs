@@ -346,7 +346,7 @@ defmodule TuistWeb.Oauth.OpenidProviderTest do
       assert Accounts.get_account_by_handle(user.account.name) == nil
     end
 
-    test "creates organizations only with account:organizations:write", %{conn: conn, user: user} do
+    test "creates organizations only with account:organizations:write", %{conn: conn} do
       tokens = sign_in(conn, authorize_params(%{"scope" => "openid profile email"}))
 
       assert build_conn()
