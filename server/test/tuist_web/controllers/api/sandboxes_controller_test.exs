@@ -2314,7 +2314,6 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       stub(Nodes, :call, fn _node, _op, _args, _opts -> {:error, :not_connected} end)
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       command = Ecto.UUID.generate()
 
       for {kind, method, path, body} <- [
@@ -3571,10 +3570,10 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       before = DateTime.truncate(DateTime.utc_now(), :second)
 
       # Who took, booted and deleted a snapshot is logged: no row stores it.
-      for module <- [Sandboxes, Tuist.Sandboxes.Query] do
-        Logger.put_module_level(module, :info)
-        on_exit(fn -> Logger.delete_module_level(module) end)
-      end
+      # Sandboxes' level stays set: concurrent tests capture its log lines.
+      Logger.put_module_level(Sandboxes, :info)
+      Logger.put_module_level(Tuist.Sandboxes.Query, :info)
+      on_exit(fn -> Logger.delete_module_level(Tuist.Sandboxes.Query) end)
 
       log =
         capture_log([level: :info], fn ->

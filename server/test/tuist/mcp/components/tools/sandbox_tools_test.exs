@@ -1197,7 +1197,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       sandbox: %Sandbox{id: id}
     } do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       command_id = Ecto.UUID.generate()
       now = DateTime.utc_now(:second)
 

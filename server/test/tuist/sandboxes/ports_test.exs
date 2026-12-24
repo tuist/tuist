@@ -327,7 +327,6 @@ defmodule Tuist.Sandboxes.PortsTest do
   test "token use, visibility changes and rotations are logged with who did them, never the token", %{user: user} do
     sandbox = SandboxesFixtures.sandbox_fixture(account: user.account)
     Logger.put_module_level(Sandboxes, :info)
-    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
     log =
       capture_log([level: :info], fn ->
@@ -364,7 +363,6 @@ defmodule Tuist.Sandboxes.PortsTest do
     end
 
     Logger.put_module_level(Sandboxes, :info)
-    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
     log = capture_log([level: :info], fn -> assert {:ok, _} = Ports.validate_access(port.id, legacy.("u#{user.id}")) end)
     assert log =~ "HTTPS port 3000 legacy access token use"

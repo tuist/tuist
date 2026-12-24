@@ -129,7 +129,6 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
     refute_received :guest_reached
     workspace = workspace(account)
     Logger.put_module_level(Sandboxes, :info)
-    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
     log =
       capture_log([level: :info], fn ->
