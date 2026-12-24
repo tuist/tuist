@@ -692,7 +692,8 @@ pub fn artifact_storage_id_in<'a>(
     std::str::from_utf8(output).expect("hexadecimal digest is valid UTF-8")
 }
 
-fn artifact_storage_digest(
+/// The digest [`artifact_storage_id`] renders as hexadecimal.
+pub fn artifact_storage_digest(
     producer: ArtifactProducer,
     tenant_id: &str,
     namespace_id: &str,
@@ -757,6 +758,32 @@ pub fn action_cache_blob_ref_key(blob_artifact_id: &str, entry_artifact_id: &str
 /// eviction cascade to find the entries an evicted blob strands.
 pub fn action_cache_blob_ref_prefix(blob_artifact_id: &str) -> String {
     format!("{ACTION_CACHE_BLOB_REF_PREFIX}{blob_artifact_id}\0")
+}
+
+/// Markers for action-cache entries the eviction cascade kept for on-demand
+/// backfill (written in another region, blob evicted here). Two rows per
+/// entry in the `key_value` CF, for the same rollback reason as
+/// [`ACTION_CACHE_BLOB_REF_PREFIX`]: `ac_kept/at/{kept_at_ms:020}/{entry}`
+/// orders them by when they were first kept, so the expiry sweep reads only
+/// the expired ones, and `ac_kept/entry/{entry}` holds `kept_at_ms` so a
+/// delete path can find the timed row from the entry alone.
+pub const ACTION_CACHE_KEPT_AT_PREFIX: &str = "ac_kept/at/";
+pub const ACTION_CACHE_KEPT_ENTRY_PREFIX: &str = "ac_kept/entry/";
+
+pub fn action_cache_kept_at_key(kept_at_ms: u64, entry_artifact_id: &str) -> String {
+    format!("{ACTION_CACHE_KEPT_AT_PREFIX}{kept_at_ms:020}/{entry_artifact_id}")
+}
+
+/// Inverse of [`action_cache_kept_at_key`]: `(kept_at_ms, entry_artifact_id)`.
+pub fn decode_action_cache_kept_at_key(key: &[u8]) -> Option<(u64, &str)> {
+    let rest = key.strip_prefix(ACTION_CACHE_KEPT_AT_PREFIX.as_bytes())?;
+    let rest = std::str::from_utf8(rest).ok()?;
+    let (kept_at, entry) = rest.split_once('/')?;
+    Some((kept_at.parse().ok()?, entry))
+}
+
+pub fn action_cache_kept_entry_key(entry_artifact_id: &str) -> String {
+    format!("{ACTION_CACHE_KEPT_ENTRY_PREFIX}{entry_artifact_id}")
 }
 
 /// Reverse index from a physical CAS chunk to the chunked-blob recipes that
@@ -1447,6 +1474,8 @@ mod tests {
             BACKFILL_IDX_PREFIX,
             BACKFILL_META_PREFIX,
             BACKFILL_WM_PREFIX,
+            ACTION_CACHE_KEPT_AT_PREFIX,
+            ACTION_CACHE_KEPT_ENTRY_PREFIX,
         ] {
             assert!(!hex_id.starts_with(prefix));
             assert!(!prefix.starts_with(ACTION_CACHE_BLOB_REF_PREFIX));

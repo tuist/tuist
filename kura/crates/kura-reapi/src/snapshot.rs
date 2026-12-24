@@ -164,7 +164,8 @@ pub(super) const SNAPSHOT_COMPACT_MIN_GARBAGE: usize = 1024;
 /// from the store. Client publication orders blobs before the entry, but peer
 /// replication and backfill may deliver an entry before its blobs — a young
 /// entry with missing blobs is more likely mid-sync than stranded.
-pub(super) const SNAPSHOT_CASCADE_GRACE_MS: u64 = 60 * 60 * 1000;
+pub(super) const SNAPSHOT_CASCADE_GRACE_MS: u64 =
+    crate::constants::ACTION_CACHE_MISSING_BLOB_GRACE_MS;
 
 pub(super) fn snapshot_action_hash() -> &'static str {
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();

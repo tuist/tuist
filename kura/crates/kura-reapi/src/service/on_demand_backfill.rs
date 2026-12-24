@@ -91,7 +91,9 @@ impl OnDemandBackfill {
         entry: &ArtifactManifest,
         module_lookup: bool,
     ) -> MissingBlob {
+        let metrics = &app.metrics;
         if !module_lookup || !app.config.action_cache_on_demand_backfill_enabled {
+            metrics.record_action_cache_on_demand_backfill("not_module_lookup");
             return MissingBlob::Delete;
         }
         let Some(origin) = entry
@@ -99,9 +101,11 @@ impl OnDemandBackfill {
             .as_deref()
             .filter(|origin| !origin.is_empty() && *origin != app.config.region)
         else {
+            metrics.record_action_cache_on_demand_backfill("local_origin");
             return MissingBlob::Delete;
         };
         if remote_peers(app, origin).is_empty() {
+            metrics.record_action_cache_on_demand_backfill("no_remote_region");
             return MissingBlob::Delete;
         }
         {
@@ -111,16 +115,20 @@ impl OnDemandBackfill {
                 .failed
                 .retain(|_, failed_at| now.duration_since(*failed_at) < BACKFILL_FAILURE_TTL);
             if state.failed.contains_key(&entry.artifact_id) {
+                metrics.record_action_cache_on_demand_backfill("recently_failed");
                 return MissingBlob::Delete;
             }
             if state.pending.contains(&entry.artifact_id) {
+                metrics.record_action_cache_on_demand_backfill("already_pending");
                 return MissingBlob::Pending;
             }
             if state.pending.len() >= BACKFILL_PENDING_CAPACITY {
+                metrics.record_action_cache_on_demand_backfill("queue_full");
                 return MissingBlob::Pending;
             }
             state.pending.insert(entry.artifact_id.clone());
         }
+        metrics.record_action_cache_on_demand_backfill("queued");
         let queue = Arc::clone(self);
         let app = app.clone();
         let entry = entry.clone();
@@ -144,13 +152,22 @@ impl OnDemandBackfill {
         let mut state = self.state.lock().expect("on-demand backfill state lock");
         state.pending.remove(&entry.artifact_id);
         match backfilled {
-            Ok(blobs) => tracing::info!(
-                namespace_id = entry.namespace_id,
-                key = entry.key,
-                blobs,
-                "backfilled an action-cache entry with blobs from another region"
-            ),
+            Ok(blobs) => {
+                drop(state);
+                app.metrics
+                    .record_action_cache_on_demand_backfill("backfilled");
+                if let Err(error) = app.store.clear_action_cache_kept(&entry.artifact_id) {
+                    tracing::warn!("failed to clear a backfilled entry's kept mark: {error}");
+                }
+                tracing::info!(
+                    namespace_id = entry.namespace_id,
+                    key = entry.key,
+                    blobs,
+                    "backfilled an action-cache entry with blobs from another region"
+                )
+            }
             Err(reason) => {
+                app.metrics.record_action_cache_on_demand_backfill("failed");
                 state
                     .failed
                     .insert(entry.artifact_id.clone(), Instant::now());

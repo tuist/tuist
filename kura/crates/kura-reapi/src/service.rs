@@ -51,9 +51,9 @@ use crate::{
     artifact::{manifest::ArtifactManifest, producer::ArtifactProducer},
     auth::{AccessDecision, RequestContext},
     constants::{
-        MAX_INLINE_REPLICATION_BODY_BYTES, MAX_MODULE_TOTAL_BYTES,
-        RESPONSE_STREAM_SEND_BUFFER_BYTES, encoded_response_stream_chunk_bytes,
-        response_stream_chunk_bytes,
+        ACTION_RESULT_CONTENT_TYPE, MAX_INLINE_REPLICATION_BODY_BYTES, MAX_MODULE_TOTAL_BYTES,
+        NON_MODULE_ACTION_RESULT_CONTENT_TYPE, RESPONSE_STREAM_SEND_BUFFER_BYTES,
+        encoded_response_stream_chunk_bytes, response_stream_chunk_bytes,
     },
     file_cache::{FOREGROUND_FILE_CACHE_DROP_INTERVAL_BYTES, FileCachePolicy},
     io::{PersistentFile, is_fd_pool_exhausted_error, run_blocking_file_operation},
@@ -2543,6 +2543,11 @@ impl ActionCache for ReapiService {
             action_result.encoded_len(),
             "action result response",
         )?;
+        let content_type = if reapi_usage_artifact_kind(&metadata) == "module" {
+            ACTION_RESULT_CONTENT_TYPE
+        } else {
+            NON_MODULE_ACTION_RESULT_CONTENT_TYPE
+        };
         let (manifest, applied) = self
             .state
             .store
@@ -2550,7 +2555,7 @@ impl ActionCache for ReapiService {
                 ArtifactProducer::Reapi,
                 namespace_id,
                 &key,
-                "application/x-protobuf",
+                content_type,
                 &bytes,
                 branch.as_deref(),
                 trunk.as_deref(),
@@ -8360,6 +8365,39 @@ mod tests {
 
         let backfilled_action = [0x44u8; 32];
         let backfilled_key = write_entry(backfilled_action, blob7(kept_blob)).await;
+        while !local
+            .state
+            .store
+            .backfill_chunk_recipe_refs_step()
+            .expect("recipe backfill should run")
+            .complete
+        {}
+        // The entry's blob is missing here, so it is marked as kept, as the
+        // eviction cascade marks it when the blob is evicted.
+        local.state.store.restart_kept_migration();
+        assert!(
+            local
+                .state
+                .store
+                .migrate_unmarked_kept_action_cache_entries_step(crate::utils::now_ms())
+                .expect("kept-mark migration should run")
+                .is_none()
+        );
+        let backfilled_id = local
+            .state
+            .store
+            .manifest_for_key(ArtifactProducer::Reapi, "ios", &backfilled_key)
+            .expect("manifest read")
+            .expect("entry exists")
+            .artifact_id;
+        let kept_since = |id: &str| {
+            local
+                .state
+                .store
+                .action_cache_kept_since(id)
+                .expect("kept mark read")
+        };
+        assert!(kept_since(&backfilled_id).is_some());
 
         let status = service
             .get_action_result(get(backfilled_action))
@@ -8382,6 +8420,23 @@ mod tests {
             .get_action_result(get(backfilled_action))
             .await
             .expect("the backfilled entry serves");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while kept_since(&backfilled_id).is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "a backfill clears the entry's kept mark"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let rendered = local.state.metrics.render();
+        for line in [
+            "kura_action_cache_on_demand_backfill_total_total{outcome=\"not_module_lookup\"} 1",
+            "kura_action_cache_on_demand_backfill_total_total{outcome=\"queued\"} 1",
+            "kura_action_cache_on_demand_backfill_total_total{outcome=\"backfilled\"} 1",
+            "kura_action_cache_kept_resolved_total_total{outcome=\"backfilled\"} 1",
+        ] {
+            assert!(rendered.contains(line), "missing {line}");
+        }
 
         // Chunked outputs: us-east holds each blob as a recipe and its chunks.
         // A new recipe reuses chunks first uploaded long ago, which the region
@@ -14253,6 +14308,64 @@ mod tests {
         // One batch read of two blobs is one request carrying both blobs' bytes.
         assert_eq!(download.bytes, total_bytes);
         assert_eq!(download.request_count, 1);
+    }
+
+    // Eviction in other regions reads the content type to tell a module entry,
+    // which their module lookups backfill, from any other client's. The literals
+    // are what stored entries and peers on other releases carry.
+    #[tokio::test]
+    async fn update_action_result_records_whether_the_module_hint_was_sent() {
+        let context = test_context(|_| {}).await;
+        let service = ReapiService {
+            snapshot_cache: Default::default(),
+            splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
+            state: context.state.clone(),
+        };
+        for (hint, expected) in [
+            (Some("module"), "application/x-protobuf"),
+            (Some("unrecognized"), "application/x-protobuf; kind=reapi"),
+            (None, "application/x-protobuf; kind=reapi"),
+        ] {
+            let action = format!("hint-{hint:?}");
+            let action_digest = reapi::Digest {
+                hash: hex::encode(Sha256::digest(action.as_bytes())),
+                size_bytes: action.len() as i64,
+            };
+            let mut update = Request::new(reapi::UpdateActionResultRequest {
+                instance_name: "ios".into(),
+                action_digest: Some(action_digest.clone()),
+                action_result: Some(reapi::ActionResult {
+                    exit_code: 3,
+                    ..Default::default()
+                }),
+                digest_function: reapi::digest_function::Value::Sha256 as i32,
+                ..Default::default()
+            });
+            if let Some(hint) = hint {
+                update
+                    .metadata_mut()
+                    .insert("x-tuist-artifact-kind", hint.parse().unwrap());
+            }
+            add_direct_write_admission(
+                &context.state,
+                &mut update,
+                ACTION_CACHE_UPDATE_DECODE_COPIES,
+            );
+            service
+                .update_action_result(update)
+                .await
+                .expect("update action result should succeed");
+            let key =
+                action_cache_key(&digest_key(&action_digest).expect("digest key should build"));
+            let manifest = context
+                .state
+                .store
+                .manifest_for_key(ArtifactProducer::Reapi, "ios", &key)
+                .expect("manifest lookup should succeed")
+                .expect("the publish should store the entry");
+            assert_eq!(manifest.content_type, expected, "hint {hint:?}");
+        }
     }
 
     // A byte-identical re-publish inside the damping window stores nothing,

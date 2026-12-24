@@ -13,8 +13,9 @@ use std::{
 use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use rocksdb::{
-    BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB, IteratorMode, Options,
-    ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
+    BlockBasedIndexType, BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB,
+    IteratorMode, LruCacheOptions, Options, ReadOptions, WriteBatch, WriteBufferManager,
+    WriteOptions,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -26,7 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     action_cache_cascade::{self, EntryRead, Memo, RowStep},
-    action_cache_refs::referenced_blob_keys,
+    action_cache_refs::{is_bazel_action_result, referenced_blob_keys},
     action_cache_removals::{
         ACTION_CACHE_REMOVAL_LOG_MAX, ActionCacheRemoval, ActionCacheRemovalLog,
         ActionCacheRemovals,
@@ -39,22 +40,23 @@ use crate::{
     commit_threads::CommitThreads,
     config::Config,
     constants::{
+        ACTION_CACHE_KEPT_MIN_FREE_BYTES, ACTION_CACHE_MISSING_BLOB_GRACE_MS,
         ACTION_CACHE_TRUNK_SCAN_FACTOR, BACKFILL_APPLY_GROUP_RECORDS,
         BACKFILL_INDEX_BUILD_CHUNK_ROWS, BACKFILL_SEQ_STAMP_SLACK_SEQS,
         CAS_CAPACITY_DEFAULT_DISK_PERCENT, CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS,
         DESIRED_NEW_SEGMENTS, DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES,
         MAX_PEER_PAGE_ITEMS, MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES,
-        REAPI_ACTION_CACHE_REFRESH_DAMPING_MS, ROCKSDB_BYTES_PER_SYNC,
-        ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX, ROCKSDB_CF_KEY_VALUE,
-        ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS, ROCKSDB_CF_NAMESPACE_ARTIFACTS,
-        ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX, ROCKSDB_CF_SEGMENT_ARTIFACTS,
-        ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX, ROCKSDB_HARD_PENDING_COMPACTION_BYTES,
-        ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER, ROCKSDB_LEVEL0_STOP_TRIGGER,
-        ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS, ROCKSDB_RECYCLE_LOG_FILE_NUM,
-        ROCKSDB_SOFT_PENDING_COMPACTION_BYTES, ROCKSDB_WAL_BYTES_PER_SYNC,
-        SEGMENT_EVICTION_CANDIDATE_RUN, SEGMENT_EVICTION_MAX_BATCH_BYTES,
-        SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN, SEGMENT_RETIREMENT_HANDOFF_BACKLOG,
-        SYNC_FEED_TRIM_BATCH_ROWS,
+        NON_MODULE_ACTION_RESULT_CONTENT_TYPE, REAPI_ACTION_CACHE_REFRESH_DAMPING_MS,
+        ROCKSDB_BYTES_PER_SYNC, ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX,
+        ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS,
+        ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX,
+        ROCKSDB_CF_SEGMENT_ARTIFACTS, ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX,
+        ROCKSDB_HARD_PENDING_COMPACTION_BYTES, ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER,
+        ROCKSDB_LEVEL0_STOP_TRIGGER, ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS,
+        ROCKSDB_RECYCLE_LOG_FILE_NUM, ROCKSDB_SOFT_PENDING_COMPACTION_BYTES,
+        ROCKSDB_WAL_BYTES_PER_SYNC, SEGMENT_EVICTION_CANDIDATE_RUN,
+        SEGMENT_EVICTION_MAX_BATCH_BYTES, SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN,
+        SEGMENT_RETIREMENT_HANDOFF_BACKLOG, SYNC_FEED_TRIM_BATCH_ROWS,
     },
     failpoints::{FailpointName, FailpointSet},
     file_cache::{
@@ -81,16 +83,18 @@ use crate::{
     },
     usage::UsageRollup,
     utils::{
-        ACTION_CACHE_BLOB_REF_PREFIX, BACKFILL_IDX_PREFIX, BACKFILL_WM_PREFIX, BackfillIndexRow,
-        BackfillRecordKind, CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
+        ACTION_CACHE_BLOB_REF_PREFIX, ACTION_CACHE_KEPT_AT_PREFIX, ACTION_CACHE_KEPT_ENTRY_PREFIX,
+        BACKFILL_IDX_PREFIX, BACKFILL_WM_PREFIX, BackfillIndexRow, BackfillRecordKind,
+        CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
         action_cache_blob_ref_key, action_cache_blob_ref_prefix, action_cache_index_key,
-        action_cache_index_key_branch, action_cache_index_prefix, action_cache_manifest_hash,
-        artifact_storage_id, artifact_storage_id_in, backfill_cursor, backfill_index_key,
-        backfill_index_prefix_upper_bound, backfill_index_value, backfill_meta_key,
-        backfill_wm_key, backfill_wm_prefix_upper_bound, chunk_recipe_ref_key,
-        chunk_recipe_ref_prefix, decode_backfill_index_row, decode_backfill_watermark_value,
-        drop_staging_cache_range, encode_backfill_watermark_value, module_key,
-        namespace_artifact_index_key, now_ms, segment_artifact_index_key,
+        action_cache_index_key_branch, action_cache_index_prefix, action_cache_kept_at_key,
+        action_cache_kept_entry_key, action_cache_key, action_cache_manifest_hash,
+        artifact_storage_digest, artifact_storage_id, artifact_storage_id_in, backfill_cursor,
+        backfill_index_key, backfill_index_prefix_upper_bound, backfill_index_value,
+        backfill_meta_key, backfill_wm_key, backfill_wm_prefix_upper_bound, chunk_recipe_ref_key,
+        chunk_recipe_ref_prefix, decode_action_cache_kept_at_key, decode_backfill_index_row,
+        decode_backfill_watermark_value, drop_staging_cache_range, encode_backfill_watermark_value,
+        module_key, namespace_artifact_index_key, now_ms, segment_artifact_index_key,
         segment_artifact_index_prefix, segment_path, temp_file_path, try_path_size_bytes,
     },
 };
@@ -218,9 +222,9 @@ pub struct Store {
     /// after the clean-shutdown stamp.
     segment_reclamation_quiesced: AtomicBool,
     disk_pressure_reclamation: Mutex<PressureReclamation>,
-    /// Read-held by each reverse-reference backfill step and backfill index
-    /// build chunk while it writes; shutdown takes it for writing to wait for
-    /// the ones in flight.
+    /// Read-held by each reverse-reference backfill step, backfill index
+    /// build chunk and kept-entry batch (migration, sweep) while it
+    /// writes; shutdown takes it for writing to wait for the ones in flight.
     background_batches: RwLock<()>,
     deferred_capacity_retirements: StdMutex<VecDeque<PressureRetirement>>,
     segment_pins: StdMutex<HashMap<String, Arc<SegmentPin>>>,
@@ -368,6 +372,8 @@ pub struct Store {
     // write/delete paths runs regardless, so the map is live for entries
     // written after start.
     action_cache_blob_refs_ready: AtomicBool,
+    /// Present while the kept-entry migration has work left.
+    held_blobs: ArcSwapOption<HeldBlobs>,
     // Whether the backfill per-entry index covers the pre-existing dataset
     // (`backfill/meta/build_complete` present and not invalidated by the
     // rollback-window staleness check at open). Write-path maintenance runs
@@ -1414,6 +1420,9 @@ struct CascadeProgress {
     /// once per referenced blob in the segment, quadratic in its fanout
     /// (`laws/CascadeLaws.lean` proves the bound and the unchanged outcome).
     kept: HashSet<String>,
+    /// Segment-wide count of entries this eviction marked as kept for the
+    /// first time (`ac_kept/` rows), for `kura_action_cache_cascade_kept_total`.
+    kept_total: usize,
     seen_recipes: HashSet<String>,
     pending_entries: Vec<String>,
     pending_namespaces: HashSet<String>,
@@ -1426,6 +1435,182 @@ struct CascadeProgress {
     /// Read-ahead candidates are dropped at any commit, so nothing is staged
     /// from a read older than the latest landed chunk.
     commits: usize,
+}
+
+const CHUNK_RECIPE_REFS_MARKER: &str = "chunk_recipe_refs/backfilled_v1";
+const KEPT_MIGRATION_DONE: &str = "ac_kept/migration/done";
+const KEPT_MIGRATION_CURSOR_PREFIX: &str = "ac_kept/migration/cursor/";
+/// The migration walks these slices of the artifact id space side by side, each
+/// with its own cursor. Ids are hashes, so the slices are equally long.
+const KEPT_MIGRATION_LANES: [&str; 8] = ["", "2", "4", "6", "8", "a", "c", "e"];
+/// Bounds of what one lane collects per batch: entries with a missing blob,
+/// their references, and manifests walked. A larger batch reads fewer filter
+/// bytes per entry but holds more memory. Unit tests use tiny ones, so a
+/// handful of entries spans batches and commits.
+const KEPT_MIGRATION_LANE_ENTRIES: usize = if cfg!(test) { 1 } else { 8_192 };
+const KEPT_MIGRATION_LANE_MANIFESTS: usize = 1 << 17;
+/// Entries marked or deleted per commit.
+const KEPT_MIGRATION_COMMIT_ENTRIES: usize = if cfg!(test) { 1 } else { 512 };
+
+/// What one lane of [`Store::migrate_unmarked_kept_action_cache_entries_step`]
+/// collected.
+#[derive(Default)]
+struct KeptLaneBatch {
+    /// In artifact id order.
+    candidates: Vec<KeptCandidate>,
+    /// Every blob its Bazel candidates reference.
+    blobs: Vec<KeptCandidateBlob>,
+    last_scanned: Vec<u8>,
+    complete: bool,
+}
+
+/// An action-cache entry another region wrote with a blob missing here. It
+/// holds what the entry's rows are keyed by, so a delete reads nothing.
+struct KeptCandidate {
+    entry_id: [u8; 32],
+    version_ms: u64,
+    namespace_id: Arc<str>,
+    branch: Option<Arc<str>>,
+    /// Set for a Bazel entry.
+    bazel_action: Option<[u8; 32]>,
+    kept_mark: bool,
+}
+
+struct KeptCandidateBlob {
+    blob_id: [u8; 32],
+    candidate: u32,
+    missing: bool,
+    /// Missing, and without the reverse row a blob in transit has.
+    evicted: bool,
+}
+
+impl KeptCandidate {
+    /// The parts of its manifest that key the entry's rows.
+    fn manifest(&self, action_hash: &[u8; 32]) -> ArtifactManifest {
+        ArtifactManifest {
+            artifact_id: hex::encode(self.entry_id),
+            producer: ArtifactProducer::Reapi,
+            namespace_id: self.namespace_id.to_string(),
+            key: action_cache_key(&hex::encode(action_hash)),
+            content_type: String::new(),
+            inline: true,
+            blob_path: None,
+            segment_id: None,
+            segment_offset: None,
+            size: 0,
+            version_ms: self.version_ms,
+            created_at_ms: self.version_ms,
+            branch: self.branch.as_deref().map(str::to_owned),
+            origin_region: None,
+            content_sha256: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct KeptLaneCommit {
+    marked: usize,
+    deleted: usize,
+    /// Shutdown stopped it before its last chunk.
+    interrupted: bool,
+}
+
+/// The cursor of a lane that reached its end.
+const KEPT_MIGRATION_LANE_DONE: &[u8] = b"done";
+
+fn kept_migration_cursor_key(lane: usize) -> String {
+    format!("{KEPT_MIGRATION_CURSOR_PREFIX}{lane}")
+}
+
+/// Runs `work` on every item, on a thread per CPU up to one per item, and
+/// returns the results in order. The threads mostly wait for the disk.
+fn in_kept_lanes<I: Send, T: Send>(
+    items: Vec<I>,
+    work: impl Fn(I) -> Result<T, String> + Sync,
+) -> Result<Vec<T>, String> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |cpus| cpus.get())
+        .min(items.len());
+    let queue = StdMutex::new(items.into_iter().enumerate());
+    let next = || queue.lock().expect("kept lane queue poisoned").next();
+    let mut done = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    std::iter::from_fn(next)
+                        .map(|(index, item)| Ok((index, work(item)?)))
+                        .collect::<Result<Vec<_>, String>>()
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|lane| lane.join().expect("kept migration lane panicked"))
+            .collect::<Result<Vec<_>, String>>()
+    })?
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    done.sort_unstable_by_key(|(index, _)| *index);
+    Ok(done.into_iter().map(|(_, result)| result).collect())
+}
+
+/// A Bloom filter over the ids of the blobs and recipes this node holds, so the
+/// kept-entry migration can tell that a blob is missing without a lookup in
+/// RocksDB. It exists from before the store takes writes until the migration
+/// completes, and every write adds its id before it commits. An id it lacks is
+/// therefore missing for certain. An id it has may have been evicted since, or
+/// collide: at 4 million blobs 1 in 1,000 does, at 10 million 1 in 25.
+/// Action-cache entries written meanwhile are in it too: this binary marks the
+/// ones it keeps, so the migration leaves them alone.
+struct HeldBlobs {
+    words: Vec<AtomicU64>,
+    /// Set once the blobs stored before this process started are in.
+    filled: AtomicBool,
+}
+
+impl HeldBlobs {
+    const WORDS: usize = if cfg!(test) { 1 << 10 } else { 1 << 20 };
+
+    fn new() -> Self {
+        Self {
+            words: std::iter::repeat_with(AtomicU64::default)
+                .take(Self::WORDS)
+                .collect(),
+            filled: AtomicBool::new(false),
+        }
+    }
+
+    /// Ids are SHA-256 digests, so their own bytes serve as the hashes.
+    fn bits(id: &[u8; 32]) -> impl Iterator<Item = (usize, u64)> {
+        id.as_chunks::<4>().0[..6].iter().map(|bytes| {
+            let hash = u32::from_le_bytes(*bytes) as usize;
+            ((hash >> 6) % Self::WORDS, 1 << (hash % 64))
+        })
+    }
+
+    fn insert(&self, id: &[u8; 32]) {
+        for (word, bit) in Self::bits(id) {
+            self.words[word].fetch_or(bit, Ordering::Relaxed);
+        }
+    }
+
+    fn may_hold(&self, id: &[u8; 32]) -> bool {
+        Self::bits(id).all(|(word, bit)| self.words[word].load(Ordering::Relaxed) & bit != 0)
+    }
+}
+
+/// What one kept-entry sweep did; see
+/// [`Store::sweep_kept_action_cache_entries`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct KeptActionCacheSweep {
+    pub expired: usize,
+    pub republished: usize,
+    pub restored: usize,
+    pub missing: usize,
+    /// The pass stopped early because free disk space fell below
+    /// [`ACTION_CACHE_KEPT_MIN_FREE_BYTES`]; the next pass carries on.
+    pub deferred_low_space: bool,
 }
 
 /// What staging one evicted blob needs. The reference flags only decide
@@ -1464,7 +1649,7 @@ impl Store {
         memory: MemoryController,
     ) -> Result<Self, String> {
         let rebuild_started = std::time::Instant::now();
-        let rocksdb_block_cache = Cache::new_lru_cache(config.rocksdb_block_cache_bytes);
+        let rocksdb_block_cache = rocksdb_block_cache(config.rocksdb_block_cache_bytes);
         // Deliberately NOT `new_write_buffer_manager_with_cache`: charging
         // memtable growth to the block cache made the two budgets one, so a
         // write burst evicted the read cache that the eviction scan itself
@@ -1735,6 +1920,7 @@ impl Store {
             action_cache_eviction_cascade_enabled: config.action_cache_eviction_cascade_enabled,
             action_cache_on_demand_backfill_enabled: config.action_cache_on_demand_backfill_enabled,
             action_cache_blob_refs_ready: AtomicBool::new(false),
+            held_blobs: ArcSwapOption::const_empty(),
             backfill_index_built: AtomicBool::new(false),
             region: config.region.clone(),
             newest_listed_version_ms: AtomicU64::new(0),
@@ -1756,6 +1942,9 @@ impl Store {
         store.replace_segment_state_snapshot(segment_state);
         store.rederive_active_segment_max_version()?;
         store.init_backfill_index_state()?;
+        if !store.kept_migration_done()? {
+            store.held_blobs.store(Some(Arc::new(HeldBlobs::new())));
+        }
         store.sweep_legacy_outbox()?;
         // Hydrate the analytics outbox entry counter once at open. From
         // here on every append/delete keeps it precise; the producer
@@ -2410,6 +2599,7 @@ impl Store {
             );
         }
         if let Some(segment_id) = &manifest.segment_id {
+            self.note_held_artifact(artifact_id);
             batch.put_cf(
                 self.cf(ROCKSDB_CF_SEGMENT_ARTIFACTS),
                 segment_artifact_index_key(segment_id, artifact_id).as_bytes(),
@@ -3972,6 +4162,7 @@ impl Store {
                     &previous_bytes,
                 );
             }
+            self.note_held_artifact(&artifact_id);
             self.stage_action_cache_blob_refs_put(
                 batch,
                 &manifest.namespace_id,
@@ -5041,7 +5232,8 @@ impl Store {
 
     /// Stops segment eviction and background batches for shutdown and waits,
     /// up to `budget`, for the eviction chunk, reverse-reference backfill
-    /// steps and index build chunk in flight to commit, so the clean-shutdown
+    /// steps, index build chunk and kept-entry batch in flight to commit, so
+    /// the clean-shutdown
     /// stamp stays the store's last write: a write after it reads as an
     /// index-unaware binary at the next boot and rebuilds the backfill index.
     ///
@@ -5050,7 +5242,7 @@ impl Store {
     /// whose sweep evicts blob by blob) starts without them. Past that the
     /// eviction stops at its next page or chunk; a segment left partly
     /// evicted is already out of the ring and the next boot's orphan sweep
-    /// finishes it. Returns whether eviction stopped in time.
+    /// finishes it. Returns whether both stopped in time.
     pub async fn quiesce_segment_reclamation(&self, budget: Duration) -> bool {
         let now = tokio::time::Instant::now();
         let (finish_by, deadline) = (now + budget / 2, now + budget);
@@ -5090,6 +5282,12 @@ impl Store {
         })
         .await
         .is_ok()
+    }
+
+    /// Whether shutdown stopped background reclamation; see
+    /// [`Self::quiesce_segment_reclamation`].
+    pub fn segment_reclamation_quiesced(&self) -> bool {
+        self.segment_reclamation_quiesced.load(Ordering::Acquire)
     }
 
     /// Admits one background batch, or `None` once shutdown quiesced them. The
@@ -6054,6 +6252,9 @@ impl Store {
         if saw_entries {
             self.commit_eviction_chunk(batch, &mut removed_artifact_ids, &mut cascade)
                 .await?;
+            self.io
+                .metrics()
+                .record_action_cache_cascade_kept(cascade.kept_total as u64);
             if cascade.total > 0 {
                 self.io
                     .metrics()
@@ -6300,11 +6501,11 @@ impl Store {
                     {
                         EntryRead::NotActionCache
                     }
-                    // Another region wrote this entry and may still hold the
-                    // blob: its clients keep it alive there, never here, and
-                    // its warmer sees it present and never re-uploads. The
-                    // read-time gate pulls the blob back from that region or
-                    // deletes the entry.
+                    // Another region wrote this entry, a module lookup may ask
+                    // for it, and that region may still hold the blob: its
+                    // clients keep it alive there, never here, and its warmer
+                    // sees it present and never re-uploads. The read-time gate
+                    // pulls the blob back from that region or deletes the entry.
                     Some(manifest) if self.backfills_on_demand(manifest) => EntryRead::OtherRegion,
                     Some(_) if entry_bytes.is_none() => EntryRead::LocalWithoutBytes,
                     Some(_) => EntryRead::Local,
@@ -6312,6 +6513,15 @@ impl Store {
                 match action_cache_cascade::step(read) {
                     RowStep::RowOnly => continue,
                     RowStep::Keep => {
+                        let version_ms = entry_manifest.as_ref().map_or(0, manifest_version_ms);
+                        if self.stage_action_cache_kept_mark(
+                            batch,
+                            &entry_id,
+                            version_ms,
+                            now_ms(),
+                        )? {
+                            cascade.kept_total += 1;
+                        }
                         cascade.kept.insert(entry_id);
                         continue;
                     }
@@ -8995,12 +9205,40 @@ impl Store {
     /// race the batch and lose its fresh manifest — benign, the client
     /// recompiles and republishes.
     pub fn delete_artifact_metadata(&self, manifests: &[ArtifactManifest]) -> Result<(), String> {
-        if manifests.is_empty() {
+        self.delete_artifact_metadata_with(
+            WriteBatch::default(),
+            manifests,
+            |batch, _, manifest| {
+                if let Some(action_result_bytes) = self.inline_bytes(&manifest.artifact_id)? {
+                    self.stage_action_cache_blob_refs_delete(
+                        batch,
+                        &manifest.namespace_id,
+                        &manifest.artifact_id,
+                        &action_result_bytes,
+                    );
+                }
+                self.stage_action_cache_kept_delete(batch, &manifest.artifact_id)?;
+                Ok(())
+            },
+            |batch| self.write_batch_sync(batch, "artifact metadata deletes"),
+        )
+    }
+
+    /// Stages the deletes into `batch` and hands it to `commit`.
+    /// `stage_entry_rows` stages the deletes of an action-cache entry's reverse
+    /// rows and kept mark, given its index in `manifests`.
+    fn delete_artifact_metadata_with(
+        &self,
+        mut batch: WriteBatch,
+        manifests: &[ArtifactManifest],
+        stage_entry_rows: impl Fn(&mut WriteBatch, usize, &ArtifactManifest) -> Result<(), String>,
+        commit: impl FnOnce(WriteBatch) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if manifests.is_empty() && batch.is_empty() {
             return Ok(());
         }
-        let mut batch = WriteBatch::default();
         let mut ids = Vec::with_capacity(manifests.len());
-        for manifest in manifests {
+        for (index, manifest) in manifests.iter().enumerate() {
             batch.delete_cf(
                 self.cf(ROCKSDB_CF_MANIFESTS),
                 manifest.artifact_id.as_bytes(),
@@ -9036,14 +9274,7 @@ impl Store {
                 // a later eviction of those blobs would try to cascade an
                 // already-removed entry, and the rows would leak for blobs that
                 // outlive it. Read before the KEY_VALUE delete above commits.
-                if let Some(action_result_bytes) = self.inline_bytes(&manifest.artifact_id)? {
-                    self.stage_action_cache_blob_refs_delete(
-                        &mut batch,
-                        &manifest.namespace_id,
-                        &manifest.artifact_id,
-                        &action_result_bytes,
-                    );
-                }
+                stage_entry_rows(&mut batch, index, manifest)?;
             }
             if manifest.producer == ArtifactProducer::Reapi
                 && is_recipe_key(&manifest.key)
@@ -9066,7 +9297,7 @@ impl Store {
             self.stage_backfill_index_delete(&mut batch, manifest);
             ids.push(manifest.artifact_id.clone());
         }
-        self.write_batch_sync(batch, "artifact metadata deletes")?;
+        commit(batch)?;
         self.remove_manifest_cache_keys(&ids);
         self.record_action_cache_removals(
             manifests
@@ -9578,6 +9809,7 @@ impl Store {
         recipe_key: &str,
         recipe_bytes: &[u8],
     ) {
+        self.note_held_artifact(recipe_artifact_id);
         for chunk_id in self.chunk_recipe_blob_ids(namespace_id, recipe_key, recipe_bytes) {
             batch.put_cf(
                 self.cf(ROCKSDB_CF_KEY_VALUE),
@@ -9638,15 +9870,714 @@ impl Store {
         self.action_cache_eviction_cascade_enabled
     }
 
+    /// Marks `entry_id`, whose current version is `version_ms`, as kept for
+    /// on-demand backfill at `kept_at_ms`. A mark taken after that version
+    /// stays: the first keep starts the clock, so an entry whose blobs are
+    /// evicted one segment at a time is not kept forever. A mark older than
+    /// the version belongs to a version since replaced, which the sweep would
+    /// only drop, so it is replaced and the new version gets its own clock.
+    /// Returns whether it staged a mark. The caller's chunk memo
+    /// (`CascadeProgress::kept`) stops a second stage before this one commits.
+    fn stage_action_cache_kept_mark(
+        &self,
+        batch: &mut WriteBatch,
+        entry_id: &str,
+        version_ms: u64,
+        kept_at_ms: u64,
+    ) -> Result<bool, String> {
+        // Never older than the version it marks, so a writer region's clock
+        // running ahead cannot make the sweep read it as replaced.
+        let kept_at_ms = kept_at_ms.max(version_ms);
+        let entry_key = action_cache_kept_entry_key(entry_id);
+        if let Some(marked_at) = self.action_cache_kept_since(entry_id)? {
+            if marked_at >= version_ms {
+                return Ok(false);
+            }
+            batch.delete_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                action_cache_kept_at_key(marked_at, entry_id).as_bytes(),
+            );
+        }
+        batch.put_cf(
+            self.cf(ROCKSDB_CF_KEY_VALUE),
+            action_cache_kept_at_key(kept_at_ms, entry_id).as_bytes(),
+            b"",
+        );
+        batch.put_cf(
+            self.cf(ROCKSDB_CF_KEY_VALUE),
+            entry_key.as_bytes(),
+            kept_at_ms.to_string().as_bytes(),
+        );
+        Ok(true)
+    }
+
+    /// Stages the removal of `entry_id`'s kept mark, if it has one. Returns
+    /// whether it had one.
+    fn stage_action_cache_kept_delete(
+        &self,
+        batch: &mut WriteBatch,
+        entry_id: &str,
+    ) -> Result<bool, String> {
+        let entry_key = action_cache_kept_entry_key(entry_id);
+        let Some(kept_at) = self
+            .db
+            .get_pinned_cf(self.cf(ROCKSDB_CF_KEY_VALUE), entry_key.as_bytes())
+            .map_err(|error| format!("failed to read kept action-cache mark: {error}"))?
+        else {
+            return Ok(false);
+        };
+        if let Some(kept_at_ms) = std::str::from_utf8(&kept_at)
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            batch.delete_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                action_cache_kept_at_key(kept_at_ms, entry_id).as_bytes(),
+            );
+        }
+        batch.delete_cf(self.cf(ROCKSDB_CF_KEY_VALUE), entry_key.as_bytes());
+        Ok(true)
+    }
+
+    /// Clears the kept mark of an entry the read-time gate just backfilled:
+    /// its blobs are back, so it is an ordinary entry again and a later
+    /// eviction starts a fresh clock.
+    pub fn clear_action_cache_kept(&self, entry_id: &str) -> Result<(), String> {
+        let mut batch = WriteBatch::default();
+        if self.stage_action_cache_kept_delete(&mut batch, entry_id)? {
+            self.write_batch_sync(batch, "kept action-cache mark clear")?;
+            self.io
+                .metrics()
+                .record_action_cache_kept_resolved("backfilled", 1);
+        }
+        Ok(())
+    }
+
+    /// Whether `entry_id` carries a kept mark, and since when.
+    pub fn action_cache_kept_since(&self, entry_id: &str) -> Result<Option<u64>, String> {
+        Ok(self
+            .db
+            .get_pinned_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                action_cache_kept_entry_key(entry_id).as_bytes(),
+            )
+            .map_err(|error| format!("failed to read kept action-cache mark: {error}"))?
+            .and_then(|value| std::str::from_utf8(&value).ok()?.parse().ok()))
+    }
+
+    /// Resolves every kept mark older than `ttl_ms`, oldest first, in batches
+    /// that each commit before the next is read. Each entry is re-read:
+    /// - gone: the mark was stale (`missing`);
+    /// - replaced by a version newer than the mark (`republished`);
+    /// - every referenced blob present again, by replication or a re-upload
+    ///   rather than the gate (`restored`);
+    /// - otherwise no module lookup pulled it back in time and it is deleted
+    ///   like the read-time gate deletes a dead entry (`expired`).
+    ///
+    /// Each batch reads on from the last mark the previous one resolved, never
+    /// from the start of the keyspace: the marks a batch deletes stay behind
+    /// as tombstones until compaction, and re-seeking over them made a pass
+    /// quadratic in the number of marks it resolved.
+    ///
+    /// With `paced`, every batch first checks free disk space and stops the
+    /// pass below [`ACTION_CACHE_KEPT_MIN_FREE_BYTES`] (the next pass carries
+    /// on), then rests for [`kept_action_cache_rest`], so RocksDB's flushes and
+    /// compactions keep up and serving keeps its page cache and disk.
+    /// A pass also stops when shutdown quiesces background work.
+    ///
+    /// Like `expire_stale_action_cache_entries`, the delete does not hold the
+    /// entry's write lock: a republish that commits between the re-read and
+    /// the delete loses its entry, and the client recomputes and republishes.
+    pub fn sweep_kept_action_cache_entries(
+        &self,
+        now_ms: u64,
+        ttl_ms: u64,
+        paced: bool,
+    ) -> Result<KeptActionCacheSweep, String> {
+        let cutoff_ms = now_ms.saturating_sub(ttl_ms);
+        let upper = format!("{ACTION_CACHE_KEPT_AT_PREFIX}{cutoff_ms:020}/");
+        let mut sweep = KeptActionCacheSweep::default();
+        let mut start = ACTION_CACHE_KEPT_AT_PREFIX.as_bytes().to_vec();
+        loop {
+            if paced && !self.kept_action_cache_work_has_headroom() {
+                sweep.deferred_low_space = true;
+                break;
+            }
+            let Some(admitted) = self.begin_background_batch() else {
+                break;
+            };
+            let batch_started = std::time::Instant::now();
+            let mut options = ReadOptions::default();
+            options.set_iterate_upper_bound(upper.as_bytes().to_vec());
+            options.fill_cache(false);
+            let mut last_key = None;
+            let rows: Vec<(u64, String)> = self
+                .db
+                .iterator_cf_opt(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    options,
+                    IteratorMode::From(&start, rocksdb::Direction::Forward),
+                )
+                .take(crate::constants::ACTION_CACHE_KEPT_SWEEP_BATCH)
+                .map(|item| {
+                    let (key, _) =
+                        item.map_err(|error| format!("failed to read kept marks: {error}"))?;
+                    let row = decode_action_cache_kept_at_key(&key)
+                        .map(|(kept_at, entry)| (kept_at, entry.to_owned()))
+                        .ok_or_else(|| "invalid kept action-cache mark".to_owned())?;
+                    last_key = Some(key);
+                    Ok(row)
+                })
+                .collect::<Result<_, String>>()?;
+            let Some(last_key) = last_key else {
+                break;
+            };
+            let entries = rows.len();
+            start = last_key.into_vec();
+            start.push(0);
+            // Only for entries that outlive their mark: deleting an expired
+            // entry's metadata deletes its mark in the same batch.
+            let mut marks = WriteBatch::default();
+            let mut expired = Vec::new();
+            let mut resolved = KeptActionCacheSweep::default();
+            for (kept_at_ms, entry_id) in rows {
+                match self.manifest_from_db(&entry_id)? {
+                    None => resolved.missing += 1,
+                    Some(manifest) if manifest_version_ms(&manifest) > kept_at_ms => {
+                        resolved.republished += 1;
+                    }
+                    Some(manifest) => {
+                        if let Some(bytes) = self.inline_bytes(&entry_id)?
+                            && self.action_result_outputs_present(&manifest.namespace_id, &bytes)?
+                        {
+                            resolved.restored += 1;
+                        } else {
+                            expired.push(manifest);
+                            continue;
+                        }
+                    }
+                }
+                marks.delete_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    action_cache_kept_at_key(kept_at_ms, &entry_id).as_bytes(),
+                );
+                marks.delete_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    action_cache_kept_entry_key(&entry_id).as_bytes(),
+                );
+            }
+            resolved.expired = expired.len();
+            self.delete_artifact_metadata(&expired)?;
+            if !marks.is_empty() {
+                self.write_batch_sync(marks, "kept action-cache marks")?;
+            }
+            let metrics = self.io.metrics();
+            for (outcome, entries) in [
+                ("expired", resolved.expired),
+                ("republished", resolved.republished),
+                ("restored", resolved.restored),
+                ("missing", resolved.missing),
+            ] {
+                metrics.record_action_cache_kept_resolved(outcome, entries as u64);
+            }
+            sweep.expired += resolved.expired;
+            sweep.republished += resolved.republished;
+            sweep.restored += resolved.restored;
+            sweep.missing += resolved.missing;
+            drop(admitted);
+            if paced {
+                std::thread::sleep(kept_action_cache_rest(batch_started.elapsed(), entries));
+            }
+        }
+        Ok(sweep)
+    }
+
+    /// Counts the entries currently kept and publishes the count as
+    /// `kura_action_cache_kept_entries`. Reads every mark, so it is separate
+    /// from the sweep, which retries often while disk space is short. Returns
+    /// `None` when shutdown interrupts it, so a long count cannot delay exit.
+    pub fn count_kept_action_cache_entries(&self) -> Result<Option<usize>, String> {
+        let kept = self.count_key_value_prefix(ACTION_CACHE_KEPT_ENTRY_PREFIX)?;
+        if let Some(kept) = kept {
+            self.io.metrics().set_action_cache_kept_entries(kept as u64);
+        }
+        Ok(kept)
+    }
+
+    /// Whether the volume has room for kept-entry marks and sweeps: their
+    /// writes and the tombstones they leave grow RocksDB until compaction
+    /// catches up, and RocksDB stops accepting writes when the volume fills.
+    pub fn kept_action_cache_work_has_headroom(&self) -> bool {
+        self.available_segment_disk_bytes()
+            .is_none_or(|available| available >= ACTION_CACHE_KEPT_MIN_FREE_BYTES)
+    }
+
+    fn count_key_value_prefix(&self, prefix: &str) -> Result<Option<usize>, String> {
+        let mut options = ReadOptions::default();
+        let mut upper = prefix.as_bytes().to_vec();
+        *upper.last_mut().expect("prefix is not empty") += 1;
+        options.set_iterate_upper_bound(upper);
+        options.fill_cache(false);
+        let mut rows = self
+            .db
+            .raw_iterator_cf_opt(self.cf(ROCKSDB_CF_KEY_VALUE), options);
+        rows.seek(prefix.as_bytes());
+        let mut count = 0;
+        while rows.valid() {
+            if self.segment_reclamation_quiesced() {
+                return Ok(None);
+            }
+            count += 1;
+            rows.next();
+        }
+        rows.status()
+            .map_err(|error| format!("failed to count {prefix} rows: {error}"))?;
+        Ok(Some(count))
+    }
+
+    /// One batch of the one-time migration over the entries an earlier binary
+    /// kept without a mark (on-demand backfill shipped before the marks did).
+    /// It considers the entries another region wrote that reference a blob
+    /// missing here, and:
+    /// - deletes a Bazel entry whose blob this node evicted, because only
+    ///   module lookups backfill (see [`Self::flag_evicted_blobs`]);
+    /// - marks every other one, so the kept sweep reclaims it. Marks get
+    ///   `now_ms`, so those entries still get a full TTL to be read.
+    ///
+    /// The store can be far larger than its block cache, so nothing is looked
+    /// up at random: manifests and entry bytes come from one forward pass per
+    /// lane, held blobs from [`HeldBlobs`], and reverse rows are read in key
+    /// order for the whole batch, so each file's filter is read once per batch.
+    ///
+    /// Resumable: a lane's cursor commits with the chunk of deletes and marks it
+    /// covers, so a crash loses at most the reads of one batch. Returns the
+    /// entries marked or deleted, or `None` once the whole manifest keyspace has
+    /// been walked. Writes nothing once shutdown quiesced background work.
+    pub fn migrate_unmarked_kept_action_cache_entries_step(
+        &self,
+        now_ms: u64,
+    ) -> Result<Option<usize>, String> {
+        let Some(held) = self.held_blobs.load_full() else {
+            return Ok(None);
+        };
+        if !held.filled.load(Ordering::Acquire) && !self.fill_held_blobs(&held)? {
+            return Ok(Some(0));
+        }
+        let mut lanes = in_kept_lanes((0..KEPT_MIGRATION_LANES.len()).collect(), |lane| {
+            self.scan_kept_lane(&held, lane)
+        })?;
+        let mut blobs = Vec::new();
+        for (lane, batch) in lanes.iter_mut().enumerate() {
+            blobs.extend(batch.blobs.drain(..).map(|blob| (lane, blob)));
+        }
+        self.flag_evicted_blobs(&lanes, &mut blobs)?;
+        blobs.sort_unstable_by_key(|(lane, blob)| (*lane, blob.candidate));
+        for (lane, blob) in blobs {
+            lanes[lane].blobs.push(blob);
+        }
+        let complete = lanes.iter().all(|batch| batch.complete);
+        let commits = StdMutex::new(());
+        let committed = in_kept_lanes(lanes.into_iter().enumerate().collect(), |(lane, batch)| {
+            self.commit_kept_lane(&held, lane, batch, now_ms, &commits)
+        })?;
+        let marked: usize = committed.iter().map(|lane| lane.marked).sum();
+        let deleted: usize = committed.iter().map(|lane| lane.deleted).sum();
+        if marked + deleted > 0 {
+            tracing::info!(
+                marked,
+                deleted,
+                "migrated action-cache entries kept before kept marks existed"
+            );
+        }
+        if !complete || committed.iter().any(|lane| lane.interrupted) {
+            return Ok(Some(marked + deleted));
+        }
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(Some(marked + deleted));
+        };
+        let kv = self.cf(ROCKSDB_CF_KEY_VALUE);
+        let mut batch = WriteBatch::default();
+        batch.put_cf(kv, KEPT_MIGRATION_DONE.as_bytes(), b"");
+        for lane in 0..KEPT_MIGRATION_LANES.len() {
+            batch.delete_cf(kv, kept_migration_cursor_key(lane).as_bytes());
+        }
+        self.write_batch_sync(batch, "kept action-cache migration")?;
+        self.held_blobs.store(None);
+        Ok(None)
+    }
+
+    /// Deletes or marks one lane's candidates, a chunk per commit. The lanes
+    /// take turns on `commits`: RocksDB writes in arrival order, so an upload
+    /// then waits for one chunk instead of one per lane.
+    fn commit_kept_lane(
+        &self,
+        held: &HeldBlobs,
+        lane: usize,
+        lane_batch: KeptLaneBatch,
+        now_ms: u64,
+        commits: &StdMutex<()>,
+    ) -> Result<KeptLaneCommit, String> {
+        let kv = self.cf(ROCKSDB_CF_KEY_VALUE);
+        let mut done = KeptLaneCommit::default();
+        let mut blobs = lane_batch.blobs.as_slice();
+        let mut index = 0;
+        let mut chunks = lane_batch
+            .candidates
+            .chunks(KEPT_MIGRATION_COMMIT_ENTRIES)
+            .peekable();
+        loop {
+            let chunk = chunks.next().unwrap_or_default();
+            let Some(_admitted) = self.begin_background_batch() else {
+                done.interrupted = true;
+                return Ok(done);
+            };
+            let mut batch = WriteBatch::default();
+            let mut deletes = Vec::new();
+            let mut delete_rows = Vec::new();
+            let mut marked = 0;
+            for candidate in chunk {
+                let own = blobs.partition_point(|blob| blob.candidate <= index);
+                let (own, rest) = blobs.split_at(own);
+                blobs = rest;
+                index += 1;
+                // Written again since the scan: this verdict is not about it.
+                if held.may_hold(&candidate.entry_id) {
+                    continue;
+                }
+                let settled = now_ms.saturating_sub(candidate.version_ms)
+                    > ACTION_CACHE_MISSING_BLOB_GRACE_MS;
+                let evicted = own
+                    .iter()
+                    .any(|blob| blob.evicted && !held.may_hold(&blob.blob_id));
+                match candidate.bazel_action {
+                    Some(action_hash) if settled && evicted => {
+                        deletes.push(candidate.manifest(&action_hash));
+                        delete_rows.push((own, candidate.kept_mark));
+                    }
+                    _ => {
+                        if self.stage_action_cache_kept_mark(
+                            &mut batch,
+                            &hex::encode(candidate.entry_id),
+                            candidate.version_ms,
+                            now_ms,
+                        )? {
+                            marked += 1;
+                        }
+                    }
+                }
+            }
+            let last_chunk = chunks.peek().is_none();
+            let cursor = match chunk.last() {
+                Some(last) if !last_chunk => hex::encode(last.entry_id).into_bytes(),
+                _ if lane_batch.complete => KEPT_MIGRATION_LANE_DONE.to_vec(),
+                _ => lane_batch.last_scanned.clone(),
+            };
+            batch.put_cf(kv, kept_migration_cursor_key(lane).as_bytes(), cursor);
+            self.delete_artifact_metadata_with(
+                batch,
+                &deletes,
+                |batch, index, manifest| {
+                    let (blobs, kept_mark) = delete_rows[index];
+                    for blob in blobs.iter().filter(|blob| !blob.evicted) {
+                        batch.delete_cf(
+                            kv,
+                            action_cache_blob_ref_key(
+                                &hex::encode(blob.blob_id),
+                                &manifest.artifact_id,
+                            )
+                            .as_bytes(),
+                        );
+                    }
+                    if kept_mark {
+                        self.stage_action_cache_kept_delete(batch, &manifest.artifact_id)?;
+                    }
+                    Ok(())
+                },
+                |batch| {
+                    let _turn = commits.lock().expect("kept commit lock poisoned");
+                    self.write_batch_sync(batch, "kept action-cache migration")
+                },
+            )?;
+            let metrics = self.io.metrics();
+            metrics.record_action_cache_cascade_kept(marked as u64);
+            metrics.record_action_cache_cascade(deletes.len() as u64);
+            done.marked += marked;
+            done.deleted += deletes.len();
+            if last_chunk {
+                return Ok(done);
+            }
+        }
+    }
+
+    /// Has the kept-entry migration treat everything stored so far as written by
+    /// an earlier process, as after a restart.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restart_kept_migration(&self) {
+        self.held_blobs.store(Some(Arc::new(HeldBlobs::new())));
+    }
+
+    fn kept_migration_done(&self) -> Result<bool, String> {
+        if !self.action_cache_on_demand_backfill_enabled {
+            return Ok(true);
+        }
+        self.db
+            .get_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                KEPT_MIGRATION_DONE.as_bytes(),
+            )
+            .map(|done| done.is_some())
+            .map_err(|error| format!("failed to read kept-entry migration marker: {error}"))
+    }
+
+    fn note_held_artifact(&self, artifact_id: &str) {
+        if let Some(held) = self.held_blobs.load().as_deref() {
+            let mut id = [0; 32];
+            if hex::decode_to_slice(artifact_id, &mut id).is_ok() {
+                held.insert(&id);
+            }
+        }
+    }
+
+    /// Adds the blobs and recipes stored before this process started. Blobs
+    /// have a row per segment; a recipe has a row per chunk, which the reverse
+    /// backfill completes for the recipes older than those rows. `false` when
+    /// that backfill is still running or shutdown interrupts the scan.
+    fn fill_held_blobs(&self, held: &HeldBlobs) -> Result<bool, String> {
+        if !self.chunk_recipe_refs_backfilled()? {
+            return Ok(false);
+        }
+        for (cf, prefix) in [
+            (ROCKSDB_CF_SEGMENT_ARTIFACTS, ""),
+            (ROCKSDB_CF_KEY_VALUE, CHUNK_RECIPE_REF_PREFIX),
+        ] {
+            let mut options = ReadOptions::default();
+            options.fill_cache(false);
+            options.set_iterate_range(rocksdb::PrefixRange(prefix.as_bytes()));
+            let mut rows = self.db.raw_iterator_cf_opt(self.cf(cf), options);
+            rows.seek_to_first();
+            let mut read = 0_usize;
+            while let Some(key) = rows.key() {
+                if read.is_multiple_of(1024) && self.segment_reclamation_quiesced() {
+                    return Ok(false);
+                }
+                read += 1;
+                let mut id = [0; 32];
+                if key.len() >= 64 && hex::decode_to_slice(&key[key.len() - 64..], &mut id).is_ok()
+                {
+                    held.insert(&id);
+                }
+                rows.next();
+            }
+            rows.status()
+                .map_err(|error| format!("failed to read the held blobs: {error}"))?;
+        }
+        held.filled.store(true, Ordering::Release);
+        Ok(true)
+    }
+
+    /// Reads forward from the lane's cursor and collects the entries another
+    /// region wrote that miss a blob, up to the lane's bounds. Manifests and
+    /// inline bytes share the artifact id as key and kept marks sort by it, so
+    /// three iterators walk them together.
+    fn scan_kept_lane(&self, held: &HeldBlobs, lane: usize) -> Result<KeptLaneBatch, String> {
+        let kv = self.cf(ROCKSDB_CF_KEY_VALUE);
+        let cursor = self
+            .db
+            .get_cf(kv, kept_migration_cursor_key(lane).as_bytes())
+            .map_err(|error| format!("failed to read kept-entry migration cursor: {error}"))?;
+        let mut batch = KeptLaneBatch::default();
+        if cursor.as_deref() == Some(KEPT_MIGRATION_LANE_DONE) {
+            batch.complete = true;
+            return Ok(batch);
+        }
+        let start = cursor
+            .clone()
+            .unwrap_or_else(|| KEPT_MIGRATION_LANES[lane].into());
+        let scan = |cf, prefix: &str| {
+            let mut options = ReadOptions::default();
+            options.fill_cache(false);
+            // A network volume answers a read in about a millisecond whatever
+            // its size, so a read per block would take most of the scan.
+            options.set_readahead_size(128 * 1024);
+            let upper = match KEPT_MIGRATION_LANES.get(lane + 1) {
+                Some(end) => [prefix.as_bytes(), end.as_bytes()].concat(),
+                // Past every hex id.
+                None => [prefix.as_bytes(), b"g"].concat(),
+            };
+            options.set_iterate_upper_bound(upper);
+            let mut rows = self.db.raw_iterator_cf_opt(self.cf(cf), options);
+            rows.seek([prefix.as_bytes(), &start].concat());
+            rows
+        };
+        let mut manifests = scan(ROCKSDB_CF_MANIFESTS, "");
+        let mut bytes = scan(ROCKSDB_CF_KEY_VALUE, "");
+        let mut marks = scan(ROCKSDB_CF_KEY_VALUE, ACTION_CACHE_KEPT_ENTRY_PREFIX);
+        batch.last_scanned = start;
+        if manifests.key().is_some() && manifests.key() == cursor.as_deref() {
+            manifests.next();
+        }
+        let mut namespace: Arc<str> = "".into();
+        let mut branch: Option<Arc<str>> = None;
+        let mut scanned = 0;
+        while let Some((id, record)) = manifests.item() {
+            if scanned == KEPT_MIGRATION_LANE_MANIFESTS
+                || batch.candidates.len() >= KEPT_MIGRATION_LANE_ENTRIES
+                || batch.blobs.len() >= KEPT_MIGRATION_LANE_ENTRIES
+                || (scanned % 1024 == 0 && self.segment_reclamation_quiesced())
+            {
+                return Ok(batch);
+            }
+            scanned += 1;
+            batch.last_scanned.clear();
+            batch.last_scanned.extend_from_slice(id);
+            let artifact_id = std::str::from_utf8(id)
+                .map_err(|error| format!("invalid manifest key: {error}"))?;
+            let manifest = decode_manifest_record(artifact_id, record)?;
+            let mut entry_id = [0; 32];
+            if manifest.producer == ArtifactProducer::Reapi
+                && let Some(action_hash) = action_cache_manifest_hash(&manifest.key)
+                && self.written_in_another_region(&manifest)
+                && hex::decode_to_slice(id, &mut entry_id).is_ok()
+                && !held.may_hold(&entry_id)
+                && let Some(action_result) = advance_to_key(&mut bytes, id)?
+                && let blobs = self.candidate_blobs(
+                    held,
+                    batch.candidates.len() as u32,
+                    &manifest.namespace_id,
+                    action_result,
+                )
+                && blobs.iter().any(|blob| blob.missing)
+            {
+                while marks
+                    .key()
+                    .is_some_and(|key| &key[ACTION_CACHE_KEPT_ENTRY_PREFIX.len()..] < id)
+                {
+                    marks.next();
+                }
+                let mut hash = [0; 32];
+                let bazel_action = (manifest.version_ms > 0
+                    && is_bazel_action_result(action_result)
+                    && hex::decode_to_slice(action_hash, &mut hash).is_ok())
+                .then_some(hash);
+                if bazel_action.is_some() {
+                    batch.blobs.extend(blobs);
+                }
+                if *namespace != *manifest.namespace_id {
+                    namespace = manifest.namespace_id.as_str().into();
+                }
+                if branch.as_deref() != manifest.branch.as_deref() {
+                    branch = manifest.branch.as_deref().map(Into::into);
+                }
+                batch.candidates.push(KeptCandidate {
+                    entry_id,
+                    version_ms: manifest_version_ms(&manifest),
+                    namespace_id: namespace.clone(),
+                    branch: branch.clone(),
+                    bazel_action,
+                    kept_mark: marks.key().is_some_and(|key| key.ends_with(id)),
+                });
+            }
+            manifests.next();
+        }
+        for rows in [&manifests, &marks] {
+            rows.status()
+                .map_err(|error| format!("failed to scan kept entries: {error}"))?;
+        }
+        batch.complete = true;
+        Ok(batch)
+    }
+
+    /// The blobs an entry references. One is missing when this node holds it
+    /// neither whole nor as a recipe, as
+    /// [`Self::action_result_outputs_present`] decides for one entry.
+    fn candidate_blobs(
+        &self,
+        held: &HeldBlobs,
+        candidate: u32,
+        namespace_id: &str,
+        action_result: &[u8],
+    ) -> Vec<KeptCandidateBlob> {
+        let storage_id = |key: &str| {
+            artifact_storage_digest(ArtifactProducer::Reapi, &self.tenant_id, namespace_id, key)
+        };
+        referenced_blob_keys(action_result)
+            .into_iter()
+            .map(|key| {
+                let blob_id = storage_id(&key);
+                let raw_key = key.strip_prefix("blob/").unwrap_or(&key);
+                KeptCandidateBlob {
+                    blob_id,
+                    candidate,
+                    missing: !held.may_hold(&blob_id)
+                        && !held.may_hold(&storage_id(&recipe_key(raw_key))),
+                    evicted: false,
+                }
+            })
+            .collect()
+    }
+
+    /// Flags the missing blobs of Bazel entries that this node held and
+    /// evicted. Eviction deletes the blob's reverse row with it, while a blob
+    /// that has not arrived yet still has the row its entry's write staged, so
+    /// a missing blob without a row was evicted. That holds only once every
+    /// older entry got its rows; until then nothing is flagged.
+    fn flag_evicted_blobs(
+        &self,
+        lanes: &[KeptLaneBatch],
+        blobs: &mut [(usize, KeptCandidateBlob)],
+    ) -> Result<(), String> {
+        const LOOKUPS: usize = 512;
+        if !self.action_cache_eviction_cascade_enabled
+            || !self.action_cache_blob_refs_backfilled()?
+        {
+            return Ok(());
+        }
+        blobs.sort_unstable_by_key(|(lane, blob)| {
+            (!blob.missing, blob.blob_id, *lane, blob.candidate)
+        });
+        let missing = blobs.partition_point(|(_, blob)| blob.missing);
+        let share = missing.div_ceil(KEPT_MIGRATION_LANES.len()).max(1);
+        in_kept_lanes(blobs[..missing].chunks_mut(share).collect(), |share| {
+            for blobs in share.chunks_mut(LOOKUPS) {
+                let keys: Vec<String> = blobs
+                    .iter()
+                    .map(|(lane, blob)| {
+                        let entry = &lanes[*lane].candidates[blob.candidate as usize];
+                        action_cache_blob_ref_key(
+                            &hex::encode(blob.blob_id),
+                            &hex::encode(entry.entry_id),
+                        )
+                    })
+                    .collect();
+                let rows = self
+                    .db
+                    .batched_multi_get_cf(self.cf(ROCKSDB_CF_KEY_VALUE), &keys, true);
+                for ((_, blob), row) in blobs.iter_mut().zip(rows) {
+                    blob.evicted = row
+                        .map_err(|error| format!("failed to look up reverse rows: {error}"))?
+                        .is_none();
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Whether an entry another region wrote is backfilled on read instead of
     /// cascaded with its blob. An entry with no recorded origin, or one this
-    /// region wrote, cascades as before: its writer is local.
+    /// region wrote, cascades as before: its writer is local. So does one
+    /// uploaded without the module hint, because only module lookups backfill.
     fn backfills_on_demand(&self, entry: &ArtifactManifest) -> bool {
         self.action_cache_on_demand_backfill_enabled
-            && entry
-                .origin_region
-                .as_deref()
-                .is_some_and(|origin| !origin.is_empty() && origin != self.region)
+            && entry.content_type != NON_MODULE_ACTION_RESULT_CONTENT_TYPE
+            && self.written_in_another_region(entry)
+    }
+
+    fn written_in_another_region(&self, entry: &ArtifactManifest) -> bool {
+        entry
+            .origin_region
+            .as_deref()
+            .is_some_and(|origin| !origin.is_empty() && origin != self.region)
     }
 
     /// One-time startup migration: rebuild the blob-refs reverse map from the
@@ -9761,15 +10692,19 @@ impl Store {
         Ok(ActionCacheBlobRefsBackfillStep { rows, complete })
     }
 
+    fn chunk_recipe_refs_backfilled(&self) -> Result<bool, String> {
+        self.db
+            .get_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                CHUNK_RECIPE_REFS_MARKER.as_bytes(),
+            )
+            .map(|marker| marker.is_some())
+            .map_err(|error| format!("failed to read chunk recipe refs marker: {error}"))
+    }
+
     pub fn backfill_chunk_recipe_refs_step(&self) -> Result<ChunkRecipeRefsBackfillStep, String> {
-        const MARKER: &str = "chunk_recipe_refs/backfilled_v1";
         const CURSOR: &str = "chunk_recipe_refs/cursor_v1";
-        if self
-            .db
-            .get_cf(self.cf(ROCKSDB_CF_KEY_VALUE), MARKER.as_bytes())
-            .map_err(|error| format!("failed to read chunk recipe refs marker: {error}"))?
-            .is_some()
-        {
+        if self.chunk_recipe_refs_backfilled()? {
             return Ok(ChunkRecipeRefsBackfillStep {
                 rows: 0,
                 complete: true,
@@ -9830,7 +10765,11 @@ impl Store {
         let complete = page.next_after.is_none();
         let mut progress = WriteBatch::default();
         if complete {
-            progress.put_cf(self.cf(ROCKSDB_CF_KEY_VALUE), MARKER.as_bytes(), []);
+            progress.put_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                CHUNK_RECIPE_REFS_MARKER.as_bytes(),
+                [],
+            );
             progress.delete_cf(self.cf(ROCKSDB_CF_KEY_VALUE), CURSOR.as_bytes());
         } else if let Some(cursor) = page.manifests.last() {
             progress.put_cf(
@@ -13008,6 +13947,12 @@ fn rocksdb_column_family_options(
     block_based.set_cache_index_and_filter_blocks(true);
     block_based.set_pin_l0_filter_and_index_blocks_in_cache(true);
     block_based.set_bloom_filter(10.0, false);
+    // One filter per SST grows to 1-2 MiB, more than a whole shard of a small
+    // block cache (512 KiB at 32 MiB), so it was never cached and every lookup
+    // read it again. Partitions of about 4 KiB (`metadata_block_size`) fit.
+    // SSTs written before this keep their whole-file filter until compacted.
+    block_based.set_index_type(BlockBasedIndexType::TwoLevelIndexSearch);
+    block_based.set_partition_filters(true);
     options.set_block_based_table_factory(&block_based);
     options
 }
@@ -13296,6 +14241,50 @@ fn decode_backfill_seq_stamp(bytes: &[u8]) -> Option<(u64, bool)> {
         u64::from_le_bytes(seq.try_into().expect("split at 8")),
         flag[0] != 0,
     ))
+}
+
+/// Moves `rows` forward to `key` and returns its value. Seeks only across a
+/// gap, such as the other row kinds that sort between artifact ids.
+fn advance_to_key<'a>(
+    rows: &'a mut rocksdb::DBRawIterator<'_>,
+    key: &[u8],
+) -> Result<Option<&'a [u8]>, String> {
+    for _ in 0..8 {
+        match rows.key() {
+            Some(current) if current < key => rows.next(),
+            _ => break,
+        }
+    }
+    if rows.key().is_none_or(|current| current < key) {
+        rows.seek(key);
+    }
+    rows.status()
+        .map_err(|error| format!("failed to iterate inline artifact bytes: {error}"))?;
+    Ok(rows
+        .item()
+        .and_then(|(current, value)| (current == key).then_some(value)))
+}
+
+/// The metadata block cache. RocksDB splits a small cache into shards of
+/// 512 KiB, and a block larger than its shard is never cached. A whole-file
+/// filter or index is 1-3 MiB, so files from before partitioned filters had
+/// theirs read again on every lookup. Shards of at least 8 MiB hold one.
+fn rocksdb_block_cache(capacity_bytes: usize) -> Cache {
+    const MIN_SHARD_BYTES: usize = 8 * 1024 * 1024;
+    let mut options = LruCacheOptions::default();
+    options.set_capacity(capacity_bytes);
+    options.set_num_shard_bits((capacity_bytes / MIN_SHARD_BYTES).max(1).ilog2().min(6) as i32);
+    Cache::new_lru_cache_opts(&options)
+}
+
+/// How long the kept-entry sweep rests after a batch: at least as long as the batch
+/// took, and long enough to stay under [`ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC`].
+///
+/// [`ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC`]: crate::constants::ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC
+fn kept_action_cache_rest(took: Duration, entries: usize) -> Duration {
+    let floor = Duration::from_secs(entries as u64)
+        / crate::constants::ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC as u32;
+    took.max(floor.saturating_sub(took))
 }
 
 /// Whether the sequence gap since the last maintenance stamp invalidates a
@@ -14560,6 +15549,7 @@ mod tests {
             },
             action_cache_eviction_cascade_enabled: true,
             action_cache_on_demand_backfill_enabled: true,
+            action_cache_kept_ttl_ms: crate::constants::DEFAULT_ACTION_CACHE_KEPT_TTL_MS,
             file_descriptor_pool_size: 32,
             file_descriptor_acquire_timeout_ms: 5_000,
             drain_completion_timeout_ms: 240_000,
@@ -22396,7 +23386,7 @@ mod tests {
 
     #[tokio::test]
     async fn eviction_leaves_an_entry_another_region_wrote_for_on_demand_backfill() {
-        async fn evict_blob_under_remote_entry(backfill: bool) -> bool {
+        async fn evict_blob_under_remote_entry(backfill: bool, content_type: &str) -> bool {
             let (_temp_dir, _config, store) =
                 temp_store_with(|config| config.action_cache_on_demand_backfill_enabled = backfill);
             let digest = reapi_digest(0xaa, 5);
@@ -22412,7 +23402,7 @@ mod tests {
                     ArtifactProducer::Reapi,
                     "acme",
                     &key,
-                    "application/octet-stream",
+                    content_type,
                     &action_result_referencing(&[&digest]),
                     1,
                     None,
@@ -22432,14 +23422,615 @@ mod tests {
                 .expect("existence check failed")
         }
 
+        // The literals are what peers on other releases store and send.
+        const MODULE_OR_UNKNOWN: &str = "application/x-protobuf";
+        const NOT_MODULE: &str = "application/x-protobuf; kind=reapi";
         assert!(
-            evict_blob_under_remote_entry(true).await,
+            evict_blob_under_remote_entry(true, MODULE_OR_UNKNOWN).await,
             "an entry us-east wrote stays for the read-time gate to backfill from us-east"
         );
         assert!(
-            !evict_blob_under_remote_entry(false).await,
+            !evict_blob_under_remote_entry(true, NOT_MODULE).await,
+            "no lookup backfills an entry uploaded without the module hint, so it cascades"
+        );
+        assert!(
+            !evict_blob_under_remote_entry(false, MODULE_OR_UNKNOWN).await,
             "with on-demand backfill off the entry cascades with its blob as before"
         );
+    }
+
+    async fn apply_remote_entry(
+        store: &Store,
+        marker: u8,
+        digest: &ReapiDigest,
+        version_ms: u64,
+    ) -> String {
+        apply_remote_entry_as(store, marker, digest, version_ms, "application/x-protobuf").await
+    }
+
+    async fn apply_remote_entry_as(
+        store: &Store,
+        marker: u8,
+        digest: &ReapiDigest,
+        version_ms: u64,
+        content_type: &str,
+    ) -> String {
+        let key =
+            crate::utils::action_cache_key(&format!("{}/0", format!("{marker:02x}").repeat(32)));
+        store
+            .apply_replicated_inline_artifact_from_bytes_with(
+                ApplyProvenance {
+                    origin_region: Some("us-east"),
+                    content_sha256: None,
+                    sync_feed_row: false,
+                },
+                ArtifactProducer::Reapi,
+                "acme",
+                &key,
+                content_type,
+                &action_result_referencing(&[digest]),
+                version_ms,
+                None,
+                None,
+            )
+            .await
+            .expect("failed to persist the replicated entry");
+        key
+    }
+
+    fn kept_entry_id(store: &Store, key: &str) -> Option<u64> {
+        let manifest = store
+            .manifest_for_key(ArtifactProducer::Reapi, "acme", key)
+            .expect("manifest read failed")
+            .expect("entry exists");
+        store
+            .action_cache_kept_since(&manifest.artifact_id)
+            .expect("kept mark read failed")
+    }
+
+    #[tokio::test]
+    async fn kept_remote_entries_are_deleted_after_the_kept_ttl_unless_served_again() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, store) = temp_store();
+        let digests = [
+            reapi_digest(0xa1, 5),
+            reapi_digest(0xa2, 5),
+            reapi_digest(0xa3, 5),
+        ];
+        let mut blobs = Vec::new();
+        for digest in &digests {
+            blobs.push(persist_reapi_blob(&store, "acme", digest, b"hello").await);
+        }
+        let stale = apply_remote_entry(&store, 0xb1, &digests[0], 1).await;
+        let republished = apply_remote_entry(&store, 0xb2, &digests[1], 1).await;
+        let restored = apply_remote_entry(&store, 0xb3, &digests[2], 1).await;
+        store
+            .backfill_action_cache_blob_refs()
+            .expect("backfill failed");
+        let segment = blobs[0].segment_id.clone().expect("segment-backed blob");
+        assert!(
+            blobs
+                .iter()
+                .all(|blob| blob.segment_id.as_deref() == Some(segment.as_str())),
+            "the three blobs share one segment"
+        );
+        let before = now_ms();
+        store
+            .evict_segment(&segment)
+            .await
+            .expect("eviction failed");
+
+        let marks: Vec<u64> = [&stale, &republished, &restored]
+            .into_iter()
+            .map(|key| kept_entry_id(&store, key).expect("each evicted entry is marked kept"))
+            .collect();
+        assert!(marks.iter().all(|&mark| mark >= before));
+        let first_mark = *marks.iter().min().expect("three marks");
+        let kept_at = *marks.iter().max().expect("three marks");
+
+        let early = store
+            .sweep_kept_action_cache_entries(first_mark + TTL, TTL, false)
+            .expect("sweep failed");
+        assert_eq!(
+            early,
+            KeptActionCacheSweep::default(),
+            "nothing is resolved before the TTL"
+        );
+        let kept_count = || {
+            store
+                .count_kept_action_cache_entries()
+                .expect("count failed")
+        };
+        assert_eq!(kept_count(), Some(3));
+
+        // A newer version replaced one entry; another's blob came back by a re-upload.
+        apply_remote_entry(&store, 0xb2, &digests[1], kept_at + 1).await;
+        persist_reapi_blob(&store, "acme", &digests[2], b"hello").await;
+
+        let swept = store
+            .sweep_kept_action_cache_entries(kept_at + TTL + 1, TTL, false)
+            .expect("sweep failed");
+        assert_eq!(
+            swept,
+            KeptActionCacheSweep {
+                expired: 1,
+                republished: 1,
+                restored: 1,
+                missing: 0,
+                deferred_low_space: false,
+            }
+        );
+        assert_eq!(kept_count(), Some(0));
+        let exists = |key: &str| {
+            store
+                .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", key)
+                .expect("existence check failed")
+        };
+        assert!(
+            !exists(&stale),
+            "an entry nobody backfilled within the TTL is deleted"
+        );
+        assert!(exists(&republished));
+        assert!(exists(&restored));
+        assert_eq!(kept_entry_id(&store, &republished), None);
+        assert_eq!(kept_entry_id(&store, &restored), None);
+        assert_eq!(
+            store
+                .sweep_kept_action_cache_entries(kept_at + TTL + 1, TTL, false)
+                .expect("sweep failed"),
+            KeptActionCacheSweep::default(),
+            "a resolved mark leaves nothing for the next sweep"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kept_entry_republished_and_evicted_again_restarts_its_clock() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, store) = temp_store();
+        let first = reapi_digest(0xe1, 5);
+        let blob = persist_reapi_blob(&store, "acme", &first, b"hello").await;
+        let key = apply_remote_entry(&store, 0xf1, &first, 1).await;
+        store
+            .backfill_action_cache_blob_refs()
+            .expect("backfill failed");
+        store
+            .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+            .await
+            .expect("eviction failed");
+        let first_kept = kept_entry_id(&store, &key).expect("the entry is kept");
+
+        // The writer region republishes it with a new output, which this node
+        // also evicts before the first mark expires.
+        let second = reapi_digest(0xe2, 5);
+        let blob = persist_reapi_blob(&store, "acme", &second, b"hello").await;
+        apply_remote_entry(&store, 0xf1, &second, first_kept + 1).await;
+        store
+            .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+            .await
+            .expect("eviction failed");
+        let second_kept = kept_entry_id(&store, &key).expect("the new version is kept");
+        assert!(second_kept > first_kept);
+
+        assert_eq!(
+            store
+                .sweep_kept_action_cache_entries(first_kept + TTL + 1, TTL, false)
+                .expect("sweep failed"),
+            KeptActionCacheSweep::default(),
+            "the first mark's deadline no longer applies"
+        );
+        assert_eq!(
+            store
+                .sweep_kept_action_cache_entries(second_kept + TTL + 1, TTL, false)
+                .expect("sweep failed"),
+            KeptActionCacheSweep {
+                expired: 1,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_paced_kept_sweep_stops_while_free_disk_is_short() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, mut store) = temp_store();
+        let free = Arc::new(std::sync::atomic::AtomicU64::new(
+            ACTION_CACHE_KEPT_MIN_FREE_BYTES - 1,
+        ));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        let key = apply_remote_entry(&store, 0xa7, &reapi_digest(0xa8, 5), 1).await;
+        store.restart_kept_migration();
+        assert!(migrate_kept(&store, 5).is_none());
+        let late = 5 + TTL + 1;
+
+        let short = store
+            .sweep_kept_action_cache_entries(late, TTL, true)
+            .expect("sweep failed");
+        assert!(short.deferred_low_space);
+        assert_eq!(short.expired, 0);
+        assert_eq!(kept_entry_id(&store, &key), Some(5));
+
+        free.store(ACTION_CACHE_KEPT_MIN_FREE_BYTES, Ordering::Release);
+        let swept = store
+            .sweep_kept_action_cache_entries(late, TTL, true)
+            .expect("sweep failed");
+        assert!(!swept.deferred_low_space);
+        assert_eq!(swept.expired, 1);
+    }
+
+    #[tokio::test]
+    async fn quiesced_kept_work_writes_nothing_after_the_shutdown_stamp() {
+        const TTL: u64 = 3 * 24 * 60 * 60 * 1000;
+        let (_temp_dir, _config, store) = temp_store();
+        let marked = apply_remote_entry(&store, 0xa1, &reapi_digest(0xa2, 5), 1).await;
+        store.restart_kept_migration();
+        assert!(migrate_kept(&store, 5).is_none());
+        // Have the migration run again, so both kinds of work have writes due.
+        store
+            .db
+            .delete_cf(store.cf(ROCKSDB_CF_KEY_VALUE), b"ac_kept/migration/done")
+            .expect("failed to reset the migration");
+        apply_remote_entry(&store, 0xa3, &reapi_digest(0xa4, 5), 1).await;
+        store.restart_kept_migration();
+
+        let in_flight = store
+            .begin_background_batch()
+            .expect("work is admitted before shutdown");
+        assert!(
+            !store
+                .quiesce_segment_reclamation(Duration::from_millis(50))
+                .await,
+            "shutdown waits for the batch in flight"
+        );
+        drop(in_flight);
+        assert!(
+            store
+                .quiesce_segment_reclamation(Duration::from_secs(5))
+                .await
+        );
+        store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .expect("stamp");
+        let stamped = store.db.latest_sequence_number();
+
+        assert!(
+            migrate_kept(&store, 6).is_some(),
+            "an interrupted migration is not complete"
+        );
+        for paced in [true, false] {
+            assert_eq!(
+                store
+                    .sweep_kept_action_cache_entries(5 + TTL + 1, TTL, paced)
+                    .expect("sweep failed"),
+                KeptActionCacheSweep::default()
+            );
+        }
+        assert_eq!(store.db.latest_sequence_number(), stamped);
+        assert_eq!(kept_entry_id(&store, &marked), Some(5));
+    }
+
+    #[tokio::test]
+    async fn kept_mark_migration_marks_only_remote_entries_missing_a_blob() {
+        let (_temp_dir, _config, store) = temp_store();
+        let present = reapi_digest(0xc1, 5);
+        persist_reapi_blob(&store, "acme", &present, b"hello").await;
+        let missing = reapi_digest(0xc2, 5);
+        let remote_dead = apply_remote_entry(&store, 0xd1, &missing, 1).await;
+        let remote_live = apply_remote_entry(&store, 0xd2, &present, 1).await;
+        // An earlier binary keeps this one too when the writer's region upgraded first.
+        let remote_dead_not_module = apply_remote_entry_as(
+            &store,
+            0xd4,
+            &missing,
+            1,
+            "application/x-protobuf; kind=reapi",
+        )
+        .await;
+        let local_dead = crate::utils::action_cache_key(&format!("{}/0", "d3".repeat(32)));
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "acme",
+                &local_dead,
+                "application/octet-stream",
+                &action_result_referencing(&[&missing]),
+            )
+            .await
+            .expect("failed to persist the local entry");
+        store.restart_kept_migration();
+
+        while migrate_kept(&store, 42).is_some() {}
+        assert_eq!(kept_entry_id(&store, &remote_dead), Some(42));
+        assert_eq!(kept_entry_id(&store, &remote_dead_not_module), Some(42));
+        assert_eq!(kept_entry_id(&store, &remote_live), None);
+        assert_eq!(kept_entry_id(&store, &local_dead), None);
+        // Done is remembered: a later run marks nothing new.
+        assert!(migrate_kept(&store, 99).is_none());
+        assert_eq!(kept_entry_id(&store, &remote_dead), Some(42));
+    }
+
+    async fn apply_entry_with_path(
+        store: &Store,
+        name: &str,
+        origin: &str,
+        path: &str,
+        digests: &[&ReapiDigest],
+        version_ms: u64,
+    ) -> String {
+        use prost::Message;
+        let key = crate::utils::action_cache_key(&format!(
+            "{}/0",
+            hex::encode(sha2::Sha256::digest(name))
+        ));
+        let result = ReapiActionResult {
+            output_files: digests
+                .iter()
+                .enumerate()
+                .map(|(index, digest)| ReapiOutputFile {
+                    path: format!("{path}/{index}"),
+                    digest: Some((*digest).clone()),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        store
+            .apply_replicated_inline_artifact_from_bytes_with(
+                ApplyProvenance {
+                    origin_region: Some(origin),
+                    content_sha256: None,
+                    sync_feed_row: false,
+                },
+                ArtifactProducer::Reapi,
+                "acme",
+                &key,
+                "application/x-protobuf",
+                &result.encode_to_vec(),
+                version_ms,
+                None,
+                None,
+            )
+            .await
+            .expect("failed to persist the replicated entry");
+        key
+    }
+
+    /// Runs the kept-entry migration once the recipe rows it reads are complete.
+    fn migrate_kept(store: &Store, now_ms: u64) -> Option<usize> {
+        while !store
+            .backfill_chunk_recipe_refs_step()
+            .expect("recipe backfill failed")
+            .complete
+        {}
+        store
+            .migrate_unmarked_kept_action_cache_entries_step(now_ms)
+            .expect("migration failed")
+    }
+
+    /// Leaves the store as a binary without kept marks does: the entries whose
+    /// blobs were evicted are there, unmarked, and the migration has not run. The
+    /// upgrade is a restart, so the held blobs are read from disk again.
+    fn forget_kept_marks(store: &Store) {
+        let cf = store.cf(ROCKSDB_CF_KEY_VALUE);
+        let marks: Vec<_> = store
+            .db
+            .iterator_cf(
+                cf,
+                IteratorMode::From(b"ac_kept/", rocksdb::Direction::Forward),
+            )
+            .map(|row| row.expect("kept row").0)
+            .take_while(|key| key.starts_with(b"ac_kept/"))
+            .collect();
+        for key in marks {
+            store.db.delete_cf(cf, key).expect("failed to drop a mark");
+        }
+        store.restart_kept_migration();
+    }
+
+    #[test]
+    fn kept_sweep_stays_under_its_entry_rate_and_half_of_the_time() {
+        let ms = Duration::from_millis;
+        // 1,000 entries at 2,000 per second need 500 ms from batch to batch.
+        assert_eq!(kept_action_cache_rest(ms(20), 1_000), ms(480));
+        // A slow batch is already under the rate and rests as long as it took.
+        assert_eq!(kept_action_cache_rest(ms(300), 1_000), ms(300));
+        assert_eq!(kept_action_cache_rest(ms(900), 1_000), ms(900));
+        // An empty batch is not held to the entry rate.
+        assert_eq!(kept_action_cache_rest(ms(3), 0), ms(3));
+    }
+
+    #[tokio::test]
+    async fn kept_migration_deletes_only_evicted_bazel_entries_from_other_regions() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        const BAZEL: &str = "bazel-out/k8-fastbuild/bin";
+        let (_temp_dir, _config, store) = temp_store();
+        store.backfill_action_cache_blob_refs().expect("backfill");
+        let now = now_ms();
+        let old = now - 2 * HOUR;
+        let (gone, back) = (reapi_digest(0x11, 5), reapi_digest(0x12, 5));
+        let evicted = persist_reapi_blob(&store, "acme", &gone, b"hello").await;
+        persist_reapi_blob(&store, "acme", &back, b"hello").await;
+        let never_arrived = reapi_digest(0x13, 5);
+
+        let entry = async |name: &str, path: &str, digests: &[&ReapiDigest], version_ms: u64| {
+            apply_entry_with_path(&store, name, "us-east", path, digests, version_ms).await
+        };
+        let bazel = entry("bazel", BAZEL, &[&gone], old).await;
+        let partly = entry("bazel-partly-evicted", BAZEL, &[&back, &gone], old).await;
+        let recent = entry("bazel-recent", BAZEL, &[&gone], now - HOUR + 60_000).await;
+        let in_transit = entry("bazel-in-transit", BAZEL, &[&never_arrived], old).await;
+        let present = entry("bazel-present", BAZEL, &[&back], old).await;
+        let module = entry("module", "slice", &[&gone], old).await;
+        let cargo = entry("cargo", "target/bazel-out", &[&gone], old).await;
+        store
+            .evict_segment(evicted.segment_id.as_deref().expect("segment-backed blob"))
+            .await
+            .expect("eviction failed");
+        persist_reapi_blob(&store, "acme", &back, b"hello").await;
+        // Written after the eviction, so eviction could not cascade to it.
+        let local = apply_entry_with_path(&store, "local", "local", BAZEL, &[&gone], old).await;
+        forget_kept_marks(&store);
+
+        while migrate_kept(&store, now).is_some() {}
+
+        let exists = |key: &str| {
+            store
+                .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", key)
+                .expect("existence check failed")
+        };
+        assert!(!exists(&bazel), "an evicted Bazel entry is deleted");
+        assert!(!exists(&partly), "one evicted output is enough");
+        for (name, key) in [
+            ("recent", &recent),
+            ("in transit", &in_transit),
+            ("module", &module),
+            ("cargo", &cargo),
+        ] {
+            assert_eq!(kept_entry_id(&store, key), Some(now), "{name} is marked");
+        }
+        assert_eq!(kept_entry_id(&store, &present), None);
+        assert_eq!(kept_entry_id(&store, &local), None);
+        let rendered = store.io.metrics().render();
+        assert!(rendered.contains("kura_action_cache_cascade_removed_total_total 2"));
+    }
+
+    #[tokio::test]
+    async fn kept_migration_leaves_what_is_written_while_it_runs() {
+        const OLD: u64 = 2 * 60 * 60 * 1000;
+        const BAZEL: &str = "bazel-out/bin";
+        let (_temp_dir, _config, store) = temp_store();
+        store.backfill_action_cache_blob_refs().expect("backfill");
+        let now = now_ms();
+        let digests = [reapi_digest(0x31, 5), reapi_digest(0x32, 5)];
+        let [republished, reuploaded] = &digests;
+        let mut keys = Vec::new();
+        for (name, digest) in [("republished", republished), ("reuploaded", reuploaded)] {
+            let blob = persist_reapi_blob(&store, "acme", digest, b"hello").await;
+            keys.push(
+                apply_entry_with_path(&store, name, "us-east", BAZEL, &[digest], now - OLD).await,
+            );
+            store
+                .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+                .await
+                .expect("eviction failed");
+        }
+        forget_kept_marks(&store);
+        while !store
+            .backfill_chunk_recipe_refs_step()
+            .expect("recipe backfill failed")
+            .complete
+        {}
+        let held = store.held_blobs.load_full().expect("migration pending");
+        assert!(store.fill_held_blobs(&held).expect("fill failed"));
+
+        // Both change after the lanes were scanned and judged dead.
+        let mut lanes: Vec<_> = (0..KEPT_MIGRATION_LANES.len())
+            .map(|lane| store.scan_kept_lane(&held, lane).expect("scan failed"))
+            .collect();
+        for lane in &mut lanes {
+            for blob in &mut lane.blobs {
+                blob.evicted = true;
+            }
+        }
+        assert_eq!(
+            lanes
+                .iter()
+                .map(|lane| lane.candidates.len())
+                .sum::<usize>(),
+            2
+        );
+        apply_entry_with_path(&store, "republished", "us-east", BAZEL, &[republished], now).await;
+        persist_reapi_blob(&store, "acme", reuploaded, b"hello").await;
+        for (lane, batch) in lanes.into_iter().enumerate() {
+            let done = store
+                .commit_kept_lane(&held, lane, batch, now, &StdMutex::new(()))
+                .expect("commit failed");
+            assert_eq!(done.deleted, 0);
+        }
+
+        for key in &keys {
+            assert!(
+                store
+                    .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", key)
+                    .expect("existence check failed")
+            );
+        }
+        assert_eq!(kept_entry_id(&store, &keys[0]), None);
+    }
+
+    #[tokio::test]
+    async fn kept_migration_resumes_after_restarts() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let (_temp_dir, config, mut store) = temp_store();
+        store.backfill_action_cache_blob_refs().expect("backfill");
+        let start = now_ms();
+        let gone = reapi_digest(0x21, 5);
+        let evicted = persist_reapi_blob(&store, "acme", &gone, b"hello").await;
+        let (mut bazel, mut modules) = (Vec::new(), Vec::new());
+        for index in 0..15 {
+            for (path, keys) in [("bazel-out/bin", &mut bazel), ("slice", &mut modules)] {
+                let name = format!("{path}/{index}");
+                let version_ms = start - 2 * HOUR;
+                keys.push(
+                    apply_entry_with_path(&store, &name, "us-east", path, &[&gone], version_ms)
+                        .await,
+                );
+            }
+        }
+        store
+            .evict_segment(evicted.segment_id.as_deref().expect("segment-backed blob"))
+            .await
+            .expect("eviction failed");
+        forget_kept_marks(&store);
+
+        // Every step runs in a new process. The third one crashes after its
+        // writes but before its cursor, so its entries come around again.
+        let mut now = start;
+        let mut handled = 0;
+        loop {
+            let cf = store.cf(ROCKSDB_CF_KEY_VALUE);
+            let cursors: Vec<_> = (0..KEPT_MIGRATION_LANES.len())
+                .map(|lane| {
+                    let key = kept_migration_cursor_key(lane);
+                    let cursor = store.db.get_cf(cf, &key).expect("cursor");
+                    (key, cursor.unwrap_or_default())
+                })
+                .collect();
+            let step = migrate_kept(&store, now);
+            if now == start + 2 {
+                for (key, cursor) in cursors {
+                    assert!(!cursor.is_empty(), "a cursor by now");
+                    store
+                        .db
+                        .put_cf(cf, key, cursor)
+                        .expect("failed to rewind the cursor");
+                }
+            }
+            let Some(entries) = step else { break };
+            handled += entries;
+            now += 1;
+            drop(store);
+            store = reopen_store(&config);
+        }
+
+        assert!(now > start + 3, "the migration takes several processes");
+        assert!(handled <= 30, "no entry is handled twice");
+        for key in &bazel {
+            assert!(
+                !store
+                    .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", key)
+                    .expect("existence check failed")
+            );
+        }
+        let marks: Vec<u64> = modules
+            .iter()
+            .map(|key| kept_entry_id(&store, key).expect("every module entry is marked"))
+            .collect();
+        assert!(
+            marks.iter().any(|&mark| mark == start),
+            "early marks keep their clock"
+        );
+        assert!(marks.iter().any(|&mark| mark > start + 2));
     }
 
     #[tokio::test]

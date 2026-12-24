@@ -50,6 +50,27 @@ pub fn referenced_blob_keys(action_result_bytes: &[u8]) -> Vec<String> {
     keys
 }
 
+/// Whether Bazel produced this action result: every output path is under
+/// `bazel-out/`. Anything else, including bytes that do not decode and results
+/// without outputs, is not recognised.
+pub fn is_bazel_action_result(action_result_bytes: &[u8]) -> bool {
+    let Ok(result) = reapi::ActionResult::decode(action_result_bytes) else {
+        return false;
+    };
+    let mut paths = result
+        .output_files
+        .iter()
+        .map(|file| &file.path)
+        .chain(
+            result
+                .output_directories
+                .iter()
+                .map(|directory| &directory.path),
+        )
+        .peekable();
+    paths.peek().is_some() && paths.all(|path| path.starts_with("bazel-out/"))
+}
+
 fn push_blob_key(keys: &mut Vec<String>, digest: Option<&reapi::Digest>) {
     if let Some(digest) = digest
         && !is_empty_blob(digest)

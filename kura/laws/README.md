@@ -58,8 +58,8 @@ generated Lean or hand-edit it to make a law pass.
   without overflowing the percentage calculation. A margin that rounds to zero
   selects the newest slot. The effective cutoff keeps the greater of the age
   horizon and peer watermark, or the sole bound when only one exists.
-- Within one eviction chunk, the action-cache cascade reads an entry another
-  region wrote at most once, however many of its reverse rows the chunk
+- Within one eviction chunk, the action-cache cascade reads an entry it keeps
+  for on-demand backfill at most once, however many of its reverse rows the chunk
   visits; before that memo it read the entry once per row. It removes exactly
   the entries it removed before, given that a read returns the same result
   for the whole chunk.

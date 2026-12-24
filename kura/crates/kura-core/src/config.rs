@@ -47,6 +47,7 @@ const KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED: &str =
     "KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED";
 const KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED: &str =
     "KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED";
+const KURA_ACTION_CACHE_KEPT_TTL_MS: &str = "KURA_ACTION_CACHE_KEPT_TTL_MS";
 
 const DEFAULT_HTTPS_PORT: u16 = 4443;
 const KURA_FILE_DESCRIPTOR_POOL_SIZE: &str = "KURA_FILE_DESCRIPTOR_POOL_SIZE";
@@ -218,6 +219,11 @@ pub struct Config {
     /// background from another region instead of deleted, and the eviction cascade leaves entries written in another
     /// region to that read-time gate. Off restores delete-on-miss.
     pub action_cache_on_demand_backfill_enabled: bool,
+    /// How long an entry the eviction cascade kept for on-demand backfill may
+    /// wait for a module lookup to pull its blobs back before it is deleted,
+    /// counted from when it was first kept. A pool that reads more rarely
+    /// than this misses until the key changes, as before on-demand backfill.
+    pub action_cache_kept_ttl_ms: u64,
     pub file_descriptor_pool_size: usize,
     pub file_descriptor_acquire_timeout_ms: u64,
     pub drain_completion_timeout_ms: u64,
@@ -925,6 +931,18 @@ impl Config {
             },
         )
         .unwrap_or(true);
+        let action_cache_kept_ttl_ms = optional_parsed_value(
+            &mut lookup,
+            KURA_ACTION_CACHE_KEPT_TTL_MS,
+            &mut invalid,
+            |value| match value.parse::<u64>() {
+                Ok(ttl) if ttl > 0 => Ok(ttl),
+                _ => Err(format!(
+                    "{KURA_ACTION_CACHE_KEPT_TTL_MS} must be a positive integer"
+                )),
+            },
+        )
+        .unwrap_or(crate::constants::DEFAULT_ACTION_CACHE_KEPT_TTL_MS);
         let internal_tls_ca_cert_path = lookup(KURA_INTERNAL_TLS_CA_CERT_PATH)
             .map(PathBuf::from)
             .filter(|value| !value.as_os_str().is_empty());
@@ -2125,6 +2143,7 @@ impl Config {
                 .expect("accelerated_file_serving should be present when configuration is valid"),
             action_cache_eviction_cascade_enabled,
             action_cache_on_demand_backfill_enabled,
+            action_cache_kept_ttl_ms,
             file_descriptor_pool_size,
             file_descriptor_acquire_timeout_ms,
             drain_completion_timeout_ms,

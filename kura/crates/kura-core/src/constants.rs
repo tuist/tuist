@@ -58,6 +58,50 @@ pub const DEFAULT_MULTIPART_JANITOR_INTERVAL_MS: u64 = 10 * 60 * 1000;
 pub const REAPI_ACTION_CACHE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const REAPI_ACTION_CACHE_EXPIRY_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
 pub const REAPI_ACTION_CACHE_EXPIRY_MAX_DELETES: usize = 100_000;
+// Content types an uploaded action result is stored under. The second marks one
+// uploaded without the module hint, as Bazel's are: only module lookups backfill,
+// so the eviction cascade deletes it with its blob even when another region
+// wrote it. The content type carries this because every release replicates it.
+// An entry from a binary that predates the marker has the first and is kept.
+pub const ACTION_RESULT_CONTENT_TYPE: &str = "application/x-protobuf";
+pub const NON_MODULE_ACTION_RESULT_CONTENT_TYPE: &str = "application/x-protobuf; kind=reapi";
+// How long an action-cache entry whose blob is missing is left alone, counted
+// from its version: replication can deliver an entry before its blobs.
+pub const ACTION_CACHE_MISSING_BLOB_GRACE_MS: u64 = 60 * 60 * 1000;
+// An action-cache entry the eviction cascade kept for on-demand backfill (its
+// writer is another region, its blob left this node) is deleted this long
+// after it was first kept unless a module lookup backfilled it or a newer
+// version replaced it. It is dead metadata until then, and the 30-day TTL above
+// let it pile up. Three days covers a pool that skips a weekend;
+// `KURA_ACTION_CACHE_KEPT_TTL_MS` overrides it.
+pub const DEFAULT_ACTION_CACHE_KEPT_TTL_MS: u64 = 3 * 24 * 60 * 60 * 1000;
+// Longest wait between kept-entry sweeps; a shorter TTL sweeps more often.
+// Sweeping hourly splits a day's expired entries into short passes.
+pub const ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS: u64 = 60 * 60 * 1000;
+// Longest wait between backlog counts. A count reads every kept entry's row, so
+// it runs less often than the sweep, which reads only what has expired.
+pub const ACTION_CACHE_KEPT_COUNT_MAX_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
+// Markers handled per batch; each batch commits before the next is read.
+pub const ACTION_CACHE_KEPT_SWEEP_BATCH: usize = 1024;
+// Most kept entries the sweep resolves per second. Resting as long as each
+// batch took bounds CPU, not disk traffic: once lookups got cheap, a sweep under
+// a tight memory limit read and wrote about 50 MiB/s and evicted the pages
+// serving needs.
+pub const ACTION_CACHE_KEPT_MAX_ENTRIES_PER_SEC: u64 = 2_000;
+// The kept-entry migration and sweep stop below this much free disk, and the next
+// pass carries on. Their writes and tombstones grow RocksDB until compaction
+// catches up, and RocksDB stops accepting writes on a full volume. One segment
+// above the two that rotation needs before it refuses writes
+// (`segment_rotation_required_bytes`), and one below the four that pressure
+// reclamation refills to, so a pass can still run on a full pod.
+pub const ACTION_CACHE_KEPT_MIN_FREE_BYTES: u64 = 3 * MAX_SEGMENT_BYTES;
+// Wait before kept-entry work that stopped for low disk space tries again.
+// Rotation frees segments within seconds, and a full pod that waited a whole
+// sweep interval each time would never clear its backlog.
+pub const ACTION_CACHE_KEPT_LOW_SPACE_RETRY_MS: u64 = 60 * 1000;
+// Wait before the first kept-entry sweep after startup. A whole sweep interval
+// here would starve the sweep on a pod that restarts more often than that.
+pub const ACTION_CACHE_KEPT_FIRST_SWEEP_DELAY_MS: u64 = 5 * 60 * 1000;
 // Clients re-publish an entry's unchanged manifest when a per-key lookup
 // reveals it fell out of the snapshot's size-capped wire view (the view ranks
 // by version, which publish-dedup never refreshes). The damping window keeps

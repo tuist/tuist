@@ -400,6 +400,7 @@ async fn initialize_and_serve(
     spawn_multipart_janitor_task(state.clone());
     spawn_cache_reverse_refs_backfill_task(state.clone());
     spawn_action_cache_expiry_task(state.clone());
+    spawn_action_cache_kept_sweep_task(state.clone());
     spawn_backfill_index_task(state.clone());
     spawn_disk_usage_metrics_task(state.clone());
     spawn_segment_promotion_task(state.clone());
@@ -1310,6 +1311,128 @@ fn spawn_action_cache_expiry_task(state: Arc<AppState>) {
     );
 }
 
+/// Deletes action-cache entries the eviction cascade kept for on-demand
+/// backfill once they have waited `action_cache_kept_ttl_ms` without a module
+/// lookup pulling their blobs back. First migrates the entries an earlier binary
+/// kept without a mark: it deletes evicted Bazel entries and marks the rest.
+/// Both wait while free disk is short and rest between batches, so flushes and
+/// compactions keep up and serving keeps its disk.
+/// The first sweep runs soon after startup, so frequent restarts cannot starve
+/// it. Work that stopped for low space retries sooner than the sweep interval;
+/// the backlog count reads every mark, so it stays on that interval.
+fn spawn_action_cache_kept_sweep_task(state: Arc<AppState>) {
+    use crate::constants::{
+        ACTION_CACHE_KEPT_COUNT_MAX_INTERVAL_MS, ACTION_CACHE_KEPT_FIRST_SWEEP_DELAY_MS,
+        ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS,
+    };
+    const IDLE: Duration = Duration::from_secs(1);
+    let ttl_ms = state.config.action_cache_kept_ttl_ms;
+    let interval =
+        Duration::from_millis((ttl_ms / 12).clamp(1_000, ACTION_CACHE_KEPT_SWEEP_MAX_INTERVAL_MS));
+    let count_interval =
+        Duration::from_millis((ttl_ms / 12).clamp(1_000, ACTION_CACHE_KEPT_COUNT_MAX_INTERVAL_MS));
+    tokio::spawn(
+        async move {
+            loop {
+                if state.store.segment_reclamation_quiesced() {
+                    return;
+                }
+                if !state.store.kept_action_cache_work_has_headroom() {
+                    warn!("kept action-cache migration waiting for free disk space");
+                    tokio::time::sleep(kept_sweep_delay(interval, true)).await;
+                    continue;
+                }
+                let started = tokio::time::Instant::now();
+                let step_state = state.clone();
+                let step = tokio::task::spawn_blocking(move || {
+                    step_state
+                        .store
+                        .migrate_unmarked_kept_action_cache_entries_step(crate::utils::now_ms())
+                })
+                .await;
+                match step {
+                    Ok(Ok(None)) => break,
+                    // Nothing to handle also means it waits for the reverse backfill.
+                    Ok(Ok(Some(0))) => tokio::time::sleep(started.elapsed().max(IDLE)).await,
+                    Ok(Ok(Some(_))) => tokio::time::sleep(started.elapsed() / 4).await,
+                    Ok(Err(error)) => {
+                        warn!("kept action-cache migration failed: {error}");
+                        tokio::time::sleep(interval).await;
+                    }
+                    Err(error) => {
+                        warn!("kept action-cache migration panicked: {error}");
+                        tokio::time::sleep(interval).await;
+                    }
+                }
+            }
+            let mut delay = interval.min(Duration::from_millis(
+                ACTION_CACHE_KEPT_FIRST_SWEEP_DELAY_MS,
+            ));
+            let mut counted_at: Option<tokio::time::Instant> = None;
+            loop {
+                tokio::time::sleep(delay).await;
+                delay = interval;
+                let count_due = counted_at.is_none_or(|at| at.elapsed() >= count_interval);
+                let sweep_state = state.clone();
+                let swept = tokio::task::spawn_blocking(move || {
+                    let store = &sweep_state.store;
+                    let sweep = store.sweep_kept_action_cache_entries(
+                        crate::utils::now_ms(),
+                        ttl_ms,
+                        true,
+                    )?;
+                    let remaining = if count_due {
+                        store.count_kept_action_cache_entries()?
+                    } else {
+                        None
+                    };
+                    Ok::<_, String>((sweep, remaining))
+                })
+                .await;
+                match swept {
+                    Ok(Ok((sweep, remaining))) => {
+                        if remaining.is_some() {
+                            counted_at = Some(tokio::time::Instant::now());
+                        }
+                        delay = kept_sweep_delay(interval, sweep.deferred_low_space);
+                        if sweep.deferred_low_space {
+                            warn!(
+                                remaining,
+                                "kept action-cache sweep stopped early: free disk space is short"
+                            );
+                        }
+                        if sweep.expired + sweep.republished + sweep.restored + sweep.missing > 0 {
+                            info!(
+                                expired = sweep.expired,
+                                republished = sweep.republished,
+                                restored = sweep.restored,
+                                missing = sweep.missing,
+                                remaining,
+                                ttl_ms,
+                                "resolved kept action-cache entries"
+                            );
+                        }
+                    }
+                    Ok(Err(error)) => warn!("kept action-cache sweep failed: {error}"),
+                    Err(error) => warn!("kept action-cache sweep panicked: {error}"),
+                }
+            }
+        }
+        .in_current_span(),
+    );
+}
+
+/// How long kept-entry work waits before its next pass.
+fn kept_sweep_delay(interval: Duration, deferred_low_space: bool) -> Duration {
+    if deferred_low_space {
+        interval.min(Duration::from_millis(
+            crate::constants::ACTION_CACHE_KEPT_LOW_SPACE_RETRY_MS,
+        ))
+    } else {
+        interval
+    }
+}
+
 fn spawn_multipart_janitor_task(state: Arc<AppState>) {
     const SCAN_BATCH: usize = 256;
 
@@ -1686,6 +1809,16 @@ mod tests {
     /// notified. Only `startup_drain_process_child` arms it, in its own process.
     pub(super) static AFTER_CLEANUP: std::sync::OnceLock<tokio::sync::Notify> =
         std::sync::OnceLock::new();
+
+    #[test]
+    fn kept_work_stopped_by_low_space_retries_before_the_next_interval() {
+        let six_hours = Duration::from_secs(6 * 60 * 60);
+        assert_eq!(kept_sweep_delay(six_hours, true), Duration::from_secs(60));
+        assert_eq!(kept_sweep_delay(six_hours, false), six_hours);
+        // A short TTL already sweeps more often than the retry.
+        let short = Duration::from_secs(5);
+        assert_eq!(kept_sweep_delay(short, true), short);
+    }
 
     #[tokio::test]
     async fn internal_shutdown_closes_a_stream_no_peer_reads_after_the_grace() {

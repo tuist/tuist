@@ -75,6 +75,19 @@ pub struct MetricsInner {
     // reference while it can serve its own: each one is a hit kept that plain
     // last-writer-wins would have turned into a miss.
     action_cache_unservable_replica_declined: Counter,
+    // Entries another region wrote that the eviction cascade kept for
+    // on-demand backfill instead of removing with their evicted blob, counted
+    // once per keep (an entry is not counted again until it is resolved).
+    action_cache_cascade_kept: Counter,
+    // How each kept entry left the kept set: `expired` (deleted by the kept
+    // sweep), `backfilled` (a module lookup pulled its blobs back),
+    // `republished` (a newer version replaced it), `restored` (its blobs are
+    // present again without a backfill), `missing` (already deleted).
+    action_cache_kept_resolved: Family<BackfillBodyOutcomeLabels, Counter>,
+    // Entries currently kept, as last counted after a kept sweep.
+    action_cache_kept_entries: Gauge,
+    // What the read-time gate did with an entry whose blob is missing.
+    action_cache_on_demand_backfill: Family<BackfillBodyOutcomeLabels, Counter>,
     reapi_chunking_events: Family<ReapiChunkingEventLabels, Counter>,
     reapi_chunking_bytes: Family<ReapiChunkingBytesLabels, Counter>,
     reapi_inline_fallbacks: Counter,
@@ -646,6 +659,11 @@ impl Metrics {
         let segment_fsyncs = Counter::default();
         let action_cache_cascade_removed = Counter::default();
         let action_cache_unservable_replica_declined = Counter::default();
+        let action_cache_cascade_kept = Counter::default();
+        let action_cache_kept_resolved = Family::<BackfillBodyOutcomeLabels, Counter>::default();
+        let action_cache_kept_entries = Gauge::default();
+        let action_cache_on_demand_backfill =
+            Family::<BackfillBodyOutcomeLabels, Counter>::default();
         let reapi_chunking_events = Family::<ReapiChunkingEventLabels, Counter>::default();
         let reapi_chunking_bytes = Family::<ReapiChunkingBytesLabels, Counter>::default();
         let reapi_inline_fallbacks = Counter::default();
@@ -1052,13 +1070,33 @@ impl Metrics {
         );
         registry.register(
             "kura_action_cache_cascade_removed_total",
-            "Action-cache entries removed by the eviction cascade when a blob they reference was evicted",
+            "Action-cache entries removed by the eviction cascade when a blob they reference was evicted, or by the startup migration of entries kept after such an eviction",
             action_cache_cascade_removed.clone(),
         );
         registry.register(
             "kura_action_cache_unservable_replica_declined_total",
             "Replicated action-cache entries declined because this node lacks a blob they reference while it holds every blob of its own entry",
             action_cache_unservable_replica_declined.clone(),
+        );
+        registry.register(
+            "kura_action_cache_cascade_kept_total",
+            "Action-cache entries another region wrote that the eviction cascade kept for on-demand backfill instead of removing with their evicted blob",
+            action_cache_cascade_kept.clone(),
+        );
+        registry.register(
+            "kura_action_cache_kept_resolved_total",
+            "Kept action-cache entries leaving the kept set, by outcome",
+            action_cache_kept_resolved.clone(),
+        );
+        registry.register(
+            "kura_action_cache_kept_entries",
+            "Action-cache entries kept for on-demand backfill, as last counted after a kept sweep",
+            action_cache_kept_entries.clone(),
+        );
+        registry.register(
+            "kura_action_cache_on_demand_backfill_total",
+            "Read-time gate decisions and backfill results for action-cache entries whose output blob is missing, by outcome",
+            action_cache_on_demand_backfill.clone(),
         );
         registry.register(
             "kura_reapi_chunking_events_total",
@@ -2007,6 +2045,10 @@ impl Metrics {
                 segment_fsyncs,
                 action_cache_cascade_removed,
                 action_cache_unservable_replica_declined,
+                action_cache_cascade_kept,
+                action_cache_kept_resolved,
+                action_cache_kept_entries,
+                action_cache_on_demand_backfill,
                 reapi_chunking_events,
                 reapi_chunking_bytes,
                 reapi_inline_fallbacks,
@@ -2532,6 +2574,35 @@ impl Metrics {
 
     pub fn record_action_cache_unservable_replica_declined(&self) {
         self.action_cache_unservable_replica_declined.inc();
+    }
+
+    pub fn record_action_cache_cascade_kept(&self, kept_entries: u64) {
+        if kept_entries > 0 {
+            self.action_cache_cascade_kept.inc_by(kept_entries);
+        }
+    }
+
+    pub fn record_action_cache_kept_resolved(&self, outcome: &'static str, entries: u64) {
+        if entries > 0 {
+            self.action_cache_kept_resolved
+                .get_or_create(&BackfillBodyOutcomeLabels {
+                    outcome: outcome.to_owned(),
+                })
+                .inc_by(entries);
+        }
+    }
+
+    pub fn set_action_cache_kept_entries(&self, entries: u64) {
+        self.action_cache_kept_entries
+            .set(i64::try_from(entries).unwrap_or(i64::MAX));
+    }
+
+    pub fn record_action_cache_on_demand_backfill(&self, outcome: &'static str) {
+        self.action_cache_on_demand_backfill
+            .get_or_create(&BackfillBodyOutcomeLabels {
+                outcome: outcome.to_owned(),
+            })
+            .inc();
     }
 
     pub fn record_reapi_chunking_event(&self, operation: &str, outcome: &str) {
