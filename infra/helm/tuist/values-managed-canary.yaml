@@ -127,6 +127,9 @@ server:
     # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
     zeroToBazelGithubApp:
       enabled: true
+    # The server's read-only GitHub App: GITHUB_PUBLIC_READ_APP in this env's vault.
+    githubPublicReadApp:
+      enabled: true
     # Cloak key rotation, step 3 of the Tuist.Vault moduledoc: every value,
     # including the retained Thread history (agents/thread/ objects), was
     # re-encrypted under k2026-11 on 2026-12-23, so V1
