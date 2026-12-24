@@ -74,7 +74,8 @@ defmodule TuistWeb.DashboardNavigation do
           dgettext("dashboard", "Images"),
           root <> "/images",
           "package",
-          admin? and FeatureFlags.account_images_enabled?(account)
+          FeatureFlags.account_images_enabled?(account) and
+            Authorization.authorize(:account_images_update, user, account) == :ok
         ),
         item(
           dgettext("dashboard", "Members"),

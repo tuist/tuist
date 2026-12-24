@@ -242,6 +242,24 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_user, :ops_write_access])
     end
 
+    action :images_update do
+      desc("Allows members of an account to manage the account's images.")
+      allow([:authenticated_as_user, permits: "account:images:write"])
+
+      desc("Allows users with ops write access to manage any account's images.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
+    # Luft runs commands in its workspaces and reads and publishes to the
+    # account's connected repositories.
+    action :luft_update do
+      desc("Allows members of an account to start Luft threads and use their workspaces and repositories.")
+      allow([:authenticated_as_user, permits: "account:luft:write"])
+
+      desc("Allows users with ops write access to use Luft on any account.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
     # Their guests hold other people's checkouts and credentials, so no
     # permission key grants this.
     action :sandbox_guests_access do

@@ -17,7 +17,13 @@ defmodule Tuist.MCP.Components.Tools.DevinIntegrationToolsTest do
     member = AccountsFixtures.user_fixture(preload: [:account])
     Accounts.add_user_to_organization(member, organization, role: :user)
 
-    %{admin: admin, member: member, account: organization.account, handle: organization.account.name}
+    %{
+      admin: admin,
+      member: member,
+      organization: organization,
+      account: organization.account,
+      handle: organization.account.name
+    }
   end
 
   defp user_conn(user), do: %Plug.Conn{assigns: %{current_user: user}}
@@ -74,8 +80,10 @@ defmodule Tuist.MCP.Components.Tools.DevinIntegrationToolsTest do
     assert JSON.encode!(result) =~ "cog_"
   end
 
-  test "refuses members who aren't administrators", %{member: member, handle: handle} do
+  test "refuses members who aren't administrators", %{member: member, organization: organization, handle: handle} do
     reject(&Client.outposts/1)
+    # A connection gives agents account-wide CI access, which managing organization settings doesn't include.
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
 
     for {tool, arguments} <- [
           {GetDevinIntegration, %{}},

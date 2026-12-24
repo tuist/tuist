@@ -100,7 +100,7 @@
 - Devin tools (`get_devin_integration`, `connect_devin`, `disconnect_devin`)
   share `Sandboxes.DevinIntegrations` with the dashboard's Devin form and the
   REST API, so connecting checks the token with Devin before storing it. They
-  require account `:update` and the `devin_integration` flag, stay out of
+  require account `:agent_integrations_update` and the `devin_integration` flag, stay out of
   WebMCP, and never return the token.
 - Code coverage tools (`get_coverage`, `list_coverage_files`,
   `get_coverage_file`) share `Tests.Coverage.Query` with the public API and

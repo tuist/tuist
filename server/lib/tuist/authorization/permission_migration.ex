@@ -3,8 +3,10 @@ defmodule Tuist.Authorization.PermissionMigration do
   Brings the stored organization roles in line with a change to the catalog in
   `Tuist.Authorization.Permissions`. Call these from an Ecto migration.
 
-  A stored row grants exactly the keys it holds, so a new catalog key reaches no
-  existing organization, admins included, until a migration adds it.
+  A stored User or Viewer row grants no key it does not hold, so a new catalog
+  key reaches no existing one until a migration adds it. Admins hold every key
+  whatever their row says, but their rows get it too, so that rows holding their
+  defaults keep comparing equal to them.
 
     * **Adding a key**, or giving it to another preset: ship the catalog entry
       and `add_permission/2` together. Every row of those presets gets the key,

@@ -8,7 +8,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   alias TuistWeb.Authentication
   alias TuistWeb.RateLimit
 
-  @account_actions [:update, :webhooks_update, :sandbox_settings_update, :agent_integrations_update]
+  @account_actions [:webhooks_update, :sandbox_settings_update, :agent_integrations_update, :images_update]
 
   def init(:run), do: :run
   def init(:bundle), do: :bundle

@@ -1860,6 +1860,24 @@ defmodule Tuist.AuthorizationTest do
     end
   end
 
+  test "admins hold every permission, also when their stored role lacks a newer one" do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+
+    # As a server from before a permission existed stores a new organization.
+    for {role, expected} <- [admin: :ok, user: {:error, :forbidden}] do
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: role)
+
+      Repo.update_all(from(r in OrganizationRole, where: r.organization_id == ^organization.id and r.preset == ^role),
+        set: [permissions: ["account:organization:read"]]
+      )
+
+      for action <- [:account_images_update, :account_luft_update, :runners_update] do
+        assert {role, action, Authorization.authorize(action, member, organization.account)} == {role, action, expected}
+      end
+    end
+  end
+
   describe "run session archives" do
     setup do
       organization = AccountsFixtures.organization_fixture()

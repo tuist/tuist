@@ -32,10 +32,11 @@ defmodule TuistWeb.ImagesLiveTest do
     assert {:ok, _lv, _html} = live(conn, ~p"/#{account.name}/images")
   end
 
-  test "is hidden from members who cannot update the account", %{conn: conn, account: account} do
+  test "is hidden from members, even those allowed to manage organization settings", %{conn: conn, account: account} do
     member = AccountsFixtures.user_fixture()
     {:ok, organization} = Tuist.Accounts.get_organization_by_id(account.organization_id)
     Tuist.Accounts.add_user_to_organization(member, organization)
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
 
     assert_raise NotFoundError, fn ->
       conn |> log_in_user(member) |> live(~p"/#{account.name}/images")

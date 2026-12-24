@@ -9,7 +9,7 @@ defmodule Tuist.MCP.Components.Tools.DevinIntegrationTools do
   # account's sandboxes, so, as on the dashboard, every call requires an
   # account administrator and the Devin flag.
   def authorize_account(arguments, assigns) do
-    with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :update, :account) do
+    with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :agent_integrations_update, :account) do
       if FeatureFlags.devin_integration_enabled?(account),
         do: {:ok, account},
         else: {:error, "The Devin integration is not enabled for this account."}

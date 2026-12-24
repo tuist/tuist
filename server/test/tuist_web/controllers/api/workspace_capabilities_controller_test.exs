@@ -54,6 +54,27 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
     assert request(c, bearer, %{"operation" => "show", "sandbox_id" => c.sandbox.id}).status == 404
   end
 
+  test "a member allowed to manage organization settings reaches neither workspaces nor repositories", c do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Tuist.Accounts.add_user_to_organization(c.user, organization, role: :user)
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
+    workspace = workspace(organization.account)
+    handle = organization.account.name
+
+    for {scope, body} <- [
+          {"account:sandboxes:write", %{"operation" => "show", "sandbox_id" => workspace.id}},
+          {"account:repositories:read", %{"operation" => "repositories"}}
+        ] do
+      bearer = oauth(c, "luft:app #{scope}")
+      assert c |> request(bearer, body, handle) |> json_response(409) == %{"code" => "forbidden"}
+    end
+
+    # The same request succeeds for an administrator.
+    {:ok, _} = Tuist.Accounts.update_user_role_in_organization(c.user, organization, :admin)
+    show = %{"operation" => "show", "sandbox_id" => workspace.id}
+    assert c |> request(oauth(c, "luft:app account:sandboxes:write"), show, handle) |> json_response(200)
+  end
+
   test "repository listing is exposed only to the repository-read grant", c do
     VCSFixtures.github_app_installation_fixture(account: c.user)
 

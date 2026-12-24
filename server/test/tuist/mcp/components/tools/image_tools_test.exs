@@ -28,7 +28,13 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
     member = AccountsFixtures.user_fixture(preload: [:account])
     Accounts.add_user_to_organization(member, organization, role: :user)
 
-    %{admin: admin, member: member, account: organization.account, handle: organization.account.name}
+    %{
+      admin: admin,
+      member: member,
+      organization: organization,
+      account: organization.account,
+      handle: organization.account.name
+    }
   end
 
   defp user_conn(user), do: %Plug.Conn{assigns: %{current_user: user}}
@@ -152,7 +158,14 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
              GetAccountImageBuild.call(user_conn(admin), Map.put(args, "build_id", older))["structuredContent"]
   end
 
-  test "members and other accounts' images are refused", %{member: member, admin: admin, handle: handle} do
+  test "members and other accounts' images are refused", %{
+    member: member,
+    admin: admin,
+    organization: organization,
+    handle: handle
+  } do
+    # Managing organization settings doesn't include images.
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
     assert error_text(ListAccountImages.call(user_conn(member), %{"account_handle" => handle})) =~ "do not have access"
 
     {:ok, foreign} = Images.register(AccountsFixtures.user_fixture().account, %{name: "ubuntu", source: @source})

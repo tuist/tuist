@@ -64,7 +64,9 @@ defmodule TuistWeb.ImagesLive do
 
   @doc "Whether the account's Images pages are available to `user`."
   def enabled?(user, account),
-    do: FeatureFlags.account_images_enabled?(account) and Authorization.authorize(:account_update, user, account) == :ok
+    do:
+      FeatureFlags.account_images_enabled?(account) and
+        Authorization.authorize(:account_images_update, user, account) == :ok
 
   @impl true
   def handle_params(params, uri, socket) do

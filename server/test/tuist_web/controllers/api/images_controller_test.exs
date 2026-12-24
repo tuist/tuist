@@ -232,6 +232,8 @@ defmodule TuistWeb.API.ImagesControllerTest do
     image = json_response(post(conn, path, @attrs), 201)
     member = AccountsFixtures.user_fixture()
     Accounts.add_user_to_organization(member, organization, role: :user)
+    # Managing organization settings doesn't include images.
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
     member_conn = TuistWeb.Authentication.put_current_user(conn, member)
 
     for response <- [

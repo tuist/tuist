@@ -44,7 +44,7 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesController do
          true <- scope in String.split(grant.scope || ""),
          %User{active: true, disabled_at: nil} = user <- Accounts.get_user_by_id(issuer.id),
          account when not is_nil(account) <- Accounts.get_account_by_handle(handle),
-         :ok <- Authorization.authorize(:account_update, user, account),
+         :ok <- Authorization.authorize(:account_luft_update, user, account),
          true <- FeatureFlags.luft_enabled?(user),
          true <- account.user_id == user.id or FeatureFlags.organization_luft_enabled?(account),
          true <- FeatureFlags.sandboxes_enabled?(account),

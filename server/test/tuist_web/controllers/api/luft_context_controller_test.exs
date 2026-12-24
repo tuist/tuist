@@ -39,6 +39,15 @@ defmodule TuistWeb.API.LuftContextControllerTest do
     end
   end
 
+  test "a member allowed to manage organization settings still cannot create threads", %{
+    member: member,
+    organization: organization,
+    account: account
+  } do
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
+    assert %{"can_create_threads" => false} = member |> token() |> request(account.name) |> json_response(200)
+  end
+
   test "viewers are members but cannot create threads", %{member: member, organization: organization, account: account} do
     Accounts.update_user_role_in_organization(member, organization, :viewer)
     assert %{"can_create_threads" => false} = member |> token() |> request(account.name) |> json_response(200)

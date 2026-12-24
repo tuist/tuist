@@ -8,7 +8,7 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
   # Same boundary as the REST API: account administration plus the
   # early-access flag.
   def authorize_account(arguments, assigns) do
-    with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :update, :account) do
+    with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :images_update, :account) do
       if FeatureFlags.account_images_enabled?(account),
         do: {:ok, account},
         else: {:error, "Account images are in early access and not enabled for this account."}

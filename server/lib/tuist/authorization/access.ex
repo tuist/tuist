@@ -90,6 +90,10 @@ defmodule Tuist.Authorization.Access do
 
   defp permissions(preset, nil), do: Permissions.for_preset(preset)
 
+  # Admin holds every key, also in a row that lacks a new one because a server
+  # from before the key stored it after the key's migration ran.
+  defp permissions(:admin, _permissions), do: Permissions.for_preset(:admin)
+
   # A viewer never holds more than the defaults, also in a row stored before a
   # default was removed.
   defp permissions(:viewer, permissions),

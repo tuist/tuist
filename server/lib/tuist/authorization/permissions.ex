@@ -20,6 +20,8 @@ defmodule Tuist.Authorization.Permissions do
     {"account:organization:read", :organization, @all},
     {"account:organization:write", :organization, @admin},
     {"account:organization:delete", :organization, @admin},
+    {"account:images:write", :organization, @admin},
+    {"account:luft:write", :organization, @admin},
     {"account:invitations:read", :members, @admin},
     {"account:invitations:write", :members, @admin},
     {"account:members:write", :members, @admin},

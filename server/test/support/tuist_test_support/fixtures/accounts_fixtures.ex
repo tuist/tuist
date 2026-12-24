@@ -92,6 +92,13 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
 
   defp email_domain(email), do: email |> String.split("@") |> List.last()
 
+  @doc "Adds `permissions` to the organization's `preset` role (`:admin`, `:user` or `:viewer`)."
+  def grant_role_permissions(organization, preset, permissions) do
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == preset))
+    {:ok, role} = Accounts.update_organization_role(role, %{permissions: permissions ++ role.permissions})
+    role
+  end
+
   def organization_fixture(opts \\ []) do
     name = Keyword.get(opts, :name, "#{TuistTestSupport.Utilities.unique_integer(6)}")
     creator = Keyword.get_lazy(opts, :creator, fn -> user_fixture() end)

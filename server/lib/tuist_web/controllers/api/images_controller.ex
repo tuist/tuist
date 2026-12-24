@@ -16,7 +16,7 @@ defmodule TuistWeb.API.ImagesController do
   alias TuistWeb.API.Schemas.Error
 
   plug TuistWeb.Plugs.LoaderPlug
-  plug AuthorizationPlug, {:account, :account, :update}
+  plug AuthorizationPlug, {:account, :account, :images_update}
   plug :require_account_images
   plug TuistWeb.Plugs.CastAndValidate, json_render_error_v2: true, render_error: TuistWeb.RenderAPIErrorPlug
   plug :no_store

@@ -101,7 +101,7 @@ defmodule TuistWeb.UserPermissionsLiveTest do
     refute has_element?(view, "#save-permissions")
   end
 
-  test "has a switch for everything beyond what Viewer holds, except what hands out more than the role", %{
+  test "has a switch for everything beyond what Viewer holds, except what the page leaves to admins", %{
     conn: conn,
     admin: admin,
     organization: organization,
@@ -123,7 +123,7 @@ defmodule TuistWeb.UserPermissionsLiveTest do
              |> MapSet.difference(Permissions.for_preset(:viewer))
              |> MapSet.difference(
                MapSet.new(
-                 ~w(account:agent_integrations:write account:authentication:write account:workload_identities:write)
+                 ~w(account:agent_integrations:write account:authentication:write account:images:write account:luft:write account:workload_identities:write)
                )
              )
   end
