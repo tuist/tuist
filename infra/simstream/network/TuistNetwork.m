@@ -78,17 +78,18 @@ static NSArray *headerPairs(NSDictionary *headers) {
   return pairs;
 }
 
-// The URL with each query value replaced by `*`, keys kept.
+// The URL with each query value replaced by `*`, keys kept, and no fragment,
+// which can hold a token, such as an OAuth redirect's.
 static NSString *withoutQueryValues(NSURL *url) {
   NSURLComponents *c = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-  if (!c.percentEncodedQuery.length) return url.absoluteString;
+  c.fragment = nil;
+  if (!c.percentEncodedQuery.length) return c.URL.absoluteString ?: url.absoluteString;
   NSMutableArray *items = [NSMutableArray array];
   for (NSString *part in [c.percentEncodedQuery componentsSeparatedByString:@"&"]) {
     NSRange eq = [part rangeOfString:@"="];
     [items addObject:eq.location == NSNotFound ? part : [[part substringToIndex:eq.location] stringByAppendingString:@"=*"]];
   }
   c.percentEncodedQuery = [items componentsJoinedByString:@"&"];
-  c.fragment = nil;
   return c.URL.absoluteString ?: url.absoluteString;
 }
 
