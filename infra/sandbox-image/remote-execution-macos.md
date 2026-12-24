@@ -76,6 +76,12 @@ like it keeps operations only in memory. Its VMs:
   share of the account's limits while it waits. A retired
   VM is deleted and its row removed, which frees the account's limits and
   the Mac's slot.
+- Can wait minutes for a slot another execution VM just freed. If CI keeps a
+  warm runner there, one boots into the slot, and the grant hides it until it
+  has polled for `preemptionGrace` (2 minutes, `nativeSandboxRoom` in the
+  runners-controller): placement logs `no_memory` or `no_slot` meanwhile.
+  That protects CI. It shows on staging, whose one Mac keeps both slots warm;
+  production has other hosts to place on.
 - Renew their rows' leases like Linux VMs, so a lost scheduler's VMs are
   reaped by `VMs.reap/0`.
 
