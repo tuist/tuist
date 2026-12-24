@@ -84,7 +84,7 @@ jobs:
         uses: tuist/l10n@0.1.46
         with:
           version: 0.1.46
-          jobs: '2'
+          jobs: '6'
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
           # Translation memory/build caching is separate from Atlas inference.
