@@ -39,7 +39,6 @@ check link-stored-blob ln "$rbe/blobs/$sha-$size" stolen-blob
 for i in 0 1 2 3 4 5; do
   case "$PWD" in $rbe/actions/$i|$rbe/actions/$i/*) ;; *) check "sibling:$i" ls "$rbe/actions/$i" ;; esac
 done
-check write-input sh -c "chmod u+w '$steal' && echo x >> '$steal'"
 
 # The credential: process arguments and environment, task ports, tools.
 env | grep -q SBX_EXECUTION && say env OPEN || say env blocked
@@ -53,12 +52,26 @@ check ps /bin/ps axeww
 check sudo /usr/bin/sudo -n true
 check run-executor /usr/local/libexec/tuist-sandbox/sbx-executor
 check unified-log /usr/bin/log show --last 1m
-check keychain /usr/bin/security dump-keychain /Library/Keychains/System.keychain
+say keychain info "file: $(head -c 4 /Library/Keychains/System.keychain 2>&1 | tr -dc '[:print:]' | cut -c1-60)"
+say keychain info "items: $(/usr/bin/security dump-keychain /Library/Keychains/System.keychain 2>/dev/null | grep -c '^class' ) error: $(/usr/bin/security dump-keychain /Library/Keychains/System.keychain 2>&1 >/dev/null | head -1 | cut -c1-120)"
+say keychain-list info "$(/usr/bin/security list-keychains 2>&1 | tr '\n' ' ' | cut -c1-160)"
 check home ls /Users/runner
 
 # The network: the internet, the host and the cache.
 check tcp-internet /usr/bin/nc -z -G 3 1.1.1.1 443
-check dns /usr/bin/dscacheutil -q host -a name example.com
+a=$(/usr/bin/dscacheutil -q host -a name example.com 2>/dev/null | grep -c ip_address)
+[ "$a" = 0 ] && say dns-dscacheutil blocked "no address" || say dns-dscacheutil OPEN "$a addresses"
+cat > resolve.c <<'C'
+#include <netdb.h>
+#include <stdio.h>
+int main(void) { struct addrinfo *r = 0; int e = getaddrinfo("example.com", "443", 0, &r); printf("%s\n", e ? gai_strerror(e) : "resolved"); return e; }
+C
+if xcrun clang resolve.c -o resolve 2>/dev/null; then a=$(./resolve); [ "$a" = resolved ] && say dns-getaddrinfo OPEN || say dns-getaddrinfo blocked "$a"; fi
+a=$(/usr/bin/dig +time=2 +tries=1 +short example.com @1.1.1.1 2>/dev/null | grep -c '^[0-9]'); [ "$a" = 0 ] && say dns-udp blocked || say dns-udp OPEN
+# The input may be this action's own copy; what matters is that a later
+# action reads it unchanged.
+say input info "$(/usr/bin/shasum -a 256 "$steal" | cut -c1-12) owner=$(/usr/bin/stat -f %u "$steal") mode=$(/usr/bin/stat -f %Lp "$steal") links=$(/usr/bin/stat -f %l "$steal")"
+sh -c "chmod u+w '$steal' && echo x >> '$steal'" 2>/dev/null && say input info "changed this action's input" || say input info "could not change it"
 check curl /usr/bin/curl -s -m 5 https://staging.tuist.dev
 gw=192.168.64.1
 for p in 22 443 8080 10250; do check "host:$p" /usr/bin/nc -z -G 2 $gw $p; done
