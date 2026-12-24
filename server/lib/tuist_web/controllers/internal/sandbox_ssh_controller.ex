@@ -264,7 +264,9 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   defp key_caller(public_key), do: "key:#{:sha256 |> :crypto.hash(public_key) |> Base.encode16(case: :lower)}"
 
   # Only failures count towards the peer's limit, which bounds the token
-  # reviews a caller that is not the gateway can cause.
+  # reviews a caller that is not the gateway can cause. A review Kubernetes
+  # could not do is a 503: on a 401 the gateway ends the member's session, or
+  # takes their key for an unknown one.
   defp authenticate_gateway(conn, _opts) do
     conn = put_resp_header(conn, "cache-control", "no-store")
 
@@ -276,6 +278,11 @@ defmodule TuistWeb.Internal.SandboxSSHController do
     else
       {:deny, _} ->
         conn |> send_resp(:too_many_requests, "") |> halt()
+
+      {:error, reason} when reason != :unauthenticated ->
+        Logger.warning("sandbox ssh gateway token review failed: #{inspect(reason)}")
+        count_failed_sign_ins(conn, 1)
+        conn |> send_resp(:service_unavailable, "") |> halt()
 
       _ ->
         count_failed_sign_ins(conn, 1)

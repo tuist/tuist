@@ -47,9 +47,9 @@ type fakeControl struct {
 	calls      chan map[string]string
 	keepalive  int
 	authStatus int
-	// limited is how many keepalives after the first get an empty 429, as
-	// from a rate limit, before the member's access is gone.
-	limited int
+	// unanswered are the statuses the keepalives after the first get, with
+	// no body, before the member's access is gone.
+	unanswered []int
 	// approve makes link_status add the polled key, as a member confirming
 	// the link page would.
 	approve bool
@@ -161,8 +161,8 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answers["forward"] = connection{RelayHost: host, RelayPort: portNumber, Ticket: "port-" + body["port"], Sandbox: linux}
 	case "keepalive":
 		f.keepalive++
-		if f.keepalive > 1 && f.keepalive <= 1+f.limited {
-			w.WriteHeader(http.StatusTooManyRequests)
+		if f.keepalive > 1 && f.keepalive <= 1+len(f.unanswered) {
+			w.WriteHeader(f.unanswered[f.keepalive-2])
 			return
 		}
 		if f.keepalive > 1 {
@@ -649,9 +649,9 @@ func TestTerminalSizeReachesTheSandbox(t *testing.T) {
 
 func TestLostAccessEndsAnOpenSession(t *testing.T) {
 	member := newSigner(t)
-	// A rate limit says nothing about the member's access, so only the 404
-	// after it ends the session.
-	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, true), limited: 3}
+	// A rate limit or a failed token review says nothing about the member's
+	// access, so only the 404 after them ends the session.
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, true), unanswered: []int{http.StatusTooManyRequests, http.StatusServiceUnavailable}}
 	addr := startGateway(t, control, 50*time.Millisecond)
 
 	session, err := dial(t, addr, "abcd", member).NewSession()

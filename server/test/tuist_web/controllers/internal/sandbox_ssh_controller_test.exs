@@ -44,6 +44,16 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     assert conn |> recycle() |> call(%{operation: "authenticate", public_key: other}) |> response(401)
   end
 
+  # The gateway ends the member's session on a 401 but not on a 5xx.
+  test "a token review Kubernetes could not do is not a refusal", %{conn: conn} do
+    keepalive = %{operation: "keepalive", public_key: @line, id: Ecto.UUID.generate()}
+
+    for reason <- [%Req.TransportError{reason: :timeout}, "Kubernetes API post returned 500", :not_found] do
+      stub(Client, :create_bound_token_review, fn _token, _audience, _opts -> {:error, reason} end)
+      assert conn |> call(keepalive) |> response(503)
+    end
+  end
+
   test "names the member and resolves a target to a connection", %{conn: conn, user: user} do
     handle = user.account.name
 

@@ -76,6 +76,10 @@ member who lost access could otherwise stay by using up their own limit. Only
 failed gateway sign-ins count per peer address. One client connection holds at
 most 64 `ssh -L` connections at once (`maxForwards`).
 
+When Kubernetes cannot review the gateway's token, the server answers 503 and
+open sessions stay open, so access removed meanwhile ends at the first check
+after Kubernetes recovers.
+
 ## Where sessions go
 
 - **Linux:** the server resumes the sandbox and asks its node for a
