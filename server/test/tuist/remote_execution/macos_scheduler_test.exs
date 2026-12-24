@@ -182,11 +182,22 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
   end
 
   test "a VM whose executor asks to drain is deleted, and the next action boots another", %{project: project} do
-    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true, "drain" => true})
+    stub_node(%{
+      "response" => Base.encode64(<<10, 0>>),
+      "cacheable" => true,
+      "drain" => true,
+      "drain_reason" => "a process outlived the action"
+    })
+
     # The delete names the host's current incarnation, which a re-registered Mac changes.
     stub(Nodes, :lookup, fn "mac-1" -> {:ok, self(), %{generation: "mac-1-uid-2"}} end)
 
-    assert {:ok, %{done: true, code: 0, sandbox_id: drained}} = submit(project, %{})
+    {{:ok, %{done: true, code: 0, sandbox_id: drained}}, log} =
+      with_log([metadata: Application.fetch_env!(:logger, :console)[:metadata]], fn -> submit(project, %{}) end)
+
+    assert log =~ "remote execution: macOS executor failed"
+    assert log =~ "sandbox_id=#{drained}"
+    assert log =~ "a process outlived the action"
     assert_receive {:node, "delete", %{sandbox_id: ^drained, node_uid: "mac-1-uid-2"}}, 2_000
 
     assert {:ok, %{done: true, code: 0, sandbox_id: next}} = submit(project, %{"size" => 11})

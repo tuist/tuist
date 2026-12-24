@@ -343,6 +343,7 @@ defmodule Tuist.RemoteExecution.VMs do
     # The VM ran the executor whatever it printed, so its time counts even
     # when the result cannot be decoded.
     with {:ok, data} <- result, do: record_usage(sandbox, request, invocation_id, project_id, data, stdout)
+    if sandbox.platform == :darwin, do: log_retiring(sandbox, result, stdout)
 
     case result do
       {:ok, %{"exit_code" => 0}} when byte_size(stdout) <= @max_stdout_bytes -> decode(stdout)
@@ -379,6 +380,28 @@ defmodule Tuist.RemoteExecution.VMs do
 
   defp record_usage(sandbox, _request, _invocation_id, project_id, data, _stdout),
     do: Usage.record(sandbox, project_id, "scheduled", data)
+
+  # Why an action makes the scheduler retire its shared VM: the executor
+  # failed, or could not verify its cleanup and says which check failed.
+  defp log_retiring(sandbox, result, stdout) do
+    reason =
+      case {result, JSON.decode(stdout)} do
+        {{:ok, %{"exit_code" => 0}}, {:ok, %{"drain" => true} = answer}} -> answer["drain_reason"] || "drained"
+        {{:ok, %{"exit_code" => 0}}, {:ok, _answer}} -> nil
+        {{:ok, %{"exit_code" => 0}}, _} -> "unreadable result"
+        {{:ok, data}, _} -> "executor exited #{inspect(data["exit_code"])}"
+        {{:error, error}, _} -> "node call failed: #{inspect(error, limit: 5, printable_limit: 200)}"
+      end
+
+    if reason,
+      do:
+        Logger.warning("remote execution: macOS executor failed",
+          account_id: sandbox.account_id,
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          reason: reason
+        )
+  end
 
   # The action's UID, as the executor reports it in its result JSON
   # (`internal/executor/executor.go`); nil when the output cannot be read.
