@@ -862,20 +862,20 @@ msgstr ""
 msgid "Passkey removed."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:180
+#: lib/tuist_web/controllers/user_passkey_controller.ex:179
 #, elixir-autogen, elixir-format
 msgid "Remove a passkey before adding another one."
 msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_controller.ex:227
-#: lib/tuist_web/controllers/user_passkey_controller.ex:147
-#: lib/tuist_web/controllers/user_passkey_controller.ex:184
+#: lib/tuist_web/controllers/user_passkey_controller.ex:146
+#: lib/tuist_web/controllers/user_passkey_controller.ex:183
 #: lib/tuist_web/controllers/user_reauthentication_controller.ex:127
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:182
+#: lib/tuist_web/controllers/user_passkey_controller.ex:181
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37
 #: lib/tuist_web/live/authentication_settings_live.html.heex:96
 #, elixir-autogen, elixir-format
@@ -1260,7 +1260,7 @@ msgstr ""
 msgid "Your old codes will stop working and other sessions will be signed out."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:178
+#: lib/tuist_web/controllers/user_passkey_controller.ex:177
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing passkeys."
 msgstr ""

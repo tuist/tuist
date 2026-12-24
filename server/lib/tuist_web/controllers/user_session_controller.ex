@@ -21,7 +21,7 @@ defmodule TuistWeb.UserSessionController do
   def create(conn, params) do
     conn
     |> Authentication.restore_login_return_to(params)
-    |> create(params, "Welcome back!")
+    |> create(params, nil)
   end
 
   defp create(conn, params, info) do
@@ -100,9 +100,8 @@ defmodule TuistWeb.UserSessionController do
       {:ok, user} ->
         log_authentication_outcome("success", email)
 
-        conn
-        |> put_flash(:info, info)
-        |> Authentication.log_in_user(user, user_params)
+        conn = if info, do: put_flash(conn, :info, info), else: conn
+        Authentication.log_in_user(conn, user, user_params)
 
       {:error, :invalid_email_or_password} ->
         log_authentication_outcome("invalid_credentials", email)

@@ -109,7 +109,8 @@ defmodule TuistWeb.UserSessionControllerTest do
         })
 
       assert redirected_to(conn) == "/foo/bar"
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Welcome back!"
+      # Pages that show flashes would greet the user with a leftover banner.
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
     end
 
     test "does not carry another user's invitation return target across login", %{conn: conn, user: user} do

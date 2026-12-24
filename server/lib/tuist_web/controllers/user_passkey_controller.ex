@@ -138,7 +138,6 @@ defmodule TuistWeb.UserPasskeyController do
       # The assertion was user-verified, so the session is MFA-verified.
       conn
       |> Authentication.restore_login_return_to(params)
-      |> put_flash(:info, "Welcome back!")
       # Like provider sign-ins, a passkey sign-in has no "Keep me logged in" choice.
       |> Authentication.log_in_user_session(session, %{"remember_me" => "true", auth_method: :passkey})
     else
