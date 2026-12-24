@@ -233,22 +233,11 @@ defmodule TuistEx.Analytics.Shards do
       }
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
-    unavailable_retry(
+    HTTP.retry_unavailable(
       fn -> HTTP.project_request(:post, "/tests/shards", body, options) end,
-      options,
-      1
+      [1_000, 2_000, 4_000, 8_000],
+      options
     )
-  end
-
-  defp unavailable_retry(request, options, attempt) do
-    case request.() do
-      {:error, {:http, 503, _body}} when attempt < 5 ->
-        Keyword.get(options, :sleep, &Process.sleep/1).(1_000 * Integer.pow(2, attempt - 1))
-        unavailable_retry(request, options, attempt + 1)
-
-      result ->
-        result
-    end
   end
 
   @doc """

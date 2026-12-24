@@ -34,6 +34,15 @@ defmodule TuistEx.Analytics.ExUnitFormatterTest do
     :sys.get_state(pid)
   end
 
+  test "a report's timeout is not the one ExUnit gives each test" do
+    submit = fn _payload, opts -> {:error, opts[:timeout]} end
+    shell = fn message -> send(self(), {:shell, message}) end
+
+    ExUnitFormatter.submit(%{}, timeout: 10, submit: submit, shell: shell)
+    assert_received {:shell, message}
+    assert message =~ "60000"
+  end
+
   test "names a test by its own name, without ExUnit's type and describe prefixes" do
     described =
       new_test(

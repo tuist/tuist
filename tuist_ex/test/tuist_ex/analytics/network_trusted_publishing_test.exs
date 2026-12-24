@@ -107,7 +107,7 @@ defmodule TuistEx.Analytics.NetworkTrustedPublishingTest do
           {"/tests", %{"TUIST_TOKEN" => "existing-token"}},
           {"/mix/builds", %{}}
         ] do
-      expect(HTTP, :request, fn :post, _url, body, _headers ->
+      expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
         assert body == payload
         {:ok, 201, %{"actor" => %{"source" => "future"}}}
       end)
@@ -130,7 +130,7 @@ defmodule TuistEx.Analytics.NetworkTrustedPublishingTest do
   end
 
   test "explicit blank credentials never become anonymous", %{tmp_dir: directory} do
-    reject(HTTP, :request, 4)
+    reject(HTTP, :request, 5)
 
     for token <- ["", "  "] do
       assert {:error, _} =
@@ -143,7 +143,7 @@ defmodule TuistEx.Analytics.NetworkTrustedPublishingTest do
   } do
     reject(HTTP, :request, 3)
 
-    expect(HTTP, :request, fn :post, _url, _body, headers ->
+    expect(HTTP, :request, fn :post, _url, _body, headers, _options ->
       assert {"authorization", "Bearer supplied-token"} in headers
       {:ok, 201, %{}}
     end)
@@ -181,7 +181,7 @@ defmodule TuistEx.Analytics.NetworkTrustedPublishingTest do
   test "an existing uninspectable credentials directory fails closed", %{tmp_dir: directory} do
     File.mkdir_p!(Path.join(directory, "tuist"))
     File.write!(Path.join([directory, "tuist", "credentials"]), "not a directory")
-    reject(HTTP, :request, 4)
+    reject(HTTP, :request, 5)
     assert {:error, _} = Auth.reporting_token(options(directory))
     assert {:error, _} = Auth.token(options(directory))
     assert {:error, _} = AnalyticsHTTP.submit_mix_build(%{}, options(directory))
@@ -206,7 +206,7 @@ defmodule TuistEx.Analytics.NetworkTrustedPublishingTest do
     File.write!(path, JSON.encode!(%{"accessToken" => "rejected", "rejected" => true}))
     assert {:error, _} = Auth.reporting_token(opts)
     assert {:error, _} = Auth.token(opts)
-    reject(HTTP, :request, 4)
+    reject(HTTP, :request, 5)
     assert {:error, _} = AnalyticsHTTP.submit_mix_build(%{}, opts)
   end
 
@@ -499,7 +499,7 @@ defmodule TuistEx.Analytics.NetworkTrustedPublishingTest do
       refute Auth.network_publishing?(opts)
       assert {:ok, ^token} = Auth.reporting_token(opts)
 
-      expect(HTTP, :request, fn :post, report_url, body, headers ->
+      expect(HTTP, :request, fn :post, report_url, body, headers, _options ->
         assert report_url == url <> "/api/projects/acme/widgets/tests"
         assert {"authorization", "Bearer " <> token} in headers
         assert body.git_remote_url_origin == "private-origin"

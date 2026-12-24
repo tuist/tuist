@@ -18,8 +18,8 @@ defmodule TuistWeb.LargeBodyLimiter do
   A request that finds the budget spent waits in line, and gets a 503 with
   `Retry-After` if no room frees up within the wait, or at once when the line is
   full. One client address may fill only half of the line, so it alone cannot
-  keep everyone else out; two addresses together still can. The CLI and the Gradle plugin retry those; `tuist_ex` does
-  not retry its test and build reports.
+  keep everyone else out; two addresses together still can. The CLI, the Gradle
+  plugin and `tuist_ex` retry those.
 
   `TuistWeb.Plugs.BoundedParsersPlug` gives the share back before the response
   is sent, or when parsing fails. A share whose request process dies is given

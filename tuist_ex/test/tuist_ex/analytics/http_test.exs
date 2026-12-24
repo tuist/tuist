@@ -19,7 +19,7 @@ defmodule TuistEx.Analytics.HTTPTest do
 
   test "publishes the active Mix dependencies once under the submitted ID even if PUT fails" do
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
-    expect(HTTP, :request, fn :post, _, _, _ -> {:ok, 201, %{"id" => "other"}} end)
+    expect(HTTP, :request, fn :post, _, _, _, _options -> {:ok, 201, %{"id" => "other"}} end)
 
     stub(HTTP, :request, fn method, url, body, headers, _options ->
       send(self(), {:inventory, method, url, body, headers})
@@ -41,7 +41,6 @@ defmodule TuistEx.Analytics.HTTPTest do
 
   test "requires an explicit v1 capability on HTTP 200" do
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
-    stub(HTTP, :request, fn :post, _, _, _ -> {:ok, 204, %{}} end)
 
     for result <- [
           {:ok, 201, %{"version" => 1}},
@@ -49,9 +48,13 @@ defmodule TuistEx.Analytics.HTTPTest do
           {:ok, 200, %{"version" => 2}},
           {:error, :timeout}
         ] do
-      stub(HTTP, :request, fn method, _, _, _, _ ->
-        send(self(), {:attempt, method})
-        result
+      stub(HTTP, :request, fn
+        :post, _, _, _, _ ->
+          {:ok, 204, %{}}
+
+        method, _, _, _, _ ->
+          send(self(), {:attempt, method})
+          result
       end)
 
       assert :ok = AnalyticsHTTP.submit_mix_build(%{id: "id"}, mix_options())
@@ -62,11 +65,11 @@ defmodule TuistEx.Analytics.HTTPTest do
 
   test "unsigned or failed builds never probe inventory" do
     expect(Auth, :reporting_token, fn _ -> {:ok, nil} end)
-    expect(HTTP, :request, fn :post, _, _, _ -> {:ok, 201, %{}} end)
+    expect(HTTP, :request, fn :post, _, _, _, _options -> {:ok, 201, %{}} end)
     assert :ok = AnalyticsHTTP.submit_mix_build(%{id: "id"}, mix_options())
 
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
-    expect(HTTP, :request, fn :post, _, _, _ -> {:error, :timeout} end)
+    expect(HTTP, :request, fn :post, _, _, _, _options -> {:error, :timeout} end)
     assert {:error, :timeout} = AnalyticsHTTP.submit_mix_build(%{id: "id"}, mix_options())
     refute_received {:inventory, _, _, _, _}
   end
@@ -90,7 +93,7 @@ defmodule TuistEx.Analytics.HTTPTest do
     assert {:ok, %{}} =
              AnalyticsHTTP.project_request(:post, "/tests/shards", %{}, environment: environment)
 
-    expect(HTTP, :request, fn :post, _, _, headers ->
+    expect(HTTP, :request, fn :post, _, _, headers, _options ->
       refute List.keymember?(headers, "x-tuist-runner-grant", 0)
       {:ok, 200, %{}}
     end)
@@ -110,7 +113,7 @@ defmodule TuistEx.Analytics.HTTPTest do
       {:ok, "access-token"}
     end)
 
-    expect(HTTP, :request, fn :post, url, body, headers ->
+    expect(HTTP, :request, fn :post, url, body, headers, _options ->
       assert url == "https://tuist.example/api/projects/acme/widgets/tests"
       assert body == %{id: "run-id", duration: 42}
       assert {"authorization", "Bearer access-token"} in headers
@@ -167,12 +170,53 @@ defmodule TuistEx.Analytics.HTTPTest do
 
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-    expect(HTTP, :request, fn _method, _url, _body, _headers ->
+    expect(HTTP, :request, fn _method, _url, _body, _headers, _options ->
       {:ok, 500, %{"message" => "boom"}}
     end)
 
     assert {:error, {:http, 500, %{"message" => "boom"}}} =
              AnalyticsHTTP.submit_test_run(%{id: "x"}, environment: environment)
+  end
+
+  test "sends a report again while the server answers 503, and gives up in the end" do
+    stub(Auth, :token, fn _ -> {:ok, "token"} end)
+    sleep = fn ms -> send(self(), {:slept, ms}) end
+    busy = {:ok, 503, %{"message" => "busy"}}
+
+    for submit <- [&AnalyticsHTTP.submit_test_run/2, &AnalyticsHTTP.submit_mix_build/2] do
+      expect(HTTP, :request, 2, fn :post, _, %{id: "id"}, _, _ -> busy end)
+
+      expect(HTTP, :request, fn :post, _, %{id: "id"}, _, options ->
+        # Longer than a busy server's 503, its Retry-After and the next answer.
+        assert options[:timeout] > 25_000
+        {:ok, 200, %{}}
+      end)
+
+      assert :ok = submit.(%{id: "id"}, [sleep: sleep] ++ mix_options())
+      assert_received {:slept, 2_000}
+      assert_received {:slept, 5_000}
+      refute_received {:slept, _}
+
+      expect(HTTP, :request, 3, fn :post, _, %{id: "id"}, _, _ -> busy end)
+
+      assert {:error, {:http, 503, %{"message" => "busy"}}} =
+               submit.(%{id: "id"}, [sleep: sleep] ++ mix_options())
+
+      assert_received {:slept, 2_000}
+      assert_received {:slept, 5_000}
+      refute_received {:slept, _}
+    end
+  end
+
+  test "never sends a report again when the server may have stored it" do
+    stub(Auth, :token, fn _ -> {:ok, "token"} end)
+    options = [sleep: fn _ -> flunk("retried") end] ++ mix_options()
+
+    for response <- [{:ok, 500, %{}}, {:ok, 502, %{}}, {:ok, 429, %{}}, {:error, :timeout}],
+        submit <- [&AnalyticsHTTP.submit_test_run/2, &AnalyticsHTTP.submit_mix_build/2] do
+      expect(HTTP, :request, fn :post, _, _, _, _ -> response end)
+      assert {:error, _reason} = submit.(%{id: "id"}, options)
+    end
   end
 
   test "actor headers never reach shard planning" do
@@ -207,7 +251,7 @@ defmodule TuistEx.Analytics.HTTPTest do
     end
 
     stub(Auth, :token, fn _ -> {:error, "not authenticated"} end)
-    reject(HTTP, :request, 4)
+    reject(HTTP, :request, 5)
 
     assert {:error, "not authenticated"} =
              AnalyticsHTTP.submit_test_run(%{id: "run-id"}, environment: environment)
@@ -261,14 +305,14 @@ defmodule TuistEx.Analytics.HTTPTest do
       options = mix_options()
       stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-      expect(HTTP, :request, fn :post, url, body, headers ->
+      expect(HTTP, :request, fn :post, url, body, headers, _options ->
         assert String.ends_with?(url, "/mix/builds")
         assert body == payload
         assert {"authorization", "Bearer token"} in headers
         {:ok, 400, %{"message" => message}}
       end)
 
-      expect(HTTP, :request, fn :post, _url, body, headers ->
+      expect(HTTP, :request, fn :post, _url, body, headers, _options ->
         assert body == legacy
         assert {"authorization", "Bearer token"} in headers
         {:ok, 201, %{"id" => payload.id}}
@@ -286,12 +330,12 @@ defmodule TuistEx.Analytics.HTTPTest do
     legacy = legacy |> JSON.encode!() |> JSON.decode!()
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == payload
       {:ok, 400, %{"message" => "Invalid value for enum"}}
     end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == legacy
       {:ok, 201, %{"id" => "build-id"}}
     end)
@@ -303,7 +347,7 @@ defmodule TuistEx.Analytics.HTTPTest do
     {payload, _legacy} = mix_payloads()
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == payload
       {:ok, 201, %{"id" => payload.id}}
     end)
@@ -324,12 +368,12 @@ defmodule TuistEx.Analytics.HTTPTest do
 
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == payload
       {:ok, 400, %{"message" => "Invalid value for enum"}}
     end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == %{payload | dependency_cache: []}
       {:ok, 201, %{"id" => payload.id}}
     end)
@@ -341,7 +385,7 @@ defmodule TuistEx.Analytics.HTTPTest do
     {payload, _legacy} = mix_payloads()
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == payload
       {:error, :timeout}
     end)
@@ -354,12 +398,12 @@ defmodule TuistEx.Analytics.HTTPTest do
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
     rejection = %{"message" => "The dependency cache data is invalid."}
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == payload
       {:ok, 400, rejection}
     end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == legacy
       {:ok, 400, rejection}
     end)
@@ -375,12 +419,12 @@ defmodule TuistEx.Analytics.HTTPTest do
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
     rejection = %{"message" => "Invalid value for enum"}
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == payload
       {:ok, 400, rejection}
     end)
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == legacy
       {:ok, 400, rejection}
     end)
@@ -394,7 +438,7 @@ defmodule TuistEx.Analytics.HTTPTest do
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
     rejection = %{"message" => "Invalid value for enum"}
 
-    expect(HTTP, :request, fn :post, _url, body, _headers ->
+    expect(HTTP, :request, fn :post, _url, body, _headers, _options ->
       assert body == legacy
       {:ok, 400, rejection}
     end)
@@ -419,7 +463,7 @@ defmodule TuistEx.Analytics.HTTPTest do
       {payload, _legacy} = mix_payloads()
       stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-      expect(HTTP, :request, fn :post, _url, received, _headers ->
+      expect(HTTP, :request, fn :post, _url, received, _headers, _options ->
         assert received == payload
         {:ok, status, body}
       end)
@@ -492,7 +536,7 @@ defmodule TuistEx.Analytics.HTTPTest do
 
     stub(Auth, :token, fn _ -> {:ok, "token"} end)
 
-    expect(HTTP, :request, fn :post, url, body, headers ->
+    expect(HTTP, :request, fn :post, url, body, headers, _options ->
       assert url == "https://tuist.example/api/projects/acme/widgets/mix/builds"
       assert body == %{id: "build-id"}
       assert {"x-tuist-ex-version", to_string(Application.spec(:tuist_ex, :vsn))} in headers
