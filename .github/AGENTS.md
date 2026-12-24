@@ -117,9 +117,10 @@ gets nothing rather than a broader token. A job that also runs on pull requests
 enters the environment only on main (`environment: ${{ github.ref == 'refs/heads/main' && 'apple-signing' || '' }}`).
 Apple notarization and uploads use the App Store Connect API key, never an
 Apple ID password. `apple-signing-renewal.yml` renews the Apple Distribution
-certificate and its profiles. Only its environment, `apple-signing-renewal`, holds
-the Admin App Store Connect key and a 1Password token that can write; never use
-either in another workflow, and never log device IDs from it. Hex packages
+certificate and its profiles. Only its environment, `apple-signing-renewal`, has
+a 1Password token that can write and that reads the Admin App Store Connect key
+(vault `tuist-apple-signing-renewal`); never use either in another workflow,
+never move the key to `tuist-apple-signing`, and never log device IDs from it. Hex packages
 publish through Workload Identity in the `hex-publish` environment with `id-token: write`; never set `HEX_API_KEY` in a
 publish job, because Hex prefers it. Vaults, environments and rotation:
 `infra/credential-rotation.md`, "Release signing and publishing credentials".

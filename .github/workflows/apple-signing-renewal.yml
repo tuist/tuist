@@ -66,8 +66,10 @@ jobs:
       - name: Renew the certificate and profiles
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
-          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_ADMIN_KEY }}
-          ASC_KEY_ID: ${{ vars.APP_STORE_CONNECT_ADMIN_KEY_ID }}
-          ASC_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
           FORCE: ${{ inputs.force }}
-        run: python3 -I .github/scripts/apple-signing-renew.py
+        run: |
+          ASC_KEY=$(op read "op://tuist-apple-signing-renewal/App Store Connect Admin Key/AuthKey.p8")
+          ASC_KEY_ID=$(op read "op://tuist-apple-signing-renewal/App Store Connect Admin Key/key-id")
+          ASC_ISSUER_ID=$(op read "op://tuist-apple-signing-renewal/App Store Connect Admin Key/issuer-id")
+          export ASC_KEY ASC_KEY_ID ASC_ISSUER_ID
+          python3 -I .github/scripts/apple-signing-renew.py

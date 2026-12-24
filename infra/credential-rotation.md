@@ -373,7 +373,7 @@ or a pushed branch, the jobs that sign run without an environment.
 | Environment | 1Password service account reads | Jobs |
 | --- | --- | --- |
 | `apple-signing` | `tuist-apple-signing` | `cli-build-publish.yml` `release-cli` (CLI and backports), `app-release.yml` `release-ios`, `app.yml` `app-device-build` (main only), `luft.yml` `apple` (signed legs on main only) |
-| `apple-signing-renewal` | `tuist-apple-signing`, **read and write** | `apple-signing-renewal.yml` `renew`. Also holds the Admin App Store Connect key |
+| `apple-signing-renewal` | `tuist-apple-signing`, **read and write**, and `tuist-apple-signing-renewal` (the Admin App Store Connect key) | `apple-signing-renewal.yml` `renew` |
 | `app-release` | `tuist-apple-signing`, `tuist-sparkle` | `app-release.yml` `release-app` (macOS app, appcast) |
 | `desktop-release` | `tuist-apple-signing` (Luft desktop update keys) | `luft-desktop-release.yml` `keys`, `sign-windows`, `publish` |
 | `google-play` | `tuist-google-play` | `app-release.yml` `release-android` |
@@ -466,23 +466,26 @@ the registered devices.
 
 #### Apple signing renewal credentials
 
-Environment `apple-signing-renewal` allows deployments from `main` only and holds:
+Item `App Store Connect Admin Key` in vault `tuist-apple-signing-renewal` holds
+`key-id`, `issuer-id` and the `AuthKey.p8` file of a team key with role
+**Admin**. The Developer key used for uploads cannot create distribution
+certificates.
 
-| Name | Kind | Value |
-| --- | --- | --- |
-| `APP_STORE_CONNECT_ADMIN_KEY` | secret | The `.p8` text of a team key with role **Admin**. The Developer key used for uploads cannot create distribution certificates |
-| `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` | secret | 1Password service account with `read_items,write_items` on `tuist-apple-signing` only |
-| `APP_STORE_CONNECT_ADMIN_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` | variables | Identifiers, not secrets |
+Environment `apple-signing-renewal` allows deployments from `main` only. Its
+`RELEASE_OP_SERVICE_ACCOUNT_TOKEN` belongs to a 1Password service account with
+`read_items` on `tuist-apple-signing-renewal` and `read_items,write_items` on
+`tuist-apple-signing`.
 
 The Admin key can manage the whole App Store Connect team, including users,
-apps and certificates, so it stays out of 1Password and of every other
-environment. The job runs on a GitHub-hosted runner, because the hosts of our
+apps and certificates. It has its own vault because other environments read
+`tuist-apple-signing`, some of them from jobs on our own runner fleet; never
+give another service account access to it. The job runs on a GitHub-hosted runner, because the hosts of our
 own fleet also run customer and fork jobs. Anyone who can push to `main` can use
 the key; add a required reviewer to the environment to close that, at the cost
 of approving every weekly run.
 
-- **Rotate**: create a second Admin key, replace the secret and the key ID,
-  run the workflow, then revoke the old key. For the token, use 1Password's
+- **Rotate**: create a second Admin key, replace the item's `key-id` and
+  `AuthKey.p8`, run the workflow, then revoke the old key. For the token, use 1Password's
   Rotate Token, then `gh secret set`.
 - **Revoke** (leak): revoke the key in App Store Connect → Users and Access →
   Integrations at once. Only renewal stops. Then review the team's users, keys

@@ -51,11 +51,9 @@ import yaml
 AUTOMATION_ENVIRONMENTS = {"github-automation", "gradle-plugin-portal", "hex-publish"}
 MAIN_ONLY_SECRETS = {
     "TUIST_AUTOMATION_APP_PRIVATE_KEY": AUTOMATION_ENVIRONMENTS,
-    # Creates and revokes Apple certificates, and manages the whole App Store Connect team.
-    "APP_STORE_CONNECT_ADMIN_KEY": {"apple-signing-renewal"},
 }
 SIGNING_ENVIRONMENTS = re.compile(r"(?<![\w-])(?:apple-signing(?:-renewal)?|app-release|desktop-release|google-play|gradle-plugin-portal)(?![\w-])")
-SIGNING_SECRETS = re.compile(r"secrets\.(?:APP_STORE_CONNECT_ADMIN_KEY|RELEASE_OP_SERVICE_ACCOUNT_TOKEN)\b")
+SIGNING_SECRETS = re.compile(r"secrets\.RELEASE_OP_SERVICE_ACCOUNT_TOKEN\b")
 # Exact labels, because our self-hosted image builders carry labels like `macos-27`.
 GITHUB_HOSTED_RUNNERS = {"macos-latest", "ubuntu-24.04", "ubuntu-latest", "windows-2022"}
 SHARED_POOL_SIGNING_JOBS = {
@@ -72,7 +70,11 @@ ACTION = ("actions/github-app-token", "TUIST_AUTOMATION_APP_PRIVATE_KEY")
 # Items that a broader 1Password token could reach; each moved to a vault only
 # its environment's own token reads (MAIN_ONLY_VAULTS).
 FORBIDDEN_OP_ITEMS = re.compile(r"op://(?:[^/\s]+/Tuist Automation GitHub App|tuist/Cloudflare)/")
-MAIN_ONLY_VAULTS = {"tuist-cloudflare": {"cloudflare"}}
+MAIN_ONLY_VAULTS = {
+    "tuist-cloudflare": {"cloudflare"},
+    # The Admin key: creates and revokes Apple certificates, and manages the whole App Store Connect team.
+    "tuist-apple-signing-renewal": {"apple-signing-renewal"},
+}
 MISE_ACTIONS = {"./.github/actions/mise": "cache", "./.github/actions/mise-install": "cache", "./.github/actions/setup-server-mix": "mise-cache"}
 PUBLISHING_PERMISSIONS = {"contents", "packages"}
 # Steps that restore a directory another job saved, and the tool directories
