@@ -109,7 +109,6 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
     }
 
   alias Tuist.CommandEvents
-  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Storage
@@ -163,7 +162,7 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
          avg_test_duration: metrics.avg_duration,
          result_bundle_url: artifact_url(CommandEvents.get_result_bundle_key(run.id, project), project.account),
          shard_result_bundles: shard_result_bundles(run, project),
-         session_url: session_url(conn.assigns, run, project),
+         session_url: session_url(conn, run, project),
          dashboard_url:
            Tuist.Environment.app_url(path: "/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"),
          failures: failures(run, metrics.failed_count),
@@ -229,11 +228,9 @@ defmodule Tuist.MCP.Components.Tools.GetTestRun do
 
   # The CLI uploads the session archive under the ID of the command event that
   # ran the tests, not the test run's, the same lookup the dashboard makes.
-  defp session_url(assigns, run, project) do
-    with true <- Authorization.authorize_request(assigns, :read_session, project, :run),
-         {:ok, command_event} <- CommandEvents.get_command_event_by_test_run_id(run.id, project_id: run.project_id) do
-      artifact_url(CommandEvents.get_session_key(command_event.id, project), project.account)
-    else
+  defp session_url(conn, run, project) do
+    case CommandEvents.get_command_event_by_test_run_id(run.id, project_id: run.project_id) do
+      {:ok, command_event} -> MCPTool.session_url(conn, name(), command_event.id, project)
       _ -> nil
     end
   end

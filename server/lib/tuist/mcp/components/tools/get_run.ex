@@ -57,13 +57,8 @@ defmodule Tuist.MCP.Components.Tools.GetRun do
     }
 
   alias Tuist.CommandEvents
-  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
   alias Tuist.MCP.Tool, as: MCPTool
-  alias Tuist.Storage
-
-  # As in `get_cache_run`: the URL rides along with metadata, so it expires soon.
-  @session_url_expires_in 900
 
   @impl EMCP.Tool
   def description,
@@ -98,19 +93,8 @@ defmodule Tuist.MCP.Components.Tools.GetRun do
          test_run_id: event.test_run_id,
          build_run_id: event.build_run_id,
          ran_at: Formatter.iso8601(event.created_at, naive: :utc),
-         session_url: session_url(conn.assigns, event, project)
+         session_url: MCPTool.session_url(conn, name(), event.id, project)
        }}
-    end
-  end
-
-  defp session_url(assigns, event, project) do
-    if Authorization.authorize_request(assigns, :read_session, project, :run) do
-      object_key = CommandEvents.get_session_key(event.id, project)
-
-      Storage.generate_download_url(object_key, project.account,
-        expires_in: @session_url_expires_in,
-        content_disposition: ~s(attachment; filename="session.zip")
-      )
     end
   end
 

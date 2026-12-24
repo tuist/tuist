@@ -21,6 +21,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Images
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: KubernetesClient
+  alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Sites
@@ -918,6 +919,7 @@ defmodule Tuist.Sandboxes do
   """
   def guest_actor({:mcp_user, subject}, bearer), do: guest_actor(subject, bearer)
   def guest_actor(%User{id: id}, _bearer), do: "user #{id}"
+  def guest_actor(%Project{id: id}, _bearer), do: "project token of project #{id}"
 
   def guest_actor(%AuthenticatedAccount{} = subject, bearer) do
     "account token #{subject.token_id || "(exchanged)"} of account #{subject.account.id}" <>

@@ -6,6 +6,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
 
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
   alias Tuist.CommandEvents
   alias Tuist.MCP.Components.Tools.GetTestCase
   alias Tuist.MCP.Components.Tools.GetTestCaseRun
@@ -809,7 +810,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
 
       stub(Projects, :get_project_by_id, fn 1 -> project end)
 
-      stub(Tuist.Authorization, :authorize, fn action, :subject, ^project
+      stub(Tuist.Authorization, :authorize, fn action, %User{}, ^project
                                                when action in [:test_read, :run_read_session] ->
         :ok
       end)
@@ -867,7 +868,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
          ], %{}}
       end)
 
-      conn = %Plug.Conn{assigns: %{current_subject: :subject}}
+      conn = %Plug.Conn{assigns: %{current_user: %User{id: 7}}}
 
       assert %{"content" => [%{"type" => "text", "text" => text}]} =
                GetTestRun.call(conn, %{"test_run_id" => "run-1"})

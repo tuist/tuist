@@ -2,8 +2,11 @@ defmodule Tuist.MCP.Tool do
   @moduledoc false
 
   alias Tuist.Accounts
+  alias Tuist.CommandEvents
   alias Tuist.MCP.Authorization
   alias Tuist.Projects
+  alias Tuist.Sandboxes
+  alias Tuist.Storage
 
   require Logger
 
@@ -208,6 +211,38 @@ defmodule Tuist.MCP.Tool do
 
   def authenticated_subject(assigns) when is_map(assigns) do
     Authorization.authenticated_subject(assigns)
+  end
+
+  # --- Session archives ---
+
+  # The URL rides along with metadata, so it expires soon.
+  @session_url_expires_in 900
+
+  @doc """
+  A short-lived link to a run's session archive, or `nil` when the caller may
+  not read it.
+
+  Archives can hold credentials, and the file is fetched from object storage
+  without passing through the server, so the log line written here is the only
+  record of who got a link. Never log the link: it grants the download.
+  """
+  def session_url(conn, tool, run_id, project) do
+    if Authorization.authorize_request(conn.assigns, :read_session, project, :run) do
+      url =
+        Storage.generate_download_url(CommandEvents.get_session_key(run_id, project), project.account,
+          expires_in: @session_url_expires_in,
+          content_disposition: ~s(attachment; filename="session.zip")
+        )
+
+      actor = Sandboxes.guest_actor(authenticated_subject(conn.assigns), nil)
+
+      Logger.info(
+        "mcp: #{tool} issued a session archive link for run #{run_id} " <>
+          "of #{project.account.name}/#{project.name} to #{actor}"
+      )
+
+      url
+    end
   end
 
   # --- Response helpers ---
