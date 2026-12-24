@@ -67,7 +67,7 @@ type Worker struct {
 	Keep func(p string, d *re.Digest, executable bool)
 	// SharedInputs marks Inputs as shared by actions running at once (a
 	// macOS VM's blob store): an input whose blob there has the other mode is
-	// downloaded instead of changing the blob's mode under another action.
+	// copied instead of changing the blob's mode under another action.
 	SharedInputs bool
 	// Meter measures the command's usage, reported in the result's
 	// auxiliary metadata (UsageKind); nil measures nothing.
@@ -1156,6 +1156,37 @@ func emptyDirectory(p string) bool {
 	return err == io.EOF
 }
 
+// blobName is a blob's file name in Inputs.
+func blobName(d *re.Digest) string { return d.Hash + "-" + strconv.FormatInt(d.SizeBytes, 10) }
+
+// copyInput copies a blob of w.Inputs to p below the input root, as the
+// action's own file, and returns the copy's path.
+func (w *Worker) copyInput(blob, p string, mode os.FileMode) (string, error) {
+	in, err := os.Open(blob)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	// Like a link's (see linkInputs), the joined path stays inside the root.
+	target := filepath.Join(w.Root, p)
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil && w.Credential != nil {
+		err = out.Chown(int(w.Credential.Uid), int(w.Credential.Gid))
+	}
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(target)
+		return "", err
+	}
+	return target, nil
+}
+
 // linkInputs hard-links the inputs found in w.Inputs into the input root
 // and returns the files still to download. A linked input is root's, so the
 // action's user cannot write it: every path of one digest shares the inode,
@@ -1175,7 +1206,10 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 	byDigest := map[string][]int{}
 	var order []string
 	for i, f := range files {
-		k := f.node.Digest.Hash + "-" + strconv.FormatInt(f.node.Digest.SizeBytes, 10)
+		k := blobName(f.node.Digest)
+		if w.SharedInputs && f.node.IsExecutable {
+			k += "+x" // each mode has its own file (see copyInput)
+		}
 		if _, ok := byDigest[k]; !ok {
 			order = append(order, k)
 		}
@@ -1188,7 +1222,7 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 	_ = inParallel(context.Background(), len(order), inputLinkConcurrency, func(_ context.Context, j int) error {
 		paths := byDigest[order[j]]
 		first := files[paths[0]]
-		src := filepath.Join(w.Inputs, order[j])
+		src := filepath.Join(w.Inputs, blobName(first.node.Digest))
 		info, err := os.Lstat(src)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != first.node.Digest.SizeBytes {
 			return nil
@@ -1197,10 +1231,17 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		if first.node.IsExecutable {
 			mode = 0o755
 		}
-		if info.Mode().Perm() != mode {
-			if w.SharedInputs {
+		if info.Mode().Perm() != mode && w.SharedInputs {
+			// Bazel asks for every generated file as executable, whatever
+			// mode the action that wrote it left, so this is the usual case
+			// for one action's output as another's input.
+			if src, err = w.copyInput(src, first.path, mode); err != nil {
 				return nil
 			}
+			done[paths[0]] = true
+			linked[j] = first.path
+			paths = paths[1:]
+		} else if info.Mode().Perm() != mode {
 			// A materialized tree shares this inode (see takeTree), and
 			// another mode would change its file; download instead.
 			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
