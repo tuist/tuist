@@ -2059,7 +2059,9 @@ data until coordinated export, erasure, retention and backups are implemented.
   definition or validation report outside the conversation journal.
 - **Organization ops Git:** The central Luft PostgreSQL table
   `organization_ops_repositories` maps one scalar Tuist organization ID
-  to an opaque repository UUID and timestamps. It is not a project repository
+  to an opaque repository UUID and timestamps, including when its repository was
+  created, or first used after this was recorded (`provisioned_at`). A row and an empty repository exist once a member
+  opens the organization in Luft, even if nothing was saved. It is not a project repository
   registry: multiple accounts in the organization share this ops repo,
   retaining separate account-scoped release refs and authorization. Export
   `SELECT * FROM organization_ops_repositories WHERE organization_id =

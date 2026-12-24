@@ -5,11 +5,19 @@ defmodule LuftServer.Git do
   recheck before saving.
   Tuist owns organizations; this table maps each to its ops repository,
   not its separate project repositories.
+
+  The first use creates the repository and records that in `provisioned_at`.
+  From then on a repository Enroute does not know is lost, not new: calls answer
+  `{:error, :repository_missing}` and never create an empty one in its place.
   """
+  import Ecto.Query, only: [from: 2]
+
   alias LuftServer.Git.Enroute.Api.V1alpha1, as: API
   alias LuftServer.Git.Enroute.Common.V1alpha1, as: Common
   alias LuftServer.Git.OpsRepository
   alias LuftServer.Repo
+
+  require Logger
 
   @limit 262_144
 
@@ -18,20 +26,15 @@ defmodule LuftServer.Git do
 
   @doc "Every file under `prefix` on main as `%{path => bytes}`; empty before the first commit."
   def files(organization_id, prefix) when is_integer(organization_id) do
-    with_channel(fn channel, opts ->
-      with %OpsRepository{id: key} <-
-             Repo.get_by(OpsRepository, organization_id: organization_id),
-           repo = %Common.RepoKey{key: key},
+    with_channel(organization_id, fn channel, opts ->
+      with {:ok, repo} <- repository(channel, opts, organization_id),
            {:ok, %Common.ObjectId{} = head} <- tip(channel, opts, repo, "refs/heads/main"),
            {:ok, entries} <- tree(channel, opts, repo, head) do
         entries
         |> Enum.filter(&(&1.kind == :OBJECT_KIND_BLOB and String.starts_with?(&1.path, prefix)))
         |> read_all(channel, opts, repo)
       else
-        nil -> {:ok, %{}}
         {:ok, nil} -> {:ok, %{}}
-        # The mapping exists but its repository was never created.
-        {:error, %GRPC.RPCError{status: 5}} -> {:ok, %{}}
         error -> error
       end
     end)
@@ -48,10 +51,8 @@ defmodule LuftServer.Git do
         content -> {:put, %API.PutFile{content: content}}
       end
 
-    with_channel(fn channel, opts ->
-      with {:ok, mapping} <- mapping(scope.organization_id),
-           repo = %Common.RepoKey{key: mapping.id},
-           {:ok, _} <- create_repository(channel, opts, repo),
+    with_channel(scope.organization_id, fn channel, opts ->
+      with {:ok, repo} <- repository(channel, opts, scope.organization_id),
            {:ok, _} <-
              API.CommitService.Stub.create_commit(
                channel,
@@ -69,12 +70,27 @@ defmodule LuftServer.Git do
     end)
   end
 
-  defp create_repository(channel, opts, repo) do
-    API.RepositoryService.Stub.create_repository(
-      channel,
-      %API.CreateRepositoryRequest{repo: repo},
-      opts
-    )
+  # Creating is idempotent on the key, so a crash before the update below, or
+  # two replicas arriving together, end with one recorded repository.
+  defp repository(channel, opts, organization_id) do
+    with {:ok, %{id: key, provisioned_at: nil}} <- mapping(organization_id),
+         repo = %Common.RepoKey{key: key},
+         {:ok, _} <-
+           API.RepositoryService.Stub.create_repository(
+             channel,
+             %API.CreateRepositoryRequest{repo: repo},
+             opts
+           ) do
+      Repo.update_all(
+        from(r in OpsRepository, where: r.id == ^key and is_nil(r.provisioned_at)),
+        set: [provisioned_at: DateTime.utc_now(:second)]
+      )
+
+      {:ok, repo}
+    else
+      {:ok, %{id: key}} -> {:ok, %Common.RepoKey{key: key}}
+      error -> error
+    end
   end
 
   defp identity(scope) do
@@ -85,23 +101,15 @@ defmodule LuftServer.Git do
   end
 
   def main(scope) do
-    with_channel(fn channel, opts ->
-      case Repo.get_by(OpsRepository, organization_id: scope.organization_id) do
-        nil ->
-          {:ok, nil}
-
-        mapping ->
-          case tip(channel, opts, %Common.RepoKey{key: mapping.id}, "refs/heads/main") do
-            {:ok, id} -> {:ok, id && id.hex}
-            {:error, %GRPC.RPCError{status: 5}} -> {:ok, nil}
-            error -> error
-          end
-      end
+    with_channel(scope.organization_id, fn channel, opts ->
+      with {:ok, repo} <- repository(channel, opts, scope.organization_id),
+           {:ok, id} <- tip(channel, opts, repo, "refs/heads/main"),
+           do: {:ok, id && id.hex}
     end)
   end
 
   def merge(scope, snapshot, pin) do
-    with_channel(fn channel, opts ->
+    with_channel(scope.organization_id, fn channel, opts ->
       with {:ok, _} <- verify_on(channel, opts, scope, snapshot, pin),
            repo = %Common.RepoKey{key: pin["repository_key"]},
            {:ok, head} <- tip(channel, opts, repo, "refs/heads/main") do
@@ -120,7 +128,7 @@ defmodule LuftServer.Git do
   end
 
   def merged(scope, snapshot, pin) do
-    with_channel(fn channel, opts ->
+    with_channel(scope.organization_id, fn channel, opts ->
       with {:ok, _} <- verify_on(channel, opts, scope, snapshot, pin),
            repo = %Common.RepoKey{key: pin["repository_key"]},
            {:ok, head} <- tip(channel, opts, repo, "refs/heads/main") do
@@ -187,16 +195,14 @@ defmodule LuftServer.Git do
   defp path(scope), do: "accounts/#{scope.account_id}/release.json"
 
   def publish(scope, snapshot, parent, existing) when is_integer(scope.organization_id) do
-    with_channel(fn channel, opts ->
+    with_channel(scope.organization_id, fn channel, opts ->
       if existing do
         verify_on(channel, opts, scope, snapshot, existing)
       else
-        with {:ok, mapping} <- mapping(scope.organization_id),
-             repo = %Common.RepoKey{key: mapping.id},
-             {:ok, _} <- create_repository(channel, opts, repo),
+        with {:ok, repo} <- repository(channel, opts, scope.organization_id),
              {:ok, commit} <- publish_on(channel, opts, scope, repo, snapshot, parent) do
           verify_on(channel, opts, scope, snapshot, %{
-            "repository_key" => mapping.id,
+            "repository_key" => repo.key,
             "commit_id" => commit.hex
           })
         end
@@ -205,15 +211,21 @@ defmodule LuftServer.Git do
   end
 
   def verify(scope, snapshot, pin) do
-    with_channel(&verify_on(&1, &2, scope, snapshot, pin))
+    with_channel(scope.organization_id, &verify_on(&1, &2, scope, snapshot, pin))
   end
 
   defp mapping(organization) do
-    Repo.insert(%OpsRepository{organization_id: organization},
-      on_conflict: {:replace, [:organization_id]},
-      conflict_target: [:organization_id],
-      returning: true
-    )
+    case Repo.get_by(OpsRepository, organization_id: organization) do
+      nil ->
+        Repo.insert(%OpsRepository{organization_id: organization},
+          on_conflict: {:replace, [:organization_id]},
+          conflict_target: [:organization_id],
+          returning: true
+        )
+
+      mapping ->
+        {:ok, mapping}
+    end
   end
 
   defp publish_on(channel, opts, scope, repo, snapshot, parent) do
@@ -301,7 +313,7 @@ defmodule LuftServer.Git do
          {:ok, ^snapshot} <- Jason.decode(bytes) do
       {:ok, pin}
     else
-      {:error, %GRPC.RPCError{}} -> {:error, :unavailable}
+      {:error, %GRPC.RPCError{}} = error -> error
       _ -> {:error, :revision_conflict}
     end
   end
@@ -359,15 +371,26 @@ defmodule LuftServer.Git do
     end)
   end
 
-  defp with_channel(fun) do
+  defp with_channel(organization_id, fun) do
     case Application.get_env(:luft_server, :git_endpoint) do
       endpoint when is_binary(endpoint) ->
         case GRPC.Stub.connect(endpoint, adapter_opts: [connect_timeout: 2_000, retry: 0]) do
           {:ok, channel} ->
             try do
               case fun.(channel, timeout: 2_000) do
-                {:error, %GRPC.RPCError{}} -> {:error, :unavailable}
-                result -> result
+                # Not found: the repository, or an object it should hold, is gone.
+                {:error, %GRPC.RPCError{status: 5, message: detail}} ->
+                  Logger.error(
+                    "Git storage lost data of organization #{organization_id}: #{detail}"
+                  )
+
+                  {:error, :repository_missing}
+
+                {:error, %GRPC.RPCError{}} ->
+                  {:error, :unavailable}
+
+                result ->
+                  result
               end
             after
               GRPC.Stub.disconnect(channel)

@@ -256,12 +256,36 @@ Apply `20261126000000_create_organization_ops_repositories` to the Luft
 database. Rerun the trusted initializer for each existing behavior database to
 add its nullable commit/review/merge columns; it preserves releases and resource rows.
 The initializer does not infer a `merge` grant from an existing activation grant.
-Set `LUFT_GIT_ENDPOINT=host:port` to the private Git gRPC endpoint. Provisioning
-is lazy, after verified Tuist scope, installation binding and author grants;
-there is no public raw-Git, repository-selection or credential endpoint. The Git
-service itself does not isolate tenants: it must stay private and reachable only
-by trusted services. Production enablement also needs the corresponding network
+Set `LUFT_GIT_ENDPOINT=host:port` to the private Git gRPC endpoint. Luft creates
+the repository when a member first opens the organization in an app that lists
+plugins, or on the first save or proposal if that comes earlier, always after
+verifying the Tuist scope; there is no public raw-Git, repository-selection or
+credential endpoint. The Git service itself does not isolate tenants: it must
+stay private and reachable only by trusted services. Production enablement also needs the corresponding network
 policy. Production sets the endpoint through the chart's `git.endpoint`.
+
+`provisioned_at` records that the repository was created. If Enroute later does
+not know it, or lacks an object it should hold, Luft treats the data as lost:
+plugin reads and changes and releases fail with `repository_missing` (503), the
+server logs `Git storage lost data of organization <id>` with Enroute's reason,
+and nothing recreates the repository. Restoring it under the same key clears the
+error by itself. To give up on the old contents instead, assign a new key, and
+the next open creates an empty repository:
+
+```sql
+UPDATE organization_ops_repositories
+SET id = gen_random_uuid(), provisioned_at = NULL
+WHERE organization_id = <organization_id>;
+```
+
+Keeping the old key would find the same damaged repository again. Whatever is
+left under it stays in Enroute, and releases pinned to it stop verifying.
+
+The check cannot see a repository that still exists but went back to an older
+state or lost its main branch. Rows from before the `provisioned_at` column are
+recorded on their next use, so an earlier loss goes unnoticed. Server releases
+from before the column still recreate a lost repository on save, so look for the
+log line before rolling back to one.
 
 Proposals fork the observed `refs/heads/main` into
 `refs/heads/releases/<account_id>/<hash>` and write only

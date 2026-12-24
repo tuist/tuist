@@ -118,7 +118,10 @@ one replica, then disable clustering; do not run multiple isolated PubSub island
 `git.endpoint` sets `LUFT_GIT_ENDPOINT`, the private Git API that holds one
 repository per organization. Production uses the [`luft-git`](../luft-git/README.md)
 release in the same namespace, whose NetworkPolicies already allow this
-release's pods. Luft creates an organization's repository on its first save.
+release's pods. Luft creates an organization's repository when a member first
+opens it. If a created repository goes missing, Luft logs `Git storage lost data
+of organization <id>` and refuses that organization's plugin reads and changes
+until it is restored; see [recovery](../../../luft-server/README.md#organization-ops-repositories).
 While Git is down, the plugin list and plugin changes fail but the rest of Luft
 keeps working. To disconnect, empty `git.endpoint` and deploy; repositories stay.
 

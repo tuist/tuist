@@ -93,5 +93,9 @@ defmodule LuftServer.Threads.PluginTools do
   defp message(:unavailable),
     do: "Plugin storage didn't answer, so the result is unknown. Check list_plugins."
 
+  defp message(:repository_missing),
+    do:
+      "This organization's plugin storage is missing, so nothing was read or changed. Retrying won't help: whoever runs Luft has to restore it. Say so; don't say there are no plugins."
+
   defp message(reason), do: reason
 end
