@@ -2444,25 +2444,13 @@ defmodule TuistWeb.API.SandboxesController do
     with {:disk_full, conn, size} <- File.open!(path, [:write, :binary], fn file -> read_body_into(conn, file, 0) end) do
       File.rm(path)
 
-      # A client still sending when the connection closes may never see the
-      # response, so the rest of the body is read first.
       conn
-      |> discard_body(@max_write_bytes - size)
+      |> BodyDiskLimiter.discard_body(@max_write_bytes - size)
       |> put_status(:service_unavailable)
       |> put_resp_header("retry-after", "5")
       |> json(%{message: "The server is receiving too many large files. Retry shortly.", code: "server_busy"})
     end
   end
-
-  defp discard_body(conn, remaining) when remaining > 0 do
-    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do
-      {:more, bytes, conn} when bytes != "" -> discard_body(conn, remaining - byte_size(bytes))
-      {:error, _reason} -> conn
-      {_status, _bytes, conn} -> conn
-    end
-  end
-
-  defp discard_body(conn, _remaining), do: conn
 
   defp read_body_into(conn, file, size) do
     case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do

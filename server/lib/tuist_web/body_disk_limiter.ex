@@ -3,10 +3,10 @@ defmodule TuistWeb.BodyDiskLimiter do
   Caps how many bytes of request bodies one node keeps on disk at a time.
 
   `TuistWeb.Plugs.DeflateBodyReader` writes a body past its first 1MB to a
-  temporary file while it arrives, and writing a file in a sandbox does the
-  same. Kubernetes evicts a pod that passes its ephemeral-storage limit, which
-  cuts every request it serves, so past the cap a body gets a 503 with
-  `Retry-After` instead.
+  temporary file while it arrives, and so do file writes to a sandbox and, on
+  hosted servers, artifact uploads. Kubernetes evicts a pod that passes its
+  ephemeral-storage limit, which cuts every request it serves, so past the cap a
+  body gets a 503 with `Retry-After` instead.
 
   A caller reserves each piece before writing it. Only bytes that arrived
   count, so opening connections, or announcing a large `Content-Length`, takes
@@ -19,8 +19,9 @@ defmodule TuistWeb.BodyDiskLimiter do
   (`infra/helm/tuist/values-managed-common.yaml`) for a repository checkout,
   which can take about 8GB, and for logs.
 
-  Files of up to 1MB written to a sandbox, and artifact uploads, are not
-  counted. The cap can be passed briefly while refused files are being deleted.
+  Sandbox files and artifacts of up to 1MB are not counted, and neither are
+  artifacts on self-hosted servers, which may take single files larger than the
+  cap. The cap can be passed briefly while refused files are being deleted.
 
   What a caller holds is given back when it calls `release/1` or dies. When the
   limiter is not running, bodies are written without a cap.
@@ -53,6 +54,20 @@ defmodule TuistWeb.BodyDiskLimiter do
   catch
     :exit, _reason -> :ok
   end
+
+  @doc """
+  Reads and drops up to `remaining` more bytes of a refused body. A client still
+  sending when the connection closes may never see the response.
+  """
+  def discard_body(conn, remaining) when remaining > 0 do
+    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do
+      {:more, bytes, conn} when bytes != "" -> discard_body(conn, remaining - byte_size(bytes))
+      {:error, _reason} -> conn
+      {_status, _bytes, conn} -> conn
+    end
+  end
+
+  def discard_body(conn, _remaining), do: conn
 
   @impl true
   def init(opts) do
