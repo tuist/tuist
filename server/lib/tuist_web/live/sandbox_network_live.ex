@@ -293,7 +293,7 @@ defmodule TuistWeb.SandboxNetworkLive do
         count: EgressPolicies.max_per_account()
       )
 
-  @doc "Why an egress change was refused for coming too soon (`EgressPolicies.allow_change/2`)."
+  # Why an egress change was refused for coming too soon (`EgressPolicies.allow_change/2`).
   defp change_limit_message(seconds) do
     dngettext(
       "dashboard_sandboxes",
