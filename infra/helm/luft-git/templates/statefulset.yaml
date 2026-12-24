@@ -35,6 +35,21 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if .Values.backup.enabled }}
+      initContainers:
+        # The backup image has git and curl; it borrows Enroute's CLI from here.
+        - name: backup-tools
+          image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["cp", "/usr/local/bin/enroute", "/tools/enroute"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tools, mountPath: /tools }
+      {{- end }}
       containers:
         - name: enroute
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
@@ -75,6 +90,47 @@ spec:
             - { name: config, mountPath: /etc/enroute, readOnly: true }
             - { name: data, mountPath: /var/lib/enroute }
             - { name: tmp, mountPath: /tmp }
+        {{- if .Values.backup.enabled }}
+        - name: backup
+          image: {{ printf "%s@%s" .Values.backup.image.repository .Values.backup.image.digest | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "/scripts/backup.sh", "loop"]
+          env:
+            - name: BACKUP_INTERVAL
+              value: {{ .Values.backup.intervalSeconds | quote }}
+            - name: BACKUP_ENDPOINT
+              value: {{ .Values.backup.endpoint | quote }}
+            - name: BACKUP_REGION
+              value: {{ .Values.backup.region | quote }}
+            - name: BACKUP_BUCKET
+              value: {{ required "backup.bucket is required" .Values.backup.bucket | quote }}
+            - name: TMPDIR
+              value: /work
+            # Optional, so a missing backup key cannot keep Enroute from serving.
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "backup.existingSecret is required" .Values.backup.existingSecret | quote }}
+                  key: AWS_ACCESS_KEY_ID
+                  optional: true
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backup.existingSecret | quote }}
+                  key: AWS_SECRET_ACCESS_KEY
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.backup.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tools, mountPath: /tools, readOnly: true }
+            - { name: backup-script, mountPath: /scripts, readOnly: true }
+            - { name: backup-work, mountPath: /work }
+        {{- end }}
       volumes:
         - name: config
           configMap:
@@ -82,6 +138,18 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+        {{- if .Values.backup.enabled }}
+        - name: tools
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: backup-script
+          configMap:
+            name: {{ include "luft-git.name" . }}-backup
+        # One mirror at a time plus the archive. Outgrowing it evicts the pod.
+        - name: backup-work
+          emptyDir:
+            sizeLimit: 5Gi
+        {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: data

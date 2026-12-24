@@ -82,7 +82,8 @@ class ChartTests(unittest.TestCase):
             self.assertIn(expected, statefulset)
         self.assertRegex(statefulset, r'ghcr.io/enroute-sh/enroute@sha256:[a-f0-9]{64}')
         self.assertEqual(statefulset.count('name: "luft-git-ci-s3"'), 2)
-        self.assertNotIn("optional:", statefulset)
+        enroute = statefulset.split("        - name: enroute\n")[1].split("        - name: backup\n")[0]
+        self.assertNotIn("optional:", enroute)
         self.assertNotIn("emptyDir:", statefulset.split("  volumeClaimTemplates:\n")[1])
         changed = render("bucket.uri=s3://another-isolated-bucket?region=eu-west-1")
         self.assertEqual(changed.returncode, 0, changed.stderr)
@@ -108,6 +109,20 @@ class ChartTests(unittest.TestCase):
         missing = render("externalSecret.item=")
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("externalSecret.item is required", missing.stderr)
+
+    def test_backup_goes_to_its_own_bucket_and_cannot_block_enroute(self):
+        self.assertNotIn("backup", render().stdout)
+        result = render("backup.enabled=true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        backup = document(result.stdout, "statefulset.yaml").split("        - name: backup\n")[1]
+        self.assertIn('value: "luft-git-production-backups"', backup)
+        self.assertEqual(backup.count('name: "luft-git-backup-s3"'), 2)
+        self.assertEqual(backup.count("optional: true"), 2)
+        self.assertNotIn("luft-git-ci", backup.split("      volumes:\n")[0])
+        self.assertIn('key: "LUFT_GIT_BACKUP_S3"', result.stdout)
+        missing = render("backup.enabled=true", "backup.bucket=")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("backup.bucket is required", missing.stderr)
 
     def test_missing_or_unsafe_storage_and_open_client_selector_fail_closed(self):
         for override, message in (

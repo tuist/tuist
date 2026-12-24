@@ -80,11 +80,9 @@ Enroute is pre-1.0, unaudited, and its API and storage format can change.
    `bucket.existingSecret` separately. On rotation, sync the ExternalSecret,
    restart StatefulSet `luft-git`, verify an API round trip, then revoke the
    old key. Environment variables do not update when ESO refreshes the Secret.
-4. Establish ledger volume backups and a tested restore procedure before
-   customer repositories depend on it. A retained PVC survives uninstall; it
-   is not a backup or protection from disk failure. Preserve the bucket,
-   node identity and ledger together. See upstream
-   [maintenance](https://enroute.sh/docs/operate/maintenance).
+4. Provision the backup bucket and key described in
+   [Backup and restore](#backup-and-restore). A retained PVC survives
+   uninstall; it is not a backup or protection from disk failure.
 5. Use the manual **Luft Git Deployment** workflow
    (`.github/workflows/luft-git-deployment.yml`) for the full installation.
    It uses the existing `server-k8s-production` deployment environment and
@@ -123,6 +121,78 @@ cannot reach the API and no non-loopback caller can reach Git. Do not use
 customer repositories as smoke fixtures. Local rendering cannot establish
 CNI enforcement, CSI persistence or real-provider durability.
 
+## Backup and restore
+
+The ledger disk is the only place that says which repositories exist. If it is
+lost, Enroute starts again healthy and empty, even with its bucket intact. Hetzner
+volumes have no snapshots here, and upstream only supports restoring a disk
+snapshot younger than six hours. So the `backup` container clones every
+repository each hour (`backup.intervalSeconds`) and uploads them as Git bundles in
+one `<UTC time>.tar.gz`. An archive needs neither the old disk, bucket nor
+Enroute version. A restore loses the writes after it, up to an hour.
+
+**Production has `backup.enabled: false`.** Fix these first:
+
+- One repository that cannot be cloned stops the backup of all of them.
+- An interrupted restore can leave empty repositories, which Luft then accepts as
+  real.
+- A backup container that cannot start, keeps crashing or outgrows its work volume
+  makes the whole pod unready or evicts it, which takes Enroute out of service.
+- Nothing alerts when backups stop, and archives expire after 30 days.
+
+When enabled, look for a recent `backup complete` line:
+
+```sh
+kubectl -n luft logs luft-git-0 -c backup --tail=20
+```
+
+`nothing backed up: Enroute has no repositories` is normal on a new installation.
+On one that had repositories, it means the disk was lost.
+
+### Provision
+
+A human creates these before `backup.enabled` takes effect:
+
+1. A private bucket `luft-git-production-backups`, separate from
+   `luft-git-production`, with a lifecycle rule that deletes objects after 30 days.
+   The script never deletes archives and lists at most 1,000.
+2. A key for that bucket only, with list, read and write.
+3. Item **`LUFT_GIT_BACKUP_S3`** in vault **`tuist-k8s-production-luft`**, with text
+   fields **`access_key_id`** and **`secret_access_key`** (concealed).
+
+Then run **Luft Git Deployment**. Adding the container restarts Enroute once. If
+the item appears after the pod started, restart StatefulSet `luft-git`, because
+the container reads the key only at startup.
+
+### Restore
+
+Restoring needs `exec` in the pod, which agents only get through approved
+elevation.
+
+1. If the disk is gone, let the StatefulSet start on an empty one. If the bucket
+   is gone too, point `bucket.uri` at a new empty bucket or prefix.
+2. List the archives, and pick the last one from **before** the loss. Later ones
+   can hold only what was created since.
+
+   ```sh
+   kubectl -n luft exec luft-git-0 -c backup -- sh /scripts/backup.sh list
+   ```
+
+3. Restore it. This creates each repository under its old key and pushes its
+   branches. It never forces, so a repository with newer commits is reported as
+   `not restored` and left alone, and running it again is safe.
+
+   ```sh
+   kubectl -n luft exec luft-git-0 -c backup -- sh /scripts/backup.sh restore <name>
+   ```
+
+Luft finds the repositories by those keys, so its `repository_missing` errors stop
+by themselves. An organization that first opened Luft after the archive has no
+repository in it: use the
+[start over step](../../../luft-server/README.md#organization-ops-repositories).
+The keys live in Luft's PostgreSQL database, which this does not back up. Without
+it, the bundles are intact but nothing says which organization owns each one.
+
 ## Lifecycle and application integration
 
 Single-node replacement must stop the old process before opening the same
@@ -132,7 +202,7 @@ durable disks, not a replica-count override. The current general pool is in
 one availability zone; host spreading would not establish zone resilience.
 
 Before changing the image, read the exact upstream release's storage-format
-notes, back up ledger and objects, and rehearse recovery. Upstream supports
+notes, run `backup.sh backup`, and rehearse recovery. Upstream supports
 neither mixed-version rolling upgrades nor downgrades. An incompatible release
 needs a new isolated deployment and repository migration. Do not use Helm
 `--atomic`/automatic rollback to restore an old binary over upgraded storage.

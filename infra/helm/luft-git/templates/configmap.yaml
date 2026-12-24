@@ -43,3 +43,15 @@ data:
     [git]
     create_on_push = false
     max_object_size = "10 MiB"
+{{- if .Values.backup.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "luft-git.name" . }}-backup
+  labels:
+    {{- include "luft-git.labels" . | nindent 4 }}
+data:
+  backup.sh: |
+    {{- .Files.Get "files/backup.sh" | nindent 4 }}
+{{- end }}

@@ -2075,6 +2075,9 @@ data until coordinated export, erasure, retention and backups are implemented.
   `plugins/<id>/plugin.json` each (format, name, icon and any keys a newer
   server wrote). They have no database rows: export those files from main, and
   main's commit history for earlier and deleted versions and who changed them.
+  The optional Git backup, off in production, copies every repository hourly to a
+  private bucket that keeps each copy for 30 days. Once it is on, deleted content
+  remains there until it expires.
   Native clients keep a copy of the last list per account in their local store
   until sign-out.
   Legacy proposals may retain root `release.json`; export them as well.

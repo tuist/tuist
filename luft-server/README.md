@@ -268,8 +268,8 @@ policy. Production sets the endpoint through the chart's `git.endpoint`.
 not know it, or lacks an object it should hold, Luft treats the data as lost:
 plugin reads and changes and releases fail with `repository_missing` (503), the
 server logs `Git storage lost data of organization <id>` with Enroute's reason,
-and nothing recreates the repository. Restoring it under the same key clears the
-error by itself. To give up on the old contents instead, assign a new key, and
+and nothing recreates the repository. [Restoring it](../infra/helm/luft-git/README.md#backup-and-restore) under the
+same key clears the error by itself. To give up on the old contents instead, assign a new key, and
 the next open creates an empty repository:
 
 ```sql
