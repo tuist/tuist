@@ -76,14 +76,15 @@ defmodule Tuist.Sandboxes.Files do
   Writes the server's file at `source` to `path` in the sandbox (relative to
   its workspace) and returns the size the guest wrote. `source` is deleted
   once it is in storage, so it does not sit on the server's disk while the
-  guest takes as long as the exec allows.
+  guest takes as long as the exec allows; `on_source_deleted` is called
+  once it is gone, also when storage did not take it.
   """
-  def write(account, sandbox, path, source) do
+  def write(account, sandbox, path, source, on_source_deleted \\ fn -> :ok end) do
     with :ok <- validate(path) do
       %{id: id, download_url: url} = Uploads.create(account, sandbox, expires_in: @url_ttl_seconds)
 
       try do
-        with :ok <- put_file(account, sandbox, id, source),
+        with :ok <- put_file(account, sandbox, id, source, on_source_deleted),
              {:ok, size} <- run(sandbox, @write_script, path, url) do
           {:ok, %{path: path, size: size}}
         end
@@ -113,9 +114,10 @@ defmodule Tuist.Sandboxes.Files do
     end
   end
 
-  defp put_file(account, sandbox, id, source) do
+  defp put_file(account, sandbox, id, source, on_source_deleted) do
     result = Uploads.put_file(account, sandbox, id, source)
     File.rm(source)
+    on_source_deleted.()
 
     with {:error, :upload_failed} <- result,
          do: {:error, {:file_transfer_failed, "The account's storage did not take the file. Try again."}}

@@ -440,6 +440,7 @@ defmodule Tuist.Application do
           Tuist.MemoryWatch,
           TuistWeb.TrustedProxies,
           TuistWeb.LargeBodyLimiter,
+          TuistWeb.BodyDiskLimiter,
           TuistWeb.Endpoint,
           {Oban, Application.fetch_env!(:tuist, Oban)},
           # After Oban, so they stop before it: their work enqueues jobs.

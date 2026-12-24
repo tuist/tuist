@@ -20,11 +20,13 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   a node's memory with a handful of tiny requests before authentication.
   With `large_body_limiter:`, a body past 1MB is written to disk while it
   arrives, and is loaded only once it has a share of the node's large-body
-  budget (`TuistWeb.LargeBodyLimiter`).
+  budget (`TuistWeb.LargeBodyLimiter`). With `body_disk_limiter:`, what it
+  writes counts against the node's cap (`TuistWeb.BodyDiskLimiter`).
   """
 
   alias Tuist.Authentication.UnavailableError
   alias Tuist.Environment
+  alias TuistWeb.BodyDiskLimiter
   alias TuistWeb.Errors.ServiceUnavailableError
   alias TuistWeb.LargeBodyLimiter
   alias TuistWeb.RemoteIp
@@ -160,7 +162,7 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
     if Keyword.has_key?(reader_opts, :large_body_limiter) and limit > @first_read do
       case Plug.Conn.read_body(conn, Keyword.put(opts, :length, @first_read)) do
         {:ok, body, conn} -> fun.({:memory, body}, conn)
-        {:more, start, conn} -> spool(conn, opts, start, limit, fun)
+        {:more, start, conn} -> spool(conn, opts, start, limit, reader_opts, fun)
         {:error, reason} -> {:error, reason}
       end
     else
@@ -168,29 +170,41 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
     end
   end
 
-  defp spool(conn, opts, start, limit, fun) do
+  defp spool(conn, opts, start, limit, reader_opts, fun) do
     opts = Keyword.merge(opts, length: @spool_read, read_length: @spool_read)
+    limiter = Keyword.get(reader_opts, :body_disk_limiter)
+    write = &reserve_and_write(limiter, RemoteIp.get(conn), &1, &2)
     remaining = limit - byte_size(start)
     path = disk!(new_file(), conn, opts, remaining)
 
-    try do
-      file = disk!(File.open(path, [:write, :raw]), conn, opts, remaining)
+    result =
+      try do
+        file = disk!(File.open(path, [:write, :raw]), conn, opts, remaining)
 
-      result =
-        try do
-          disk!(:file.write(file, start), conn, opts, remaining)
-          spool_rest(conn, opts, file, byte_size(start), limit)
-        after
-          File.close(file)
-        end
+        written =
+          try do
+            keep(:more, conn, opts, file, write, start, 0, limit)
+          after
+            File.close(file)
+          end
 
-      with {:ok, size, conn} <- result, do: fun.({:file, path, size}, conn)
-    after
-      Plug.Upload.delete(path)
-    end
+        with {:ok, size, conn} <- written, do: fun.({:file, path, size}, conn)
+      after
+        Plug.Upload.delete(path)
+        if limiter, do: BodyDiskLimiter.release(limiter)
+      end
+
+    # Reading the rest of a refused body can take minutes, so its file goes first.
+    with {:unwritten, failure, conn, remaining} <- result, do: disk!(failure, conn, opts, remaining)
   end
 
-  defp spool_rest(conn, opts, file, size, limit) do
+  defp reserve_and_write(nil, _owner, file, chunk), do: :file.write(file, chunk)
+
+  defp reserve_and_write(limiter, owner, file, chunk) do
+    with :ok <- BodyDiskLimiter.reserve(limiter, byte_size(chunk), owner), do: :file.write(file, chunk)
+  end
+
+  defp spool_rest(conn, opts, file, write, size, limit) do
     case Plug.Conn.read_body(conn, opts) do
       {_status, chunk, conn} when size + byte_size(chunk) > limit ->
         {:more, "", conn}
@@ -204,9 +218,17 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
         {:error, reason}
 
       {status, chunk, conn} ->
-        size = size + byte_size(chunk)
-        disk!(:file.write(file, chunk), conn, opts, limit - size)
-        if status == :ok, do: {:ok, size, conn}, else: spool_rest(conn, opts, file, size, limit)
+        keep(status, conn, opts, file, write, chunk, size, limit)
+    end
+  end
+
+  defp keep(status, conn, opts, file, write, chunk, size, limit) do
+    size = size + byte_size(chunk)
+
+    case write.(file, chunk) do
+      :ok when status == :ok -> {:ok, size, conn}
+      :ok -> spool_rest(conn, opts, file, write, size, limit)
+      failure -> {:unwritten, failure, conn, limit - size}
     end
   end
 
@@ -222,6 +244,10 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   # sending when the connection closes may never see the response.
   defp disk!(:ok, _conn, _opts, _remaining), do: :ok
   defp disk!({:ok, value}, _conn, _opts, _remaining), do: value
+
+  # The limiter already logged this one.
+  defp disk!({:error, :overloaded}, conn, opts, remaining),
+    do: raise(LargeBodyLimiter.OverloadedError, conn: discard(conn, opts, remaining))
 
   defp disk!(failure, conn, opts, remaining) do
     Logger.error("Could not keep a request body on disk: #{inspect(failure)}")

@@ -36,6 +36,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.API.Spec
   alias TuistWeb.Authentication
+  alias TuistWeb.BodyDiskLimiter
   alias TuistWeb.SandboxNodeWebSock
 
   setup %{conn: conn} do
@@ -2762,6 +2763,58 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                octets
                |> put("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=a%00b", "x")
                |> json_response(:bad_request)
+    end
+
+    test "a large file write past the node's disk cap answers 503", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+      stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+      test = self()
+      held = fn address -> Map.get(:sys.get_state(BodyDiskLimiter).owners, address, 0) end
+
+      # Half of the cap, which is all that one address may hold.
+      start_supervised!(
+        {Task,
+         fn ->
+           send(test, {:reserved, BodyDiskLimiter.reserve(4_000_000_000, "203.0.113.50")})
+           Process.sleep(:infinity)
+         end}
+      )
+
+      assert_receive {:reserved, :ok}
+
+      write = fn ip, content ->
+        %{conn | remote_ip: ip}
+        |> put_req_header("content-type", "application/octet-stream")
+        |> put("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/work/a", content)
+      end
+
+      large = String.duplicate("a", 3_000_000)
+      refused = write.({203, 0, 113, 50}, large)
+      assert %{"code" => "server_busy"} = json_response(refused, :service_unavailable)
+      assert get_resp_header(refused, "retry-after") == ["5"]
+      # A client still sending would not see the response.
+      assert {:ok, "", _conn} = Plug.Conn.read_body(refused)
+
+      stub(Tuist.Storage, :upload_file, fn _source, _key, _account ->
+        send(test, {:held, held.("203.0.113.51")})
+        {:ok, %{}}
+      end)
+
+      # The guest may take minutes, long after the file left the disk.
+      stub(Nodes, :call, fn "node-a", "exec", _args, opts ->
+        send(test, {:held, held.("203.0.113.51")})
+        opts[:on_stream].({:stdout, "3000000\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      assert {203, 0, 113, 51} |> write.(large) |> json_response(:ok)
+      assert_receive {:held, 3_000_000}
+      assert_receive {:held, 0}
+
+      # Small files pass even for the address at its limit.
+      assert {203, 0, 113, 50} |> write.("small") |> json_response(:ok)
     end
 
     test "writes the decoded stdin bytes to the command", %{conn: conn, account: account} do

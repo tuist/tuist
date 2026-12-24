@@ -60,7 +60,7 @@ defmodule TuistWeb.EndpointTest do
       assert parsed_params(:zlib.gzip(small), [{"content-encoding", "gzip"}]) == %{"email" => "jane@example.com"}
     end
 
-    test "keep at most 1MB of multipart text fields in memory" do
+    test "keep at most 1MB of multipart text fields in memory and take no multipart files" do
       multipart = fn disposition, bytes ->
         body =
           "--b\r\ncontent-disposition: form-data; #{disposition}\r\n\r\n" <>
@@ -73,10 +73,11 @@ defmodule TuistWeb.EndpointTest do
       end
 
       assert multipart.(~s(name="note"), 900_000).status == 404
-      # Files go to disk, so they keep the larger limit.
-      assert multipart.(~s(name="file"; filename="a.txt"), 3_000_000).status == 404
+      # What a browser sends for a file input left empty.
+      assert multipart.(~s(name="file"; filename=""), 0).status == 404
 
       assert_raise RequestTooLargeError, fn -> multipart.(~s(name="note"), 1_100_000) end
+      assert_raise RequestTooLargeError, fn -> multipart.(~s(name="file"; filename="a.txt"), 1) end
     end
 
     test "decode dense JSON bodies past the 2MB that Plug's default heap limit allows" do

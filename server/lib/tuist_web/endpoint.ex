@@ -173,20 +173,29 @@ defmodule TuistWeb.Endpoint do
   # A compressed body inflates past 1MB only for an authenticated request
   # (see `TuistWeb.Plugs.DeflateBodyReader`), and bodies past 1MB wait on
   # disk for a share of a per-node budget before they are loaded and parsed (see
-  # `TuistWeb.LargeBodyLimiter`). The multipart parser does not use the body
+  # `TuistWeb.LargeBodyLimiter`), under a cap on what a node keeps there (see
+  # `TuistWeb.BodyDiskLimiter`). The multipart parser does not use the body
   # reader, so its `:length` keeps the text fields it holds in memory below the
-  # size that budget starts at. It writes files to disk.
+  # size that budget starts at. It would write files to disk outside that cap
+  # and keep them until the connection closes. No route takes one, so a file
+  # with any content is refused.
   plug TuistWeb.Plugs.BoundedParsersPlug,
     parsers: [
       :urlencoded,
-      {:multipart, length: 1_000_000, file_length: 50_000_000},
+      {:multipart, length: 1_000_000, file_length: 0},
       {:json, max_parse_heap_size: 128_000_000}
     ],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library(),
     body_reader:
       {TuistWeb.Plugs.DeflateBodyReader, :read_body,
-       [[anonymous_inflated_length: 1_000_000, large_body_limiter: TuistWeb.LargeBodyLimiter]]},
+       [
+         [
+           anonymous_inflated_length: 1_000_000,
+           large_body_limiter: TuistWeb.LargeBodyLimiter,
+           body_disk_limiter: TuistWeb.BodyDiskLimiter
+         ]
+       ]},
     length: 50_000_000
 
   plug Plug.MethodOverride

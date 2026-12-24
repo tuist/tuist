@@ -18,7 +18,9 @@ defmodule TuistWeb.API.SandboxesController do
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.SandboxError, as: Error
+  alias TuistWeb.BodyDiskLimiter
   alias TuistWeb.Plugs.RequireSandboxesPlug
+  alias TuistWeb.RemoteIp
 
   require Logger
 
@@ -2370,13 +2372,14 @@ defmodule TuistWeb.API.SandboxesController do
              {:ok, conn} <- receive_body(conn, source) do
           log_guest_command(conn, sandbox, "write file")
 
-          case Files.write(account, sandbox, path, source) do
+          case Files.write(account, sandbox, path, source, &BodyDiskLimiter.release/0) do
             {:ok, written} -> json(conn, written)
             {:error, reason} -> sandbox_error(conn, reason)
           end
         end
       after
         File.rm(source)
+        BodyDiskLimiter.release()
       end
     end)
   end
@@ -2438,19 +2441,49 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   defp receive_body(conn, path) do
-    File.open!(path, [:write, :binary], fn file -> read_body_into(conn, file, 0) end)
+    with {:disk_full, conn, size} <- File.open!(path, [:write, :binary], fn file -> read_body_into(conn, file, 0) end) do
+      File.rm(path)
+
+      # A client still sending when the connection closes may never see the
+      # response, so the rest of the body is read first.
+      conn
+      |> discard_body(@max_write_bytes - size)
+      |> put_status(:service_unavailable)
+      |> put_resp_header("retry-after", "5")
+      |> json(%{message: "The server is receiving too many large files. Retry shortly.", code: "server_busy"})
+    end
   end
+
+  defp discard_body(conn, remaining) when remaining > 0 do
+    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do
+      {:more, bytes, conn} when bytes != "" -> discard_body(conn, remaining - byte_size(bytes))
+      {:error, _reason} -> conn
+      {_status, _bytes, conn} -> conn
+    end
+  end
+
+  defp discard_body(conn, _remaining), do: conn
 
   defp read_body_into(conn, file, size) do
     case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do
+      # A file that arrives in one read is small, so the cap never refuses it.
+      {:ok, bytes, conn} when size == 0 ->
+        :ok = IO.binwrite(file, bytes)
+        {:ok, conn}
+
       {status, bytes, conn} when status in [:ok, :more] ->
         size = size + byte_size(bytes)
 
-        if size > @max_write_bytes do
-          sandbox_error(conn, :file_too_large)
-        else
-          :ok = IO.binwrite(file, bytes)
-          if status == :more, do: read_body_into(conn, file, size), else: {:ok, conn}
+        cond do
+          size > @max_write_bytes ->
+            sandbox_error(conn, :file_too_large)
+
+          BodyDiskLimiter.reserve(byte_size(bytes), RemoteIp.get(conn)) != :ok ->
+            {:disk_full, conn, size}
+
+          true ->
+            :ok = IO.binwrite(file, bytes)
+            if status == :more, do: read_body_into(conn, file, size), else: {:ok, conn}
         end
 
       {:error, _reason} ->

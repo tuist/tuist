@@ -6,6 +6,7 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
 
   alias Plug.Parsers.ParseError
   alias Plug.Upload.Dir
+  alias TuistWeb.BodyDiskLimiter
   alias TuistWeb.LargeBodyLimiter
   alias TuistWeb.Plugs.BoundedParsersPlug
   alias TuistWeb.Plugs.DeflateBodyReader
@@ -274,18 +275,115 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
     assert Task.await(other) == nil
   end
 
-  describe "over a socket" do
-    defmodule ParsersPlug do
-      @moduledoc false
-      def init(opts), do: opts
+  defmodule ParsersPlug do
+    @moduledoc false
+    def init(opts), do: opts
 
-      def call(conn, {opts, test}) do
-        conn = BoundedParsersPlug.call(conn, opts)
-        send(test, {:parsed, self(), conn.body_params})
-        if conn.halted, do: conn, else: send_resp(conn, 200, "")
-      end
+    def call(conn, {opts, test}) do
+      conn = BoundedParsersPlug.call(conn, opts)
+      send(test, {:parsed, self(), conn.body_params})
+      if conn.halted, do: conn, else: send_resp(conn, 200, "")
+    end
+  end
+
+  defp send_head(socket, framing) do
+    head = "POST / HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n#{framing}\r\n\r\n"
+    :ok = :gen_tcp.send(socket, head)
+  end
+
+  describe "with a cap on disk" do
+    setup %{name: name} do
+      disk = :"body_disk_limiter_#{System.unique_integer([:positive])}"
+      start_supervised!({BodyDiskLimiter, name: disk, limit_bytes: 6_000_000})
+      reader_opts = [anonymous_inflated_length: 1_000_000, large_body_limiter: name, body_disk_limiter: disk]
+
+      opts =
+        BoundedParsersPlug.init(
+          parsers: [:json],
+          json_decoder: Phoenix.json_library(),
+          body_reader: {DeflateBodyReader, :read_body, [reader_opts]},
+          length: 50_000_000
+        )
+
+      %{disk: disk, opts: opts}
     end
 
+    test "a body past the cap gets a 503 and gives everything back", %{name: name, disk: disk, opts: opts} do
+      # One address may hold 3MB.
+      body = large_body(3_500_000 + System.unique_integer([:positive]))
+      conn = post(body, opts)
+      assert conn.status == 503
+      assert get_resp_header(conn, "retry-after") == ["5"]
+      assert {:ok, "", _conn} = read_body(conn)
+      assert :sys.get_state(disk) == %{limit: 6_000_000, used: 0, holders: %{}, owners: %{}}
+      assert :sys.get_state(name).used == 0
+
+      conn = post(large_body(2_500_000), opts)
+      assert byte_size(conn.body_params["padding"]) == 2_500_000
+      # The file went away once the body was loaded.
+      assert :sys.get_state(disk).used == 0
+      send_resp(conn, 200, "")
+    end
+
+    test "small bodies pass while the disk cap is reached", %{disk: disk, opts: opts} do
+      test = self()
+
+      for owner <- ["a", "b"] do
+        start_supervised!(
+          {Task,
+           fn ->
+             send(test, {:reserved, BodyDiskLimiter.reserve(disk, 3_000_000, owner)})
+             Process.sleep(:infinity)
+           end},
+          id: owner
+        )
+
+        assert_receive {:reserved, :ok}
+      end
+
+      assert post(large_body(1_500_000), opts).status == 503
+      assert post(large_body(900_000), opts).status == nil
+    end
+
+    test "a refused body frees its disk before the rest of it is read", %{disk: disk, opts: opts} do
+      plug = {ParsersPlug, {opts, self()}}
+      server = start_supervised!({Bandit, plug: plug, port: 0, ip: :loopback, startup_log: false}, id: :refusing)
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false])
+
+      send_head(socket, "content-length: 4000000")
+      :ok = :gen_tcp.send(socket, String.duplicate("a", 2_500_000))
+      wait_until(fn -> :sys.get_state(disk).used > 2_000_000 end)
+      :ok = :gen_tcp.send(socket, String.duplicate("a", 1_000_000))
+      wait_until(fn -> :sys.get_state(disk).used == 0 end)
+      assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 50)
+
+      :ok = :gen_tcp.send(socket, String.duplicate("a", 500_000))
+      assert {:ok, "HTTP/1.1 503" <> _} = :gen_tcp.recv(socket, 0, 5_000)
+    end
+
+    test "only the bytes that arrived count, until the client leaves", %{disk: disk, opts: opts} do
+      plug = {ParsersPlug, {opts, self()}}
+      server = start_supervised!({Bandit, plug: plug, port: 0, ip: :loopback, startup_log: false}, id: :capped)
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+
+      sockets =
+        for _ <- 1..3 do
+          {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false])
+          send_head(socket, "content-length: 50000000")
+          socket
+        end
+
+      :ok = :gen_tcp.send(hd(sockets), String.duplicate("a", 2_000_000))
+      # Reads past the first 1MB arrive in steps of 64kB.
+      wait_until(fn -> :sys.get_state(disk).used in 1_936_000..2_000_000 end)
+
+      Enum.each(sockets, &:gen_tcp.close/1)
+      wait_until(fn -> :sys.get_state(disk).used == 0 end)
+    end
+  end
+
+  describe "over a socket" do
     setup %{opts: opts} do
       server =
         start_supervised!({Bandit, plug: {ParsersPlug, {opts, self()}}, port: 0, ip: :loopback, startup_log: false})
@@ -298,11 +396,6 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
       end
 
       %{connect: connect}
-    end
-
-    defp send_head(socket, framing) do
-      head = "POST / HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n#{framing}\r\n\r\n"
-      :ok = :gen_tcp.send(socket, head)
     end
 
     test "a body still arriving holds no share, so it cannot keep others out", %{name: name, connect: connect} do
