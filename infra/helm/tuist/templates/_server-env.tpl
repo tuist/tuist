@@ -124,6 +124,10 @@ environment.
             {{- end }}
             {{- end }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
+            {{- with .Values.server.config.previousTokensKey.accessUntil }}
+            - name: TUIST_SECRET_KEY_TOKENS_PREVIOUS_ACCESS_UNTIL
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.server.atlasSupportIngest.enabled }}
             - name: TUIST_ATLAS_SUPPORT_INGEST_TOKEN_PATH
               value: /var/run/secrets/atlas-support-ingest/token

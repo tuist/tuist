@@ -1245,6 +1245,7 @@ config :tuist, Tuist.Guardian,
   issuer: "tuist",
   secret_key: Tuist.Environment.secret_key_tokens(secrets),
   previous_secret_key: Tuist.Environment.secret_key_tokens_previous(secrets),
+  previous_secret_key_access_until: Tuist.Environment.secret_key_tokens_previous_access_until(secrets),
   secret_fetcher: Tuist.Guardian.SecretFetcher
 
 # Prometheus

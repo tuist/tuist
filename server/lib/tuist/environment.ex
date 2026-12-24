@@ -2417,6 +2417,22 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  When `secret_key_tokens_previous/1` stops verifying anything but refresh
+  tokens, as an ISO 8601 time with an offset. Without one it verifies every
+  token until it is removed. See `Tuist.Guardian.SecretFetcher`.
+  """
+  def secret_key_tokens_previous_access_until(secrets \\ secrets()) do
+    with value when is_binary(value) <- get([:secret_key, :tokens_previous_access_until], secrets),
+         value when value != "" <- String.trim(value) do
+      # A typo must not leave a leaked key working, so it stops the boot.
+      {:ok, until, _offset} = DateTime.from_iso8601(value)
+      until
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   The private half of the keypair cache tokens are signed with, as a PEM.
 
   Absent unless a deployment has minted one, in which case cache tokens are

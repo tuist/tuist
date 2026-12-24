@@ -1183,14 +1183,19 @@ server:
     # Sync TUIST_SECRET_KEY_TOKENS_PREVIOUS from 1Password item SECRET_KEYS,
     # field `tokens_previous`: the verify-only key Tuist.Guardian accepts while
     # tokens signed before a rotation of `tokens` are still live (30 days).
-    # Rotate: copy `tokens` into `tokens_previous`, enable this, deploy (a
-    # no-op); then give `tokens` a new value right before the next deploy.
-    # Never change `tokens` before this is synced: the Secret refreshes hourly
-    # and a pod starting in between rejects every live token. Clear the field
-    # and disable this a month later. Off until the field exists: a missing
-    # field fails the whole sync.
+    # `accessUntil`, an ISO 8601 time, ends that early for everything but
+    # refresh tokens: when the old key leaked, set it to 24 hours after the
+    # last pod signing with it stops.
+    # Rotate, at least 30 days after upgrading to a version whose tokens carry
+    # a `kid` (25 November 2026): put the new key into `tokens_previous`, enable
+    # this, deploy, so every pod verifies it; then swap the two fields in one
+    # edit right before the next deploy. Never change `tokens` before this is synced: the Secret
+    # refreshes hourly and a pod starting in between rejects every live token.
+    # Clear the field and disable this a month later. Off until the field
+    # exists: a missing field fails the whole sync.
     previousTokensKey:
       enabled: false
+      accessUntil: ""
     # Keys that encrypt stored customer secrets (Tuist.Vault). The rotation
     # steps are in the Tuist.Vault moduledoc (server/lib/tuist/vault.ex).
     encryptionKeys:

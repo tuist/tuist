@@ -240,6 +240,28 @@ defmodule Tuist.AuthenticationTest do
     end
   end
 
+  test "a refresh token is not a credential, however it was signed" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    claims = %{"type" => "account", "scopes" => ["mcp"], "all_projects" => true, "user_id" => user.id}
+
+    for {resource, claims} <- [{user, %{}}, {user.account, claims}], type <- ["refresh", "refresh_token"] do
+      {:ok, token, _claims} = Tuist.Guardian.encode_and_sign(resource, claims, token_type: type)
+      assert Authentication.authenticated_subject(token) == nil
+
+      {:ok, access_token, _claims} = Tuist.Guardian.encode_and_sign(resource, claims, token_type: "access")
+      assert Authentication.authenticated_subject(access_token)
+    end
+  end
+
+  test "refresh/2 refuses a refresh token no one issued" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+
+    # Signed with the right key, as whoever holds a leaked one could.
+    {:ok, claims} = Jwt.build_claims(Tuist.Guardian, user, to_string(user.id), %{"typ" => "refresh"})
+    {:ok, forged} = Jwt.create_token(Tuist.Guardian, Map.put(claims, "typ", "refresh"))
+    assert {:error, :token_not_found} = Authentication.refresh(forged, ttl: {60, :minute})
+  end
+
   test "refresh/2 refreshes an account JWT" do
     # Given
     account = AccountsFixtures.organization_fixture(preload: [:account]).account

@@ -8,6 +8,7 @@ defmodule Tuist.Authentication do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Cache
+  alias Tuist.Guardian.SecretFetcher
   alias Tuist.Projects
 
   # Callers without a request path never accept a token bound to one resource.
@@ -19,7 +20,7 @@ defmodule Tuist.Authentication do
   end
 
   def authenticated_subject_snapshot(token) do
-    case Tuist.Guardian.resource_from_token(token) do
+    case resource_from_access_token(token) do
       {:ok, %AuthenticatedAccount{} = resource, claims} ->
         if Accounts.agent_registration_credential_revoked?(claims) do
           nil
@@ -33,6 +34,14 @@ defmodule Tuist.Authentication do
 
       _ ->
         account_or_project_token(token)
+    end
+  end
+
+  # A refresh token is good for one exchange, where the database has to know it.
+  # As a credential nothing would look it up, so a forged one would pass.
+  defp resource_from_access_token(token) do
+    with {:ok, _resource, claims} = result <- Tuist.Guardian.resource_from_token(token) do
+      if SecretFetcher.refresh_token?(claims), do: {:error, :invalid_token_type}, else: result
     end
   end
 

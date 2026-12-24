@@ -60,6 +60,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   alias Tuist.Authorization
   alias Tuist.Authorization.TokenGrants
   alias Tuist.Environment
+  alias Tuist.Guardian.SecretFetcher
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.DiskSnapshot
@@ -309,7 +310,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   claims for `account_grant/1` and its expiry as `expires_at`.
   """
   def claims(@prefix <> token) when byte_size(token) <= 16_384 do
-    case Plug.Crypto.verify(Environment.secret_key_tokens(), @salt, token, max_age: @max_age_seconds) do
+    case verify(token) do
       {:ok, %{"exp" => exp} = claims} ->
         if exp > System.system_time(:second),
           do: {:ok, %{sandbox_command: claims, expires_at: exp}},
@@ -324,6 +325,19 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   end
 
   def claims(_token), do: {:error, :invalid_token}
+
+  # Commands that were running when the key changed keep their credential.
+  defp verify(token) do
+    with {:error, :invalid} = error <- verify(token, Environment.secret_key_tokens()) do
+      previous = Environment.secret_key_tokens_previous()
+
+      if previous && SecretFetcher.previous_key_signs_access?(Tuist.Guardian),
+        do: verify(token, previous),
+        else: error
+    end
+  end
+
+  defp verify(token, key), do: Plug.Crypto.verify(key, @salt, token, max_age: @max_age_seconds)
 
   @doc """
   The account and grant a verified token's command exchanges for, while the

@@ -9,6 +9,7 @@ defmodule Tuist.Guardian do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Guardian.SecretFetcher
   alias Tuist.Projects.Project
 
   def subject_for_token(%User{id: id}, _claims) do
@@ -124,8 +125,12 @@ defmodule Tuist.Guardian do
   end
 
   def on_verify(claims, token, _options) do
-    with {:ok, _} <- Guardian.DB.on_verify(claims, token) do
-      {:ok, claims}
+    if SecretFetcher.accepted?(__MODULE__, token, claims) do
+      with {:ok, _} <- Guardian.DB.on_verify(claims, token) do
+        {:ok, claims}
+      end
+    else
+      {:error, :token_expired}
     end
   end
 
