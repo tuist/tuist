@@ -4,6 +4,7 @@ defmodule TuistWeb.API.AgentSessionsControllerTest do
 
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.Accounts
   alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Sandboxes.AgentSession
@@ -346,6 +347,21 @@ Fix the build."
         |> json_response(:forbidden)
 
       assert response["message"] =~ "not authorized"
+    end
+
+    test "forbids a member allowed to manage organization settings", %{conn: conn} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+      {:ok, _} =
+        Accounts.update_organization_role(role, %{permissions: ["account:organization:write" | role.permissions]})
+
+      conn
+      |> Authentication.put_current_user(member)
+      |> get(~p"/api/accounts/#{organization.account.name}/sandboxes/agent-sessions")
+      |> json_response(:forbidden)
     end
 
     test "requires authentication", %{account: account} do

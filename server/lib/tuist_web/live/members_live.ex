@@ -8,6 +8,7 @@ defmodule TuistWeb.MembersLive do
   alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias TuistWeb.Errors.UnauthorizedError
 
   @role_names Accounts.organization_role_names()
@@ -95,6 +96,7 @@ defmodule TuistWeb.MembersLive do
             form={@form}
             invitation_disclosure={@invitation_disclosure}
             invite_role={@invite_role}
+            role_names={invitable_roles(@current_user, @selected_account)}
           />
         </div>
         <div id="members-tabs">
@@ -114,6 +116,14 @@ defmodule TuistWeb.MembersLive do
                 phx-click="select-inner-tab"
                 phx-value-tab="invitations"
                 data-selected={@selected_inner_tab == "invitations"}
+              />
+              <.tab_menu_horizontal_item
+                :if={
+                  Accounts.organization?(@selected_account) and
+                    FeatureFlags.user_permissions_enabled?(@selected_account)
+                }
+                label={dgettext("dashboard_account", "User permissions")}
+                navigate={~p"/#{@selected_account.name}/members/user-permissions"}
               />
             </.tab_menu_horizontal>
             <div :if={@selected_inner_tab == "members"} data-part="content">
@@ -175,6 +185,7 @@ defmodule TuistWeb.MembersLive do
                           selected={get_selected_role(@managing_member, member.id, role) == "user"}
                         />
                         <.menu_item
+                          :if={may_assign_role?(@current_user, @selected_account, "admin")}
                           value="admin"
                           label={dgettext("dashboard_account", "Admin")}
                           phx-click="select-member-role"
@@ -338,6 +349,7 @@ defmodule TuistWeb.MembersLive do
                   <.dropdown id={"invite-actions-#{invitation.id}"} icon_only>
                     <:icon><.dots_vertical /></:icon>
                     <.menu_item
+                      :if={may_assign_role?(@current_user, @selected_account, invitation.role)}
                       id={"resend-invite-#{invitation.id}"}
                       label={dgettext("dashboard_account", "Resend invitation")}
                       value="resend"
@@ -347,7 +359,10 @@ defmodule TuistWeb.MembersLive do
                       <:icon><.mail /></:icon>
                     </.menu_item>
                     <.menu_item
-                      :if={!Accounts.invitation_expired?(invitation)}
+                      :if={
+                        !Accounts.invitation_expired?(invitation) and
+                          may_assign_role?(@current_user, @selected_account, invitation.role)
+                      }
                       id={"copy-invite-link-#{invitation.id}"}
                       label={dgettext("dashboard_account", "Copy invite link")}
                       value="copy_invite_link"
@@ -389,6 +404,7 @@ defmodule TuistWeb.MembersLive do
                       form={@form}
                       invitation_disclosure={@invitation_disclosure}
                       invite_role={@invite_role}
+                      role_names={invitable_roles(@current_user, @selected_account)}
                     />
                   </.table_empty_state>
                 </:empty_state>
@@ -411,10 +427,9 @@ defmodule TuistWeb.MembersLive do
   attr :form, :any, required: true
   attr :invitation_disclosure, :any, default: nil
   attr :invite_role, :string, default: "user"
+  attr :role_names, :list, required: true
 
   defp invite_member_form(assigns) do
-    assigns = assign(assigns, :role_names, @role_names)
-
     ~H"""
     <.form id={@id} for={@form} phx-submit="invite-members">
       <.modal
@@ -584,6 +599,7 @@ defmodule TuistWeb.MembersLive do
            Accounts.get_invitation_by_id(id),
          :ok <-
            Authorization.authorize(:invitation_create, socket.assigns.current_user, socket.assigns.selected_account),
+         true <- may_assign_role?(socket.assigns.current_user, socket.assigns.selected_account, invitation.role),
          {:ok, invitation} <-
            Accounts.resend_invitation(invitation, %{
              url: &url(~p"/auth/invitations/#{&1}"),
@@ -645,6 +661,7 @@ defmodule TuistWeb.MembersLive do
     with :ok <-
            Authorization.authorize(:member_update, socket.assigns.current_user, socket.assigns.selected_account),
          {^member_id_int, new_role} <- socket.assigns.managing_member,
+         true <- may_assign_role?(socket.assigns.current_user, socket.assigns.selected_account, new_role),
          [member, _role] <- Enum.find(socket.assigns.members, fn [m, _role] -> m.id == member_id_int end),
          {:ok, _} <-
            Accounts.update_user_role_in_organization(member, organization, String.to_existing_atom(new_role),
@@ -714,6 +731,7 @@ defmodule TuistWeb.MembersLive do
              socket.assigns.current_user,
              socket.assigns.selected_account
            ),
+         true <- may_assign_role?(socket.assigns.current_user, socket.assigns.selected_account, role),
          {:ok, invitation} <-
            Accounts.invite_user_to_organization(
              email,
@@ -853,6 +871,13 @@ defmodule TuistWeb.MembersLive do
       %{label: dgettext("dashboard_account", "Pending"), status: "attention"}
     end
   end
+
+  # Only admins make someone an admin, so a member allowed to manage members or
+  # invite people can't raise their own access.
+  defp may_assign_role?(user, account, "admin"), do: Authorization.authorize(:admin_role_assign, user, account) == :ok
+  defp may_assign_role?(_user, _account, _role), do: true
+
+  defp invitable_roles(user, account), do: Enum.filter(@role_names, &may_assign_role?(user, account, &1))
 
   defp role_label("admin"), do: dgettext("dashboard_account", "Admin")
   defp role_label("viewer"), do: dgettext("dashboard_account", "Viewer")

@@ -15,8 +15,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   enters `sandbox_commands`, logs or responses.
 
   Its grant never exceeds the cache access of whoever started the command:
-  the CI preset when they may write the account's cache (for an account
-  token, only the preset scopes it holds itself, and only its projects), read
+  the CI preset when they may write the account's cache (only the preset
+  scopes their role covers, and for an account token, only those it holds
+  itself and only its projects), read
   access when they may only read it, and no token otherwise. It never carries
   `account:sandboxes:write`.
 
@@ -55,7 +56,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
   alias Tuist.Authorization
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Sandboxes
@@ -128,7 +131,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   def guest_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
-    Authorization.authorize(:account_sandbox_settings_update, subject, account) == :ok or
+    Authorization.authorize(:account_sandbox_guests_access, subject, account) == :ok or
       covers?(creator_grant(subject, account), guest_grant(sandbox, subject))
   end
 
@@ -247,7 +250,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   defp grant(subject, %Account{} = account) do
     cond do
       Authorization.authorize(:account_cache_create, subject, account) == :ok ->
-        Map.put(projects(subject), "scopes", write_scopes(subject))
+        Map.put(projects(subject), "scopes", write_scopes(subject, account))
 
       Authorization.authorize(:account_cache_read, subject, account) == :ok ->
         Map.put(projects(subject), "scopes", @read_scopes)
@@ -257,12 +260,28 @@ defmodule Tuist.Sandboxes.CommandCredentials do
     end
   end
 
-  defp write_scopes(%AuthenticatedAccount{scopes: scopes}) do
+  # The account token this becomes has no user behind it, so nothing checks a
+  # role when it is used: it gets only the scopes the user's role covers now.
+  defp write_scopes(%AuthenticatedAccount{scopes: scopes, issued_by: issuer}, account) do
     held = AccountToken.expand_scopes(scopes)
-    Enum.filter(AccountToken.expand_scopes([AccountToken.ci_scope()]), &(&1 in held))
+    scopes = Enum.filter(AccountToken.expand_scopes([AccountToken.ci_scope()]), &(&1 in held))
+
+    case issuer do
+      %User{} -> TokenGrants.grantable_scopes(issuer, account, scopes)
+      nil -> scopes
+    end
   end
 
-  defp write_scopes(_user), do: [AccountToken.ci_scope()]
+  defp write_scopes(%User{} = user, account) do
+    ci = [AccountToken.ci_scope()]
+
+    case TokenGrants.grantable_scopes(user, account, ci) do
+      [] -> TokenGrants.grantable_scopes(user, account, AccountToken.expand_scopes(ci))
+      ^ci -> ci
+    end
+  end
+
+  defp write_scopes(_subject, _account), do: []
 
   defp projects(%AuthenticatedAccount{all_projects: false, project_ids: project_ids}),
     do: %{"project_ids" => project_ids || []}

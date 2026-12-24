@@ -12,7 +12,7 @@
       region_form={@region_form}
       selected_account={@selected_account}
     />
-    <%= if @custom_cache_endpoints_available do %>
+    <%= if @cache_endpoints_visible? do %>
       <.cache_endpoints_section
         cache_endpoints={@cache_endpoints}
         add_cache_endpoint_form={@add_cache_endpoint_form}
@@ -90,7 +90,7 @@
         </.form>
       </div>
     </.card_section>
-    <.card_section data-part="delete-organization-card-section">
+    <.card_section :if={@can_delete?} data-part="delete-organization-card-section">
       <div data-part="header">
         <span data-part="title">
           {dgettext("dashboard_account", "Delete organization")}
@@ -170,7 +170,7 @@
       region_form={@region_form}
       selected_account={@selected_account}
     />
-    <%= if @custom_cache_endpoints_available do %>
+    <%= if @cache_endpoints_visible? do %>
       <.cache_endpoints_section
         cache_endpoints={@cache_endpoints}
         add_cache_endpoint_form={@add_cache_endpoint_form}

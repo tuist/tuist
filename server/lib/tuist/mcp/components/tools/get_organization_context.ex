@@ -72,12 +72,7 @@ defmodule Tuist.MCP.Components.Tools.GetOrganizationContext do
   end
 
   defp allowed_domains(%AuthenticatedAccount{all_projects: true} = token, account, domains) do
-    if Checks.accounts_match(token, account) do
-      scoped = Enum.filter(domains, &Checks.scopes_permit(token, account, permission(&1)))
-      if token.issued_by, do: allowed_domains(token.issued_by, account, scoped), else: scoped
-    else
-      []
-    end
+    Enum.filter(domains, &Checks.scopes_permit(token, account, permission(&1)))
   end
 
   defp allowed_domains(%User{} = user, account, domains) do

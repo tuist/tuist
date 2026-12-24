@@ -2,8 +2,9 @@ defmodule Tuist.Accounts.OrganizationRoleEvent do
   @moduledoc """
   Append-only audit entry for an organization role change: a member added
   (`member_added`), their role changed (`member_role_changed`), or their
-  membership removed (`member_removed`), with the acting user when there is one
-  and the surface it came through.
+  membership removed (`member_removed`), or what a role allows changed
+  (`role_permissions_changed`, with the permission keys added and removed), with
+  the acting user when there is one and the surface it came through.
   """
   use Ecto.Schema
 
@@ -12,12 +13,15 @@ defmodule Tuist.Accounts.OrganizationRoleEvent do
 
   @primary_key {:id, UUIDv7, autogenerate: true}
   schema "organization_role_events" do
-    field :event_type, Ecto.Enum, values: [:member_added, :member_role_changed, :member_removed]
+    field :event_type, Ecto.Enum,
+      values: [:member_added, :member_role_changed, :member_removed, :role_permissions_changed]
 
     field :source, Ecto.Enum, values: [:dashboard, :api, :mcp, :scim, :invitation, :sso, :organization_created, :system]
 
     field :previous_role, :string
     field :role, :string
+    field :permissions_added, {:array, :string}
+    field :permissions_removed, {:array, :string}
     field :inserted_at, :utc_datetime_usec, read_after_writes: true
 
     belongs_to :organization, Organization

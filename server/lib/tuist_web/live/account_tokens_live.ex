@@ -11,6 +11,7 @@ defmodule TuistWeb.AccountTokensLive do
   alias Tuist.Accounts.AccountToken
   alias Tuist.Authorization
   alias Tuist.Authorization.Checks
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Projects
 
   @default_scopes [AccountToken.ci_scope()]
@@ -35,7 +36,8 @@ defmodule TuistWeb.AccountTokensLive do
       |> assign(:account_tokens, account_tokens)
       |> assign(:available_projects, available_projects)
       |> assign(:selected_project_ids, project_ids(available_projects))
-      |> assign(:selected_scopes, @default_scopes)
+      |> assign(:grantable_scopes, TokenGrants.grantable_scopes(current_user, selected_account, @creatable_scopes))
+      |> assign_default_scopes()
       |> assign(:new_account_token_plaintext, nil)
       |> assign(:new_account_token_form, new_account_token_form())
       |> assign(:flash_message, nil)
@@ -43,7 +45,7 @@ defmodule TuistWeb.AccountTokensLive do
         :can_create_tokens?,
         Authorization.authorize(:account_token_create, current_user, selected_account) == :ok
       )
-      |> assign(:scope_options, scope_options())
+      |> then(&assign(&1, :scope_options, grantable_scope_options(&1.assigns.grantable_scopes)))
       |> assign(:head_title, "#{dgettext("dashboard_account", "Tokens")} · #{selected_account.name} · Tuist")
 
     {:ok, socket}
@@ -134,7 +136,7 @@ defmodule TuistWeb.AccountTokensLive do
        |> assign(:account_tokens, account_tokens)
        |> assign(:new_account_token_plaintext, plaintext)
        |> assign(:new_account_token_form, new_account_token_form())
-       |> assign(:selected_scopes, @default_scopes)
+       |> assign_default_scopes()
        |> assign(:selected_project_ids, project_ids(socket.assigns.available_projects))
        |> assign(:flash_message, nil)
        |> put_flash(
@@ -199,7 +201,7 @@ defmodule TuistWeb.AccountTokensLive do
      socket
      |> assign(:new_account_token_plaintext, nil)
      |> assign(:new_account_token_form, new_account_token_form())
-     |> assign(:selected_scopes, @default_scopes)
+     |> assign_default_scopes()
      |> assign(:selected_project_ids, project_ids(socket.assigns.available_projects))
      |> push_event("close-modal", %{id: "create-account-token-modal"})}
   end
@@ -209,7 +211,7 @@ defmodule TuistWeb.AccountTokensLive do
      socket
      |> assign(:new_account_token_plaintext, nil)
      |> assign(:new_account_token_form, new_account_token_form())
-     |> assign(:selected_scopes, @default_scopes)
+     |> assign_default_scopes()
      |> assign(:selected_project_ids, project_ids(socket.assigns.available_projects))}
   end
 
@@ -273,12 +275,24 @@ defmodule TuistWeb.AccountTokensLive do
     end
   end
 
-  defp token_scopes(%{assigns: %{selected_scopes: scopes}}) do
-    case normalize_selected_scopes(scopes) do
-      [] -> {:error, :missing_scopes}
-      normalized_scopes -> {:ok, normalized_scopes}
+  # Asks again what the user may grant: their role may have changed since the
+  # page listed the scopes.
+  defp token_scopes(%{assigns: %{selected_scopes: scopes, current_user: user, selected_account: account}}) do
+    normalized_scopes = normalize_selected_scopes(scopes)
+
+    cond do
+      normalized_scopes == [] -> {:error, :missing_scopes}
+      normalized_scopes -- TokenGrants.grantable_scopes(user, account, normalized_scopes) != [] -> {:error, :forbidden}
+      true -> {:ok, normalized_scopes}
     end
   end
+
+  defp assign_default_scopes(socket) do
+    grantable_scopes = socket.assigns.grantable_scopes
+    assign(socket, :selected_scopes, Enum.filter(@default_scopes, &(&1 in grantable_scopes)))
+  end
+
+  defp grantable_scope_options(scopes), do: scopes |> scope_options() |> Enum.reject(&Enum.empty?(&1.scopes))
 
   defp token_project_access(%{assigns: %{available_projects: [], selected_project_ids: []}}) do
     {:ok, %{all_projects: true, project_ids: []}}

@@ -10,6 +10,7 @@
 - Sign-up reporting queries use explicit inclusive-start/exclusive-end creation periods and deterministic ordering, so adjacent hourly reports do not overlap.
 - Issue and validate account/user tokens, device codes, and invitations.
 - Resolve organization membership and role assignments.
+- Admins choose what the User role allows (`update_organization_role/3`, Members → User permissions). Admin and Viewer stay fixed. The page has no activation signal: changing permissions is setup, and each save is an `organization_role_events` entry. A change to the permission catalog needs a migration that uses `Tuist.Authorization.PermissionMigration`; see its docs.
 - Own the WorkOS auth.md registration state machine, including service-signed identity assertions, browser claims, scheduled registration expiry, exchanged access-token records, audit events, and provider security events.
 - The account usage worker refreshes metered cache egress and requests, then queues Air limit notifications through `Tuist.Billing.AirUsageNotifications` for the execution time, so delayed jobs cannot overwrite current-month counts with the previous month. `UserNotifier.air_usage_email/3` builds the HTML and plain-text email in the recipient’s preferred locale for delivery and previews.
 

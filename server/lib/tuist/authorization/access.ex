@@ -46,6 +46,16 @@ defmodule Tuist.Authorization.Access do
   @doc "Whether the access may create and revoke the account's tokens (`account:tokens:write`)."
   def manage_tokens?(access), do: permits?(access, "account:tokens:write")
 
+  @doc """
+  Whether the access may change what the User role allows, or make someone an
+  admin. Only the Admin role may: a permission that granted either would let a
+  member raise their own access.
+  """
+  def admin?(access), do: preset?(access, :admin)
+
+  @doc "Whether the access comes from a role that can write, so its credentials work at all: any but Viewer."
+  def contributes?(access), do: preset?(access, :admin) or preset?(access, :user)
+
   @doc "Whether the access belongs to a member of the account, in any role."
   def member?(%__MODULE__{preset: preset}), do: not is_nil(preset)
 

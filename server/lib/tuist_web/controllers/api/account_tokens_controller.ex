@@ -6,6 +6,7 @@ defmodule TuistWeb.API.AccountTokensController do
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
   alias Tuist.Authorization
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Projects
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.Authentication
@@ -139,6 +140,7 @@ defmodule TuistWeb.API.AccountTokensController do
     all_projects = project_handles == []
 
     with :ok <- Authorization.authorize(:account_token_create, current_user, selected_account),
+         [] <- scopes -- TokenGrants.grantable_scopes(current_user, selected_account, scopes),
          {:ok, projects} <- Projects.get_projects_by_handles_for_account(selected_account, project_handles) do
       project_ids = Enum.map(projects, & &1.id)
 
@@ -182,6 +184,11 @@ defmodule TuistWeb.API.AccountTokensController do
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
+
+      [_ | _] = refused ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "Your role doesn't allow creating a token with these scopes: #{Enum.join(refused, ", ")}"})
     end
   end
 

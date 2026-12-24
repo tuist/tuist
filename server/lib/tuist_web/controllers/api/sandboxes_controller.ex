@@ -3043,7 +3043,7 @@ defmodule TuistWeb.API.SandboxesController do
         :creator_only
 
       not Sandboxes.member_sandbox?(sandbox) and
-          Tuist.Authorization.authorize(:account_sandbox_settings_update, subject, account) != :ok ->
+          Tuist.Authorization.authorize(:account_sandbox_guests_access, subject, account) != :ok ->
         :integration_sandbox
 
       Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->

@@ -6,7 +6,9 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias Tuist.Accounts
   alias Tuist.Projects
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   test "renders the project settings page", %{
@@ -35,6 +37,35 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
              lv,
              ~s(a[href="/#{organization.account.name}/#{project.name}/settings/authentication"])
            )
+  end
+
+  test "a member allowed to manage project settings can't delete the project", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    path = ~p"/#{organization.account.name}/#{project.name}/settings"
+    {:ok, admin_view, _html} = live(conn, path)
+    assert has_element?(admin_view, "#delete-project-form")
+
+    member = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+    {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["project:admin:write" | role.permissions]})
+
+    {:ok, view, html} = conn |> log_in_user(member) |> live(path)
+    assert html =~ "Rename project"
+    refute has_element?(view, "#delete-project-form")
+
+    Process.flag(:trap_exit, true)
+
+    assert {{%TuistWeb.Errors.UnauthorizedError{}, _}, _} =
+             catch_exit(render_hook(view, "delete_project", %{"name" => project.name}))
+
+    assert Projects.get_project_by_id(project.id)
+
+    render_hook(admin_view, "delete_project", %{"name" => project.name})
+    refute Projects.get_project_by_id(project.id)
   end
 
   test "groups project options under GitHub without organization connection management for Xcode and Gradle", %{

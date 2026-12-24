@@ -349,7 +349,7 @@
       </.form>
     </div>
   </.card_section>
-  <.card_section data-part="delete-project-card-section">
+  <.card_section :if={@can_delete?} data-part="delete-project-card-section">
     <div data-part="header">
       <span data-part="title">
         {dgettext("dashboard_projects", "Delete project")}

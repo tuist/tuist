@@ -2086,7 +2086,9 @@ defmodule Tuist.Accounts do
       actor_user_id: actor_user_id,
       member_user_id: Keyword.get(attrs, :member_user_id),
       previous_role: Keyword.get(attrs, :previous_role),
-      role: Keyword.get(attrs, :role)
+      role: Keyword.get(attrs, :role),
+      permissions_added: Keyword.get(attrs, :permissions_added),
+      permissions_removed: Keyword.get(attrs, :permissions_removed)
     })
   end
 
@@ -2798,6 +2800,54 @@ defmodule Tuist.Accounts do
         type(^Enum.sort(Permissions.for_preset(:viewer)), {:array, :string})
       )
     end
+  end
+
+  @doc """
+  The organization's role rows, Admin first, then User and Viewer. Seeds the
+  three preset rows for an organization created before roles had rows.
+  """
+  def organization_roles(%Organization{id: organization_id}) do
+    query = from(o in OrganizationRole, where: o.organization_id == ^organization_id)
+
+    if not Repo.exists?(query) do
+      Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization_id), on_conflict: :nothing)
+    end
+
+    query |> Repo.all() |> Enum.sort_by(&Enum.find_index([:admin, :user, :viewer], fn p -> p == &1.preset end))
+  end
+
+  @doc """
+  Changes what a role grants. See `OrganizationRole.update_changeset/2`.
+
+  Records the permissions added and removed in the audit log, attributed to
+  `:actor` and `:source`. The row is locked and read again first, so two admins
+  saving at once each record the change they made.
+  """
+  def update_organization_role(%OrganizationRole{id: id}, attrs, opts \\ []) do
+    Repo.transaction(fn ->
+      role = Repo.one!(from(o in OrganizationRole, where: o.id == ^id, lock: "FOR UPDATE", preload: :organization))
+
+      case role |> OrganizationRole.update_changeset(attrs) |> Repo.update() do
+        {:ok, updated} ->
+          added = updated.permissions -- role.permissions
+          removed = role.permissions -- updated.permissions
+
+          if added != [] or removed != [] do
+            insert_role_event!(role.organization, :role_permissions_changed,
+              role: Atom.to_string(role.preset),
+              permissions_added: added,
+              permissions_removed: removed,
+              actor: Keyword.get(opts, :actor),
+              source: Keyword.get(opts, :source, :system)
+            )
+          end
+
+          updated
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
   end
 
   @doc """

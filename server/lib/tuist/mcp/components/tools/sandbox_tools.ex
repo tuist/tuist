@@ -281,7 +281,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, sandbox} <- Sandboxes.get_sandbox(account, id),
          :ok <- host_access(action, sandbox) do
-      admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :sandbox_settings_update, :account))
+      admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :sandbox_guests_access, :account))
 
       cond do
         not Sandboxes.creator_access?(command_subject(conn), sandbox) ->

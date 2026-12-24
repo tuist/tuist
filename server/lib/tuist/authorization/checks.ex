@@ -24,25 +24,19 @@ defmodule Tuist.Authorization.Checks do
 
   def permits(_subject, _object, _key), do: false
 
-  # The issuer of a credential holds `role` or more: `:user` is any member that
-  # can write (admins included), `:admin` only admins.
-  defp user_role(%User{} = user, object, :admin), do: user |> Access.for(object) |> Access.preset?(:admin)
-
-  defp user_role(%User{} = user, object, :user) do
-    access = Access.for(user, object)
-    Access.preset?(access, :admin) or Access.preset?(access, :user)
-  end
-
-  defp user_role(_, _, _), do: false
+  @doc "Whether the user holds the Admin role in the object's account. Only for rules no permission key can grant."
+  def administers(%User{} = user, object), do: user |> Access.for(object) |> Access.admin?()
+  def administers(_subject, _object), do: false
 
   @doc """
   Whether the user a credential was issued to (an OAuth grant or a claimed agent
-  credential) holds `role` on the object's account. Account tokens have no issuer
-  and can only be minted by an account admin, so their scopes alone decide.
+  credential) administers the object's account. Account tokens have no issuer
+  and can only be minted by a member allowed to manage them, so their scopes
+  alone decide.
   """
-  def issuer_role(%AuthenticatedAccount{issued_by: %User{} = user}, object, role), do: user_role(user, object, role)
-  def issuer_role(%AuthenticatedAccount{issued_by: nil}, _object, _role), do: true
-  def issuer_role(_, _, _), do: false
+  def issuer_administers(%AuthenticatedAccount{issued_by: %User{} = user}, object), do: administers(user, object)
+  def issuer_administers(%AuthenticatedAccount{issued_by: nil}, _object), do: true
+  def issuer_administers(_, _), do: false
 
   def covers_all_projects(%AuthenticatedAccount{all_projects: true}, _object), do: true
   def covers_all_projects(_, _), do: false
@@ -72,7 +66,7 @@ defmodule Tuist.Authorization.Checks do
   end
 
   def accounts_match(%AuthenticatedAccount{issued_by: %User{} = user}, %Account{} = account) do
-    user_role(user, account, :user)
+    user |> Access.for(account) |> Access.contributes?()
   end
 
   def accounts_match(%AuthenticatedAccount{account: %Account{} = authenticated_account}, %Account{} = account) do
@@ -88,30 +82,43 @@ defmodule Tuist.Authorization.Checks do
   end
 
   @doc """
-  Checks if the authenticated account's scopes include the required scope.
+  Whether a credential's scopes, and the role of the user it was issued to,
+  permit an action on the object.
 
-  Scopes are expected to be strings in the format "entity:object:action"
-  (e.g., "project:cache:read", "account:members:read").
+  Takes the scope the credential needs, in the role permission format (e.g.,
+  "project:cache:read"). The issuer's role must grant the permission of the
+  same name in the object's account. Pass `{scope, permission}` when the names
+  differ, such as a write scope that also reads. Credentials without an issuer
+  have no role, so their scopes and account decide.
 
-  Scope groups (e.g., "ci") are automatically expanded to their component scopes.
+  Scope groups (e.g., "ci") are expanded to their component scopes. A credential
+  limited to some projects only reaches those.
 
-  When the object is a Project, this also verifies the token has access to that
-  specific project (either via `all_projects: true` or the project being in `project_ids`).
+  The role is resolved once, and only after the scope matches.
   """
-  def scopes_permit(%AuthenticatedAccount{scopes: scopes} = auth_account, %Project{} = project, scope)
-      when is_binary(scope) do
-    expanded_scopes = expand_scopes(scopes)
-    Enum.member?(expanded_scopes, scope) and project_access_permitted(auth_account, project)
+  def scopes_permit(subject, object, scope) when is_binary(scope), do: scopes_permit(subject, object, {scope, scope})
+
+  def scopes_permit(%AuthenticatedAccount{scopes: scopes} = subject, object, {scope, permission}) do
+    scope in expand_scopes(scopes) and reaches?(subject, object) and issuer_permits?(subject, object, permission)
   end
 
-  def scopes_permit(%AuthenticatedAccount{scopes: scopes}, _, scope) when is_binary(scope) do
-    expanded_scopes = expand_scopes(scopes)
-    Enum.member?(expanded_scopes, scope)
+  def scopes_permit(_, _, _), do: false
+
+  # Whether the credential covers the object, leaving the issuer's role to
+  # `issuer_permits?/3`: an issuer's credential for all projects follows them
+  # across their accounts.
+  defp reaches?(%AuthenticatedAccount{issued_by: %User{}}, %Account{}), do: true
+  defp reaches?(%AuthenticatedAccount{account: %Account{id: id}}, %Account{id: id}), do: true
+  defp reaches?(%AuthenticatedAccount{issued_by: %User{}, all_projects: true}, %Project{}), do: true
+  defp reaches?(%AuthenticatedAccount{} = subject, %Project{} = project), do: project_access_permitted(subject, project)
+  defp reaches?(_, _), do: false
+
+  defp issuer_permits?(%AuthenticatedAccount{issued_by: %User{} = user}, object, permission) do
+    access = Access.for(user, object)
+    Access.contributes?(access) and Access.permits?(access, permission)
   end
 
-  def scopes_permit(_, _, _) do
-    false
-  end
+  defp issuer_permits?(%AuthenticatedAccount{}, _object, _permission), do: true
 
   @doc """
   Like `scopes_permit/3`, for a scope someone must have granted on purpose. The
@@ -178,7 +185,7 @@ defmodule Tuist.Authorization.Checks do
   When `all_projects` is false, access is restricted to projects in `project_ids`.
   """
   def project_access_permitted(%AuthenticatedAccount{issued_by: %User{} = user, all_projects: true}, %Project{} = project) do
-    user_role(user, %{id: project.account_id}, :user)
+    user |> Access.for(%{id: project.account_id}) |> Access.contributes?()
   end
 
   def project_access_permitted(%AuthenticatedAccount{account: %Account{id: account_id}, all_projects: true}, %Project{

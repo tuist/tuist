@@ -522,8 +522,8 @@ msgstr ""
 msgid "Set your previews to be public or private by default."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:34
-#: lib/tuist_web/live/project_settings_live.ex:37
+#: lib/tuist_web/live/project_settings_live.ex:35
+#: lib/tuist_web/live/project_settings_live.ex:38
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr ""
@@ -581,6 +581,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:31
 #: lib/tuist_web/live/project_notifications_live.ex:132
 #: lib/tuist_web/live/project_settings_live.ex:21
+#: lib/tuist_web/live/project_settings_live.ex:92
 #: lib/tuist_web/live/project_test_selection_settings_live.ex:26
 #: lib/tuist_web/live/projects_live.ex:502
 #, elixir-autogen, elixir-format
@@ -689,7 +690,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:548
 #: lib/tuist_web/live/project_notifications_live.html.heex:266
 #: lib/tuist_web/live/project_notifications_live.html.heex:279
-#: lib/tuist_web/live/project_settings_live.ex:318
+#: lib/tuist_web/live/project_settings_live.ex:324
 #, elixir-autogen, elixir-format
 msgid "Daily"
 msgstr ""
@@ -1599,7 +1600,7 @@ msgstr ""
 msgid "Default branch"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:138
+#: lib/tuist_web/live/project_settings_live.ex:144
 #, elixir-autogen, elixir-format
 msgid "Default branch updated."
 msgstr ""
@@ -1614,7 +1615,7 @@ msgstr ""
 msgid "The branch Tuist treats as the baseline for analytics, insights, and comparisons."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:125
+#: lib/tuist_web/live/project_settings_live.ex:131
 #, elixir-autogen, elixir-format
 msgid "can't be blank"
 msgstr ""
@@ -2044,23 +2045,23 @@ msgstr ""
 msgid "Current project logo"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:276
+#: lib/tuist_web/live/project_settings_live.ex:282
 #, elixir-autogen, elixir-format
 msgid "Logo must be 2 MB or smaller."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:234
-#: lib/tuist_web/live/project_settings_live.ex:280
+#: lib/tuist_web/live/project_settings_live.ex:240
+#: lib/tuist_web/live/project_settings_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Logo must be a PNG, JPEG, or WebP image."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:261
+#: lib/tuist_web/live/project_settings_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "Logo removed."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:225
+#: lib/tuist_web/live/project_settings_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Logo updated."
 msgstr ""
@@ -2070,7 +2071,7 @@ msgstr ""
 msgid "No file chosen"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:284
+#: lib/tuist_web/live/project_settings_live.ex:290
 #, elixir-autogen, elixir-format
 msgid "Only one logo can be uploaded at a time."
 msgstr ""
@@ -2090,12 +2091,12 @@ msgstr ""
 msgid "Remove the current project logo?"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:250
+#: lib/tuist_web/live/project_settings_live.ex:256
 #, elixir-autogen, elixir-format
 msgid "Select a logo before uploading."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:287
+#: lib/tuist_web/live/project_settings_live.ex:293
 #, elixir-autogen, elixir-format
 msgid "The selected file couldn't be uploaded."
 msgstr ""
@@ -2111,12 +2112,12 @@ msgstr ""
 msgid "Upload"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:270
+#: lib/tuist_web/live/project_settings_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "We couldn't remove the logo. Please try again."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:242
+#: lib/tuist_web/live/project_settings_live.ex:248
 #, elixir-autogen, elixir-format
 msgid "We couldn't save the logo. Please try again."
 msgstr ""
@@ -3593,18 +3594,18 @@ msgstr ""
 msgid "p99"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:317
+#: lib/tuist_web/live/project_settings_live.ex:323
 #, elixir-autogen, elixir-format
 msgid "Every 6 hours"
 msgstr ""
 
 #: lib/tuist_web/live/project_coverage_settings_live.ex:411
-#: lib/tuist_web/live/project_settings_live.ex:316
+#: lib/tuist_web/live/project_settings_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Off"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:319
+#: lib/tuist_web/live/project_settings_live.ex:325
 #, elixir-autogen, elixir-format
 msgid "Weekly"
 msgstr ""

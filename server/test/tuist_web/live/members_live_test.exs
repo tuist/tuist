@@ -154,6 +154,37 @@ defmodule TuistWeb.MembersLiveTest do
     end
   end
 
+  test "a member allowed to invite people can't renew an Admin invitation or see its link", %{
+    user: admin,
+    organization: organization,
+    account: account
+  } do
+    opts = %{inviter: admin, to: organization, url: &"/auth/invitations/#{&1}"}
+    {:ok, for_admin} = Accounts.invite_user_to_organization("admin@example.com", opts, role: :admin)
+    {:ok, for_user} = Accounts.invite_user_to_organization("user@example.com", opts, role: :user)
+    member = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+    {:ok, _} =
+      Accounts.update_organization_role(role, %{
+        permissions: ["account:invitations:read", "account:invitations:write" | role.permissions]
+      })
+
+    {:ok, view, _html} = build_conn() |> log_in_user(member) |> live(~p"/#{account.name}/members")
+    html = view |> element("[phx-value-tab='invitations']") |> render_click()
+
+    assert html =~ "admin@example.com"
+    refute html =~ for_admin.token
+    refute html =~ "resend-invite-#{for_admin.id}"
+    assert html =~ for_user.token
+
+    render_hook(view, "resend_invite", %{"id" => for_admin.id})
+    assert Accounts.get_invitation_by_id(for_admin.id).token == for_admin.token
+    render_hook(view, "resend_invite", %{"id" => for_user.id})
+    refute Accounts.get_invitation_by_id(for_user.id).token == for_user.token
+  end
+
   describe "invitations table" do
     test "surfaces a copy-able invite link so members can be onboarded without email delivery", %{
       conn: conn,

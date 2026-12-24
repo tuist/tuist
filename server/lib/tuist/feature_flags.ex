@@ -322,6 +322,16 @@ defmodule Tuist.FeatureFlags do
     Environment.env() not in [:can, :prod] or FunWithFlags.enabled?(:luft, for: actor)
   end
 
+  @doc """
+  Whether the organization's admins see the User permissions page. Canary and
+  production require the account's `:user_permissions` flag; other environments
+  default to enabled. Only the page is behind it: permissions that were saved
+  keep applying when the flag is turned off.
+  """
+  def user_permissions_enabled?(account) do
+    Environment.env() not in [:can, :prod] or FunWithFlags.enabled?(:user_permissions, for: account)
+  end
+
   @doc "Organization AI requires the account's `:luft` flag in every environment."
   def organization_luft_enabled?(account), do: FunWithFlags.enabled?(:luft, for: account)
 

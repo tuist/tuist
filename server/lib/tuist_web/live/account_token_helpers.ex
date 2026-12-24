@@ -8,9 +8,7 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   @ci_scope AccountToken.ci_scope()
 
-  def scope_options do
-    user_creatable_scopes = AccountToken.user_creatable_scopes()
-
+  def scope_options(user_creatable_scopes \\ AccountToken.user_creatable_scopes()) do
     [
       %{
         key: "presets",

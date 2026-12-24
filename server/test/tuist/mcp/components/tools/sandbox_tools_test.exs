@@ -869,7 +869,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins reach the devices of a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_guests_access, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 
@@ -1368,7 +1368,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "only admins run commands in a sandbox that serves an integration", %{conn: conn, account: account} do
       stub(Tuist.Authorization, :authorize, fn
-        :account_sandbox_settings_update, _subject, _account -> {:error, :forbidden}
+        :account_sandbox_guests_access, _subject, _account -> {:error, :forbidden}
         _action, _subject, _account -> :ok
       end)
 

@@ -2314,6 +2314,7 @@ defmodule TuistWeb.Router do
       live "/simulators", SimulatorsLive
       live "/simulators/:simulator_id", SimulatorLive
       live "/members", MembersLive
+      live "/members/user-permissions", UserPermissionsLive
       live "/images", ImagesLive
       live "/images/:id", ImagesLive
       live "/images/:id/builds/:build_id", ImagesLive

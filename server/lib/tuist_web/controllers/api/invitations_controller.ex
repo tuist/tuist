@@ -84,7 +84,8 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} was not found."})
 
-      Authorization.authorize(:invitation_create, subject, organization.account) != :ok ->
+      Authorization.authorize(:invitation_create, subject, organization.account) != :ok or
+          (role == "admin" and Authorization.authorize(:admin_role_assign, subject, organization.account) != :ok) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})

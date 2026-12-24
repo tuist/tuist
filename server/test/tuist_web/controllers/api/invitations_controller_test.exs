@@ -29,6 +29,18 @@ defmodule TuistWeb.API.InvitationsControllerTest do
   end
 
   describe "DELETE /api/organizations/:organization_name/invitations/:invitation_id" do
+    test "returns :forbidden when a member allowed to invite people invites an admin", %{conn: conn, user: user} do
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:invitations:write" | role.permissions]})
+      path = ~p"/api/organizations/#{organization.account.name}/invitations"
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+      assert conn |> post(path, invitee_email: "new@tuist.io", role: "admin") |> json_response(:forbidden)
+      assert %{"role" => "user"} = conn |> post(path, invitee_email: "new@tuist.io") |> json_response(:ok)
+    end
+
     test "deletes an invitation", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)

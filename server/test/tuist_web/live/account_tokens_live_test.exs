@@ -68,6 +68,27 @@ defmodule TuistWeb.AccountTokensLiveTest do
     assert html =~ "Never"
   end
 
+  test "offers a member only the scopes their role holds", %{account: account} do
+    member = AccountsFixtures.user_fixture()
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+    permissions = ["account:tokens:write" | role.permissions] -- ["project:cache:write"]
+    {:ok, _} = Accounts.update_organization_role(role, %{permissions: permissions, agent_permissions: []})
+    {:ok, lv, html} = build_conn() |> log_in_user(member) |> live(~p"/#{account.name}/settings/tokens")
+
+    assert scope_present?(html, "project:builds:write")
+    refute scope_present?(html, "ci")
+    refute scope_present?(html, "project:cache:write")
+    refute scope_present?(html, "account:members:write")
+
+    # A scope the page didn't offer is refused when sent anyway.
+    render_click(lv, "toggle_token_scope", %{"scope" => "project:cache:write"})
+    html = render_submit(lv, "create_account_token", %{"account_token" => %{"name" => "sneaky", "expires" => ""}})
+    assert html =~ "You are not authorized to create account tokens."
+    assert account |> Accounts.list_account_tokens(%{}) |> elem(0) == []
+  end
+
   test "lists personal account tokens", %{conn: conn, user: user} do
     ProjectsFixtures.project_fixture(account: user.account, name: "personal-app")
 

@@ -64,6 +64,31 @@ defmodule TuistWeb.IntegrationsLiveTest do
     assert html =~ "Connect any of your GitHub repositories to a project"
   end
 
+  test "shows agent connections only to members allowed to manage them", %{
+    conn: conn,
+    organization: organization,
+    account: account
+  } do
+    agent_sections =
+      ["#amp-workspaces", "#amp-integration", "#claude-integration", "#gemini-integration", "#devin-integration"]
+
+    {:ok, admin_view, _html} = live(conn, ~p"/#{account.name}/settings/integrations")
+    for section <- agent_sections, do: assert(has_element?(admin_view, section))
+
+    member = AccountsFixtures.user_fixture()
+    Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Tuist.Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+    {:ok, _} =
+      Tuist.Accounts.update_organization_role(role, %{permissions: ["account:integrations:write" | role.permissions]})
+
+    {:ok, member_view, html} =
+      build_conn() |> log_in_user(member) |> live(~p"/#{account.name}/settings/integrations")
+
+    assert html =~ "Connect any of your GitHub repositories to a project"
+    for section <- agent_sections, do: refute(has_element?(member_view, section))
+  end
+
   describe "Amp workspaces" do
     test "connects a workspace by its ID and disconnects it", %{conn: conn, account: account} do
       workspace_id = "8e5f0d8f-a1a5-429d-843d-6096a60fa0a1"

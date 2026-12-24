@@ -30,6 +30,7 @@ defmodule TuistWeb.ProjectSettingsLive do
       |> assign(rename_project_form: rename_project_form)
       |> assign(default_branch_form: default_branch_form)
       |> assign(delete_project_form: delete_project_form)
+      |> assign(can_delete?: Authorization.authorize(:project_delete, current_user, selected_project) == :ok)
       |> assign(sandbox_repository: sandbox_repository(socket.assigns.selected_account, selected_project))
       |> assign(:head_title, "#{dgettext("dashboard_projects", "Settings")} · #{selected_project.name} · Tuist")
       |> assign(
@@ -84,8 +85,13 @@ defmodule TuistWeb.ProjectSettingsLive do
   def handle_event(
         "delete_project",
         %{"name" => name} = _params,
-        %{assigns: %{selected_project: project, selected_account: account}} = socket
+        %{assigns: %{selected_project: project, selected_account: account, current_user: current_user}} = socket
       ) do
+    if Authorization.authorize(:project_delete, current_user, project) != :ok do
+      raise UnauthorizedError,
+            dgettext("dashboard_projects", "You are not authorized to perform this action.")
+    end
+
     socket =
       if name == project.name do
         Projects.delete_project(project)

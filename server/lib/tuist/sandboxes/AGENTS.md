@@ -1659,9 +1659,9 @@ socket, the poller and the caller share a replica:
   command, its sandbox and account, expiring at the command's deadline, and
   exchanged by `Tuist.OIDC`/`OIDCController` only while that command's row is
   `running` in a member sandbox of a flagged account. Its grant is computed at
-  mint and never exceeds the starter's own cache access (`ci` when they may
-  write the account cache, the CI preset scopes an account token holds and its
-  projects; cache read when they may only read; no token otherwise), and
+  mint and never exceeds the starter's own access (when they may write the
+  account cache, `ci`, or only the preset scopes their role covers; for an
+  account token, those it holds and its projects; cache read when they may only read; no token otherwise), and
   never includes `account:sandboxes:write`. The caller's `env` overrides
   these variables. Keep it out of rows, logs and responses; nothing is cached,
   so any replica verifies it. `CommandWatchWorker`

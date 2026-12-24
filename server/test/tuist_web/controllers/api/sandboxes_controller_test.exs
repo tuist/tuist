@@ -11,6 +11,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.SandboxTools
   alias Tuist.Repo
@@ -26,6 +27,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.EgressChange
   alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.SandboxEvent
@@ -49,6 +51,13 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       |> put_req_header("content-type", "application/json")
 
     %{conn: conn, user: user, account: user.account}
+  end
+
+  defp edit_user_role(account, edit) do
+    {:ok, organization} = Tuist.Accounts.get_organization_by_id(account.organization_id)
+    role = organization |> Tuist.Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+    attrs = %{permissions: edit.(role.permissions), agent_permissions: edit.(role.agent_permissions)}
+    {:ok, _} = Tuist.Accounts.update_organization_role(role, attrs)
   end
 
   defp token_conn(account, scopes) do
@@ -2113,6 +2122,30 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       refute claims["all_projects"]
     end
 
+    test "a member's command gets only the CI scopes their role allows", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      edit_user_role(account, &(&1 -- ~w(project:runs:write project:runs:read_session project:previews:delete)))
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+
+      {_id, env} = command_env(conn, account, sandbox, %{command: "true"})
+      response = env["TUIST_OIDC_TOKEN"] |> exchange() |> json_response(:ok)
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
+
+      # `project:previews:write` also lets a token delete previews.
+      assert Enum.sort(claims["scopes"]) ==
+               ~w(account:cache:write project:builds:write project:bundles:write project:cache:write project:tests:write)
+
+      # A token issued to the member is held to their role too.
+      issued = %AuthenticatedAccount{
+        account: account,
+        scopes: ["ci"],
+        all_projects: true,
+        issued_by: Authentication.authenticated_subject(conn)
+      }
+
+      assert Enum.sort(CommandCredentials.creator_grant(issued, account)["scopes"]) == Enum.sort(claims["scopes"])
+    end
+
     test "an administrator's command in an agent's sandbox gets no Tuist credential", %{conn: conn, account: account} do
       environment = agent_environment_fixture(account: account)
 
@@ -2430,6 +2463,34 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert activation_events(session.id) == []
     end
 
+    test "a member allowed to change sandbox settings reaches inside no more sandboxes", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      member = Authentication.authenticated_subject(conn)
+      edit_user_role(account, &["account:sandbox_settings:write" | &1])
+      # Members only read this cache, so a sandbox whose guest writes it is closed to them.
+      {:ok, account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+      {_environment, sandboxes} = integration_sandboxes(account)
+
+      wider =
+        [account: account, state: :running, node_name: "node-a"]
+        |> sandbox_fixture()
+        |> Ecto.Changeset.change(guest_grant: %{"scopes" => ["ci"], "all_projects" => true})
+        |> Repo.update!()
+
+      reject(&Nodes.call/4)
+
+      for sandbox <- [wider | sandboxes] do
+        assert_guest_forbidden(conn, account, sandbox)
+        stub(FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
+        assert {:error, reason} = Ports.authorize(member, sandbox)
+        assert reason in [:integration_sandbox, :guest_grant_exceeded]
+      end
+
+      conn
+      |> patch(~p"/api/accounts/#{account.name}/sandboxes/settings", %{creator_only_access: true})
+      |> json_response(:ok)
+    end
+
     test "a viewer cannot run commands", %{conn: conn} do
       {conn, account} = member_conn(conn, :viewer)
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
@@ -2540,7 +2601,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         assert %{"id" => ^id} =
                  user |> as.() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
 
-        assert {:error, :creator_only} = Tuist.Sandboxes.Ports.authorize(user, sandbox)
+        assert {:error, :creator_only} = Ports.authorize(user, sandbox)
       end
 
       expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
@@ -3319,7 +3380,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end
 
     test "the kill switch dials the address the node reports again", %{account: account} do
-      stub(Tuist.FeatureFlags, :macos_relay_derived_address_enabled?, fn -> false end)
+      stub(FeatureFlags, :macos_relay_derived_address_enabled?, fn -> false end)
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
       stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
 

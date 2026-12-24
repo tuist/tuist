@@ -325,16 +325,20 @@ defmodule TuistWeb.API.OrganizationsController do
 
   defp invitations(organization, subject) do
     if Authorization.authorize(:invitation_read, subject, organization.account) == :ok do
+      may_assign_admin? = Authorization.authorize(:admin_role_assign, subject, organization.account) == :ok
+
       organization
       |> Tuist.Repo.preload(invitations: [inviter: :account])
       |> Map.fetch!(:invitations)
-      |> Enum.map(&serialize_invitation/1)
+      |> Enum.map(&serialize_invitation(&1, may_assign_admin?))
     else
       []
     end
   end
 
-  defp serialize_invitation(invitation) do
+  # Whoever holds an Admin invitation's token can accept it, so only those who
+  # may make someone an admin see it. Clients require the field to be a string.
+  defp serialize_invitation(invitation, may_assign_admin?) do
     %{
       id: invitation.id,
       invitee_email: invitation.invitee_email,
@@ -343,7 +347,7 @@ defmodule TuistWeb.API.OrganizationsController do
         email: invitation.inviter.email,
         name: invitation.inviter.account.name
       },
-      token: invitation.token,
+      token: if(invitation.role != "admin" or may_assign_admin?, do: invitation.token, else: ""),
       organization_id: invitation.organization_id,
       role: invitation.role
     }
@@ -499,7 +503,7 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} was not found."})
 
-      Authorization.authorize(:organization_update, user, organization.account) != :ok ->
+      Authorization.authorize(:account_authentication_update, user, organization.account) != :ok ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action."})
@@ -756,7 +760,7 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "User #{user_name} not found."})
 
-      Authorization.authorize(:member_update, subject, organization.account) != :ok ->
+      not may_give_role?(subject, organization.account, role) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
@@ -786,6 +790,11 @@ defmodule TuistWeb.API.OrganizationsController do
           })
         end
     end
+  end
+
+  defp may_give_role?(subject, account, role) do
+    Authorization.authorize(:member_update, subject, account) == :ok and
+      (role != "admin" or Authorization.authorize(:admin_role_assign, subject, account) == :ok)
   end
 
   defp update_member_role(conn, subject, member, member_account, organization, role) do

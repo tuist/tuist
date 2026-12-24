@@ -5,6 +5,7 @@ defmodule TuistWeb.API.ProjectTokensController do
   alias OpenApiSpex.Schema
   alias Tuist.Accounts
   alias Tuist.Authorization
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Projects
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.ProjectToken
@@ -72,7 +73,8 @@ defmodule TuistWeb.API.ProjectTokensController do
         |> json(%{message: "The project #{account_handle}/#{project_handle} was not found"})
 
       is_nil(current_user) or
-          Authorization.authorize(:account_token_create, current_user, project.account) != :ok ->
+        Authorization.authorize(:account_token_create, current_user, project.account) != :ok or
+          not TokenGrants.project_token_grantable?(current_user, project.account) ->
         conn
         |> put_status(:forbidden)
         |> json(%{

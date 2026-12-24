@@ -8,6 +8,8 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   alias TuistWeb.Authentication
   alias TuistWeb.RateLimit
 
+  @account_actions [:update, :webhooks_update, :sandbox_settings_update, :agent_integrations_update]
+
   def init(:run), do: :run
   def init(:bundle), do: :bundle
   def init(:cache), do: :cache
@@ -20,8 +22,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   def init({:account, :runners, :update}), do: {:account, :runners, :update}
   def init({:account, :runners, :remote_build_write}), do: {:account, :runners, :remote_build_write}
 
-  def init({:account, :account, action} = opts) when action in [:update, :webhooks_update, :sandbox_settings_update],
-    do: opts
+  def init({:account, :account, action} = opts) when action in @account_actions, do: opts
 
   def init({:account, :sandboxes, :write}), do: {:account, :sandboxes, :write}
   def init({:project, :project, :update}), do: {:project, :project, :update}
@@ -45,7 +46,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
     authorize_account(conn, :runners, action)
   end
 
-  def call(conn, {:account, :account, action}) when action in [:update, :webhooks_update, :sandbox_settings_update] do
+  def call(conn, {:account, :account, action}) when action in @account_actions do
     authorize_account(conn, :account, action)
   end
 

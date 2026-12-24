@@ -451,7 +451,7 @@ defmodule Tuist.Sandboxes.Ports do
         {:error, :creator_only}
 
       not Sandboxes.member_sandbox?(sandbox) and
-          Authorization.authorize(:account_sandbox_settings_update, plain(subject), account) != :ok ->
+          Authorization.authorize(:account_sandbox_guests_access, plain(subject), account) != :ok ->
         {:error, :integration_sandbox}
 
       Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(plain(subject), sandbox) ->

@@ -62,6 +62,9 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
       Authorization.authorize(:member_update, user, organization_account.account) != :ok ->
         {:error, not_authorized_error()}
 
+      role == "admin" and Authorization.authorize(:admin_role_assign, user, organization_account.account) != :ok ->
+        {:error, "Only an admin of the organization can make someone an admin."}
+
       role not in ["user", "admin", "viewer"] ->
         {:error, "role must be one of user, admin, or viewer."}
 

@@ -53,6 +53,10 @@ defmodule TuistWeb.IntegrationsLive do
       |> assign(selected_account: selected_account)
       |> assign(github_app_installation: github_installation)
       |> assign(vcs_connections: vcs_connections)
+      |> assign(
+        agent_integrations_visible?:
+          Authorization.authorize(:account_agent_integrations_update, current_user, selected_account) == :ok
+      )
       |> assign(origin_configured?: OriginClient.configured?())
       |> assign(origin_installations: Origin.list_installations(selected_account.id))
       |> assign(origin_error: nil)

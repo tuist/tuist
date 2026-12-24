@@ -71,6 +71,7 @@ defmodule Tuist.MCP.Components.Tools.InviteOrganizationMember do
   alias Tuist.Accounts
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.User
+  alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.MCP.Components.Tools.OrganizationInvitationTools
   alias Tuist.MCP.Formatter
@@ -87,12 +88,21 @@ defmodule Tuist.MCP.Components.Tools.InviteOrganizationMember do
 
     with {:ok, %{organization: organization, account: account}} <-
            OrganizationInvitationTools.authorize_organization(user, organization_handle, :invitation_create),
+         :ok <- authorize_role(user, account, role),
          :ok <- validate_invitee(email, organization) do
       invite(user, organization, account, email, role)
     end
   end
 
   def execute(_conn, _args), do: {:error, "You must authenticate as a user to invite organization members."}
+
+  defp authorize_role(user, account, "admin") do
+    with {:error, _} <- Authorization.authorize(:admin_role_assign, user, account) do
+      {:error, "Only an admin of the organization can invite someone as an admin."}
+    end
+  end
+
+  defp authorize_role(_user, _account, _role), do: :ok
 
   defp validate_invitee(email, organization) do
     cond do

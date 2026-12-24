@@ -1483,7 +1483,7 @@
       </div>
     </form>
   </.card_section>
-  <.card_section data-part="amp-card-section">
+  <.card_section :if={@agent_integrations_visible?} data-part="amp-card-section">
     <div data-part="header">
       <span data-part="title">Amp</span>
       <span data-part="subtitle">
@@ -1504,18 +1504,21 @@
     />
   </.card_section>
   <.live_component
+    :if={@agent_integrations_visible?}
     module={TuistWeb.Components.ClaudeIntegration}
     id="claude-integration"
     account={@selected_account}
     current_user={@current_user}
   />
   <.live_component
+    :if={@agent_integrations_visible?}
     module={TuistWeb.Components.GeminiIntegration}
     id="gemini-integration"
     account={@selected_account}
     current_user={@current_user}
   />
   <.live_component
+    :if={@agent_integrations_visible?}
     module={TuistWeb.Components.DevinIntegration}
     id="devin-integration"
     account={@selected_account}
