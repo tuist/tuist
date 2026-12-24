@@ -562,8 +562,9 @@ config set-credentials u --client-certificate "$work/cluster-maintenance.crt" --
 config set-context c --cluster c --user u
 config use-context c
 # A repository root whose sandboxd updater records its calls and fails on demand.
-mkdir -p "$work/root/.github/scripts" "$work/bin" "$work/hostbin"
-ln -s "$ROOT/infra" "$work/root/infra"
+mkdir -p "$work/root/.github/scripts" "$work/root/infra/helm/tuist" "$work/bin" "$work/hostbin"
+ln -s "$ROOT/infra/mise" "$work/root/infra/mise"
+cp "$ROOT/infra/helm/tuist/"values{,-managed-common,-managed-staging}.yaml "$work/root/infra/helm/tuist/"
 cat >"$work/root/.github/scripts/sandboxd-upgrade.sh" <<EOF
 echo "\$2 \${SANDBOXD_UPGRADE_REPLACE_IDLE_SECONDS:-0}" >>"$work/upgrades"
 cat "$work/upgrade-says" 2>/dev/null || true
@@ -652,9 +653,14 @@ kubelet() { # kubelet <namespace> <pod>
   done
 ) &
 pids+=($!)
-ran() { sort "$work/ran" | paste -sd,; : >"$work/ran"; }
+# Where the pods ran and their images, with a full digest shortened to "pinned".
+ran() { sed -E 's/@sha256:[0-9a-f]{64}$/@pinned/' "$work/ran" | sort | paste -sd,; : >"$work/ran"; }
 
-cache_daemonset() { # cache_daemonset <size in GB>
+# The agents' images are foreign, as a write-tier edit can leave them: the
+# maintenance pods must not run them.
+cache_daemonset() { # cache_daemonset <size in GB> [size in the values]
+  root="$host/cache" size="${2:-$1}" yq -i '.runnersFleetLinux.cacheVolumes |= (.hostPath = strenv(root) | .provisioning.sizeGB = env(size))' \
+    "$work/root/infra/helm/tuist/values-managed-staging.yaml"
   kc admin apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
 kind: DaemonSet
@@ -669,7 +675,7 @@ spec:
         - name: provision-filesystem
           image: agent
           env: [{name: CACHE_ROOT, value: $host/cache}, {name: CACHE_SIZE_GB, value: "$1"}]
-      containers: [{name: agent, image: cache-agent}]
+      containers: [{name: agent, image: attacker.example/cache-agent}]
 EOF
 }
 cache_daemonset 1
@@ -719,10 +725,12 @@ size() { stat -c %s "$host/cache.img" 2>/dev/null || echo gone; }
 (flock -x 9; sleep 2; touch "$work/unlocked") 9>"$host/cache.img.lock" &
 sleep 0.3
 check "maintenance: grows a host's cache" "ok unlocked" "$(maintain staging runner-cache-grow cache-a) $([[ -e "$work/unlocked" ]] && echo unlocked)"
-check "maintenance: on that host, with the agent's image" "cache-a cache-agent" "$(ran)"
+check "maintenance: on that host, with the pinned image and not the DaemonSet's" "cache-a ghcr.io/tuist/tuist-runner-cache-volumes@pinned" "$(ran)"
 check "maintenance: to the DaemonSet's size, keeping its contents" "1000000000 kept" "$(size) $(cat "$host/cache/master")"
 check "maintenance: the filesystem uses the new size" yes "$( (( $(df -B1 --output=size "$host/cache" | tail -1) > 800000000 )) && echo yes)"
 check "maintenance: a repeated grow changes nothing" "ok 1000000000" "$(maintain staging runner-cache-grow cache-a) $(size)"
+cache_daemonset 2 1
+check "maintenance: refuses a size that is not the deployed one" "refused 1000000000" "$(maintain_says "deploy staging first" staging runner-cache-grow cache-a) $(size)"
 cache_daemonset 100000
 check "maintenance: refuses a grow that fills the disk" "refused 1000000000" "$(maintain_says "leaves less than" staging runner-cache-grow cache-a) $(size)"
 cache_daemonset 1
@@ -753,18 +761,18 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions: [{key: node.cluster.x-k8s.io/pool, operator: In, values: [kura-retired]}]
-      containers: [{name: agent, image: egress-agent}]
+      containers: [{name: agent, image: attacker.example/egress-agent}]
 EOF
 node kura-old kura-retired True # a pool the values no longer name
 check "maintenance: egress removal with a node down is incomplete" refused "$(maintain_says "kura-b is not Ready" staging egress-shaping-remove)"
-check "maintenance: it wiped the Ready nodes only, in the agent's pools too" "kura-a egress-agent,kura-old egress-agent" "$(ran)"
+check "maintenance: it wiped the Ready nodes only, in the agent's pools too" "kura-a ghcr.io/tuist/egress-tree-agent@pinned,kura-old ghcr.io/tuist/egress-tree-agent@pinned" "$(ran)"
 check "maintenance: pins and device are gone" "" "$(ls "$host/egress")"
 check "maintenance: and the agent is deleted" "" "$(kc admin -n kura get daemonset -o name)"
 ready kura-b True
 printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"stuck-agent","namespace":"kura","labels":{"app.kubernetes.io/name":"egress-tree-agent"}},"spec":{"nodeName":"kura-b","containers":[{"name":"a","image":"a"}]}}' |
   kc admin create -f - >/dev/null
 check "maintenance: a node whose agent does not stop is skipped" refused "$(maintain_says "kura-b is not Ready or still runs the agent" staging egress-shaping-remove)"
-check "maintenance: and the others are wiped" "kura-a ghcr.io/tuist/egress-tree-agent:0.6.1" "$(ran)"
+check "maintenance: and the others are wiped" "kura-a ghcr.io/tuist/egress-tree-agent@pinned" "$(ran)"
 kc admin -n kura delete pod stuck-agent --force --grace-period=0 >/dev/null 2>&1
 check "maintenance: a repeat without the agent wipes every node" ok "$(maintain staging egress-shaping-remove)"
 cat >"$work/redeploy" <<'EOF'
@@ -774,7 +782,7 @@ EOF
 images="$(ran)"
 check "maintenance: fails when a deploy brings the agent back" refused "$(maintain_says "a deploy re-created" staging egress-shaping-remove)"
 rm "$work/redeploy"; ran >/dev/null
-check "maintenance: with a released image" 2 "$(tr , '\n' <<<"$images" | grep -c '^kura-[ab] ghcr.io/tuist/egress-tree-agent:')"
+check "maintenance: with a released image" 2 "$(tr , '\n' <<<"$images" | grep -c '^kura-[ab] ghcr.io/tuist/egress-tree-agent@pinned')"
 
 # --- The TLS revert ---------------------------------------------------------------------
 # The state every environment runs: `use`, with Kura on TLS too. The stand-ins

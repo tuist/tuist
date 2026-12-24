@@ -106,13 +106,17 @@ jobs:
         with:
           persist-credentials: false
       - name: Refuse an outdated run
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          # A run approved late must not use a script main has since changed.
+          # A run approved late must not use a script, or the chart values it
+          # reads, that main has since changed.
           git fetch --quiet --depth=1 origin main
           if ! git diff --quiet FETCH_HEAD -- .github/workflows/cluster-maintenance.yml .github/scripts/sandboxd-upgrade.sh \
-            infra/mise/tasks/k8s/cluster-maintenance.sh infra/mise/tasks/k8s/internal-tls-cap.sh; then
-            echo "::error::main changed the maintenance scripts after this run started; start a new run."
+            infra/mise/tasks/k8s/cluster-maintenance.sh infra/mise/tasks/k8s/internal-tls-cap.sh \
+            infra/helm/tuist/values.yaml infra/helm/tuist/values-managed-common.yaml "infra/helm/tuist/values-managed-$ENVIRONMENT.yaml"; then
+            echo "::error::main changed the maintenance scripts or values after this run started; start a new run."
             exit 1
           fi
       - uses: ./.github/actions/mise

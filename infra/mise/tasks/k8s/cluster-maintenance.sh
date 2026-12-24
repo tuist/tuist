@@ -12,14 +12,16 @@ set -euo pipefail
 # reviewer approves; with GitHub down, run it with the admin kubeconfig.
 #
 #   tls-serve, tls-off, tls-clear  infra/mise/tasks/k8s/internal-tls-cap.sh
-#   runner-cache-grow <node>       Grow the host's cache to the size the live
-#   runner-cache-remove <node>     DaemonSet names, or delete a drained host's
+#   runner-cache-grow <node>       Grow the host's cache to the deployed size,
+#   runner-cache-remove <node>     or delete a drained host's
 #                                  cache so the agent builds it again
 #                                  (infra/runners-controller/cache-volumes.md)
 #   egress-shaping-remove          infra/egress-tree-agent/TROUBLESHOOTING.md
 #
 # The caller chooses an action and, for the cache, a node. Everything else
-# (images, sizes, paths, pools) comes from this file or the live DaemonSets.
+# (images, sizes, paths, pools) comes from this file or the chart's values. The
+# write tier can change the live DaemonSets, so they never choose what a
+# privileged pod runs.
 # Every action can run again after it failed halfway.
 #
 # CHECK_ONLY=1 validates the arguments without reading the cluster. The context
@@ -53,23 +55,27 @@ poll=${MAINTENANCE_POLL_SECONDS:-5}
 # Each cluster has only its own server namespace, so this ties <env> to it.
 k get namespace "$namespace" >/dev/null || fail "this kubeconfig does not reach $env"
 
-# run_on_node <namespace> <daemonset json> <node> <pod-spec json> <command...>
-# runs the command in a privileged pod on the node, with the DaemonSet's image
-# (the node already holds it), and fails when it fails. The output comes back
-# in the pod's status: logs and exec do not reach every Kura node.
+# The images of the privileged pods, public and pinned by digest. Any release
+# works: they need only a shell with nsenter, and a shell with iproute2.
+cache_image=ghcr.io/tuist/tuist-runner-cache-volumes@sha256:36208253b51969d8aa39ae4d84adc2be9d37ec4c4af713d52a7b29756aaf1106 # 0.115.0
+egress_image=ghcr.io/tuist/egress-tree-agent@sha256:1a44459c187254988b569bc635fb25faaf50b53a3bb5c63f16019e5c4b36ebce # 0.6.1
+
+# run_on_node <namespace> <image> <node> <pod-spec json> <command...>
+# runs the command in a privileged pod on the node and fails when it fails. The
+# output comes back in the pod's status: logs and exec do not reach every Kura
+# node.
 run_on_node() {
-  local ns=$1 ds=$2 target=$3 extra=$4 pod status phase
+  local ns=$1 image=$2 target=$3 extra=$4 pod status phase
   shift 4
   # shellcheck disable=SC2016 # expanded by the pod's shell
-  pod=$(jq -n --argjson ds "$ds" --argjson extra "$extra" --arg node "$target" --arg action "$action" '{
+  pod=$(jq -n --arg image "$image" --argjson extra "$extra" --arg node "$target" --arg action "$action" '{
       apiVersion: "v1", kind: "Pod",
       metadata: {generateName: "maintenance-\($action)-", labels: {"tuist.dev/maintenance": $action}},
       spec: ({
         nodeName: $node, restartPolicy: "Never", activeDeadlineSeconds: 1200,
         automountServiceAccountToken: false, tolerations: [{operator: "Exists"}],
-        imagePullSecrets: ($ds.spec.template.spec.imagePullSecrets // []),
         containers: [{
-          name: "maintenance", image: $ds.spec.template.spec.containers[0].image,
+          name: "maintenance", image: $image,
           command: (["/bin/sh", "-c",
             "out=$(\"$@\" 2>&1); rc=$?; echo \"$out\"; echo \"$out\" | tail -c 3000 > /dev/termination-log; exit $rc",
             "maintenance"] + $ARGS.positional),
@@ -151,14 +157,21 @@ rm "$img"
 echo "removed $img"'
 
 runner_cache() {
-  local ns=tuist-runners ds object root size script
-  ds=$(k -n "$ns" get daemonset tuist-tuist-runner-cache-volumes -o json)
-  root=$(jq -r '.spec.template.spec.initContainers[]? | select(.name == "provision-filesystem").env[] | select(.name == "CACHE_ROOT").value' <<< "$ds")
-  size=$(jq -r '.spec.template.spec.initContainers[]? | select(.name == "provision-filesystem").env[] | select(.name == "CACHE_SIZE_GB").value' <<< "$ds")
-  [[ $root =~ ^/[a-zA-Z0-9/_-]+$ && $size =~ ^[1-9][0-9]*$ ]] || fail "the DaemonSet names no cache path and size"
+  local ns=tuist-runners chart=$ROOT/infra/helm/tuist fleet object pool root size deployed script
+  # shellcheck disable=SC2016 # yq's variable
+  fleet=$(yq eval-all -o=json -I=0 '. as $file ireduce ({}; . * $file) | .runnersFleetLinux' \
+    "$chart/values.yaml" "$chart/values-managed-common.yaml" "$chart/values-managed-$env.yaml")
+  pool=$(jq -r '.name // "runners-linux"' <<< "$fleet")
+  root=$(jq -r '.cacheVolumes.hostPath' <<< "$fleet")
+  size=$(jq -r '.cacheVolumes.provisioning.sizeGB' <<< "$fleet")
+  [[ $root =~ ^/[a-zA-Z0-9/_-]+$ && $size =~ ^[1-9][0-9]*$ ]] || fail "the values of $env name no cache path and size"
+  # The agent must already expect this path and size: a change that is not
+  # deployed yet, or a DaemonSet someone edited, stops here.
+  deployed=$(k -n "$ns" get daemonset tuist-tuist-runner-cache-volumes -o json |
+    jq -r '[.spec.template.spec.initContainers[]? | select(.name == "provision-filesystem").env[]? | {(.name): .value}] | add | "\(.CACHE_ROOT) \(.CACHE_SIZE_GB)"')
+  [[ $deployed == "$root $size" ]] || fail "the DaemonSet has cache path and size '$deployed', the values of $env '$root $size'; deploy $env first"
   object=$(k get node "$node" -o json)
-  jq -e --argjson ds "$ds" '.metadata.labels as $l | ($ds.spec.template.spec.nodeSelector // {})
-    | has("node.cluster.x-k8s.io/pool") and all(to_entries[]; $l[.key] == .value)' <<< "$object" >/dev/null ||
+  jq -e --arg pool "$pool" '.metadata.labels["node.cluster.x-k8s.io/pool"] == $pool' <<< "$object" >/dev/null ||
     fail "$node is not in the runner cache pool"
   jq -e "$ready" <<< "$object" >/dev/null || fail "$node is not Ready"
   script=$cache_grow
@@ -174,7 +187,7 @@ runner_cache() {
       | "\(.metadata.namespace)/\(.metadata.name)"')
     [[ -z $pods ]] || fail "$node still runs" $pods
   fi
-  run_on_node "$ns" "$ds" "$node" '{"pod": {"hostPID": true}}' \
+  run_on_node "$ns" "$cache_image" "$node" '{"pod": {"hostPID": true}}' \
     nsenter --target 1 --mount --root --wd -- /bin/bash -c "$script" "$action" "$root" "${size}000000000" ||
     fail "$action failed on $node"
 }
@@ -193,7 +206,7 @@ if ip link show kura-egress0 >/dev/null 2>&1; then echo "kura-egress0 still pres
 echo "no egress shaping left"'
 
 egress_shaping_remove() {
-  local ns=kura name=tuist-tuist-egress-tree-agent ds image pools nodes busy target is_ready pid incomplete=0
+  local ns=kura name=tuist-tuist-egress-tree-agent ds pools nodes busy target is_ready pid incomplete=0
   # The pools come from the values and not the DaemonSet, which a deploy or an
   # earlier run may have deleted while a node was down and kept its shaping.
   pools=$(yq -o=json -I=0 '.egressTreeAgent.nodePools // []' "$ROOT/infra/helm/tuist/values-managed-$env.yaml")
@@ -204,10 +217,6 @@ egress_shaping_remove() {
     pools=$(jq -c --argjson pools "$pools" '$pools + [.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[]?.matchExpressions[]?
       | select(.key == "node.cluster.x-k8s.io/pool" and .operator == "In").values[]] | unique' <<< "$ds")
     k -n "$ns" delete daemonset "$name" >/dev/null
-  else
-    # Any release works: the wipe needs only its shell and iproute2.
-    image=ghcr.io/tuist/egress-tree-agent:0.6.1
-    ds=$(jq -n --arg image "$image" '{spec: {template: {spec: {containers: [{image: $image}]}}}}')
   fi
   # Every node of the pools, with whether it is Ready.
   nodes=$(k get nodes -o json | jq -r --argjson pools "$pools" ".items[]
@@ -231,7 +240,7 @@ egress_shaping_remove() {
       incomplete=1
       continue
     fi
-    run_on_node "$ns" "$ds" "$target" '{
+    run_on_node "$ns" "$egress_image" "$target" '{
       "pod": {"hostNetwork": true, "volumes": [{"name": "bpffs", "hostPath": {"path": "/sys/fs/bpf", "type": "Directory"}}]},
       "container": {"volumeMounts": [{"name": "bpffs", "mountPath": "/sys/fs/bpf"}]}
     }' /bin/sh -c "$egress_wipe" < /dev/null &
