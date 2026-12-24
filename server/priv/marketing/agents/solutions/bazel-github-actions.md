@@ -1,6 +1,8 @@
-# Bazel cache on GitHub Actions: remote cache vs disk cache
+# Bazel cache on GitHub Actions: CI setup without stored secrets
 
-Tuist gives every GitHub Actions runner a shared Bazel remote cache. Compare it with Bazel's disk and repository caches, then set it up without stored secrets.
+Tuist keeps Bazel results between GitHub Actions jobs. Set it up with OIDC instead of a stored secret, and see how it compares with saving Bazel's disk cache.
+
+This page covers the CI setup. For how remote caching works, sharing a cache with laptops, and diagnosing misses, see [Bazel remote cache](/marketing-markdown/solutions/bazel-remote-cache).
 
 Every GitHub Actions job starts on an empty machine, so Bazel's local caches start cold. Tuist records each invocation and serves action results that developers and earlier jobs already produced. Improve the project first, then its execution environment: connect the workspace with `tuist bazel setup`, authenticate with GitHub's OIDC token instead of a stored secret, and use the recorded invocations to find what still runs on every job.
 
@@ -31,7 +33,7 @@ The directory cache and a remote cache are different mechanisms. Saving director
 - **Secretless authentication.** On GitHub Actions, the Tuist CLI exchanges the job's [OIDC token](/en/docs-markdown/guides/server/authentication) for short-lived Tuist credentials once the repository is connected to the project and the job grants `id-token: write`. Nothing long-lived is stored in repository secrets.
 - **Build and test insights.** [Bazel build insights](/en/docs-markdown/guides/features/build-insights/bazel) records each invocation's actions, critical path, and cache behavior through Bazel's Build Event Service, and [Bazel test insights](/en/docs-markdown/guides/features/test-insights/bazel) tracks test cases across runs, so a slow job shows which targets and actions dominated it.
 - **Run jobs next to the cache.** [Tuist Runners](/marketing-markdown/runners/github-actions) are managed Linux and macOS runners for GitHub Actions that sit on the same private network as the cache, so action-result downloads and uploads stay internal instead of crossing the public internet. Point a Bazel job at one by changing `runs-on`, for example to `tuist-linux`; the rest of the workflow stays the same.
-- **Remote execution.** For enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-solutions-bazel-github-actions) to enable it), `tuist bazel setup --remote-execution` sends Bazel actions to Tuist's Linux executors, so a 2-CPU runner can keep many actions in flight instead of compiling everything itself. Setup raises `--jobs` to match the remote capacity.
+- **Remote execution.** On every account, `tuist bazel setup --remote-execution` sends Bazel actions to Tuist's Linux executors, so a 2-CPU runner can keep many actions in flight instead of compiling everything itself. Setup raises `--jobs` to match the remote capacity.
 
 ## Set up Bazel on GitHub Actions with Tuist
 
@@ -121,7 +123,7 @@ Yes. The Ubuntu runner images include Bazel and Bazelisk. Bazelisk downloads the
 
 ### Do I need larger runners for Bazel?
 
-Not to start. Measure cache hits and the critical path first: avoided actions help on any runner. Larger runners, or remote execution for enabled accounts, help with the cache-miss work that remains, and [Tuist Runners](/en/docs-markdown/guides/features/runners) add more capacity next to the cache, where downloads stay on the private network.
+Not to start. Measure cache hits and the critical path first: avoided actions help on any runner. Larger runners, or remote execution, help with the cache-miss work that remains, and [Tuist Runners](/en/docs-markdown/guides/features/runners) add more capacity next to the cache, where downloads stay on the private network.
 
 ## Sources and review
 
