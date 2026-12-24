@@ -7,6 +7,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
 
   use Condukt
 
+  alias Atlas.Accounts.EventRouting
   alias Atlas.Agents.Sessions
   alias Atlas.Agents.StyleGuide
   alias Atlas.Inbox
@@ -38,7 +39,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           [
             tools: tools,
             load_project_instructions: false,
-            max_turns: 15,
+            max_turns: 20,
             output: output_schema()
           ]
       )
@@ -123,13 +124,14 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
         if ctx.assigns[:blocked_non_account] do
           {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
         else
-          contacts =
-            Inbox.list_account_contacts(account_id)
-            |> Enum.map(fn c ->
+          contacts = Inbox.list_account_contacts(account_id)
+
+          result =
+            Enum.map(contacts, fn c ->
               %{id: c.id, email: c.email, full_name: c.full_name, title: c.title, notes: c.notes}
             end)
 
-          {:ok, %{contacts: contacts}}
+          {:ok, %{contacts: result}, EventRouting.read_notes(contacts)}
         end
       end
     )
@@ -142,6 +144,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
       Create or update a contact for the matched account.
       Call for each external participant (skip atlas.tuist.dev addresses).
       For existing contacts, build on their current notes rather than discarding them.
+      Returns the contact's current notes; build any later notes on those.
       """,
       parameters: %{
         type: "object",
@@ -177,11 +180,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
             {:ok, %{skipped: true, reason: "this email does not show that the address belongs to this account"}}
 
           true ->
-            case Inbox.upsert_contact(account_id, params) do
-              {:ok, :skipped} -> {:ok, %{skipped: true}}
-              {:ok, contact} -> {:ok, %{contact_id: contact.id}}
-              {:error, reason} -> {:error, inspect(reason)}
-            end
+            account_id |> Inbox.upsert_contact(params, ctx.assigns) |> EventRouting.contact_tool_result()
         end
       end
     )

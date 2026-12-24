@@ -986,10 +986,10 @@ defmodule Atlas.Inbox do
 
   Skips internal addresses (atlas.tuist.dev and the configured allowed domain).
   `params` keys: `"email"`, `"full_name"`, `"title"` (optional), `"notes"` (optional).
-  Returns `{:ok, contact}`, `{:ok, :skipped}`, or `{:error, changeset}`.
+  See `Atlas.Accounts.EventRouting.upsert_contact/3` for `read_notes` and the results.
   """
-  def upsert_contact(account_id, params) do
-    EventRouting.upsert_contact(account_id, params)
+  def upsert_contact(account_id, params, read_notes \\ %{}) do
+    EventRouting.upsert_contact(account_id, params, read_notes)
   end
 
   defp resolve_occurred_at(params, email) do

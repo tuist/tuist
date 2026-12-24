@@ -32,7 +32,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
             system_prompt: system_prompt(),
             tools: tools,
             load_project_instructions: false,
-            max_turns: 15,
+            max_turns: 20,
             output: output_schema()
           ]
       )
@@ -253,9 +253,10 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
         if ctx.assigns[:blocked_non_account] do
           {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
         else
-          contacts =
-            EventRouting.list_account_contacts(account_id)
-            |> Enum.map(fn contact ->
+          contacts = EventRouting.list_account_contacts(account_id)
+
+          result =
+            Enum.map(contacts, fn contact ->
               %{
                 id: contact.id,
                 email: contact.email,
@@ -265,7 +266,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
               }
             end)
 
-          {:ok, %{contacts: contacts}}
+          {:ok, %{contacts: result}, EventRouting.read_notes(contacts)}
         end
       end
     )
@@ -278,6 +279,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
       Create or update a contact for the matched account.
       Call for each external meeting participant. The server skips internal addresses.
       For existing contacts, build on their current notes rather than discarding them.
+      Returns the contact's current notes; build any later notes on those.
       """,
       parameters: %{
         type: "object",
@@ -301,11 +303,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
         if ctx.assigns[:blocked_non_account] do
           {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
         else
-          case EventRouting.upsert_contact(account_id, params) do
-            {:ok, :skipped} -> {:ok, %{skipped: true}}
-            {:ok, contact} -> {:ok, %{contact_id: contact.id}}
-            {:error, reason} -> {:error, inspect(reason)}
-          end
+          account_id |> EventRouting.upsert_contact(params, ctx.assigns) |> EventRouting.contact_tool_result()
         end
       end
     )

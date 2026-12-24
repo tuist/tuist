@@ -1505,7 +1505,7 @@ defmodule Atlas.InboxTest do
         {:ok, %{account: %{id: id}}, assigns} ->
           for email <- emails do
             params = %{"account_id" => id, "email" => email, "full_name" => "Someone"}
-            {:ok, _} = tools["upsert_contact"].(params, %{assigns: assigns})
+            assert elem(tools["upsert_contact"].(params, %{assigns: assigns}), 0) == :ok
           end
 
           params = %{"account_id" => id, "title" => "Mail", "summary" => "Mail."}
