@@ -815,6 +815,11 @@ Its scripts live in `scripts/simulators-probe/`.
 - `runner-image-line-probes.yml` runs `simstream-check.py` on the simulator Macs'
   line only, and a failure holds the image rollout. Keep its line and Xcode in
   step with `@host_shape` in `Tuist.Sandboxes.Simulators`.
+- It also runs `runners-acceptance/parallel-simulators.sh` on `bundle-27`, about
+  17 minutes on the image's pre-booted simulators. A failure keeps every line
+  of that release from customers. Its test runs seldom catch an image without
+  the LaunchServices link (none refused in 8 on `bundle-27`), so the link check
+  is the one that decides; do not drop it.
 
 ## Runners acceptance
 

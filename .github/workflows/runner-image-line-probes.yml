@@ -119,7 +119,8 @@ jobs:
     # the environment label (added at JIT mint, Tuist.Runners) keeps its
     # runners, which run staging's image, off this environment's probe.
     runs-on: ['${{ matrix.line.dispatch_label }}', 'tuist-env-${{ inputs.environment }}']
-    timeout-minutes: 20
+    # The parallel simulator check takes about 17 minutes on its own.
+    timeout-minutes: ${{ startsWith(matrix.line.line, 'bundle-27.') && 50 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +236,19 @@ jobs:
             echo "::error title=Line ${LINE}::simstream could not drive or stream a simulator with $(xcode-select -p)"
             exit 1
           fi
+      # Parallel UI tests run on clones of the image's pre-booted simulators,
+      # and a bad image refuses some of them. No account moves to a bundle-27
+      # release that fails this.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: startsWith(matrix.line.line, 'bundle-27.')
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/runners-acceptance
+      - name: Parallel testing on the pre-booted simulators
+        if: startsWith(matrix.line.line, 'bundle-27.')
+        run: |
+          /opt/tuist/select-xcode.sh select 27.2
+          bash .github/scripts/runners-acceptance/parallel-simulators.sh
 
   linux:
     # The watchdog bounds jobs whose name starts with `Linux `.
