@@ -206,6 +206,9 @@ server:
     # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
     zeroToBazelGithubApp:
       enabled: true
+    # The server's read-only GitHub App: GITHUB_PUBLIC_READ_APP in this env's vault.
+    githubPublicReadApp:
+      enabled: true
     originAppKey:
       enabled: true
     # Rotation rehearsal, step 4 of the Tuist.Vault moduledoc: every value was
