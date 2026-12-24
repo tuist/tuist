@@ -38,7 +38,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgentTest do
     assert prompt =~ "Do not invent"
   end
 
-  test "upsert_contact does not overwrite notes changed since the agent read them" do
+  test "upsert_contact adds to notes changed since the agent read them" do
     {:ok, account} =
       %Account{}
       |> Account.changeset(%{
@@ -66,16 +66,13 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgentTest do
 
     {:ok, _} = EventRouting.upsert_contact(account.id, params.("Owns CI."))
 
-    assert {:ok, %{contacts: [_]}, read} =
+    assert {:ok, %{contacts: [%{notes: "Owns CI."}]}} =
              tools["list_account_contacts"].(%{"account_id" => account.id}, %{assigns: %{}})
 
-    assert {:ok, %{contact_id: _}, _} = tools["upsert_contact"].(params.("Owns CI. On leave."), %{assigns: read})
+    assert {:ok, %{contact_id: _}} = tools["upsert_contact"].(params.("On leave."), %{assigns: %{}})
+    assert {:ok, %{notes: notes}} = tools["upsert_contact"].(params.("Wants a demo."), %{assigns: %{}})
 
-    assert {:ok, %{updated: false, current_notes: "Owns CI. On leave."}, reread} =
-             tools["upsert_contact"].(params.("Owns CI. Wants a demo."), %{assigns: read})
-
-    merged = "Owns CI. On leave. Wants a demo."
-    assert {:ok, %{contact_id: _}, _} = tools["upsert_contact"].(params.(merged), %{assigns: Map.merge(read, reread)})
-    assert [%{notes: ^merged}] = EventRouting.list_account_contacts(account.id)
+    assert notes == "Owns CI.\n\nOn leave.\n\nWants a demo."
+    assert [%{notes: ^notes}] = EventRouting.list_account_contacts(account.id)
   end
 end

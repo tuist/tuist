@@ -106,59 +106,52 @@ defmodule Atlas.Accounts.Agents.EmailEventAgentTest do
                  ctx
                )
 
-      assert {:ok, %{contact_id: _}, _assigns} =
+      assert {:ok, %{contact_id: _}} =
                upsert.(%{"account_id" => account.id, "email" => "buyer@acme.example", "full_name" => "B"}, ctx)
 
       assert [%{email: "buyer@acme.example"}] = Inbox.list_account_contacts(account.id)
     end
 
-    test "upsert_contact does not overwrite notes another email changed", %{account: account, tools: tools} do
-      list = tools["list_account_contacts"].call
-      upsert = tools["upsert_contact"].call
-      notes = fn -> Map.new(Inbox.list_account_contacts(account.id), &{&1.email, &1.notes}) end
-
-      params = fn name, notes ->
-        %{"account_id" => account.id, "email" => "#{name}@acme.example", "full_name" => name, "notes" => notes}
-      end
-
+    test "upsert_contact adds to a contact's notes and never changes what is there", %{account: account, tools: tools} do
       ctx = %{assigns: %{found_account_id: account.id}}
-      assert {:ok, %{contact_id: _}, _} = upsert.(params.("maya", "Owns CI."), ctx)
-      assert {:ok, %{contact_id: _}, _} = upsert.(params.("buyer", "Signs."), ctx)
+      existing = "Owns CI.\n\n**Sep 7:** Approved the MSA.\n\n- Awaiting: PO"
 
-      # Two emails read the same notes, then both add to them.
-      assert {:ok, %{contacts: [_, _]}, read} = list.(%{"account_id" => account.id}, ctx)
-      ctx = %{assigns: Map.merge(ctx.assigns, read)}
-      assert {:ok, %{contact_id: _}, wrote} = upsert.(params.("maya", "Owns CI. Asked for a quote."), ctx)
+      {:ok, contact} =
+        Inbox.upsert_contact(account.id, %{
+          "email" => "maya@acme.example",
+          "full_name" => "Maya",
+          "notes" => existing
+        })
 
-      assert {:ok, %{updated: false, current_notes: "Owns CI. Asked for a quote."}, reread} =
-               upsert.(Map.put(params.("maya", "Owns CI. On leave."), "title", "CTO"), ctx)
-
-      assert %{"maya@acme.example" => "Owns CI. Asked for a quote.", "buyer@acme.example" => "Signs."} = notes.()
-      refute Enum.any?(Inbox.list_account_contacts(account.id), &(&1.title == "CTO"))
-
-      # The refused email has now read the current notes, and can still update other contacts.
-      merged = "Owns CI. Asked for a quote. On leave."
-      retry = %{assigns: Map.merge(ctx.assigns, reread)}
-      assert {:ok, %{contact_id: _}, _} = upsert.(params.("maya", merged), retry)
-      assert {:ok, %{contact_id: _}, _} = upsert.(params.("buyer", "Signs. In Berlin."), retry)
-
-      # The first email's own write counts as read, but not what came after it.
-      first = %{assigns: Map.merge(ctx.assigns, wrote)}
-      assert {:ok, %{updated: false, current_notes: ^merged}, _} = upsert.(params.("maya", "Owns CI."), first)
-
-      # Changing only the title shows the current notes, so they count as read.
-      assert {:ok, %{contact_id: _, notes: ^merged}, _} =
-               upsert.(Map.delete(params.("maya", nil), "notes"), first)
-
-      # An email that never read the notes cannot replace them, and blank notes do not clear them.
-      unread = %{assigns: %{found_account_id: account.id}}
-      assert {:ok, %{updated: false}, _} = upsert.(params.("maya", "New here."), unread)
-
-      for blank <- [nil, "", " "] do
-        assert {:ok, %{contact_id: _}, _} = upsert.(params.("maya", blank), unread)
+      upsert = fn notes ->
+        params = %{"account_id" => account.id, "email" => "maya@acme.example", "full_name" => "Maya", "notes" => notes}
+        assert {:ok, %{contact_id: _, notes: shown}} = tools["upsert_contact"].call.(params, ctx)
+        assert %{notes: ^shown} = Repo.reload!(contact)
+        shown
       end
 
-      assert notes.() == %{"maya@acme.example" => merged, "buyer@acme.example" => "Signs. In Berlin."}
+      for blank <- [nil, "", " \n"], do: assert(upsert.(blank) == existing)
+
+      # A model that shortens the notes, or starts them over, only adds text.
+      assert upsert.("Owns CI. MSA approved.") == existing <> "\n\nOwns CI. MSA approved."
+      added = upsert.("Sent the W-8.")
+      assert added == existing <> "\n\nOwns CI. MSA approved.\n\nSent the W-8."
+
+      # Notes handed back with an addition are not stored twice.
+      assert upsert.(added) == added
+      signed = added <> "\n\n**Oct 1:** Signed ✅\nNext: invoice"
+      assert upsert.("**Oct 1:** Signed ✅\nNext: invoice\n\n" <> added) == signed
+
+      # Long notes can still grow.
+      long = String.duplicate("Größe. ", 10_000) <> "End."
+      assert upsert.(long) == signed <> "\n\n" <> long
+      assert upsert.("In Berlin.") == signed <> "\n\n" <> long <> "\n\nIn Berlin."
+
+      # Changing another field leaves the notes alone.
+      assert {:ok, %{title: "CTO", notes: notes}} =
+               Inbox.upsert_contact(account.id, %{"email" => "maya@acme.example", "title" => "CTO"})
+
+      assert notes == signed <> "\n\n" <> long <> "\n\nIn Berlin."
     end
 
     test "store_email_event refuses an account find_account did not match", %{account: account, tools: tools} do

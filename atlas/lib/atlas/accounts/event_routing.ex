@@ -100,12 +100,11 @@ defmodule Atlas.Accounts.EventRouting do
   `"title"` (optional), `"notes"` (optional). Returns `{:ok, contact}`,
   `{:ok, :skipped}`, or `{:error, changeset}`.
 
-  `"notes"` replaces the contact's notes, so the caller must have read the
-  current ones: `read_notes` holds what it read, from `read_notes/1`. When the
-  notes are different by now, nothing is written and the result is
-  `{:error, {:notes_changed, contact}}`. Blank notes leave the existing ones.
+  `"notes"` is text to add. An existing contact keeps its notes word for word and
+  gets the new text after them, so the agents that call this can never rewrite,
+  shorten or remove notes. Edits go through `Accounts.update_contact/2`.
   """
-  def upsert_contact(account_id, params, read_notes \\ %{}) do
+  def upsert_contact(account_id, params) do
     email = normalize_email(params["email"])
 
     cond do
@@ -125,60 +124,43 @@ defmodule Atlas.Accounts.EventRouting do
         else
           case Repo.get_by(Contact, account_id: account_id, email: email) do
             nil -> Accounts.create_contact(account, Map.put(attrs, "email", email))
-            contact -> update_contact(contact, attrs, read_notes)
+            contact -> update_contact(contact, attrs)
           end
         end
     end
   end
 
   @doc """
-  The notes a caller has now read, for `upsert_contact/3`. One key per contact,
-  so agents can merge it into their session assigns.
-  """
-  def read_notes(contacts), do: Map.new(contacts, &{{:contact_notes, &1.id}, &1.notes})
-
-  @doc """
-  Turns the result of `upsert_contact/3` into an agent's tool result. Notes count
-  as read only because the result shows them.
+  Turns the result of `upsert_contact/2` into an agent's tool result.
   """
   def contact_tool_result({:ok, :skipped}), do: {:ok, %{skipped: true}}
-
-  def contact_tool_result({:ok, contact}) do
-    {:ok, %{contact_id: contact.id, notes: contact.notes}, read_notes([contact])}
-  end
-
-  def contact_tool_result({:error, {:notes_changed, contact}}) do
-    {:ok,
-     %{
-       updated: false,
-       reason:
-         "the contact was not updated because its notes are not the ones you read; " <>
-           "merge your additions into current_notes and call upsert_contact again",
-       current_notes: contact.notes
-     }, read_notes([contact])}
-  end
-
+  def contact_tool_result({:ok, contact}), do: {:ok, %{contact_id: contact.id, notes: contact.notes}}
   def contact_tool_result({:error, reason}), do: {:error, inspect(reason)}
 
-  defp update_contact(contact, attrs, read_notes) do
-    attrs = if blank?(attrs["notes"]), do: Map.delete(attrs, "notes"), else: attrs
-
-    # The lock keeps another job from writing between the comparison and the update.
+  defp update_contact(contact, attrs) do
+    # The lock keeps another job from adding notes between the read and the update.
     Repo.transaction(fn ->
       contact = Repo.one!(from c in Contact, where: c.id == ^contact.id, lock: "FOR UPDATE")
 
-      if Map.has_key?(attrs, "notes") and contact.notes != read_notes[{:contact_notes, contact.id}] do
-        Repo.rollback({:notes_changed, contact})
-      else
-        case Accounts.update_contact(contact, attrs) do
-          {:ok, contact} -> contact
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
+      case Accounts.update_contact(contact, append_notes(attrs, contact.notes)) do
+        {:ok, contact} -> contact
+        {:error, changeset} -> Repo.rollback(changeset)
       end
     end)
   end
 
-  defp blank?(notes), do: is_nil(notes) or (is_binary(notes) and String.trim(notes) == "")
+  defp append_notes(%{"notes" => notes} = attrs, current) when is_binary(notes) do
+    # Models sometimes hand the existing notes back with their addition.
+    case paragraphs(notes) -- paragraphs(current || "") do
+      [] -> Map.delete(attrs, "notes")
+      added -> Map.put(attrs, "notes", Enum.join(List.wrap(current) ++ added, "\n\n"))
+    end
+  end
+
+  defp append_notes(attrs, _current), do: Map.delete(attrs, "notes")
+
+  defp paragraphs(notes),
+    do: notes |> String.split(~r/\R\s*\R/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
 
   def internal_email?(email) do
     domain = email_domain(email)

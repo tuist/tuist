@@ -76,7 +76,9 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
           - full_name: from the Granola attendee name, or the email local part
           - title: apparent job title or role if visible in the notes
           - notes: sales-relevant context from the meeting only. For existing
-            contacts, incorporate current notes and add new insights.
+            contacts, write only what the meeting adds, starting with its date. Omit
+            notes if there is nothing meaningful to add, or the current notes already
+            cover it, even in other words.
        d. Call store_granola_meeting_event with:
           - account_id: from find_account or upsert_account
           - title: concise meeting title, max 100 characters
@@ -266,7 +268,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
               }
             end)
 
-          {:ok, %{contacts: result}, EventRouting.read_notes(contacts)}
+          {:ok, %{contacts: result}}
         end
       end
     )
@@ -278,8 +280,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
       description: """
       Create or update a contact for the matched account.
       Call for each external meeting participant. The server skips internal addresses.
-      For existing contacts, build on their current notes rather than discarding them.
-      Returns the contact's current notes; build any later notes on those.
+      Returns the contact's notes after the update.
       """,
       parameters: %{
         type: "object",
@@ -293,7 +294,10 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
             description: """
             Sales-relevant context: apparent role, decision-making style, topics
             they own, commercial or technical signals, relationship notes.
-            Omit if there is nothing meaningful to say.
+            For existing contacts, write only what this meeting adds, starting with the
+            meeting's date; the text goes after their current notes, which stay as they are.
+            Omit if there is nothing meaningful to add, or the current notes already cover it,
+            even in other words.
             """
           }
         },
@@ -303,7 +307,7 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgent do
         if ctx.assigns[:blocked_non_account] do
           {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
         else
-          account_id |> EventRouting.upsert_contact(params, ctx.assigns) |> EventRouting.contact_tool_result()
+          account_id |> EventRouting.upsert_contact(params) |> EventRouting.contact_tool_result()
         end
       end
     )

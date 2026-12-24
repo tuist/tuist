@@ -131,7 +131,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
               %{id: c.id, email: c.email, full_name: c.full_name, title: c.title, notes: c.notes}
             end)
 
-          {:ok, %{contacts: result}, EventRouting.read_notes(contacts)}
+          {:ok, %{contacts: result}}
         end
       end
     )
@@ -143,8 +143,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
       description: """
       Create or update a contact for the matched account.
       Call for each external participant (skip atlas.tuist.dev addresses).
-      For existing contacts, build on their current notes rather than discarding them.
-      Returns the contact's current notes; build any later notes on those.
+      Returns the contact's notes after the update.
       """,
       parameters: %{
         type: "object",
@@ -158,8 +157,10 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
             description: """
             Sales-relevant context: apparent role, personality, tone, decision-making style,
             topics they own, commercial or technical signals, relationship notes.
-            For existing contacts, incorporate their current notes and add new insights.
-            Omit if there is nothing meaningful to say.
+            For existing contacts, write only what this email adds, starting with the email's
+            date; the text goes after their current notes, which stay as they are.
+            Omit if there is nothing meaningful to add, or the current notes already cover it,
+            even in other words.
             """
           }
         },
@@ -180,7 +181,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
             {:ok, %{skipped: true, reason: "this email does not show that the address belongs to this account"}}
 
           true ->
-            account_id |> Inbox.upsert_contact(params, ctx.assigns) |> EventRouting.contact_tool_result()
+            account_id |> Inbox.upsert_contact(params) |> EventRouting.contact_tool_result()
         end
       end
     )
@@ -263,8 +264,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           - title: their apparent job title or role if visible in the email
           - notes: sales-relevant context such as role, personality, tone, decision-making style,
             topics they own, commercial or technical signals, relationship observations.
-            For existing contacts, incorporate their current notes and layer in new insights.
-            Omit notes if there is nothing meaningful to say.
+            For existing contacts, write only what this email adds, starting with its date.
+            Omit notes if there is nothing meaningful to add, or the current notes already
+            cover it, even in other words.
        c. Call store_email_event with:
           - account_id: from find_account
           - title: concise event title, max 100 characters
