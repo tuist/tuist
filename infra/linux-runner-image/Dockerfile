@@ -23,13 +23,13 @@
 ARG OS_VERSION=ubuntu-24.04
 # The actions/runner release the `agent` and `runner` stages install.
 # renovate: datasource=custom.actions-runner-linux-x64 depName=actions/runner
-ARG RUNNER_VERSION=2.337.0
+ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_ARCH=x64
 # SHA-256 of actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz, from the
 # release notes (GitHub also records it as the asset's digest). The archive
 # is checked against it before it is unpacked. Renovate updates it with the
 # version: its regex reads from RUNNER_VERSION to here, so keep them together.
-ARG RUNNER_SHA256=70920811a4f8ad4328818682bca5c6469c1c942fab52448868071d0063816613
+ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 
 FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS runner-shell-agent-builder
 
@@ -211,7 +211,7 @@ RUN curl -fSL "https://github.com/actions/runner/releases/download/v${RUNNER_VER
         -o /tmp/actions-runner.tar.gz \
     && echo "${RUNNER_SHA256}  /tmp/actions-runner.tar.gz" | sha256sum -c - \
     && tar xzf /tmp/actions-runner.tar.gz \
-    && for node in node20 node20_alpine node24 node24_alpine; do \
+    && for node in node24 node24_alpine; do \
          mv "externals/${node}/bin/node" "externals/${node}/bin/node.real" || exit 1; \
        done \
     && rm /tmp/actions-runner.tar.gz \
@@ -221,8 +221,6 @@ COPY --from=job-runner-builder /out/tuist-job-runner /opt/tuist-agent/bin/tuist-
 COPY --from=runner-shell-agent-builder /out/runner-shell-agent /opt/tuist-agent/bin/runner-shell-agent
 COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /opt/tuist-agent/bin/tuist-cache-volume
 COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /opt/tuist-agent/actions-runner/externals/tuist-cache-volume
-COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node20/bin/node
-COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node20_alpine/bin/node
 COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node24/bin/node
 COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node24_alpine/bin/node
 COPY --chmod=0755 run-job.sh vitals.sh memory-report.sh /opt/tuist-agent/bin/
@@ -610,7 +608,7 @@ RUN curl -fSL "https://github.com/actions/runner/releases/download/v${RUNNER_VER
     # Each bundled node becomes node.real; the shim takes its name below, so a
     # shim change leaves this layer untouched. A missing directory fails the
     # build: a runner release that changes its node externals needs the shim too.
-    && for node in node20 node20_alpine node24 node24_alpine; do \
+    && for node in node24 node24_alpine; do \
          mv "externals/${node}/bin/node" "externals/${node}/bin/node.real" || exit 1; \
        done \
     && rm /tmp/actions-runner.tar.gz
@@ -638,8 +636,6 @@ COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /usr/local/bin/tu
 COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /home/runner/actions-runner/externals/tuist-cache-volume
 # Points JavaScript actions' GitHub Actions cache at this host's cache agent while
 # it answers (cmd/tuist-node-shim), in job containers too through /__e.
-COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node20/bin/node
-COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node20_alpine/bin/node
 COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node24/bin/node
 COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node24_alpine/bin/node
 

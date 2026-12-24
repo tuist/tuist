@@ -129,7 +129,7 @@ variable "runner_version" {
   # renovate.json for the limits and the dependency dashboard that
   # now make a withheld bump visible.
   # renovate: datasource=custom.actions-runner-osx-arm64 depName=actions/runner
-  default = "2.337.0"
+  default = "2.339.1"
 }
 
 variable "runner_sha256_darwin_arm64" {
@@ -137,7 +137,7 @@ variable "runner_sha256_darwin_arm64" {
   description = "SHA256 of actions-runner-osx-arm64-<version>.tar.gz, from the release notes (also the asset's digest on GitHub)."
   # Carried with `runner_version`, and Renovate updates both: its
   # regex reads this block right after that one, so keep them adjacent.
-  default = "5a2cd92908a93d7276a194e1de6008099f3e7946f3f8e14aa7a1a7b4a31fdec2"
+  default = "7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962"
 }
 
 variable "buildkite_agent_sha256_darwin_arm64" {
