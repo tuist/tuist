@@ -139,14 +139,17 @@ losetup -c "$dev"
 xfs_growfs "$root" | tail -1
 df -B1G --output=size,avail "$root" | tail -1
 df -B1G --output=size,avail "$(dirname "$img")" | tail -1'
-# Journals are jobs the agent has not published. Only the mounted filesystem
-# shows them, so a host whose earlier removal stopped halfway is mounted again.
+# A journal is "sealed" once the server accepted the job's version or refused it for
+# good. The agent never uploads it again, and keeps the journal while the version is
+# current. Any other journal, or one that cannot be read, may be a job it still has to
+# publish. Only the mounted filesystem shows them, so a host whose earlier removal
+# stopped halfway is mounted again.
 # shellcheck disable=SC2016
 cache_remove=$cache_prelude'findmnt --mountpoint "$root" >/dev/null || systemctl start "$unit"
 device
 [[ -d $root/state ]] || { echo "no $root/state to check for unpublished jobs"; exit 1; }
-journals=$(find "$root/state" -name "*.json" | wc -l)
-(( journals == 0 )) || { echo "$journals unpublished jobs; remove the taint, let the agent finish and try again"; exit 1; }
+journals=$(find "$root/state" -name "*.json" ! -exec grep -qF "\"state\":\"sealed\"" {} \; -print | wc -l)
+(( journals == 0 )) || { echo "$journals unfinished jobs; remove the taint, let the agent finish and try again"; exit 1; }
 systemctl stop "$unit"
 ! findmnt --mountpoint "$root" >/dev/null || { echo "$root is still mounted"; exit 1; }
 # A pod the taint evicted may hold a private copy of the mount while it exits.
