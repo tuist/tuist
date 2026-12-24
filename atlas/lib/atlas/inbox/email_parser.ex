@@ -9,7 +9,42 @@ defmodule Atlas.Inbox.EmailParser do
   role deduplication, envelope fallback, and markdown rendering.
 
   The library requires CRLF line endings; `parse/2` normalises the input.
+
+  The library also decodes text without converting its charset. PostgreSQL and
+  JSON accept only UTF-8, so every text field returned here is converted to it.
   """
+
+  # The printable characters Windows-1252 puts at 0x80-0x9F, where Latin-1 has
+  # control characters. Mail labelled Latin-1 commonly uses them too.
+  @windows_1252 %{
+    0x80 => ?€,
+    0x82 => ?‚,
+    0x83 => ?ƒ,
+    0x84 => ?„,
+    0x85 => ?…,
+    0x86 => ?†,
+    0x87 => ?‡,
+    0x88 => ?ˆ,
+    0x89 => ?‰,
+    0x8A => ?Š,
+    0x8B => ?‹,
+    0x8C => ?Œ,
+    0x8E => ?Ž,
+    0x91 => ?‘,
+    0x92 => ?’,
+    0x93 => ?“,
+    0x94 => ?”,
+    0x95 => ?•,
+    0x96 => ?–,
+    0x97 => ?—,
+    0x98 => ?˜,
+    0x99 => ?™,
+    0x9A => ?š,
+    0x9B => ?›,
+    0x9C => ?œ,
+    0x9E => ?ž,
+    0x9F => ?Ÿ
+  }
 
   def parse(raw_email, envelope \\ %{}) when is_binary(raw_email) and is_map(envelope) do
     message = safe_parse(raw_email)
@@ -28,7 +63,8 @@ defmodule Atlas.Inbox.EmailParser do
     attachments = extract_attachments(message)
 
     # Mail parses the date header into a UTC DateTime; keep the raw string for metadata.
-    date_header = raw_date_header(raw_email)
+    date_header = raw_email |> raw_date_header() |> clean_text()
+    subject = message |> Mail.get_subject() |> clean_text()
     occurred_at = parse_occurred_at(message, date_header)
 
     %{
@@ -37,7 +73,7 @@ defmodule Atlas.Inbox.EmailParser do
       message_id: message_id(message),
       in_reply_to: message_id_header(message.headers["in-reply-to"]),
       references: message_id_headers(message.headers["references"]),
-      subject: Mail.get_subject(message),
+      subject: subject,
       date_header: date_header,
       occurred_at: occurred_at,
       from: from,
@@ -47,7 +83,7 @@ defmodule Atlas.Inbox.EmailParser do
       participants: participants,
       text_body: text_body,
       attachments: attachments,
-      markdown: build_markdown(Mail.get_subject(message), date_header, participants, text_body),
+      markdown: build_markdown(subject, date_header, participants, text_body),
       envelope: envelope
     }
   end
@@ -194,7 +230,7 @@ defmodule Atlas.Inbox.EmailParser do
   defp normalize_name(nil), do: nil
 
   defp normalize_name(name) do
-    trimmed = name |> String.trim() |> String.trim("\"")
+    trimmed = name |> clean_text() |> String.trim() |> String.trim("\"")
     if trimmed != "", do: trimmed
   end
 
@@ -203,6 +239,7 @@ defmodule Atlas.Inbox.EmailParser do
   defp extract_body(%{multipart: true, parts: parts}), do: extract_multipart_body(parts)
 
   defp extract_body(%{body: body, headers: headers}) do
+    body = clean_text(body)
     if html_content_type?(headers["content-type"]), do: html_to_text(body), else: body
   end
 
@@ -214,7 +251,7 @@ defmodule Atlas.Inbox.EmailParser do
   defp extract_html_body(%{multipart: true, parts: parts}), do: find_part_body(parts, "text/html")
 
   defp extract_html_body(%{body: body, headers: headers}) do
-    if html_content_type?(headers["content-type"]), do: body
+    if html_content_type?(headers["content-type"]), do: clean_text(body)
   end
 
   defp find_part_body(parts, target_type) do
@@ -223,7 +260,7 @@ defmodule Atlas.Inbox.EmailParser do
 
       cond do
         part.multipart -> find_part_body(part.parts, target_type)
-        content_type_matches?(ct, target_type) -> part.body
+        content_type_matches?(ct, target_type) -> clean_text(part.body)
         true -> nil
       end
     end)
@@ -258,6 +295,23 @@ defmodule Atlas.Inbox.EmailParser do
 
   defp normalize_body(nil), do: nil
   defp normalize_body(body), do: body |> String.replace("\r\n", "\n") |> String.replace("\r", "\n") |> String.trim()
+
+  # -- Text encoding --
+
+  defp clean_text(text) when is_binary(text), do: text |> to_utf8() |> String.replace(<<0>>, "")
+  defp clean_text(other), do: other
+
+  # The declared charset is often missing or wrong, while Latin-1 text with
+  # accents is almost never valid UTF-8, so the bytes decide. Only the bytes that
+  # are not UTF-8 change, so one cut character does not garble the rest.
+  defp to_utf8(text), do: if(String.valid?(text), do: text, else: to_utf8(text, ""))
+
+  defp to_utf8(<<char::utf8, rest::binary>>, acc), do: to_utf8(rest, <<acc::binary, char::utf8>>)
+
+  defp to_utf8(<<byte, rest::binary>>, acc),
+    do: to_utf8(rest, <<acc::binary, Map.get(@windows_1252, byte, byte)::utf8>>)
+
+  defp to_utf8("", acc), do: acc
 
   # -- Attachment extraction --
 
@@ -304,8 +358,11 @@ defmodule Atlas.Inbox.EmailParser do
     |> Mail.Message.get_content_type()
     |> List.first()
     |> case do
-      content_type when is_binary(content_type) and content_type != "" -> String.downcase(content_type)
-      _ -> "application/octet-stream"
+      content_type when is_binary(content_type) and content_type != "" ->
+        content_type |> clean_text() |> String.downcase()
+
+      _ ->
+        "application/octet-stream"
     end
   end
 
@@ -316,6 +373,7 @@ defmodule Atlas.Inbox.EmailParser do
         "attachment"
 
     filename
+    |> clean_text()
     |> Path.basename()
     |> ensure_filename(content_type)
   end
@@ -328,6 +386,7 @@ defmodule Atlas.Inbox.EmailParser do
 
   defp normalize_content_id(content_id) when is_binary(content_id) do
     content_id
+    |> clean_text()
     |> String.trim()
     |> String.trim_leading("<")
     |> String.trim_trailing(">")
@@ -412,16 +471,41 @@ defmodule Atlas.Inbox.EmailParser do
   # -- Header helpers --
 
   # The mail library crashes on certain malformed header values (e.g. an invalid
-  # Date). On failure we strip the Date header and retry so the rest of the email
-  # is still parsed correctly; `occurred_at` falls back to `DateTime.utc_now/0`.
+  # Date) and on header bytes that are not UTF-8. Each retry changes more of the
+  # message, so mail is altered only as far as it takes to read it. Without the
+  # Date header `occurred_at` falls back to `DateTime.utc_now/0`.
   defp safe_parse(raw_email) do
+    raw_email = headers_to_utf8(raw_email)
+
+    with :error <- try_parse(raw_email),
+         :error <- raw_email |> part_headers_to_utf8() |> try_parse(),
+         undated = String.replace(raw_email, ~r/^date:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n)?/im, ""),
+         :error <- try_parse(undated) do
+      undated |> part_headers_to_utf8() |> normalize_crlf() |> Mail.parse()
+    end
+  end
+
+  defp try_parse(raw_email) do
     raw_email |> normalize_crlf() |> Mail.parse()
   rescue
-    _ ->
-      raw_email
-      |> String.replace(~r/^date:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n)?/im, "")
-      |> normalize_crlf()
-      |> Mail.parse()
+    _ -> :error
+  end
+
+  defp headers_to_utf8(raw_email) do
+    Regex.replace(~r/\A(?:[^\r\n]++(?:\r?\n|\z))++/, raw_email, &to_utf8/1)
+  end
+
+  # Each part's headers follow a boundary line the message declares and end at
+  # the first blank line. Attachments can hold other lines that start with `--`.
+  defp part_headers_to_utf8(raw_email) do
+    boundaries =
+      ~r/boundary\s*=\s*(?:"([^"\r\n]+)"|([^\s;"]+))/i
+      |> Regex.scan(raw_email, capture: :all_but_first)
+      |> MapSet.new(&List.last/1)
+
+    Regex.replace(~r/^--([^\r\n]++)\r?\n(?:(?!--)[^\r\n]++\r?\n)++/m, raw_email, fn block, boundary ->
+      if String.trim_trailing(boundary) in boundaries, do: to_utf8(block), else: block
+    end)
   end
 
   defp normalize_crlf(raw), do: String.replace(raw, ~r/\r?\n/, "\r\n")
@@ -497,6 +581,7 @@ defmodule Atlas.Inbox.EmailParser do
 
   defp message_id_header(value) when is_binary(value) do
     value
+    |> clean_text()
     |> String.trim()
     |> String.trim_leading("<")
     |> String.trim_trailing(">")

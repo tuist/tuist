@@ -347,7 +347,7 @@ defmodule Atlas.Inbox do
       id: inbox_email.id,
       received_at: inbox_email.received_at,
       sender: if(sender == "", do: inbox_email.envelope_from, else: sender),
-      subject: email.subject && String.replace_invalid(email.subject),
+      subject: email.subject,
       participants: participants,
       reason: (inbox_email.outcome || %{})["sender_check"],
       account: accepted_account(email, participants)
@@ -759,7 +759,7 @@ defmodule Atlas.Inbox do
   end
 
   defp attachment_document_attrs(email, reason, attachment)
-       when reason in [:internal_email, :no_matching_account, :agent_no_result] do
+       when reason in [:internal_email, :no_matching_account, :not_account, :agent_no_result] do
     filename = pdf_document_filename(attachment.filename)
 
     %{

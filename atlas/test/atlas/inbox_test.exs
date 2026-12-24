@@ -728,6 +728,35 @@ defmodule Atlas.InboxTest do
       assert {:ignored, :not_account} = Inbox.ingest_email(raw_email)
     end
 
+    test "keeps a PDF from an email that the agent classifies as not_account" do
+      _account = insert_account!(%{primary_domain: "acme.example"})
+
+      raw_email = """
+      Message-ID: <vendor-pdf@acme.example>
+      From: maya@acme.example
+      To: inbox@atlas.tuist.dev
+      Subject: Vendor offer
+      Content-Type: application/pdf; name="offer.pdf"
+      Content-Disposition: attachment; filename="offer.pdf"
+      Content-Transfer-Encoding: base64
+
+      #{Base.encode64("%PDF-1.4\nvendor offer\n%%EOF\n")}
+      """
+
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
+      stub(EmailEventAgent, :run, fn _email -> {:ok, %{status: "ignored", reason: "not_account"}} end)
+
+      {:ok, row} = Inbox.persist_inbound(raw_email)
+
+      assert {:ok, %{status: :documents_captured, reason: :not_account, documents: [document]}} =
+               Inbox.process_inbound(row.id)
+
+      document = Repo.get!(Document, document.id)
+      assert document.account_id == nil
+      assert document.attributes["email"]["routing_reason"] == "not_account"
+      assert Repo.get!(InboxEmail, row.id).status == "processed"
+    end
+
     test "ignores emails from senders that are not authorized" do
       raw_email = """
       From: attacker@example.com
@@ -938,6 +967,26 @@ defmodule Atlas.InboxTest do
         assert Enum.all?([sender, colleague, subsidiary], &(&1 in contact_emails(ctx.acme)))
         refute outsider in contact_emails(ctx.acme)
       end
+    end
+
+    test "mail in Latin-1 is filed with readable names and subject", ctx do
+      %{sender: sender, colleague: colleague} = ctx
+
+      # The second message writes the bytes directly, without encoding them.
+      for {name, id} <- [{"=?iso-8859-1?Q?Jos=E9?=", "encoded"}, {<<"Jos", 0xE9>>, "raw"}] do
+        headers = [
+          {"From", "#{name} <#{sender}>"},
+          {"To", "inbox@atlas.tuist.dev"},
+          {"Cc", name <> " <#{colleague}>"},
+          {"Message-ID", "<#{id}-#{sender}>"}
+        ]
+
+        assert {:ok, %Event{} = event} = ingest_signed(ctx, headers)
+        assert event.account_id == ctx.acme.id
+        assert [%{"name" => "José"}] = Repo.get!(Event, event.id).metadata["from"]
+      end
+
+      assert contact_emails(ctx.acme) == [colleague, sender]
     end
 
     test "an outsider's first mail waits for a person, and accepting it lets later mail through", ctx do

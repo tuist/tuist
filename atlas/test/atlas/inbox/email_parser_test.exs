@@ -35,6 +35,60 @@ defmodule Atlas.Inbox.EmailParserTest do
       assert email.markdown =~ "**Subject:** Renewal planning"
     end
 
+    test "converts text that is not UTF-8 without changing attachments" do
+      # 0xE9 is "é" and 0x80 is "€" in Windows-1252. The PDF part is raw binary.
+      pdf = <<"%PDF-1.4 ", 0xE9, 0x80, 0>>
+
+      raw_email =
+        IO.iodata_to_binary([
+          "Message-ID: <a@acme.example>\r\n",
+          <<"From: Jos", 0xE9, " <jose@acme.example>\r\n">>,
+          "To: =?UTF-8?Q?Ren=C3=A9?= <inbox@atlas.tuist.dev>\r\n",
+          "Subject: =?windows-1252?Q?Caf=E9_5=80?=\r\n",
+          "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n",
+          "--b\r\nContent-Type: text/plain; charset=iso-8859-1\r\n",
+          "Content-Transfer-Encoding: quoted-printable\r\n\r\nTr=E8s bien=00\r\n",
+          "--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment;\r\n",
+          [<<" filename=\"r", 0xE9, "sum", 0xE9, ".pdf\"\r\n\r\n">>, pdf, "\r\n--b--\r\n"]
+        ])
+
+      email = EmailParser.parse(raw_email)
+
+      assert [%{name: "José", email: "jose@acme.example"}] = email.from
+      assert [%{name: "René"}] = email.to
+      assert email.subject == "Café 5€"
+      assert email.text_body == "Très bien"
+      assert [%{filename: "résumé.pdf", body: ^pdf}] = email.attachments
+      assert email.raw == raw_email
+      assert JSON.encode!(EmailParser.to_agent_context(email)) =~ "Café"
+    end
+
+    test "keeps the readable characters of text with a stray byte" do
+      email = EmailParser.parse(<<"From: a@acme.example\nSubject: Hi\n\nCafé “ok” 日本 ", 0xE9>>)
+
+      assert email.text_body == "Café “ok” 日本 é"
+    end
+
+    test "keeps the bytes of attachments that look like headers" do
+      attachment = <<"Content-Type: text/plain; name=\"r", 0xE9, "\"\r\nDate: x\r\n\r\n-- \r\nJos", 0xE9, "\r\n">>
+
+      # A raw byte in a part header makes the mail library fail on the first try.
+      for filename <- ["mail.eml", <<"r", 0xE9, ".eml">>] do
+        raw_email =
+          "From: a@acme.example\r\nDate: Thu, 07 May 2026 15:30:00 +0200\r\n" <>
+            "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n" <>
+            "--b\r\nContent-Type: text/plain\r\n\r\nHi\r\nDate: tomorrow\r\n-- \r\nMaya\r\n" <>
+            "--b\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"" <>
+            filename <> "\"\r\n\r\n" <> attachment <> "\r\n--b--\r\n"
+
+        email = EmailParser.parse(raw_email)
+
+        assert [%{body: ^attachment}] = email.attachments
+        assert email.text_body == "Hi\nDate: tomorrow\n-- \nMaya"
+        assert email.occurred_at == ~U[2026-05-07 13:30:00Z]
+      end
+    end
+
     test "parses bare email addresses without angle brackets" do
       raw_email = "From: maya@acme.example\nTo: inbox@atlas.tuist.dev\n\nHello"
 
