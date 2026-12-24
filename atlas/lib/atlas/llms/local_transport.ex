@@ -116,7 +116,8 @@ defmodule Atlas.LLMs.LocalTransport do
 
   defp decode_params(conn) do
     case conn.body_params do
-      params when is_map(params) and map_size(params) > 0 ->
+      # `PlugAdapter` leaves the body unread, and `Plug.Conn.Unfetched` is a map too.
+      params when is_map(params) and not is_struct(params) and map_size(params) > 0 ->
         params
 
       _ ->

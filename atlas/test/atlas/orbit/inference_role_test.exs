@@ -12,6 +12,7 @@ defmodule Atlas.Orbit.InferenceRoleTest do
   alias Atlas.LLMs.Connections
   alias Atlas.LLMs.LocalTransport
   alias Atlas.LLMs.PersonalTransport
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.Repo
 
   test "personal inference falls back only to the configured Orbit role after a personal provider rejection" do
@@ -130,6 +131,42 @@ defmodule Atlas.Orbit.InferenceRoleTest do
     assert response.status == 200
     assert_receive {:upstream, "example"}
     assert Repo.get_by!(Usage, token_id: token.id).model_binding_id == profile.id
+  end
+
+  test "in-process requests reach the provider with the body the caller sent" do
+    {profile, _token} = orbit_profile_fixture()
+    {:ok, profile} = Inference.update_profile(profile, %{atlas_inference: true, atlas_embedding: true})
+    for role <- [:inference, :embedding], do: {:ok, _token} = Inference.ensure_atlas_token(profile, role)
+    test_pid = self()
+
+    Inference.put_process_config(
+      providers: %{profile.upstream_provider => %{base_url: "https://provider.example/v1", api_key: "secret"}},
+      request: fn options ->
+        send(test_pid, {:upstream, options[:json]})
+        {:ok, %Req.Response{status: 200, body: %{"ok" => true}}}
+      end
+    )
+
+    on_exit(&Inference.delete_process_config/0)
+
+    # Plug's own JSON parser refuses bodies over 1MB.
+    large = String.duplicate("a", 1_500_000)
+
+    for {path, opts, body} <- [
+          {"chat/completions", [], %{"messages" => [%{"role" => "user", "content" => "hi"}]}},
+          {"chat/completions", [role: :orbit], %{"messages" => [%{"role" => "user", "content" => large}]}},
+          {"embeddings", [], %{"input" => ["hi"]}}
+        ] do
+      response =
+        [url: "http://atlas-local/#{path}", json: body]
+        |> Keyword.merge(PlugAdapter.http_options({LocalTransport, opts}))
+        |> Req.post!()
+
+      assert response.status == 200
+      assert_received {:upstream, sent}
+      assert sent["model"] == "example"
+      assert Map.take(sent, Map.keys(body)) == body
+    end
   end
 
   test "administrators assign the Orbit role from the profile page", %{conn: conn} do
