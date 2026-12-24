@@ -161,6 +161,9 @@ func (r *RunnerPoolReconciler) enqueueAllRunnerPools(ctx context.Context, _ clie
 // them at the sites still up. A runner that claimed a job is never idle, so it
 // is left to finish or to be lost with its node.
 //
+// So does a node still waiting for its private network (awaitsPrivateNetwork):
+// an idle runner bound there would claim a job that cannot reach its store.
+//
 // A node that cannot be read is reported as not draining. Reaping is
 // destructive and an unreadable node is ambiguous — a transient read
 // failure must not be able to retire warm capacity fleet-wide. A Pod
@@ -175,5 +178,5 @@ func (r *RunnerPoolReconciler) nodeIsDraining(ctx context.Context, name string) 
 		return false, fmt.Errorf("get node %s: %w", name, err)
 	}
 	return node.Spec.Unschedulable || !node.DeletionTimestamp.IsZero() || hasPowerBudgetTaint(node) ||
-		hasDiskGuardTaint(node) || nodeUnreachable(node, r.now()), nil
+		hasDiskGuardTaint(node) || awaitsPrivateNetwork(node) || nodeUnreachable(node, r.now()), nil
 }

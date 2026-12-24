@@ -1006,7 +1006,11 @@ func (r *AutoscalerReconciler) fleetAllocatableResource(ctx context.Context, fle
 	metrics.RecordFleetNodes(fleetSelector, "linux", ready, filtered)
 	included := map[string]bool{}
 	for i := range nodes.Items {
-		if nodeFilterReason(&nodes.Items[i]) != "" {
+		reason := nodeFilterReason(&nodes.Items[i])
+		// A fleet with no usable host but one awaiting its private network
+		// still budgets that host: a zero budget has no allocation, and its
+		// sandboxes would lose their grants. The shape caps seat no runner.
+		if reason != "" && (ready > 0 || reason != nodeFilteredPrivateNetwork) {
 			continue
 		}
 		included[nodes.Items[i].Name] = true

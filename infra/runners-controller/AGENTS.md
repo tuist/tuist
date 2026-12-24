@@ -667,8 +667,12 @@ cancellable and leaves the reserve intact. See
 
   Only nodes that report `Ready=True`, remain schedulable, carry no
   `tuist.dev/prewarming` taint (a joining macOS host still pulling its
-  runner images; see tart-kubelet's AGENTS.md), and have no memory, disk,
-  or process identifier pressure contribute to either budget. A fleet
+  runner images; see tart-kubelet's AGENTS.md), have no memory, disk,
+  or process identifier pressure, and are on the private network when they
+  have a shard storage site (`awaitsPrivateNetwork`) contribute to either
+  budget. A host that is not keeps its sandboxes, takes no runner, and has
+  its idle runners retired; one peer whose private link is down keeps every
+  new host in that state. A fleet
   filtered to zero capacity still takes the existing per-pool fallback,
   so a transient node roll never triggers a mass scale-down of warm
   Pods. Pod creation has a separate fail-closed healthy-node gate

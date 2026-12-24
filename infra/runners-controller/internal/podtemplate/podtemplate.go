@@ -101,6 +101,14 @@ const (
 	// would take the CPU the worker grows its VMs into.
 	RemoteExecutionHostLabel = "tuist.dev/remote-execution-host"
 
+	// ShardStorageSiteLabel names the site whose shard store a Linux host's
+	// jobs download from. That store is reachable only over the private
+	// network, so the host takes runners once it also has
+	// PrivateNetworkLabel, which the CAPI provider sets when every peer
+	// routes to it. Hosts without a site need neither.
+	ShardStorageSiteLabel = "node.cluster.x-k8s.io/shard-storage-site"
+	PrivateNetworkLabel   = "tuist.dev/private-network"
+
 	// PairShapeLabel marks the Pods of a pool with spec.pairOnHost with its
 	// shape (pairShape), which the same shape's Pods prefer to sit beside
 	// and every other Linux runner prefers to avoid.
@@ -1173,6 +1181,22 @@ func GoldenNodeAffinityKey(image string) string {
 	return goldenNodeLabelPrefix + hex.EncodeToString(sum[:8])
 }
 
+// onEnrolledHosts narrows each term to hosts that have no shard storage site
+// or are on its private network. Terms are ORed, so each becomes two.
+func onEnrolledHosts(terms []corev1.NodeSelectorTerm) []corev1.NodeSelectorTerm {
+	var enrolled []corev1.NodeSelectorTerm
+	for _, term := range terms {
+		for _, requirement := range []corev1.NodeSelectorRequirement{
+			{Key: PrivateNetworkLabel, Operator: corev1.NodeSelectorOpExists},
+			{Key: ShardStorageSiteLabel, Operator: corev1.NodeSelectorOpDoesNotExist},
+		} {
+			expressions := append(append([]corev1.NodeSelectorRequirement{}, term.MatchExpressions...), requirement)
+			enrolled = append(enrolled, corev1.NodeSelectorTerm{MatchExpressions: expressions})
+		}
+	}
+	return enrolled
+}
+
 // runnerAffinity returns soft node-affinity steering a pool's Pods toward
 // hosts that already hold the golden base for its image, so a recycle is a
 // local APFS clonefile instead of a multi-GB cold pull. Preferred, not
@@ -1252,9 +1276,9 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 			affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution = append(affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution,
 				corev1.PreferredSchedulingTerm{Weight: 100, Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{large}}})
 			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{
-				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				NodeSelectorTerms: onEnrolledHosts([]corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
 					Key: RemoteExecutionHostLabel, Operator: corev1.NodeSelectorOpNotIn, Values: []string{"true"},
-				}}}},
+				}}}}),
 			}
 		} else {
 			large.Operator = corev1.NodeSelectorOpNotIn
@@ -1266,7 +1290,7 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 					Key: LargeShapeLentLabel, Operator: corev1.NodeSelectorOpIn, Values: []string{ReservationValue(pool.Name)},
 				}}})
 			}
-			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{NodeSelectorTerms: terms}
+			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{NodeSelectorTerms: onEnrolledHosts(terms)}
 		}
 		return affinity
 	}

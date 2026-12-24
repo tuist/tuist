@@ -20,6 +20,7 @@ const (
 	nodeFilteredPowerBudget    = "power_budget"
 	nodeFilteredTainted        = "tainted"
 	nodeFilteredDiskGuard      = "disk_guard"
+	nodeFilteredPrivateNetwork = "private_network"
 )
 
 // diskGuardTaintKey is the taint the runner-cache-volumes agent holds a Linux
@@ -65,6 +66,18 @@ func isLargeShapeHost(node *corev1.Node) bool {
 // worker (podtemplate.RemoteExecutionHostLabel).
 func isRemoteExecutionHost(node *corev1.Node) bool {
 	return node.Labels[podtemplate.RemoteExecutionHostLabel] == "true"
+}
+
+// awaitsPrivateNetwork reports whether the node has a shard storage site but
+// is not on the private network that reaches it. A job there is sent to the
+// public store address, which runner egress blocks: on 2026-12-23 four server
+// test shards timed out on one such host. Runner Pods require the label
+// (podtemplate's onEnrolledHosts), so the host is no capacity. It keeps its
+// sandbox grant, unlike a cordoned host.
+func awaitsPrivateNetwork(node *corev1.Node) bool {
+	_, site := node.Labels[podtemplate.ShardStorageSiteLabel]
+	_, enrolled := node.Labels[podtemplate.PrivateNetworkLabel]
+	return site && !enrolled
 }
 
 // poolMayUseNode reports whether the pool's Pods can schedule on the node as
@@ -167,6 +180,7 @@ var nodeFilterReasons = []string{
 	nodeFilteredPowerBudget,
 	nodeFilteredTainted,
 	nodeFilteredDiskGuard,
+	nodeFilteredPrivateNetwork,
 }
 
 // corev1LocalRef is the obvious shorthand. We refer to the pool by
@@ -220,6 +234,9 @@ func nodeFilterReason(node *corev1.Node) string {
 	}
 	if !ready {
 		return nodeFilteredNotReady
+	}
+	if awaitsPrivateNetwork(node) {
+		return nodeFilteredPrivateNetwork
 	}
 	return ""
 }

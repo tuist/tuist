@@ -95,7 +95,8 @@ func (r *AutoscalerReconciler) executionWorkers(ctx context.Context, pool *tuist
 	included := map[string]bool{}
 	avoided := map[string]bool{}
 	for i := range nodes.Items {
-		if nodeFilterReason(&nodes.Items[i]) == "" {
+		// The private network gates runners, not execution workers.
+		if reason := nodeFilterReason(&nodes.Items[i]); reason == "" || reason == nodeFilteredPrivateNetwork {
 			included[nodes.Items[i].Name] = isReserved(&nodes.Items[i])
 			avoided[nodes.Items[i].Name] = nodes.Items[i].Annotations[sandboxAvoidForAnnotation] != ""
 		}

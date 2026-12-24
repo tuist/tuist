@@ -1,6 +1,7 @@
 package podtemplate
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2158,38 +2159,58 @@ func TestPairOnHostPairsTheShapeAndKeepsOthersAway(t *testing.T) {
 // Only pools with largeShapeHosts may land on a large-shape host, and they
 // prefer it; every other Linux pool requires the label absent.
 func TestLargeShapeHostsKeepSmallPoolsOff(t *testing.T) {
-	small := build(t, basePool("linux"))
-	required := small.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-	if required == nil || len(required.NodeSelectorTerms) != 1 {
-		t.Fatalf("small pool required affinity = %+v, want one term", required)
-	}
-	if exprs := required.NodeSelectorTerms[0].MatchExpressions; len(exprs) != 1 || exprs[0].Key != LargeShapeHostLabel || exprs[0].Operator != corev1.NodeSelectorOpNotIn {
-		t.Fatalf("small pool required %+v, want %s NotIn", exprs, LargeShapeHostLabel)
-	}
-
-	// A borrowing pool may also seat on a large-shape host lent to it.
+	small := basePool("linux")
 	borrower := basePool("linux")
 	borrower.Spec.BorrowLargeShapeHosts = true
-	required = build(t, borrower).Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-	if required == nil || len(required.NodeSelectorTerms) != 2 {
-		t.Fatalf("borrowing pool required affinity = %+v, want two terms", required)
-	}
-	if exprs := required.NodeSelectorTerms[1].MatchExpressions; len(exprs) != 1 || exprs[0].Key != LargeShapeLentLabel ||
-		exprs[0].Operator != corev1.NodeSelectorOpIn || len(exprs[0].Values) != 1 || exprs[0].Values[0] != ReservationValue(borrower.Name) {
-		t.Fatalf("borrowing pool's second term %+v, want %s In [%s]", exprs, LargeShapeLentLabel, ReservationValue(borrower.Name))
-	}
-
 	pool := basePool("linux")
 	pool.Spec.LargeShapeHosts = true
+
+	largeHost := map[string]string{LargeShapeHostLabel: "true"}
+	lent := map[string]string{LargeShapeHostLabel: "true", LargeShapeLentLabel: ReservationValue(borrower.Name)}
+	lentToOther := map[string]string{LargeShapeHostLabel: "true", LargeShapeLentLabel: "other"}
+	execution := map[string]string{RemoteExecutionHostLabel: "true"}
+	for _, c := range []struct {
+		name   string
+		pool   *tuistv1.RunnerPool
+		labels map[string]string
+		want   bool
+	}{
+		{"small on a shared host", small, nil, true},
+		{"small on a large-shape host", small, largeHost, false},
+		{"small on a lent host", small, lent, false},
+		{"small on an execution host", small, execution, true},
+		{"borrower on a shared host", borrower, nil, true},
+		{"borrower on a large-shape host", borrower, largeHost, false},
+		{"borrower on a host lent to it", borrower, lent, true},
+		{"borrower on a host lent to another pool", borrower, lentToOther, false},
+		{"large on a shared host", pool, nil, true},
+		{"large on a large-shape host", pool, largeHost, true},
+		{"large on an execution host", pool, execution, false},
+	} {
+		pod := build(t, c.pool)
+		// A shard storage site takes the host out until it is on the
+		// private network, whatever its host group.
+		for _, network := range []struct {
+			name   string
+			labels map[string]string
+			usable bool
+		}{
+			{"no storage site", nil, true},
+			{"site, not enrolled", map[string]string{ShardStorageSiteLabel: "gra"}, false},
+			{"site, enrolled", map[string]string{ShardStorageSiteLabel: "gra", PrivateNetworkLabel: "pn-1"}, true},
+		} {
+			labels := maps.Clone(network.labels)
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			maps.Copy(labels, c.labels)
+			if got, want := requiredNodeAffinityMatches(pod, labels), c.want && network.usable; got != want {
+				t.Errorf("%s, %s: matches = %v, want %v", c.name, network.name, got, want)
+			}
+		}
+	}
+
 	large := build(t, pool).Spec.Affinity.NodeAffinity
-	// It runs on the rest of the fleet too, except remote execution hosts.
-	required = large.RequiredDuringSchedulingIgnoredDuringExecution
-	if required == nil || len(required.NodeSelectorTerms) != 1 {
-		t.Fatalf("large pool required affinity = %+v, want one term", required)
-	}
-	if exprs := required.NodeSelectorTerms[0].MatchExpressions; len(exprs) != 1 || exprs[0].Key != RemoteExecutionHostLabel || exprs[0].Operator != corev1.NodeSelectorOpNotIn {
-		t.Fatalf("large pool required %+v, want only %s NotIn", exprs, RemoteExecutionHostLabel)
-	}
 	prefs := large.PreferredDuringSchedulingIgnoredDuringExecution
 	if len(prefs) != 1 || prefs[0].Preference.MatchExpressions[0].Key != LargeShapeHostLabel || prefs[0].Preference.MatchExpressions[0].Operator != corev1.NodeSelectorOpIn {
 		t.Fatalf("large pool preferences %+v, want %s In", prefs, LargeShapeHostLabel)
