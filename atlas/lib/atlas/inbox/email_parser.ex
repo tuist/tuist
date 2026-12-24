@@ -244,8 +244,8 @@ defmodule Atlas.Inbox.EmailParser do
   end
 
   defp extract_multipart_body(parts) do
-    find_part_body(parts, "text/plain") ||
-      html_to_text(find_part_body(parts, "text/html"))
+    text = find_part_body(parts, "text/plain")
+    if normalize_body(text), do: text, else: html_to_text(find_part_body(parts, "text/html"))
   end
 
   defp extract_html_body(%{multipart: true, parts: parts}), do: find_part_body(parts, "text/html")
@@ -294,7 +294,11 @@ defmodule Atlas.Inbox.EmailParser do
   end
 
   defp normalize_body(nil), do: nil
-  defp normalize_body(body), do: body |> String.replace("\r\n", "\n") |> String.replace("\r", "\n") |> String.trim()
+
+  defp normalize_body(body) do
+    body = body |> String.replace("\r\n", "\n") |> String.replace("\r", "\n") |> String.trim()
+    if body != "", do: body
+  end
 
   # -- Text encoding --
 
